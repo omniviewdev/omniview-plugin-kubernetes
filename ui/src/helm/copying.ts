@@ -21,7 +21,7 @@ import { sourceOf } from './wizard';
 export const PLAN_COPY = 'helm.release.copy.plan';
 /** The release that a new one is made after, in the address of an install. */
 export const copyParams = ({ cluster, namespace, name }: Place) => ({ fromCluster: cluster, fromNamespace: namespace, fromName: name });
-/** What a copy is called, in its tab and on its page. */
+/** What a copy is called on its page. */
 export const copyTitle = (name: string) => `Copy ${name}`;
 export const copyIn = ({ fromCluster: cluster, fromNamespace: namespace, fromName: name }: Params): Place | undefined => cluster && namespace && name ? { cluster, namespace, name } : undefined;
 
@@ -55,7 +55,7 @@ export function useSource(connections: ConnectionsHostV1 | undefined, from: Plac
   if (!key) return undefined;
   const found = view?.connections.find(connection => connection.key === key), state = found?.state;
   return {
-    label: found && view ? connectionName(found, view.connections) : 'Unknown cluster',
+    known: found !== undefined, label: found && view ? connectionName(found, view.connections) : 'Unknown cluster',
     away: found ? state !== 'connected' : view?.loaded === true && !view.failed, word: found ? state === 'connected' ? undefined : found.word : 'Unknown connection', busy: found?.busy !== undefined || state === 'connecting',
     connect: found && connections ? () => { void connections.connect(key); } : undefined,
   };

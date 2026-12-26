@@ -367,8 +367,13 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
   return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), access: accessOf(fields, release, answered), ...rest };
 }
 
-/** Since when nobody looked again at some object, of those that no watch tells about. */
-export const oldestRead = (body: unknown): string | undefined => [...each(members(body)?.objects, object => object.state === 'observed' && object.followed === false ? instant(object.at) : undefined)].sort()[0];
+const refused = ({ state }: Fields) => state === 'denied' || state === 'unauthenticated';
+/** The answer says itself when a kind was refused that only tells something of an object, as the Pods of a workload. */
+const oldest = (body: unknown, of: (object: Fields) => boolean) => [instant(members(body)?.refusedAt), ...each(members(body)?.objects, object => of(object) ? instant(object.at) : undefined)].filter(at => at !== undefined).sort()[0];
+/** Since when nobody looked again at some object, of those that no watch tells about. A login that was refused is asked again only at a press: the question can start a program. */
+export const oldestRead = (body: unknown): string | undefined => oldest(body, object => object.state === 'denied' || (object.state === 'observed' && object.followed === false));
+/** Since when nobody asked again for something that was refused. */
+export const refusedAt = (body: unknown): string | undefined => oldest(body, refused);
 
 /** The moments of an answer that a page tells an age of. */
 export function momentsOf(body: unknown): readonly (string | undefined)[] {

@@ -90,7 +90,7 @@ const namesOf = (body: unknown): Names | undefined => {
 };
 const none: Charts = {};
 /** What the editor offers for this chart. The chart and the names are read once for a chart and a namespace. Without an answer the editor is a plain one, and so it is where the connection cannot be reached: a page of a connection asks the plugin by way of it alone. The record of a release holds no comments and no package, so its own chart gets no help. Nor is there any in an older host: its editor marks the first row, and Enter would write a value that nobody chose. */
-export function useValueHelp(plugin: string, connection: string | undefined, choice: Choice | undefined, namespace: string) {
+export function useValueHelp(plugin: string, connection: string | undefined, choice: Choice | undefined, namespace: string | undefined) {
   const asked = CodeEditor.supportsChosenSuggestions === true && choice && choice.source !== 'release' ? choice : undefined, charts = useCharts(plugin, { id: connection, pending: !asked });
   const input = useMemo(() => {
     if (!asked) return undefined;

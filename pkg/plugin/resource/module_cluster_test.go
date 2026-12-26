@@ -16,6 +16,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
 )
@@ -92,6 +93,11 @@ func TestAModuleReadsNoContentsItHasNoUseFor(t *testing.T) {
 		require.Equal(t, "login", object.GetName())
 		require.NotContains(t, fmt.Sprint(object.Object), "aHVudGVyMg")
 	}
+	page, next, err := c.Heads(t.Context(), cluster.Query{Kind: cluster.Kind{Resource: "configmaps"}, Namespace: "team"}, "")
+	require.NoError(t, err)
+	require.Empty(t, next)
+	require.Len(t, page, 1)
+	require.Equal(t, "login", page[0].Name)
 	workload, err := c.Get(t.Context(), cluster.Ref{Kind: cluster.Kind{Group: "apps", Resource: "deployments"}, Namespace: "team", Name: "web"})
 	require.NoError(t, err)
 	require.Contains(t, workload.Object, "status")
@@ -261,7 +267,8 @@ func TestARefusedListIsAnErrorInItsSpan(t *testing.T) {
 		return errors.New("hunter2")
 	})
 	require.Error(t, next(f.ctx, c.client, resourcev2.SourceRequest{}, discard{}))
-	spans := exporter.GetSpans()
+	// The requests of the fixture have spans too, and one of them can end after the reset.
+	spans := slices.DeleteFunc(exporter.GetSpans(), func(span tracetest.SpanStub) bool { return span.Name != "kubernetes.helm.release.list" })
 	require.Len(t, spans, 1)
 	require.Equal(t, "failure", spanAttributes(spans[0])["outcome"])
 	require.NotContains(t, fmt.Sprint(spans[0].Attributes, spans[0].Status, spans[0].Events), "hunter2")

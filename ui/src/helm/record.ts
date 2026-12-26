@@ -1,5 +1,5 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
-import { healthIn, liveOf, managerIn } from './live';
+import { healthIn, liveOf, managerIn, refusedAt } from './live';
 import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail, unseen } from './views/words';
 
@@ -48,7 +48,7 @@ export function rowOf(body: unknown, { key, visual }: { readonly key: string; re
   const stored = fields && storedOf(fields);
   if (!name || !namespace || !stored) return undefined;
   const { number, status, at, chart, version, app, note, comment, unread, origin } = stored;
-  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), origin, chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health) };
+  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), origin, chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health), refused: members(fields.health)?.refused === true || undefined };
 }
 
 function refOf(item: Fields): ObjectRef | undefined {
@@ -218,7 +218,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const traces = [began, ...hooks.flatMap(({ hook: { from, to } }) => [from, to])], stuck = isStuck({ status: head.status, health: live ? dated(live.health) : row.health, traces }, now);
   const listed = distinct(objects), back = items.find(item => item.number !== head.number && item.unusable === undefined);
   return {
-    connection, release, visual: row.visual, now, reading, observedAt: followed ? undefined : live?.at, head, deployed,
+    connection, release, visual: row.visual, now, reading, observedAt: followed ? live && refusedAt(valueOf(answer)) : live?.at, head, deployed,
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
     health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: live ? dated(live.manager) : notRead.manager, drift: [],

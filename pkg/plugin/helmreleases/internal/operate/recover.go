@@ -19,6 +19,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 // quietAfter is how long a pending record has to rest before nothing speaks against that its client is dead.
@@ -242,13 +243,14 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 			return err
 		}
 		if err := to.driver(seen).Update(p.head.name, r); err != nil {
+			// Asked first: a later try can meet a conflict of the very write whose answer was lost.
+			if errors.Is(err, errUnsure) {
+				return writeoutcome.Unknown(sdk.NewError("UNAVAILABLE", "The answer to the write was lost. Nobody knows whether the record says failed now. Plan again to see it."))
+			}
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
 				return changed
 			}
-			if errors.Is(err, errUnsure) {
-				return sdk.NewError("UNAVAILABLE", "The answer to the write was lost. Nobody knows whether the record says failed now. Plan again to see it.")
-			}
-			return sdk.NewError("UNAVAILABLE", "The record could not be written. "+explain(err, in.resource()+" in "+key.Namespace).text)
+			return writeoutcome.Mark(err, sdk.NewError("UNAVAILABLE", "The record could not be written. "+explain(err, in.resource()+" in "+key.Namespace).text))
 		}
 		return nil
 	})

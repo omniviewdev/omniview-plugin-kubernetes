@@ -186,6 +186,22 @@ it('takes no chart out of sight while it asks again for the releases, or when a 
   expect([...seen]).toEqual([30]);
 });
 
+it('shows as many charts as a person asked for after the cluster is gone', async () => {
+  answer({ 'helm.charts.search': ({ offset }: Asked['input']) => catalog(Array.from({ length: 100 }, (_, at) => chart(`c-${Number(offset) + at}`, { installed: 1 })), { matched: 300, ...(Number(offset) < 200 ? { next: Number(offset) + 100 } : {}) }) });
+  await show('helm-charts', {});
+  await settle();
+  await press('Show more');
+  await settle();
+  const shown = () => said().match(/About c-/g)?.length;
+  expect(shown()).toBe(300);
+  among(connection('work', 'disconnected'));
+  act(() => { for (const listener of listeners) listener(); });
+  expect(shown()).toBe(300);
+  expect(document.querySelector('[data-results]')?.textContent).not.toContain('Installed');
+  for (let look = 0; look < 4; look += 1) await settle();
+  expect(shown()).toBe(300);
+}, 30_000);
+
 it('shows the charts of the sources that are read, and asks again for the others', async () => {
   const sources = (state: string) => [{ id: 'repo:lab', label: 'lab', state: 'ready', charts: 1, matched: 1 }, { id: 'repo:bitnami', label: 'bitnami', state, charts: 0, matched: 0 }];
   let state = 'reading';
@@ -1031,6 +1047,65 @@ describe('charts beside each other', () => {
 const silence = () => { call.mockImplementation(({ request: { action, input } }) => { asked.push({ action, input: valueToJSON(input!) as Asked['input'] }); return new Promise(() => undefined); }); };
 
 describe('a chart without its cluster', () => {
+  it('stays when the connection is given up, and says nothing of that cluster any more', async () => {
+    answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] }) });
+    await show('helm-chart', web);
+    await allParts();
+    expect(said()).toContain('front');
+    silence();
+    among(connection('work', 'disconnected'));
+    act(() => { for (const listener of listeners) listener(); });
+    for (let look = 0; look < 2; look += 1) {
+      expect(said()).toContain('Serves');
+      expect(said()).toContain('What you get');
+      expect(said()).not.toContain('front');
+      await settle();
+    }
+  });
+  it('goes to a version that is new in the source, where no cluster ever judged one', async () => {
+    const list = (...names: readonly string[]) => versions({ versions: names.map(version => ({ version, appVersion: '3', created: '2026-12-20T00:00:00Z', deprecated: false, kubeVersion: '', fits: 'unknown', installed: 0 })) });
+    let names = ['1.0.0'];
+    place.kube = undefined;
+    among(connection('work', 'disconnected'));
+    answer({ ...chartAnswers, 'helm.charts.versions': () => list(...names), 'helm.charts.read': ({ version }: Asked['input']) => contents({ version }) });
+    await show('helm-chart', web);
+    names = ['1.1.0', '1.0.0'];
+    asked = [];
+    among(connection('work'));
+    act(() => { for (const listener of listeners) listener(); });
+    await settle();
+    await settle();
+    expect(asked.filter(({ action }) => action === 'helm.charts.read').at(-1)?.input.version).toBe('1.1.0');
+  });
+  it('stays with the version in sight when the connection is given up', async () => {
+    // Without its Kubernetes nobody knows of any version whether it fits.
+    const list = (known: boolean) => versions({ versions: ['1.1.0', '1.0.0'].map(version => ({ version, appVersion: '3', created: '2026-12-20T00:00:00Z', deprecated: false, kubeVersion: '', fits: !known ? 'unknown' : version === '1.1.0' ? 'no' : 'yes', installed: 0 })) });
+    answer({ ...chartAnswers, 'helm.charts.versions': ({ kubeVersion }: Asked['input']) => list(kubeVersion !== undefined), 'helm.charts.read': ({ version }: Asked['input']) => contents({ version }) });
+    await show('helm-chart', web);
+    await allParts();
+    const read = () => asked.filter(({ action }) => action === 'helm.charts.read').map(({ input }) => input.version);
+    expect(new Set(read())).toEqual(new Set(['1.0.0']));
+    asked = [];
+    among(connection('work', 'disconnected'));
+    act(() => { for (const listener of listeners) listener(); });
+    await settle();
+    await settle();
+    expect(new Set(read())).toEqual(new Set(['1.0.0']));
+    // It comes back, and says nothing for a while.
+    asked = [];
+    place.slow = true;
+    place.kube = undefined;
+    among(connection('work'));
+    act(() => { for (const listener of listeners) listener(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    place.slow = false;
+    place.kube = 'v1.35.0';
+    act(() => { view = { ...view }; for (const listener of listeners) listener(); });
+    await settle();
+    await settle();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(new Set(read())).toEqual(new Set(['1.0.0']));
+  });
   it.each([['helm-charts', 'About web', { cluster: 'work' }], ['helm-chart', 'Serves', { ...web, cluster: 'work' }], ['helm-chart-comparison', 'Same: ', { charts: 'repo%3Alab/web/1.1.0,repo%3Aother/web', cluster: 'work' }]] as const)('is shown by %s while the cluster gives no answer, and stays when it does', async (name, text, params) => {
     place.slow = true;
     answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')], { installs: 'unknown' }) });

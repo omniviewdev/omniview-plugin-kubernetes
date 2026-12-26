@@ -58,6 +58,9 @@ func OpenOverview(ctx context.Context, from cluster.Connection, wide bool, pause
 
 func (v *Overview) Close() { v.board.close() }
 
+// Recheck asks again for what was refused. Somebody looks at the list.
+func (v *Overview) Recheck() { v.board.retry(Opened) }
+
 // Health answers what the last Observe found.
 func (v *Overview) Health(k Key) map[string]any {
 	if s := v.rows[k]; s != nil {
@@ -232,6 +235,10 @@ func (v *Overview) judge(k Key, s *standing) bool {
 		} else {
 			s.health["pods"] = pods.object()
 		}
+	}
+	// The health does not say so where only a part of it was refused.
+	if pods.needs != "" || slices.ContainsFunc(live.Objects, func(o LiveObject) bool { return o.State == Denied }) {
+		s.health["refused"] = true
 	}
 	return !reflect.DeepEqual(before, s.health)
 }

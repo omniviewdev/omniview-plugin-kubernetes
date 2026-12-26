@@ -2840,6 +2840,16 @@ describe('an upgrade and an install', () => {
       expect(looked).toEqual([]);
     });
 
+    it('offers no Secret of the namespace before while another one is typed', async () => {
+      await values(fresh(installs.plan()));
+      expect(editor().dataset.schema).toContain('fast-ssd');
+      fireEvent.change([...document.querySelectorAll('label')].find(item => item.textContent.startsWith('Namespace'))!.control!, { target: { value: 'pay' } });
+      expect(editor().dataset.schema).toBeDefined();
+      expect(editor().dataset.schema).not.toContain('fast-ssd');
+      await rest();
+      expect(editor().dataset.schema).toContain('fast-ssd');
+    });
+
     it('says where the chart comes from beside its name', async () => {
       await values(fresh(installs.plan()));
       expect(document.querySelector('header')?.textContent).toContain('northstar');
@@ -3340,7 +3350,8 @@ describe('an upgrade and an install', () => {
       const { uninstalled } = installed, copied = { ...uninstalled, options: { ...uninstalled.options, copyOf: { connection: 'stage', namespace: 'pay', name: 'shop' } } };
       const { opened } = await follow(copied);
       await press('Install again…');
-      expect(opened.at(-1)).toMatchObject({ page: 'helm-copy', params: { again: uninstalled.metadata.name, fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop', copy: 'Copy shop' } });
+      expect(opened.at(-1)).toMatchObject({ page: 'helm-copy', params: { again: uninstalled.metadata.name, fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop' } });
+      expect(opened.at(-1)?.params).not.toHaveProperty('copy');
       cleanup();
       const plain = await follow(uninstalled);
       await press('Install again…');

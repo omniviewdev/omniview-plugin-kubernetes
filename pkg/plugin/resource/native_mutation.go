@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -69,7 +70,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 			if request.DryRun {
 				err = nativeDryRunError(err)
 			} else {
-				err = resourcers.CutWriteError(err)
+				err = writeoutcome.Mark(err, resourcers.CutWriteError(err))
 			}
 			return resourcev2.Record{}, err
 		}
@@ -83,6 +84,10 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		result, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, extractor)
 		if err == nil && withheld {
 			result.Coverage = withheldCoverage(result.Coverage)
+		}
+		// The write is stored: a reply that cannot be read does not say that nothing changed.
+		if err != nil && !request.DryRun {
+			err = writeoutcome.Unknown(err)
 		}
 		return result, err
 	}
@@ -128,7 +133,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		}
 		if err := resource.Delete(ctx, request.Reference.Address.ID, metav1.DeleteOptions{Preconditions: preconditions, GracePeriodSeconds: grace}); err != nil {
 			if !request.DryRun {
-				err = resourcers.CutWriteError(err)
+				err = writeoutcome.Mark(err, resourcers.CutWriteError(err))
 			}
 			return resourcev2.Record{}, refusedDelete(err)
 		}

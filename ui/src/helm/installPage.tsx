@@ -83,10 +83,13 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const { answer: opened } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => hub && allowed ? { source: hub, name: choice.chart, version: choice.version, ...(choice.digest ? { digest: choice.digest } : {}) } : undefined, [hub, allowed, choice.chart, choice.version, choice.digest]), contentsOf);
   // Nothing here reads a chart of a registry, so it says nothing of its logo.
   const place = placeOf(choice, sources.repositories.state === 'ready' ? sources.repositories.items : [], readyIn(opened)?.host), look = lookOf(choice.chart, readyIn(opened)), visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : look);
-  const words = useTabWords(`${choice.source}/${choice.repository}/${choice.reference}`, choice.source === 'oci' || (choice.source === 'hub' ? readyIn(opened)?.host : sources.repositories.state === 'ready') ? place : undefined);
+  // Copies differ by the release they are made after, and other installs by who offers the chart.
+  const origin = choice.source === 'oci' || (choice.source === 'hub' ? readyIn(opened)?.host : sources.repositories.state === 'ready') ? place : undefined;
+  const words = useTabWords(from ? JSON.stringify(from) : `${choice.source}/${choice.repository}/${choice.reference}`, from ? source?.known ? `from ${source.label} / ${from.namespace}` : undefined : origin);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
-  const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, namespace);
+  // While a namespace is typed nobody knows its names, and those of the one before are not offered.
+  const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, namespace === release.namespace ? namespace : undefined);
   // No repository of Helm has a chart of Artifact Hub, so the plugin reads its package.
   const ofHub = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => step === 'values' && chosen?.source === 'hub' ? { source: `hub:${chosen.repository}`, name: chosen.chart, version: chosen.version, ...(chosen.digest ? { digest: chosen.digest } : {}), path: 'values.yaml' } : undefined, [step, chosen]), valuesOf).answer;
   const beside: ChartFile | undefined = ofHub ? ofHub.state === 'ready' ? { state: 'ready', text: ofHub.value } : ofHub.state === 'failed' ? { state: 'failed', reason: ofHub.refused.message } : ofHub : defaults;
@@ -101,7 +104,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   if (missing && (step === 'chart' || waits) && sources.repositories.state !== 'ready') return missing;
   if (waits) return <LoadingBody label="Chart" columns={2} />;
   if (step === 'review') return <>
-    <InstallReview title={copyOf} facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} copied={copying && source && <CopiedValues {...copying} reviewed source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
+    <InstallReview title={copyOf} qualifier={words} facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} copied={copying && source && <CopiedValues {...copying} reviewed source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
       ...act, change: choose, openText: (object, hook) => { change({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
     }} />
     {question}

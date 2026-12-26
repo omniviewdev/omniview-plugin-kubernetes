@@ -2,12 +2,14 @@ package resource
 
 import (
 	"context"
+	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"time"
 )
 
 func editorCertManager(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest, namespace string) (resourcev2.Value, error) {
@@ -89,7 +91,7 @@ func editorCertManager(ctx context.Context, client *clients.ClientSet, binding n
 	}
 	_, err = resource.UpdateStatus(ctx, current, metav1.UpdateOptions{})
 	if err != nil {
-		return resourcev2.Value{}, err
+		return resourcev2.Value{}, writeoutcome.Mark(err, err)
 	}
 	return resourcev2.ValueFromNative(map[string]any{"accepted": true, "operation": operation})
 }

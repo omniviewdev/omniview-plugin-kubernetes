@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -35,8 +34,22 @@ func (l Live) Object() map[string]any {
 	return out
 }
 
-// Live reads each object that the latest manifest of one release names, once and by name.
+// Live answers what the session of an open release reads next. Without one it reads each object that the latest manifest
+// names, once and by name.
 func (r *Reader) Live(ctx context.Context, namespace, name string) (Live, error) {
+	if next := r.next(Key{Namespace: namespace, Name: name}); next != nil {
+		late := time.NewTimer(sessionPatience)
+		defer late.Stop()
+		select {
+		case answer := <-next:
+			if !errors.Is(answer.err, ErrResting) {
+				return answer.live, answer.err
+			}
+		case <-late.C:
+		case <-ctx.Done():
+			return Live{}, ctx.Err()
+		}
+	}
 	detail, err := r.whole(ctx, namespace, name)
 	if err != nil {
 		return Live{}, err
@@ -109,6 +122,36 @@ func (r Row) Set() manifests.Set {
 // opened last. A host can keep a source open long after the person left its page, and nothing tells a plugin so.
 const maxOpened = 4
 
+// sessionPatience is how long one read waits for a session. A large release rests for some seconds between two answers.
+const sessionPatience = 10 * time.Second
+
+type answered struct {
+	live Live
+	err  error
+}
+
+// waiter waits since a turn of its session.
+type waiter struct {
+	next chan answered
+	turn int
+}
+
+// next has the session of an open release read it again, and answers where that comes. It is nil when there is none.
+func (r *Reader) next(k Key) <-chan answered {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.sessions {
+		if s.key == k && s.read && s.rested.IsZero() {
+			next := make(chan answered, 1)
+			s.waiting = append(s.waiting, waiter{next, s.turn})
+			s.interest = manifests.Asked
+			go s.poke() // It takes Reader.mu.
+			return next
+		}
+	}
+	return nil
+}
+
 // OnlyLastOpened says why a release is not followed.
 var OnlyLastOpened = fmt.Sprintf("only the %d releases opened last are followed.", maxOpened)
 
@@ -124,12 +167,13 @@ type Session struct {
 	// live is nil while the session rests.
 	live   *manifests.Session
 	detail Detail
-	// opened says that somebody opened the release since the last answer.
-	opened atomic.Bool
-
-	// Of Reader.mu. rested is when it was told to rest, and read says that it answered once.
-	rested time.Time
-	read   bool
+	// Of Reader.mu. interest is that of somebody since the last answer. rested is when it was told to rest, and read says that it answered once.
+	rested   time.Time
+	read     bool
+	interest manifests.Interest
+	// waiting hears the next read that begins. turn counts the turns of its reader.
+	waiting []waiter
+	turn    int
 }
 
 // OpenSession calls poke when Read can answer something new.
@@ -143,12 +187,13 @@ func (r *Reader) OpenSession(ctx context.Context, namespace, name string, poke f
 }
 
 // Touch says that somebody reads a release now. When its live state rests, it is followed again.
-func (r *Reader) Touch(namespace, name string) {
+func (r *Reader) Touch(namespace, name string, how manifests.Interest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := Key{Namespace: namespace, Name: name}
 	for _, s := range r.sessions {
-		if s.key == k && s.read && s.rested.IsZero() && !s.opened.Swap(true) {
+		if s.key == k && s.read && s.rested.IsZero() && s.interest < how {
+			s.interest = how
 			go s.poke() // It takes Reader.mu.
 		}
 	}
@@ -194,6 +239,8 @@ func (s *Session) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sessions = slices.DeleteFunc(r.sessions, func(other *Session) bool { return other == s })
+	tell(s.waiting, Live{}, ErrResting)
+	s.waiting = nil
 	if !slices.ContainsFunc(r.sessions, func(other *Session) bool { return other.key == s.key }) {
 		r.recent = slices.DeleteFunc(r.recent, func(k Key) bool { return k == s.key })
 		r.turnOver()
@@ -207,8 +254,49 @@ func (s *Session) stop() {
 	}
 }
 
+func tell(waiting []waiter, live Live, err error) {
+	for _, w := range waiting {
+		w.next <- answered{live, err}
+	}
+}
+
+// Turn begins a turn of who reads the session. Its end lets go of everybody who waited before it and heard nothing, because
+// there is no release to read any more: they look themselves.
+func (s *Session) Turn() (end func()) {
+	r := s.reader
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s.turn++
+	turn := s.turn
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		s.waiting = slices.DeleteFunc(s.waiting, func(w waiter) bool {
+			if w.turn >= turn {
+				return false
+			}
+			w.next <- answered{err: ErrResting}
+			return true
+		})
+	}
+}
+
 // Read answers the live state now, or ErrResting. Without record it does not look at the stored record again.
 func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
+	s.reader.mu.Lock()
+	waiting := s.waiting
+	s.waiting = nil
+	s.reader.mu.Unlock()
+	live, err := s.now(ctx, record)
+	if ctx.Err() != nil {
+		tell(waiting, Live{}, ErrResting) // This reader leaves. The others do not.
+	} else {
+		tell(waiting, live, err)
+	}
+	return live, err
+}
+
+func (s *Session) now(ctx context.Context, record bool) (Live, error) {
 	if !s.Rested().IsZero() {
 		s.stop()
 		return Live{}, ErrResting
@@ -225,8 +313,12 @@ func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
 		fresh = fresh || detail.UID != s.detail.UID || detail.Release != s.detail.Release
 		s.detail = detail
 	}
-	if s.opened.Swap(false) && !fresh {
-		s.live.Recheck()
+	s.reader.mu.Lock()
+	interest := s.interest
+	s.interest = 0
+	s.reader.mu.Unlock()
+	if !fresh {
+		s.live.Recheck(interest)
 	}
 	state, err := s.live.Read(ctx, s.detail.set(), fresh)
 	if err != nil {
@@ -251,8 +343,37 @@ func (r *Reader) Check(ctx context.Context, rows []Row, wide bool) (health map[K
 	return manifests.Check(ctx, r.from, wide, sets)
 }
 
+// Overview is the health of the releases of some scopes.
+type Overview struct {
+	*manifests.Overview
+	reader *Reader
+}
+
+func (o *Overview) Close() {
+	o.reader.mu.Lock()
+	delete(o.reader.overviews, o)
+	o.reader.mu.Unlock()
+	o.Overview.Close()
+}
+
+// LookAgain has every open list ask again for a health that was refused.
+func (r *Reader) LookAgain() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for o := range r.overviews {
+		o.Recheck()
+	}
+}
+
 // OpenOverview follows the health of the releases of some scopes.
-func (r *Reader) OpenOverview(ctx context.Context, scopes []Scope, poke func()) *manifests.Overview {
+func (r *Reader) OpenOverview(ctx context.Context, scopes []Scope, poke func()) *Overview {
 	wide := slices.ContainsFunc(scopes, func(s Scope) bool { return s.Namespace == "" })
-	return manifests.OpenOverview(ctx, r.from, wide, r.pause, poke)
+	o := &Overview{manifests.OpenOverview(ctx, r.from, wide, r.pause, poke), r}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.overviews == nil {
+		r.overviews = make(map[*Overview]struct{})
+	}
+	r.overviews[o] = struct{}{}
+	return o
 }

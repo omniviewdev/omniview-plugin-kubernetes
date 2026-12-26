@@ -126,20 +126,21 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, fault, asked
 }
 
 /** No release under this name, or no way to say. */
-export const MissingRelease = ({ release, state, openReleases, search, retry, last, uninstall }: {
+export const MissingRelease = ({ release, state, openReleases, search, retry, signIn, last, uninstall }: {
   /** The run that took the release away, or that does so now. */
   readonly uninstall?: { readonly over: boolean; readonly open: () => void } | undefined;
   /** The newest revision that this page showed, when the release went away under it. */
   readonly last?: Pick<Revision, 'number' | 'status'> | undefined;
   /** Looks for the name in every namespace that the list reads. */
   readonly search?: (() => void) | undefined;
-  readonly release: ReleaseName; readonly openReleases: () => void; readonly retry?: (() => void) | undefined; readonly state: Unanswered;
+  readonly release: ReleaseName; readonly openReleases: () => void; readonly retry?: (() => void) | undefined; /** Only a new login helps, and `retry` leads to it. */ readonly signIn?: boolean | undefined; readonly state: Unanswered;
 }) => <div className={styles.message}>
   {!release.name ? <EmptyState icon="package" title="Choose a release" action={{ label: 'Helm releases', onSelect: openReleases }} />
     : state.state === 'absent' && uninstall ? <EmptyState icon="trash" title={`${release.name} ${uninstall.over ? 'uninstalled' : 'is being uninstalled'}`} hint={`In ${release.namespace}`} action={{ label: 'Open run', onSelect: uninstall.open }} />
     : state.state === 'absent' && last ? <EmptyState icon="search-x" title={`Release ${release.name} not found`} hint={`Last seen ${rev(last.number)} ${last.status}`} action={{ label: 'Helm releases', onSelect: openReleases }} />
     : state.state === 'absent' ? <EmptyState icon="search-x" title={`Release ${release.name} not found`} hint={`In ${release.namespace}`} action={search ? { label: 'Search all releases', onSelect: search } : { label: 'Helm releases', onSelect: openReleases }} />
     : state.state === 'denied' ? <EmptyState icon="lock" title={`No access to ${release.name}`} hint={`Needs ${state.needs}`} action={{ label: 'Helm releases', onSelect: openReleases }} />
+    : signIn && retry ? <EmptyState icon="lock" title="Login expired" hint={release.name} action={{ label: 'Sign in', onSelect: retry }} />
     : <EmptyState icon="unplug" title={`${release.name} could not be read`} hint={state.reason} action={retry ? { label: 'Retry', onSelect: retry } : { label: 'Helm releases', onSelect: openReleases }} />}
 </div>;
 

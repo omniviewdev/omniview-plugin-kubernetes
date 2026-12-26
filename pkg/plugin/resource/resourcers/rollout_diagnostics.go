@@ -137,8 +137,8 @@ func (d *rolloutDiagnostic) finish(err error) {
 	}
 	classification := diag.ClassifyError(err, d.stage == "validation")
 	outcome, class, reason, status := classification.Outcome, classification.Class, classification.Reason, classification.StatusCode
-	var unknown unknownNativeWriteError
-	if d.observationErr != nil || (err != nil && errors.As(err, &unknown)) {
+	var unknown interface{ ActionOutcomeUnknown() bool }
+	if d.observationErr != nil || (errors.As(err, &unknown) && unknown.ActionOutcomeUnknown()) {
 		outcome = "unknown"
 	}
 	if err != nil {

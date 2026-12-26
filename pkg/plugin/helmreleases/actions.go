@@ -183,7 +183,7 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 		}
 		return resource.ValueFromNative(answer)
 	}
-	c.reader.Touch(namespace, address.ID)
+	c.reader.Touch(namespace, address.ID, manifests.Glanced)
 	// The controller checked the input against the schema of the action.
 	number := func(name string) int {
 		value := req.Input.Map[name]

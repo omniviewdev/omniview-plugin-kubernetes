@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/utils/tie"
+
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -217,10 +219,7 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 		if t.refuse != nil && !t.isReviewCreate(req) {
 			if err := t.refuse(); err != nil {
-				if req.Body != nil {
-					_ = req.Body.Close()
-				}
-				return nil, err
+				return nil, tie.RefuseRequest(req, err)
 			}
 		}
 	}
@@ -230,7 +229,7 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	if t.lifetime != nil || (t.finiteTimeout > 0 && !watchRequest) {
 		if t.lifetime != nil {
 			if err := t.lifetime.Err(); err != nil {
-				return nil, err
+				return nil, tie.RefuseRequest(req, err)
 			}
 		}
 		var ctx context.Context

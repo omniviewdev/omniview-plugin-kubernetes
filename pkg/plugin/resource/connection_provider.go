@@ -2,11 +2,11 @@ package resource
 
 import (
 	"k8s.io/client-go/rest"
-	"net"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -317,8 +317,8 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Details = "You are not currently authorized to access this connection. Please check your AWS credentials and try again."
 		case strings.Contains(err.Error(), "no such host"):
 			cause = "no_such_host"
-			result.Status = types.ConnectionStatusNotFound
-			result.Error = "Not Found"
+			result.Status = types.ConnectionStatusError
+			result.Error = "Error"
 			result.Details = "The host was not found. Please check the host and try again."
 		case strings.Contains(err.Error(), "connection refused"):
 			cause = "connection_refused"
@@ -342,7 +342,6 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		}
 		// The host words a cluster as silent by TIMEOUT and UNAVAILABLE alone: no answer, or a refused or broken connection. Whatever else failed keeps its own words.
 		var answered k8serrors.APIStatus
-		var lookup *net.DNSError
 		failure, transport := diag.ClassifyTransport(err)
 		switch {
 		case result.Status == types.ConnectionStatusForbidden || result.Status == types.ConnectionStatusNotFound:
@@ -353,9 +352,14 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}
 		case result.Status == types.ConnectionStatusUnauthorized:
 		case errors.As(err, &answered):
-			result.Error = fmt.Sprintf("The server answered with status %d.", answered.Status().Code)
+			code := answered.Status().Code
+			result.Error = fmt.Sprintf("The server answered with status %d.", code)
+			// A server that cannot serve now is not one that says something of the cluster: what was read of it stays.
+			if code == http.StatusTooManyRequests || code >= http.StatusInternalServerError {
+				result.Status = types.ConnectionStatusUnavailable
+			}
 		default:
-			if _, network := networkFailure(err); !network || errors.As(err, &lookup) {
+			if _, network := networkFailure(err); !network {
 				break
 			}
 			if failure.Code == "TIMEOUT" { // a window that learns of it by this check shows these words

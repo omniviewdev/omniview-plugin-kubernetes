@@ -144,7 +144,7 @@ func anOpenReleaseFollows(t *testing.T) {
 	// No watch tells that a ConfigMap is gone. Somebody who opens the release has it read again.
 	server.Object("/api/v1/namespaces/payments/configmaps/settings", nil)
 	time.Sleep(time.Minute)
-	reader.Touch("payments", "checkout")
+	reader.Touch("payments", "checkout", manifests.Opened)
 	eventually(t, "the ConfigMap is still there", func() bool {
 		<-poked
 		got, err = session.Read(t.Context(), false)

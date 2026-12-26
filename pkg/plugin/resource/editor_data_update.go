@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -465,7 +466,7 @@ func dataUpdate(ctx context.Context, client *clients.ClientSet, binding nativeTy
 			if apierrors.IsRequestEntityTooLargeError(err) {
 				return result, resourcev2.NewError("RESOURCE_LIMIT", "The data is larger than 1 MiB")
 			}
-			return result, err
+			return result, writeoutcome.Mark(err, err)
 		}
 		return dataAnswer("saved", version, nil)
 	}

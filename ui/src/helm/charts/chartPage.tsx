@@ -19,19 +19,21 @@ import { useInstalled, withInstalled } from './installs';
 import { homesFor, releaseRow } from './origin';
 import { allowChart } from './hub';
 import { pressChart } from './pressed';
-import { catalogTarget, contentsOf, helmArguments, HUB, installTarget, isHub, isKept, markOf, newestIn, publicArguments, versionsOf, type InstalledRelease } from './model';
+import { catalogTarget, contentsOf, plainContents, plainVersions, helmArguments, HUB, installTarget, isHub, isKept, markOf, isJudged, versionIn, publicArguments, versionsOf, type InstalledRelease } from './model';
 import { tabIn } from './shows';
 
 /** One chart of one source, in one version. */
 export function Chart({ context, objectVisual }: { readonly context: CustomPageContextV1; readonly objectVisual: ObjectVisual }) {
   const { plugin, route: { params }, connections, setParams, openPage } = context, { source = '', name = '', mark } = params, of = useMemo(() => ({ source, name, ...(mark ? { mark } : {}) }), [source, name, mark]);
   const compared = useCompared(context), { id, where } = compared, { here = false } = where, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), [allowed] = useMayAsk(plugin, charts, useMemo(() => [{ source, name }], [source, name]));
-  const { answer: asked, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name && allowed ? of : undefined, [source, name, of, allowed]), versionsOf);
+  const { answer: asked, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name && allowed ? of : undefined, [source, name, of, allowed]), versionsOf, plainVersions);
   // The releases can be read after the chart. Then only what is installed is told anew.
   const told = useInstalled(plugin, charts, asked?.state === 'ready' ? [{ key: source, pick: { source, name }, versions: asked.value, turn: asked.turn }] : [])[source];
   const listing = useMemo(() => asked?.state === 'ready' ? { ...asked, value: withInstalled(asked.value, asked.turn, told) } : asked, [asked, told]);
-  const versions = readyIn(listing), version = params.version ?? (versions && newestIn(versions.items)) ?? '';
-  const { answer: reading, again: readAgain, stop: stopReading } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version && allowed ? { ...of, version } : undefined, [of, version, allowed]), contentsOf);
+  const [taken, take] = useState<{ readonly of: object; readonly version: string }>();
+  const versions = readyIn(listing), proposed = versions && versionIn(versions.items, taken?.of === of ? taken.version : undefined), version = params.version ?? proposed ?? '';
+  if (versions && proposed && isJudged(versions.items) && (taken?.of !== of || taken.version !== proposed)) take({ of, version: proposed });
+  const { answer: reading, again: readAgain, stop: stopReading } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version && allowed ? { ...of, version } : undefined, [of, version, allowed]), contentsOf, plainContents);
   const contents = readyIn(reading), digest = contents && (contents.manifestDigest ?? contents.digest);
   const rows = useMemo(() => id && versions ? versions.releases.map(release => releaseRow(id, name, release)) : [], [versions, id, name]), { chosenFor, choose } = useChoices(plugin, rows);
   // What is installed is read bit by bit. The sources are asked anew only for another version of the chart.

@@ -17,6 +17,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/debugwait"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -182,7 +183,7 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 				}
 			}
 		}
-		return resource.Value{}, &resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug creation outcome unknown", Message: "The debug container request may have succeeded. Inspect the reserved container before retrying.", Err: err}
+		return resource.Value{}, writeoutcome.Unknown(&resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug creation outcome unknown", Message: "The debug container request may have succeeded. Inspect the reserved container before retrying.", Err: err})
 	}
 	return resource.Value{}, &resource.ResourceOperationError{Code: "CONFLICT", Title: "Debug creation conflicted", Message: "Debug creation conflicted repeatedly; no new name was submitted."}
 }
@@ -325,9 +326,11 @@ func invalidDebugRequest(err error) *resource.ResourceOperationError {
 func debugActionResult(pod *corev1.Pod, name string, created bool) (resource.Value, error) {
 	data, err := runtime.DefaultUnstructuredConverter.ToUnstructured(pod)
 	if err != nil {
-		return resource.Value{}, &resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug result unavailable", Message: "The debug request may have succeeded, but its Pod result could not be encoded. Inspect the reserved container before retrying.", Err: err}
+		return resource.Value{}, writeoutcome.Unknown(&resource.ResourceOperationError{Code: "PROVIDER_ERROR", Title: "Debug result unavailable", Message: "The debug request may have succeeded, but its Pod result could not be encoded. Inspect the reserved container before retrying.", Err: err})
 	}
-	return resource.ValueFromNative(map[string]any{"success": true, "data": map[string]any{"pod": data, "podUID": string(pod.UID), "containerName": name, "created": created}})
+	value, err := resource.ValueFromNative(map[string]any{"success": true, "data": map[string]any{"pod": data, "podUID": string(pod.UID), "containerName": name, "created": created}})
+	// The container is on the Pod: an answer that cannot be worded does not say that nothing changed.
+	return value, writeoutcome.Unknown(err)
 }
 
 func decodeDebugRequest(params map[string]interface{}) (debugRequest, corev1.EphemeralContainer, error) {

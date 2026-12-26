@@ -392,6 +392,29 @@ describe('the list', () => {
     expect(document.querySelector('[aria-label="Refresh releases"]')).toBeNull();
   });
 
+  it('has a health that was refused asked for again at an opening and at a press, by one release alone', async () => {
+    const reads = (asked: readonly unknown[]) => asked.filter(item => (item as ReleaseBinding).updates === 'none').map(item => (item as ReleaseBinding).scope.map(scope => scope.match === 'oneOf' ? scope.values : 'any'));
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, {});
+    expect(reads(host.asked)).toEqual([]);
+    expect(document.querySelector('[aria-label="Refresh releases"]')).toBeNull();
+    const refused = ['storefront', 'checkout'].map(name => stored('shop', name, { health: { state: 'denied', needs: 'list deployments.apps', unobserved: [] } }));
+    answers(() => ({ state: { phase: 'ready' }, data: refused }));
+    pageOf(releases, { read: 'shop' });
+    expect(new Set(reads(host.asked).map(item => JSON.stringify(item))).size).toBe(1);
+    expect(reads(host.asked)[0]).toEqual([['shop'], [expect.stringMatching(/storefront|checkout/)]]);
+    // Its Pods alone can be refused. The row has a health then.
+    show(<i />);
+    host.asked = [];
+    answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'storefront', { health: { state: 'known', value: { word: 'degraded' }, refused: true } })] }));
+    pageOf(releases, { read: 'shop' });
+    expect(reads(host.asked)[0]).toEqual([['shop'], ['storefront']]);
+    host.refreshed = [];
+    await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh releases"]')!.click(); });
+    expect(reads(host.refreshed)).toHaveLength(1);
+    expect(host.refreshed).toHaveLength(1);
+  });
+
   it('keeps the rows of a read that failed and says that they are old', () => {
     answers(() => ({ state: { phase: 'failed' }, data: rows }));
     const page = pageOf(releases, {});
@@ -490,6 +513,32 @@ describe('the list', () => {
       pageOf(releases, {});
       expect(said()).toContain(clock('2026-12-23T19:27:00Z'));
     } finally { vi.useRealTimers(); }
+  });
+
+  // What the host says of an answer 401, before and after it ended the connection.
+  const expired: readonly [string, string, Answer][] = [
+    ['while the connection still stands', 'connected', { state: { phase: 'denied', error: { code: 'UNAUTHORIZED', class: 'denied', message: 'x' } }, data: rows }],
+    ['after the connection ended', 'unauthorized', { state: { phase: 'idle' }, data: [] }],
+  ];
+  it.each(expired)('says that the login expired and leads to a new one, %s', (_, phase, answer) => {
+    host.connection = phase;
+    host.answer = () => answer;
+    const page = pageOf(releases, { read: 'shop' });
+    expect(page).toContain('Login expiredSign in');
+    expect(page).not.toMatch(/No access|Needs list|\d+ releases?|storefront/);
+    press('Sign in');
+    expect(host.started).toBe(1);
+  });
+  it.each(expired)('says it on the page of a release too, %s', (_, phase, answer) => {
+    host.connection = phase;
+    host.answer = () => answer;
+    const page = pageOf(release, { namespace: 'shop', name: 'storefront' });
+    expect(page).toContain('Login expired');
+    expect(page).not.toMatch(/No access|Needs|not found/);
+    press('Sign in');
+    expect(host.started).toBe(1);
+    // A login that is gone is gone for a narrower read too.
+    expect(host.asked.filter(item => (item as ReleaseBinding).updates === 'none')).toEqual([]);
   });
 
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {
@@ -626,6 +675,44 @@ describe('the page of a release', () => {
     expect(page).toContain('Live');
     expect(page).toMatch(/Pods.{0,40}Unknown/);
     expect(document.querySelector('[aria-label="Refresh release"]')).toBeNull();
+  });
+
+  it('does not call an answer about a missing right live, has it asked for again at an opening, and asks for it at a press', async () => {
+    const { live } = brokenAnswer, objects = live.objects as Record<string, unknown>[], old = '2026-12-23T19:00:00Z';
+    const refusedAs = (state: string) => { host.answer = answering({ ...brokenAnswer, live: { ...live, objects: [...objects.filter(({ kind }) => kind !== 'Service'), { apiVersion: 'v1', kind: 'Service', name: 'pull-broken', namespace: 'shop', id: '/Service//pull-broken', state, needs: 'get services/pull-broken in shop', reason: 'The cluster did not accept the login.', at: old }] } } as never); };
+    const of = { namespace: 'shop', name: 'pull-broken' }, once = (asked: readonly unknown[]) => [...new Set(asked.filter(item => (item as ReleaseBinding).updates === 'none').map(item => (item as ReleaseBinding).representation))];
+    refusedAs('denied');
+    const page = pageOf(release, of);
+    expect(page).not.toContain('Live');
+    expect(page).toContain(clock(old));
+    // What is followed beside it is still of now.
+    expect(page).toContain('Degraded 0/1');
+    expect(page).not.toContain('Was Degraded');
+    // The record is what a page reads that opens. The live state is what a person asks for.
+    expect(once(host.asked)).toEqual(['helm.release.detail']);
+    const refresh = async () => { host.asked = []; host.refreshed = []; await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh release"]')!.click(); }); };
+    await refresh();
+    expect(once(host.asked)).toContain('helm.release.live');
+    await refresh();
+    expect(once(host.refreshed)).toEqual(['helm.release.live']);
+    // A right can be missing for the Pods of a workload alone. Every object is followed then, and still nobody tells when the right comes back.
+    show(<i />);
+    host.asked = [];
+    host.answer = answering({ ...brokenAnswer, live: { ...live, refusedAt: old } } as never);
+    const pods = pageOf(release, of);
+    expect(pods).not.toContain('Live');
+    expect(pods).toContain(clock(old));
+    expect(once(host.asked)).toEqual(['helm.release.detail']);
+    // A question with a login that was refused can start a program, so no opening asks it.
+    refusedAs('unauthenticated');
+    host.asked = [];
+    expect(pageOf(release, { ...of, tab: 'resources' })).toContain('Login not accepted');
+    act(() => { root.unmount(); });
+    root = createRoot(box);
+    host.asked = [];
+    pageOf(release, of);
+    expect(once(host.asked)).toEqual([]);
+    expect(document.querySelector('[aria-label="Refresh release"]')).not.toBeNull();
   });
 
   it('asks for the objects as it may ask for the record, and only for a release that is there', () => {

@@ -141,6 +141,8 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
       } table={{ ...table, columns, rows: arrange ? arrange(shown) : shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
         ...(beside ? { layout: without(table.columns, givingWay(table.columns, yields, table.layout, width), table.layout), onLayoutChange: undefined } : {}) }}
         state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
+        // Nobody counted anything where nothing was read.
+        hideFooter={!complete && live.length === 0 && empty?.kind !== 'loading'}
         footer={lines ? { shown: lines.count(shown), total: { kind: 'exact', value: lines.count(live) }, noun: lines.noun, plural: lines.plural, status: { text: [`${amount(counted)} ${counted === 1 ? noun : plural}${complete ? '' : ' loaded'}`, word, status].filter(Boolean).join(' · ') } }
           : { shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, status: { text: [word, status].filter(Boolean).join(' · ') } }} />
     </div>

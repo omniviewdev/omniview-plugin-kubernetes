@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ask, goesOnWith, nextTurn, refusedOf, withKube, type Charts, type Refused } from './ask';
-import { contentsOf, newestIn, outlineOf, stateWords, versionsOf, type ChartVersions, type Contents, type Outline, type SourceState } from './model';
+import { ask, goesOnWith, leaves, nextTurn, refusedOf, withKube, type Charts, type Refused } from './ask';
+import { contentsOf, isJudged, outlineOf, plainContents, plainVersions, stateWords, versionIn, versionsOf, type ChartVersions, type Contents, type Outline, type SourceState } from './model';
 import { readKey, type Picked } from './picks';
 
 /** What is known of one chart so far. Each part needs the one before it. */
@@ -13,6 +13,9 @@ class Told extends Error { constructor(readonly refused: Refused) { super(refuse
 const silent = (state: Exclude<SourceState, 'ready'>): Refused => state === 'notFound' ? { code: 'NOT_FOUND', message: 'Chart not found', field: '/name' } : { code: 'UNLISTED', message: stateWords[state] };
 
 type Held = Beside & { readonly of: Omit<Charts, 'subject'> };
+/** What of it holds for a page about `now`. Without a cluster it says nothing of one any more. */
+const holding = (held: Held, now: Omit<Charts, 'subject'>): Held | undefined => goesOnWith(held.of, now) ? held : !leaves(held.of, now) ? undefined
+  : { ...held, ...(held.versions ? { versions: plainVersions(held.versions) } : {}), ...(held.contents ? { contents: plainContents(held.contents) } : {}), of: {} };
 /** Whether nothing is missing in what was read of a chart. */
 const isWhole = ({ contents, outline }: Beside) => contents !== undefined && (contents.library || outline !== undefined);
 const digestOf = (contents: Contents | undefined) => contents?.manifestDigest ?? contents?.digest;
@@ -20,12 +23,14 @@ const digestOf = (contents: Contents | undefined) => contents?.manifestDigest ??
 export function useBeside(plugin: string, { subject, about, kube }: Charts, picks: readonly Picked[], allowed: readonly (boolean | undefined)[]) {
   // Each says which cluster it was read for, because the page can be at another one before anybody is asked for that.
   const [all, hold] = useState<Readonly<Record<string, Held>>>({}), going = useRef(new Map<string, AbortController>()), lines = useRef(new Map<string, Promise<void>>());
+  // The version that a cluster took. Without the cluster the page stays with it.
+  const taken = useRef(new Map<string, string>());
   const start = useCallback((pick: Picked, stays = false) => {
     if (!subject) return;
     const key = readKey(pick), controller = new AbortController(), { signal } = controller, { source, name, mark } = pick, of = { source, name, ...(mark ? { mark } : {}) };
     going.current.set(key, controller);
     // What is in sight stays when only the cluster came up or said its version.
-    hold(last => { const { [key]: before, ...others } = last; return stays && before?.contents && !before.refused && goesOnWith(before.of, { about }) ? last : others; });
+    hold(last => { const { [key]: before, ...others } = last, still = stays && before?.contents && !before.refused ? holding(before, { about }) : undefined; return !still ? others : still === before ? last : { ...others, [key]: still }; });
     const tell = (more: Beside) => { if (!signal.aborted) hold(last => ({ ...last, [key]: { ...last[key], ...more, of: { about, kube } } })); };
     const read = async <T,>(action: string, input: Readonly<Record<string, string>>, take: (body: unknown) => T | undefined) => {
       const value = take(await ask(plugin, subject, action, withKube(action, { ...of, ...input }, kube), signal));
@@ -36,7 +41,8 @@ export function useBeside(plugin: string, { subject, about, kube }: Charts, pick
       if (signal.aborted) return;
       let fresh = false;
       try {
-        const turn = nextTurn(), versions = await read('helm.charts.versions', {}, versionsOf), version = pick.version ?? newestIn(versions.items);
+        const turn = nextTurn(), versions = await read('helm.charts.versions', {}, versionsOf), version = pick.version ?? versionIn(versions.items, taken.current.get(key));
+        if (version && isJudged(versions.items)) taken.current.set(key, version);
         // Contents of before that are of another version than this one go.
         hold(last => signal.aborted ? last : { ...last, [key]: { ...(last[key]?.version === version ? last[key] : {}), versions, turn, version, of: { about, kube } } });
         if (!version) throw new Told(versions.state === 'ready' ? noVersion : silent(versions.state));
@@ -63,6 +69,6 @@ export function useBeside(plugin: string, { subject, about, kube }: Charts, pick
   }, [wanted, start]);
   useEffect(() => { const running = going.current; return () => { for (const controller of running.values()) controller.abort(); running.clear(); }; }, []);
   const again = useCallback((pick: Picked) => { going.current.get(readKey(pick))?.abort(); start(pick); }, [start]);
-  const held = useMemo((): Readonly<Record<string, Beside>> => Object.fromEntries(Object.entries(all).filter(([, { of }]) => goesOnWith(of, { about }))), [all, about]);
+  const held = useMemo((): Readonly<Record<string, Beside>> => Object.fromEntries(Object.entries(all).flatMap(([key, one]) => { const still = holding(one, { about }); return still ? [[key, still]] : []; })), [all, about]);
   return { held, again };
 }

@@ -20,8 +20,8 @@ import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
 import { compareOf, COMPARE_PAGE, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { strangerIn } from './live';
-import { listReading, missingOf, namespacesOf } from './snapshot';
-import { useAsked, useRows, useRun } from './source';
+import { isLoginGone, listReading, missingOf, namespacesOf } from './snapshot';
+import { useAsked, useRefused, useRows, useRun } from './source';
 import { useUsage } from './usage';
 import { useLife } from './useLife';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
@@ -71,6 +71,7 @@ export function Releases(props: ReleaseProps) {
   const asking = useMemo(() => ({ fields: projection, instead: many ? chosen : undefined }), [chosen, many]);
   const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
   const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
+  const lookAgain = useRefused(answered, snapshot.rows);
   const { complete, state } = snapshot, { newerOf } = useNewer(plugin, id, snapshot.rows);
   const rows = useMemo(() => markStuck(snapshot.rows, now).map(row => { // Only of what runs: a failed attempt can have another chart than the one before it.
     const newer = row.status === 'Deployed' ? newerOf(row) : undefined; return newer ? { ...row, newer } : row; }), [snapshot.rows, now, newerOf]);
@@ -84,7 +85,7 @@ export function Releases(props: ReleaseProps) {
     namespaces: namespacesOf(snapshot, { chosen, narrow: chosen.length ? undefined : narrow?.[0], needs }),
   }), [connection, now, state, reading, rows, complete, snapshot, narrow, chosen, needs]);
   const act: ReleaseListAct = {
-    link: releaseTarget, copy, refresh: reading.state === 'live' ? undefined : refresh,
+    link: releaseTarget, copy, refresh: reading.state === 'live' ? lookAgain : refresh,
     open(release, tab) {
       const { page, params: name } = releaseTarget(release);
       openPage?.({ page, params: written({ ...name, tab }) });
@@ -185,7 +186,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   };
   if (!facts) {
     if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;
-    return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
+    return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh} signIn={isLoginGone(snapshot)}
       search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
   }
   // Each tab has parameters of its own. Only the release, the object that a person looks at and the question of the map go with them all.
@@ -211,7 +212,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
       if (tab !== 'history') setParams(at('history'), { history: 'push' });
     } : undefined,
     // What is followed comes by itself. The rest is asked for again.
-    refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
+    refresh: reading.state === 'live' && !facts.observedAt ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (facts.observedAt || !followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
     link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => catalogTarget({ here: true }, { q: facts.head.chart }) : undefined },
     openObject(member) { const target = object(member); if (target) openPage?.(target); },

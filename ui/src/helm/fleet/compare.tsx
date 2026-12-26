@@ -24,7 +24,7 @@ const unread = <Unknown word />;
 type Fact = { readonly id: string; readonly label: string; readonly one: ReactNode; readonly other: ReactNode; readonly text: string };
 const healthOf = ({ health, checking, gap }: Side): ReactNode => gap ? <Word face={gap.face} /> : health ? <Status {...statusProps(healthFace(health))}>{healthFace(health).label}</Status> : checking ? 'Checking' : unread;
 function factsOf(sides: readonly [Side, Side], now: string): readonly Fact[] {
-  const line = (id: string, label: string, read: (side: Side) => string | undefined): Fact => { const [one, other] = sides.map(read); return { id, label, one: one ?? unread, other: other ?? unread, text: `${one ?? ''} ${other ?? ''}` }; };
+  const line = (id: string, label: string, read: (side: Side) => string | undefined): Fact => { const [one, other] = sides.map(read), [first, second] = sides.map(side => side.reading ? 'Reading' : unread); return { id, label, one: one ?? first, other: other ?? second, text: `${one ?? ''} ${other ?? ''}` }; };
   const [one, other] = sides.map(healthOf);
   return [
     line('chart', 'Chart', ({ stored }) => stored && [stored.chart, stored.version].filter(Boolean).join(' ') || undefined),
@@ -34,7 +34,7 @@ function factsOf(sides: readonly [Side, Side], now: string): readonly Fact[] {
     line('revision', 'Revision', ({ stored }) => stored && [rev(stored.revision), stored.at && `${age(stored.at, now)} ago`].filter(Boolean).join(' · ')),
   ];
 }
-type Side = { readonly kube?: string | undefined; readonly stored?: Stored | undefined; readonly health?: HealthFact | undefined; readonly checking: boolean; readonly gap?: Gap | undefined };
+type Side = { readonly kube?: string | undefined; readonly stored?: Stored | undefined; readonly health?: HealthFact | undefined; readonly checking: boolean; /** What is not known can still come. */ readonly reading: boolean; readonly gap?: Gap | undefined };
 /** Why a release cannot be compared now. Each asks for something else. */
 type Gap = { readonly face: Face; /** Its cluster waits for a press on Connect. */ readonly away?: Cluster | undefined };
 function gapOf({ clusters, state, now }: Fleet, { cluster: id, namespace }: Place, row: FleetRow | undefined, seen: boolean): Gap | 'reading' | undefined {
@@ -97,7 +97,7 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
     return () => { window.clearTimeout(timer); };
   }, [settling, runs, count]); // eslint-disable-line react-hooks/exhaustive-deps
   const { last } = found, tick = useNow(newestOf([last?.at, a?.updated, b?.updated])), now = newestOf([fleet.now, tick])!;
-  const sideOf = (cluster: Cluster | undefined, row: FleetRow | undefined, gap: Gap | 'reading' | undefined, stored: Stored | undefined): Side => ({ kube: cluster?.kube ?? row?.kube, checking: health.checking || gap === 'reading', gap: gap === 'reading' ? undefined : gap, health: row && healthAt(health.found, row),
+  const sideOf = (cluster: Cluster | undefined, row: FleetRow | undefined, gap: Gap | 'reading' | undefined, stored: Stored | undefined): Side => ({ kube: cluster?.kube ?? row?.kube, checking: health.checking || gap === 'reading' || (open && !health.asked), reading: gap === 'reading' || (!gap && !stored && found.state === 'reading'), gap: gap === 'reading' ? undefined : gap, health: row && healthAt(health.found, row),
     // Until the records are read the list has what is known of the newest revision.
     stored: found.state !== 'ready' && row?.status === 'Deployed' ? { revision: row.revision, status: row.status, at: row.updated, chart: row.chart, version: row.version, app: row.app } : stored });
   const sides = [sideOf(of[0], a, gaps[0], last?.one), sideOf(of[1], b, gaps[1], last?.other)] as const;

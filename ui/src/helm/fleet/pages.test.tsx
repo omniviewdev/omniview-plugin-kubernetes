@@ -18,7 +18,7 @@ import { useNewer, useOwnHolds } from './ownNewer';
 type Row = Readonly<Record<string, unknown>>;
 type Asked = { readonly connection: string; readonly type: string; readonly representation: string };
 const host = vi.hoisted(() => ({
-  asked: [] as Asked[], scopes: [] as string[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
+  asked: [] as Asked[], reread: [] as string[], scopes: [] as string[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
   /** What is saved under other keys than that of the sources. */ held: {} as Record<string, unknown>, stores: {} as Record<string, unknown>,
   /** Who reads the rows, for an answer that comes while the page is open. */ readers: new Set<() => void>(),
   rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, kube: {} as Record<string, string>, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
@@ -42,7 +42,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
       const metadata = body.metadata as { name: string; namespace: string } | undefined, id = metadata?.name ?? String(body.name);
       return { key: `${connection}/${id}`, addressKey: id, targetId: 'one', route: { connection }, record: { reference: { address: { provider: 'kubernetes', authority: 'a', type, id, scope: [metadata ? { dimension: 'namespace', value: metadata.namespace } : { dimension: 'domain', value: 'helm-client' }] } }, ...tellBody(jsonToValue(body as never)) } };
     }));
-    return { data: host.records.get(key), generation: 1, refresh: async () => undefined, state: { phase: 'ready', coverage: 'complete', freshness: 'live', asOf: Date.parse(now), ...(type === 'helm:releases' ? host.phase[connection] : {}) } };
+    return { data: host.records.get(key), generation: 1, refresh: async () => { host.reread.push(connection); }, state: { phase: 'ready', coverage: 'complete', freshness: 'live', asOf: Date.parse(now), ...(type === 'helm:releases' ? host.phase[connection] : {}) } };
   },
   // The plugin's own saved data, as one window holds it.
   pluginData: ({ key }: { key: string }) => key !== 'helm-sources.v1' ? host.stores[key] ??= heldStore(key) : host.store ??= {
@@ -845,6 +845,34 @@ it('says Same only where all of both was compared', async () => {
   for (const more of [{ values: { state: 'unknown', reason: 'Too large.' } }, { manifest: { state: 'unknown', reason: 'Too large.' } }, { withheld: 'Part of it.' }, { manifest: { ...same.manifest, value: { ...same.manifest.value, unidentified: true } } }]) expect(await read(more)).not.toContain('Same');
   // An answer about another release is none.
   expect(await read({ with: { namespace: 'shop', name: 'other' } })).toContain('Answer not verified');
+});
+
+it('says that it reads until there is an answer or none will come', () => {
+  // As the host tells a source before its first answer.
+  host.phase = { eu: { phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf: undefined }, us: { phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf: undefined } };
+  host.rows = { eu: [], us: [] };
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-compare', connections.handle, sides);
+  expect(said()).not.toMatch(/No answer|Unknown|Not found|Lost contact/);
+  expect(said()).toContain('Reading');
+  host.phase = { eu: { phase: 'failed', freshness: 'stale', coverage: 'unknown', asOf: undefined } };
+  act(() => { host.rows = { ...host.rows }; for (const told of host.readers) told(); });
+  settle();
+  expect(said()).toContain('No answer');
+});
+
+it('says of a cluster whose login expired that it needs one, and not that a right is missing', async () => {
+  host.phase.us = { phase: 'denied', freshness: 'stale', error: { code: 'UNAUTHORIZED', class: 'denied', message: 'x' } };
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-all-releases', connections.handle);
+  expect(said()).not.toContain('No access');
+  fireEvent.click(screen.getByRole('button', { name: '1 needs sign-in' }));
+  host.reread = [];
+  // The connection itself still stands, so the host has nothing to connect: the cluster is read again.
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+  await answers();
+  expect(connections.connected).toEqual(['us']);
+  expect(new Set(host.reread)).toEqual(new Set(['us']));
 });
 
 it('says which side is not read, and compares nothing with a cluster that is away', async () => {

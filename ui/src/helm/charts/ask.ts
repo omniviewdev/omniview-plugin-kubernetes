@@ -6,7 +6,7 @@ import { OF_PLUGIN, refusalOf, requestFor, type Subject } from '../operate';
 import { onSources } from '../sources/ask';
 
 import type { Compared } from './compared';
-import { catalogOf, CHART_TYPE, fileTextOf, type CatalogChart, type CatalogPage, type ChartRef } from './model';
+import { catalogOf, CHART_TYPE, fileTextOf, plainCharts, type CatalogChart, type CatalogPage, type ChartRef } from './model';
 
 // How the pages of charts ask the plugin. A chart of a registry has no record, so every question names it in its input.
 
@@ -29,6 +29,8 @@ export const withKube = <T extends object>(action: string, input: T, kube: strin
 export const goesOnWith = (before: Omit<Charts, 'subject'>, now: Omit<Charts, 'subject'>) => before.about === now.about || (before.about === undefined && before.kube === undefined);
 /** How long a cluster has to say what its charts are, in milliseconds. */
 const SOON = 300;
+/** Whether the page has no cluster any more. What was read of the charts holds, and what was said of the cluster does not. */
+export const leaves = (before: Omit<Charts, 'subject'>, now: Omit<Charts, 'subject'>) => before.about !== undefined && now.about === undefined;
 /** Whom the questions about charts go to. With a cluster the answers say which charts it has and takes. Without one, or where it does not answer, the plugin itself says the rest. On a page that is in no cluster (`where`) it does so meanwhile too. */
 export function useCharts(plugin: string, { id: connection, pending, where }: Pick<Compared, 'id' | 'pending'> & Partial<Pick<Compared, 'where'>>): Charts {
   const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: CHART_TYPE, scope: everywhere, enabled: connection !== undefined }), kube = useServerVersion(plugin, connection);
@@ -60,9 +62,14 @@ const fieldOf = (message: string) => message === 'Source changed' || /not config
 export const refusedOf = (error: unknown): Refused => { const refused = refusalOf(error); return refused.field ? refused : { ...refused, field: fieldOf(refused.message) }; };
 
 type Question = Omit<Charts, 'subject'> & { readonly key: string; readonly turn: number };
-const stands = ({ asked, answer }: { readonly asked: Question; readonly answer: { readonly state: string } }, now: Question) => answer.state === 'ready' && asked.key === now.key && asked.turn === now.turn && goesOnWith(asked, now);
-/** The answer to one question. Another question, or `again`, asks once more. The same question to a cluster that came up, or that said its version, leaves the last answer in sight. Without an input nothing is asked. `read` stays the same function. */
-export function useAnswer<T>(plugin: string, { subject, about, kube }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
+/** What of an answer stays in sight while `now` is asked. `plain` takes out what it says of its cluster. */
+function standing<T>({ asked, answer }: { readonly asked: Question; readonly answer: Answer<T> }, now: Question, plain: ((value: T) => T) | undefined): Answer<T> | undefined {
+  if (answer.state !== 'ready' || asked.key !== now.key || asked.turn !== now.turn) return undefined;
+  return goesOnWith(asked, now) ? answer : plain && leaves(asked, now) ? { ...answer, value: plain(answer.value) } : undefined;
+}
+const asItIs = <T>(value: T) => value;
+/** The answer to one question. Another question, or `again`, asks once more. The same question to a cluster that came up, or that said its version, leaves the last answer in sight. Where the page has no cluster any more it stays without what it says of that one (`plain`). Without an input nothing is asked. `read` and `plain` stay the same functions. */
+export function useAnswer<T>(plugin: string, { subject, about, kube }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined, plain: ((value: T) => T) | undefined = ofCluster.has(action) ? undefined : asItIs): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
   const key = input && JSON.stringify(input), [turn, setTurn] = useState(0);
   const told = ofCluster.has(action) ? kube : undefined;
   const asked = useMemo(() => subject && key ? { subject, about, key, turn, kube: told } : undefined, [subject, about, key, turn, told]);
@@ -72,14 +79,15 @@ export function useAnswer<T>(plugin: string, { subject, about, kube }: Charts, a
     const controller = new AbortController(), { signal } = controller, turn = nextTurn();
     going.current = controller;
     // What was read of the chart is still so when the cluster gives no answer.
-    const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld(last => ({ asked, answer: answer.state === 'failed' && last && stands(last, asked) ? last.answer : answer })); };
+    const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld(last => ({ asked, answer: answer.state === 'failed' && last && standing(last, asked, plain) || answer })); };
     ask(plugin, asked.subject, action, withKube(action, JSON.parse(asked.key) as Input, asked.kube), signal).then(
       body => { const value = read(body); hold(value === undefined ? { state: 'failed', refused: unverified } : { state: 'ready', value, turn }); },
       (error: unknown) => { hold({ state: 'failed', refused: refusedOf(error) }); });
     return () => { controller.abort(); };
-  }, [plugin, action, asked, read]);
+  }, [plugin, action, asked, read, plain]);
   const again = useCallback(() => { setTurn(last => last + 1); }, []), stop = useCallback(() => { if (!asked) return; going.current?.abort(); setHeld({ asked, answer: { state: 'failed', refused: stopped } }); }, [asked]);
-  return { answer: !key ? undefined : held && (held.asked === asked || stands(held, { about, key, turn })) ? held.answer : reading, again, stop };
+  const kept = useMemo(() => !key || !held ? undefined : held.asked === asked ? held.answer : standing(held, { about, key, turn }, plain), [held, asked, about, key, turn, plain]);
+  return { answer: !key ? undefined : kept ?? reading, again, stop };
 }
 
 /** How a tab reads what belongs to the version on screen. */
@@ -100,6 +108,10 @@ export type Catalog = {
   /** The charts of the last answer. They stay while another search is on its way, and `searching` says so. Those of another cluster do not: they say what is installed there. */
   readonly charts: readonly CatalogChart[]; readonly page: CatalogPage | undefined; readonly searching: boolean; readonly refused: Refused | undefined; readonly again: () => void;
 };
+/** The rows without what they say of a cluster. What a person asked for by that has none then. */
+const plainRows = ({ charts, page }: Pick<Rows, 'charts' | 'page'>): Pick<Rows, 'charts' | 'page'> => ({ charts: plainCharts(charts), page: { ...page, installs: 'unknown' } });
+/** Whether two searches differ only in the Kubernetes that they are for. */
+const isSameSearch = (one: string, other: string) => { const plain = (key: string) => JSON.stringify({ ...JSON.parse(key) as Query, kubeVersion: undefined }); return one === other || plain(one) === plain(other); };
 /** The charts that a search finds, page by page until there are as many as are wanted. */
 export function useCatalog(plugin: string, { subject, about }: Charts, query: Query, wanted: number): Catalog {
   const key = JSON.stringify(query), [turn, setTurn] = useState(0), [held, setHeld] = useState<Rows>(), [fault, setFault] = useState<{ readonly of: object; readonly refused: Refused }>();
@@ -115,7 +127,7 @@ export function useCatalog(plugin: string, { subject, about }: Charts, query: Qu
       if (!page) { setFault({ of: asked, refused: unverified }); return; }
       setHeld(last => {
         const fill = (charts: readonly CatalogChart[], before: Rows['before']): Rows => ({ ...asked, page, charts, before: before && page.next !== undefined && charts.length < before.charts.length ? before : undefined });
-        if (next === 0) return fill(page.charts, last && last.key === asked.key && goesOnWith(last, asked) ? last.before ?? last : undefined);
+        if (next === 0) return fill(page.charts, !last || !isSameSearch(last.key, asked.key) ? undefined : goesOnWith(last, asked) ? last.before ?? last : leaves(last, asked) ? plainRows(last.before ?? last) : undefined);
         // The index changed between two pages, so a chart could be missing or come twice. The next pass begins again.
         return last?.page.snapshot === page.snapshot ? fill([...last.charts, ...page.charts], last.before) : undefined;
       });
@@ -143,6 +155,9 @@ export function useCatalog(plugin: string, { subject, about }: Charts, query: Qu
   // As many as were in sight, or as many as the page wants now.
   const filling = held?.before !== undefined && held.charts.length < Math.min(held.before.charts.length, wanted);
   if (held?.before && !filling) setHeld({ ...held, before: undefined }); // They never come back.
-  const shown = held && goesOnWith(held, { about }) ? filling ? held.before : held : undefined;
+  const byCluster = query.installed || query.updates, shown = useMemo(() => {
+    const rows = filling ? held?.before : held;
+    return !held || !rows ? undefined : goesOnWith(held, { about }) ? rows : leaves(held, { about }) && !byCluster ? plainRows(rows) : undefined;
+  }, [held, filling, about, byCluster]);
   return { charts: shown?.charts ?? [], page: shown?.page, searching: subject !== undefined && !failed && !current, refused: failed ? fault.refused : undefined, again };
 }

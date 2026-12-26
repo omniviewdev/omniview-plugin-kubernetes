@@ -159,6 +159,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   const { listed, gaps } = namespaces;
   const byName = namespaces.limited.filter(item => item.access === 'by-name').length, refused = namespaces.limited.length - byName;
   const empty: DataViewState = state.kind === 'loading' ? { kind: 'loading' }
+    : state.kind === 'failed' && state.login ? { kind: 'empty', title: state.message, action: refresh && { label: 'Sign in', onSelect: refresh } }
     : state.kind === 'failed' ? { kind: 'error', message: state.message, onRetry: refresh }
     : state.kind === 'denied' ? { kind: 'empty', title: 'No access', hint: `Needs ${state.needs}`, action: { label: 'Copy request', onSelect: () => { void act.copy(accessRequest(connection.label, state.needs, why)); } } }
     : emptyState(gaps ? 'partly' : 'known', { kind: 'empty', title: 'No Helm releases', action: act.install && { label: 'Install chart…', onSelect: act.install } }, refresh && { label: 'Retry', onSelect: refresh });

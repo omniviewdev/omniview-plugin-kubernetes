@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, PageTileProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
@@ -64,9 +64,12 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 const pages = helmPages(() => undefined, () => undefined, () => null) as Readonly<Record<string, { readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
 const table = { from: { namespace: 'pay', name: 'shop', revision: 7, uid: 'u7', chart: 'web', chartVersion: '1.0.0', status: 'deployed' }, copied: [{ path: 'replicas', why: '', decided: '', entries: 0 }],
   left: [{ path: 'db.password', why: 'secret', decided: '', entries: 0 }, { path: 'ingress.host', why: 'unknown', decided: '', entries: 0 }, { path: 'extraEnv', why: 'unknown', decided: '', entries: 3 }], unnamed: 2, unnamedDecided: false, open: 4 };
+/** What the page says to tell its tab from another of the same title. */
+let tabSays: string | undefined;
 type Ask = { readonly action: string; readonly connection: string; readonly input: Record<string, unknown> };
 function openCopy(reply: Partial<Record<string, (input: Record<string, unknown>) => unknown>> = {}, more: Record<string, string> = {}, stands = 'connected') {
   const asks: Ask[] = [];
+  tabSays = undefined;
   let tickets = 0;
   vi.mocked(callAction).mockImplementation(async ({ request }) => {
     const { action, route, input } = request as unknown as { action: string; route: { connection: string }; input: never }, given = valueToJSON(input) as Record<string, unknown>;
@@ -77,7 +80,7 @@ function openCopy(reply: Partial<Record<string, (input: Record<string, unknown>)
   let params: Record<string, string> = { reference: 'oci://lab.test/web', version: '1.0.0', fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop', namespace: 'live', step: 'values', ...more };
   pressChart({ source: 'oci:lab.test', name: 'web', version: more.version ?? '1.0.0' });
   const connections = { subscribe: () => () => undefined, getSnapshot: () => view, connect: async () => ({ ok: true }), refresh: async () => undefined }, view = { loaded: true, failed: false, connections: [{ key: 'stage', name: 'stg-eu', labels: {}, state: stands, word: stands === 'connected' ? 'Connected' : 'Not connected', role: 'neutral' }, { key: 'work', name: 'work', labels: {}, state: 'connected', word: 'Connected', role: 'healthy'}] };
-  const { Body } = pages['helm-install'], went: { page: string; params: Record<string, string> }[] = [], draw = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page: 'helm-install', params, connection: 'work' }, openPage: (to: { page: string; params: Record<string, string> }) => { went.push(to); }, setParams: (next: Record<string, string>) => { params = next; drawn.rerender(draw()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const { Body } = pages['helm-install'], went: { page: string; params: Record<string, string> }[] = [], draw = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><PageTileProvider tile={undefined} onQualifier={words => { tabSays = words; }}><Body context={{ plugin: 'kubernetes', connections, route: { page: 'helm-install', params, connection: 'work' }, openPage: (to: { page: string; params: Record<string, string> }) => { went.push(to); }, setParams: (next: Record<string, string>) => { params = next; drawn.rerender(draw()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
   const drawn = render(draw());
   return { of: (action: string) => asks.filter(ask => ask.action === action), step: () => params.step };
 }
@@ -188,6 +191,18 @@ it('plans nothing with an answer about another release, or with a reason that it
   }
 });
 
+it('has a tab with the name of the release and the word Copy once, which says where the release runs', async () => {
+  // The host puts the name and the kind together, as for the upgrade of a release.
+  expect(helmPages(() => undefined, () => undefined, () => null, () => null, () => null)['helm-copy'].definition).toMatchObject({ kind: 'Copy', identity: { name: 'fromName', facets: ['fromNamespace'] } });
+  openCopy();
+  await settle();
+  expect(tabSays).toBe('from stg-eu / pay');
+  cleanup();
+  openCopy({}, { fromCluster: 'nobody' });
+  await settle();
+  expect(tabSays).toBeUndefined();
+});
+
 it('says why the first release is not read, and asks for another ticket at a press', async () => {
   let refuses = true;
   const page = openCopy({ 'helm.release.lend': () => { if (refuses) throw refused('NOT_FOUND'); return { ticket: 'later' }; } });
@@ -213,8 +228,11 @@ it('says in the review what went over and what did not', async () => {
   const page = openCopy({ 'helm.release.install.plan': () => ({ ...installed.plan, expires: '2026-12-24T20:40:00Z' }), 'helm.release.copy.plan': () => ({ ...table, from: { ...table.from, name } }) }, { namespace, fromName: name, version });
   await settle();
   await press('All to chart default');
+  // The review has a header of its own, which says the words again.
+  tabSays = undefined;
   await press('Review');
   expect(page.step()).toBe('review');
+  expect(tabSays).toBe('from stg-eu / pay');
   expect(said()).toMatch(/Left out.*db\.passwordSecretChart default.*Copied values.*replicasCopied/);
   expect(named('button', 'Undo')).toBeUndefined();
 });

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -337,7 +338,7 @@ func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
 
 		// A Pod that misses a thing has that one asked for again, and nothing else, however often it says so.
 		p.server.Object("/api/v1/namespaces/shop/configmaps/beside", nil)
-		p.session.Recheck()
+		p.session.Recheck(manifests.Opened)
 		if got := string(p.read(t.Context())); strings.Contains(got, absent("beside")) {
 			t.Error("a new answer was asked for again")
 		}
@@ -371,8 +372,111 @@ func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
 		}
 
 		// Somebody opens the page.
-		p.session.Recheck()
+		p.session.Recheck(manifests.Opened)
 		p.says(t, absent("beside"))
+	})
+}
+
+// Nobody tells when a right comes back. What was refused is asked for again when somebody opens the page, and not by itself.
+func TestARightThatCameBackIsSeenWhenThePageIsOpened(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		var allowed atomic.Bool
+		p.server.Deny = func(request string) bool {
+			return !allowed.Load() && (strings.Contains(request, "services") || strings.Contains(request, "configmaps"))
+		}
+		p.put("Deployment", "web", "", deployment("web", container()))
+		p.put("Service", "web", "", service("web"))
+		p.put("ConfigMap", "settings", "", fields{})
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"needs":"get services/web in shop"`, `"needs":"get configmaps/settings in shop"`, `"services":{"needs":"get services/web in shop","state":"denied"}`)
+		synctest.Wait() // The first watches have all begun.
+		allowed.Store(true)
+		p.server.Requests()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if counts, _ := p.server.Requests(); len(counts) != 0 {
+			t.Errorf("nobody looked, and it asked %v", counts)
+		}
+		p.session.Recheck(manifests.Opened)
+		if got := p.says(t, `"kind":"Service","name":"web"`, `"endpoints"`); strings.Contains(got, "needs\":\"") {
+			t.Errorf("still refused: %s", got)
+		}
+	})
+}
+
+// A refusal can stand in any part of an answer. Wherever it does, the answer has to say when it was refused, because that has a page ask again when it opens.
+func TestARefusalAnywhereIsToldAndAskedForAgain(t *testing.T) {
+	const claims = "persistentvolumeclaims"
+	for _, resource := range []string{"pods", "services", "deployments", "replicasets", "statefulsets", "endpointslices", "ingresses", "poddisruptionbudgets", "horizontalpodautoscalers", "configmaps", claims} {
+		t.Run(resource, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPath(t, "")
+				p.server.Serve("v1", "PersistentVolumeClaim", claims, true)
+				var allowed atomic.Bool
+				p.server.Deny = func(request string) bool { return !allowed.Load() && strings.Contains(request, resource) }
+				keeps := deployment("db", container())
+				keeps["spec"].(fields)["template"].(fields)["spec"].(fields)["volumes"] = []any{fields{"name": "data", "persistentVolumeClaim": fields{"claimName": "data"}}}
+				p.put("Deployment", "web", "", deployment("web", container()))
+				p.put("StatefulSet", "db", "", keeps)
+				p.put("Service", "web", "", service("web"))
+				p.put("ConfigMap", "settings", "", fields{})
+				p.open(t.Context())
+				defer p.session.Close()
+				p.says(t, `"state":"denied"`)
+				var told struct {
+					RefusedAt string
+					Objects   []struct{ State, At string }
+				}
+				if err := json.Unmarshal(p.read(t.Context()), &told); err != nil {
+					t.Fatal(err)
+				}
+				for _, object := range told.Objects {
+					if object.State == "denied" {
+						told.RefusedAt = object.At
+					}
+				}
+				if told.RefusedAt == "" {
+					t.Error("nothing says when it was refused")
+				}
+				allowed.Store(true)
+				time.Sleep(2 * time.Second)
+				p.session.Recheck(manifests.Opened)
+				for range 5 { // One table can lead to the next.
+					p.read(t.Context())
+					time.Sleep(time.Second)
+					synctest.Wait()
+				}
+				if got := string(p.read(t.Context())); strings.Contains(got, `"state":"denied"`) || strings.Contains(got, "refusedAt") {
+					t.Errorf("still refused: %s", got)
+				}
+			})
+		})
+	}
+}
+
+// A right that did not come back costs one question for each thing, at each opening and not more often than every second.
+func TestWhatStaysRefusedIsAskedForOnceAtEachOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "services")
+		p.put("Deployment", "web", "", deployment("web", container()))
+		p.put("Service", "web", "", service("web"))
+		p.server.Deny = func(request string) bool { return strings.Contains(request, "services") }
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"services":{"needs":"get services/web in shop","state":"denied"}`)
+		time.Sleep(11 * time.Second)
+		p.server.Requests()
+		for range 5 {
+			p.session.Recheck(manifests.Opened)
+			p.read(t.Context())
+			synctest.Wait()
+		}
+		counts, _ := p.server.Requests()
+		if counts["list services in shop"] != 1 || counts["get services/web in shop metadata"] != 1 || len(counts) != 2 {
+			t.Errorf("five openings asked %v", counts)
+		}
 	})
 }
 
