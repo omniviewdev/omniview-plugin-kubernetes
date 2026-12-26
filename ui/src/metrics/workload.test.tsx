@@ -187,7 +187,7 @@ describe('the rollout on the page of a Deployment', () => {
 
   it('draws the new Pods beside the old ones', () => {
     expect(section(sections().get(), 'rollout')).toMatchObject({
-      kind: 'bar', title: 'Rollout', label: 'Revision 4', max: 3,
+      kind: 'bar', title: 'Rollout', placement: 'main', label: 'Revision 4', max: 3,
       parts: [{ label: 'New, ready', value: 1, tone: 'success' }, { label: 'New, not ready', value: 1, tone: 'warning' }, { label: 'Old, ready', value: 1, tone: 'info' }],
     });
     host.pods = [pod('a', 'web-new'), pod('b', 'web-new'), pod('c', 'web-new')];
@@ -206,6 +206,8 @@ describe('the rollout on the page of a Deployment', () => {
       return { count: found.count, action: found.action?.label, rows: found.rows.map((row) => found.columns.map((column) => column.cell(row)).map((cell) => (cell.kind === 'text' || cell.kind === 'ref' ? cell.text : cell.kind === 'status' ? cell.label : cell.kind === 'ratio' ? cell.text : cell.kind)).slice(0, 4)) };
     };
 
+    const drawn = section(shown.get(), 'replicasets');
+    expect(drawn?.kind === 'table' && drawn.columns.map((column) => column.cell(drawn.rows[0]!).kind)).toEqual(['text', 'text', 'status', 'text', 'age']);
     expect(table()).toEqual({ count: 4, action: 'Show 2 empty', rows: [['4', 'web-new', 'Current', '2/2'], ['3', 'web-old', 'Old', '1/1']] });
     act(() => {
       const found = section(shown.get(), 'replicasets');

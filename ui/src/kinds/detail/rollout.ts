@@ -64,6 +64,7 @@ export function rolloutSection(kind: WorkloadKind, workload: HostRecord, pods: r
     id: 'rollout',
     kind: 'bar',
     title: 'Rollout',
+    placement: 'main',
     priority: ROLLOUT_PRIORITY,
     ...(revision === undefined ? {} : { label: `Revision ${revision}` }),
     parts: pods === undefined ? [{ label: 'Reading Pods', value: 0, tone: 'neutral' }] : parts,
@@ -78,7 +79,7 @@ const columns = (): DetailTableSection<SetRow>['columns'] => [
   { id: 'revision', header: 'Revision', width: 90, cell: ({ revision }) => ({ kind: 'text', text: revision }) },
   { id: 'name', header: 'ReplicaSet', cell: ({ name, to }) => (to === undefined ? { kind: 'text', text: name } : { kind: 'ref', text: name, to }) },
   { id: 'state', header: 'State', width: 120, cell: ({ current }) => (current ? { kind: 'status', label: 'Current', role: 'healthy' } : { kind: 'text', text: 'Old' }) },
-  { id: 'pods', header: 'Pods', width: 140, cell: ({ ready: up, replicas }) => (replicas === 0 ? { kind: 'text', text: '0' } : { kind: 'ratio', value: up / replicas, label: 'Ready', text: `${up}/${replicas}` }) },
+  { id: 'pods', header: 'Pods ready', width: 110, align: 'end', cell: ({ ready: up, replicas }) => ({ kind: 'text', text: replicas === 0 ? '0' : `${up}/${replicas}` }) },
   { id: 'age', header: 'Age', width: 80, align: 'end', cell: ({ createdAt }) => (Number.isFinite(createdAt) ? { kind: 'age', at: createdAt } : { kind: 'none' }) },
 ];
 const COLUMNS = columns();
