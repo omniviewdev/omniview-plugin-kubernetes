@@ -75,7 +75,8 @@ func TestACheckSaysWhatFailed(t *testing.T) {
 		said   string
 	}{
 		"refused":       {types.ConnectionStatusUnavailable, "Connection Refused"},
-		"unknown host":  {types.ConnectionStatusNotFound, "Not Found"},
+		// A lookup that fails is what Wi-Fi or a VPN that is off looks like: no answer, and nothing that was not found.
+		"unknown host":  {types.ConnectionStatusUnavailable, "Host lookup failed."},
 		"silent":        {types.ConnectionStatusTimeout, "dead-east does not answer."},
 		"answers 500":   {types.ConnectionStatusError, "The server answered with status 500."},
 		"answers 429":   {types.ConnectionStatusError, "The server answered with status 429."},
