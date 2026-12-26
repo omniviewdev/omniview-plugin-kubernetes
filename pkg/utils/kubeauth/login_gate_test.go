@@ -464,7 +464,7 @@ func TestALoginByACertificateOfTheProgram(t *testing.T) {
 	require.Equal(t, 3, server.runs(t))
 }
 
-func TestTwoContextsOfOneProgramRenewItOnce(t *testing.T) {
+func TestTwoContextsOfOneProgramRenewItOnceEach(t *testing.T) {
 	server := newSignedIn(t)
 	path := server.kubeconfig(t, server.byProgram(), "x", "y")
 	x, y := start(t, path, "x"), start(t, path, "y")
@@ -476,7 +476,7 @@ func TestTwoContextsOfOneProgramRenewItOnce(t *testing.T) {
 	for _, err := range append(x.all(t, 3), y.all(t, 3)...) {
 		require.NoError(t, err)
 	}
-	require.Equal(t, 1, server.runs(t)-before)
+	require.Equal(t, 2, server.runs(t)-before, "so that a stop of the one ends nothing of the other")
 }
 
 func TestAnAPIThatRefusesByItselfClosesNothing(t *testing.T) {
@@ -749,14 +749,13 @@ func TestAnAnonymousAnswerIsNoLogin(t *testing.T) {
 
 func TestALoginThatRanOutAndCannotBeMadeSaysSo(t *testing.T) {
 	server := newSignedIn(t)
-	ends := time.Now().Add(2 * time.Second)
-	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"`+ends.UTC().Format(time.RFC3339Nano)+`"}}'`)
+	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"2020-01-01T00:00:00Z"}}'`) // It is over at once for client-go, and the gate uses it for a moment.
 	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
-	c.gate.at(time.Now()) // The gate still takes the login for good.
+	now := time.Now()
+	c.gate.at(now)
 	require.NoError(t, list(t.Context(), c.pages.Clientset))
 	server.program(t, "exit 1")
-	server.takes.Store("two")
-	time.Sleep(time.Until(ends) + 10*time.Millisecond)
+	c.gate.at(now.Add(loginFresh))
 	for range 5 {
 		err := list(t.Context(), c.pages.Clientset)
 		require.ErrorIs(t, err, ErrLoggingIn)
@@ -766,13 +765,14 @@ func TestALoginThatRanOutAndCannotBeMadeSaysSo(t *testing.T) {
 
 func TestAWriteAsksWhetherItsLoginLasts(t *testing.T) {
 	server := newSignedIn(t)
-	ends := time.Now().Add(2 * time.Second)
-	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"`+ends.UTC().Format(time.RFC3339Nano)+`"}}'`)
+	server.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"2020-01-01T00:00:00Z"}}'`) // It is over at once for client-go, and the gate uses it for a moment.
 	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	now := time.Now()
+	c.gate.at(now)
 	require.NoError(t, list(t.Context(), c.pages.Clientset))
 	server.answers(t, "two")
 	server.takes.Store("two")
-	time.Sleep(time.Until(ends) + 10*time.Millisecond)
+	c.gate.at(now.Add(time.Second))
 	_, err := c.pages.Clientset.CoreV1().Pods("ns").Create(t.Context(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p"}}, metav1.CreateOptions{})
 	require.NoError(t, err, "it is not sent twice, so it goes with a login that lasts")
 }

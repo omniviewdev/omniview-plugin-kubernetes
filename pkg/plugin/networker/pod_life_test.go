@@ -219,6 +219,8 @@ type cluster struct {
 	// login is the login command of the kubeconfig, in the place of a token, and token the only one that is taken then.
 	login *clientcmdapi.ExecConfig
 	token string
+	// kubeconfig is that of the connection, which all of its forwards share.
+	kubeconfig string
 }
 
 func newCluster(t *testing.T, names ...string) *cluster {
@@ -355,9 +357,11 @@ func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker
 	}
 	config.Contexts["x"] = &clientcmdapi.Context{Cluster: "c", AuthInfo: "u"}
 	config.CurrentContext = "x"
-	path := filepath.Join(t.TempDir(), "config")
-	require.NoError(t, clientcmd.WriteToFile(*config, path))
-	connection := &types.Connection{ID: "x", Name: "x", Data: map[string]any{"kubeconfig": path, connid.DataKeyContext: "x"}}
+	if c.kubeconfig == "" {
+		c.kubeconfig = filepath.Join(t.TempDir(), "config")
+		require.NoError(t, clientcmd.WriteToFile(*config, c.kubeconfig))
+	}
+	connection := &types.Connection{ID: "x", Name: "x", Data: map[string]any{"kubeconfig": c.kubeconfig, connid.DataKeyContext: "x"}}
 
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)

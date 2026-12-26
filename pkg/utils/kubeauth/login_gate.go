@@ -75,6 +75,12 @@ func (l *login) makes() bool { return l.ready != nil }
 // for each request and each watch, and again before each request where the program failed. A program can open a browser, and a server can lock an account that
 // asks too often. What the gate lets through follows from what it believes (loginBelief).
 type loginGate struct {
+	// print is that of the login, and program what makes it, if a program does.
+	print   [sha256.Size]byte
+	program *programOf
+	// before is the gate of a login that the context had before, for which a program still ran when this one was made.
+	before *loginGate
+
 	now func() time.Time
 	// file is the kubeconfig as it is now.
 	file func() fileStamp
@@ -88,6 +94,8 @@ type loginGate struct {
 	// busy is closed when the login that is being made or looked at is settled. running says that nothing is sent before.
 	busy    chan struct{}
 	running bool
+	// ended says that a person ended the program that runs for it.
+	ended bool
 	// settled counts the changes of the login. A request that began before the last one says nothing of it.
 	settled uint64
 	// failed is why there is no login (loginFailed).
@@ -144,6 +152,11 @@ func loginGateOf(kubeconfigPath, kubeContext string, config *rest.Config) *login
 		return kept.gate
 	}
 	gate := newLoginGate(kubeconfigPath)
+	gate.print = print
+	if signs := config.ExecProvider; signs != nil {
+		gate.program = newProgramOf(signs, loginLongest)
+	}
+	gate.before = loginGates.m[key].gate.stillRuns()
 	loginGates.m[key] = keptGate{login: print, gate: gate}
 	return gate
 }
@@ -190,6 +203,28 @@ func (g *loginGate) start() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.onLocked(pressed, "")
+}
+
+// stillRuns is the gate, or one before it, that has a program running. Nil: there is none, and so none is kept.
+func (g *loginGate) stillRuns() *loginGate {
+	for ; g != nil; g = g.before {
+		if p := g.program; p != nil && p.launched != nil && p.launched.Runs() {
+			return g
+		}
+	}
+	return nil
+}
+
+// end ends the program that is running for the login.
+func (g *loginGate) end() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.before != nil {
+		g.before.end()
+	}
+	if p := g.program; p != nil && p.launched != nil && p.launched.End() && g.busy != nil {
+		g.ended = true
+	}
 }
 
 // onLocked takes in what happened. What was asked before a change of the login says nothing of it after.
@@ -339,7 +374,7 @@ func (g *loginGate) tryLocked(l *login, path string, due bool) (string, error) {
 
 func (g *loginGate) endLocked() {
 	close(g.busy)
-	g.busy, g.running = nil, false
+	g.busy, g.running, g.ended = nil, false, false
 }
 
 // look looks for the cluster without a login.
@@ -387,7 +422,9 @@ func (g *loginGate) login(l *login, by func() (string, bool, error)) error {
 
 // madeLocked takes in how a login ended. There is no error where one is owed to a person who started the connection meanwhile.
 func (g *loginGate) madeLocked(header string, err error, lost, quick bool) error {
-	g.ran = g.now()
+	if g.ran = g.now(); g.ended {
+		g.ran, quick = time.Time{}, false // The next start does not wait, and this one is not made once more by itself.
+	}
 	if err == nil {
 		g.onLocked(loginMade, "")
 		g.header, g.made = header, g.now()
@@ -868,28 +905,31 @@ func signsIn(config *rest.Config) bool {
 // gated has the clients of config ask the gate of its context, and returns what stands above a transport of theirs. Every bundle of a context has the same gate.
 // started says that the bundle is of a connection that starts, which opens it. Nil, nil: there is no login to hold back.
 func gated(config *rest.Config, kubeconfigPath, kubeContext string, tokens *eksAuthTransport, eks http.RoundTripper, started bool) (func(http.RoundTripper) http.RoundTripper, error) {
+	if tokens == nil && !signsIn(config) {
+		return nil, nil
+	}
+	gate := loginGateOf(kubeconfigPath, kubeContext, config)
 	var signs *login
 	var err error
 	below := false
-	switch {
+	switch asked := config.ExecProvider; {
 	case tokens != nil:
 		signs, err = eksLogin(config, tokens, eks)
-	case config.ExecProvider != nil:
-		signs, err = execLogin(config)
+	case asked != nil:
+		// All that is built from the configuration runs the program in the same way, shells and tunnels too.
+		config.ExecProvider = gate.program.runs
+		if signs, err = execLogin(config, gate.program); errors.Is(err, errNoProgram) {
+			config.ExecProvider = asked
+			signs, err = keptLogin(config)
+			break
+		}
 		below = true
-	case signsIn(config):
-		signs, err = keptLogin(config)
 	default:
-		return nil, nil
-	}
-	if errors.Is(err, errNoProgram) {
 		signs, err = keptLogin(config)
-		below = false
 	}
 	if err != nil {
 		return nil, err
 	}
-	gate := loginGateOf(kubeconfigPath, kubeContext, config)
 	gate.fix(!signs.makes())
 	if started {
 		gate.start()
@@ -910,14 +950,13 @@ var errOtherLogin = resourcev2.NewError("CONFLICT", "The kubeconfig has another 
 // startAgain is a start of a connection that runs already. Such a start makes no new clients, so those there are ask once more for their login. Clients cannot
 // take another login than the one they were built with.
 func startAgain(gate *loginGate, kubeconfigPath, kubeContext string, built *rest.Config) func(context.Context) error {
-	print := loginPrint(built)
 	return func(ctx context.Context) error {
 		// A login that is signed here is read anew each time that it is made.
 		if gate.works() || !signsIn(built) {
 			gate.start()
 			return nil
 		}
-		if config, err := new(DefaultAuthStrategy).BuildRestConfig(ctx, kubeconfigPath, kubeContext); err == nil && loginPrint(config) != print {
+		if config, err := new(DefaultAuthStrategy).BuildRestConfig(ctx, kubeconfigPath, kubeContext); err == nil && loginPrint(config) != gate.print {
 			return errOtherLogin // The program of the old one is of no use.
 		}
 		gate.start()

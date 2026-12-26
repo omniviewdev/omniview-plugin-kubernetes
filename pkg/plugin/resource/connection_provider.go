@@ -212,7 +212,7 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 	if conn != nil {
 		connectionID = conn.ID
 	}
-	result, cause, err := p.checkConnection(checktrace.WithOperation(ctx), conn, client)
+	result, cause, err := p.checkInTime(checktrace.WithOperation(ctx), conn, client)
 	if ctx.Err() == nil {
 		diag.ConnectionChecked(connectionID, result.Status)
 	}
@@ -227,6 +227,37 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 		connectionLogger().Debugw(ctx, "connection checked", append(fields, "connection", connectionID)...)
 	}
 	return result, err
+}
+
+// checkPatience is how long a check takes at most whose caller sets no limit, as that of a page does: as long as one of the host. A login that waits for a person
+// would else be waited for until the request ran out of time, and read as a cluster that does not answer. Tests replace it.
+var checkPatience = 10 * time.Second
+
+func (p *kubeConnectionProvider) checkInTime(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {
+	own := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		own, cancel = context.WithTimeout(ctx, checkPatience)
+		defer cancel()
+	}
+	result, cause, err := p.checkConnection(own, conn, client)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// The limit is that of the check: it was not the caller who gave up.
+		result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+		cause, err = "timeout", nil
+	}
+	if err == nil && result.Status == types.ConnectionStatusTimeout {
+		if path, name, ok := contextOf(conn); ok && kubeauth.MakesLogin(path, name) {
+			// The request was on its way when the login ran out, and waits for the next one.
+			return loginIsMade(conn), "login_pending", nil
+		}
+	}
+	return result, cause, err
+}
+
+func loginIsMade(conn *types.Connection) types.ConnectionStatus {
+	// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
+	return types.ConnectionStatus{Connection: conn, Status: types.ConnectionStatusPending, Error: loginPending + signInAgain, Details: loggingIn}
 }
 
 func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {
@@ -279,9 +310,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
 	})
 	if !sent {
-		// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
-		result.Status, result.Error, result.Details = types.ConnectionStatusPending, loginPending+signInAgain, loginPending
-		return result, "login_pending", nil
+		return loginIsMade(conn), "login_pending", nil
 	}
 	var decode trace.Span
 	if body, _ := response.Raw(); len(body) != 0 && trace.SpanFromContext(ctx).IsRecording() {
@@ -298,7 +327,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		cause := "other"
 		switch {
 		case errors.Is(err, kubeauth.ErrLoggingIn):
-			result.Status, result.Error, result.Details = types.ConnectionStatusPending, "Logging in", "Logging in"
+			result.Status, result.Error, result.Details = types.ConnectionStatusPending, loggingIn, loggingIn
 			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"

@@ -17,6 +17,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -203,6 +204,25 @@ func (p *kubernetesProvider) StartConnection(ctx context.Context, id string) (ty
 		return types.ConnectionStatus{}, refused
 	}
 	return p.Controller.StartConnection(ctx, id)
+}
+
+// contextOf is the kubeconfig of a connection and the context in it.
+func contextOf(connection *types.Connection) (path, name string, ok bool) {
+	if path, ok = connection.Data["kubeconfig"].(string); !ok {
+		return "", "", false
+	}
+	name, err := kubeauth.ConnectionContext(connection.Data)
+	return path, name, err == nil
+}
+
+// StopConnection also ends the login program that the connection waits for: its person gave up on it.
+func (p *kubernetesProvider) StopConnection(ctx context.Context, id string) (types.Connection, error) {
+	if connection, err := p.GetConnection(ctx, id); err == nil {
+		if path, name, ok := contextOf(&connection); ok {
+			kubeauth.EndLogin(path, name)
+		}
+	}
+	return p.Controller.StopConnection(ctx, id)
 }
 
 func (p *kubernetesProvider) startConnection(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
