@@ -291,6 +291,7 @@ func (k *logKind) failure(ctx context.Context, log logging.Logger, operation str
 var nodeFailures = []struct{ phrase, code string }{
 	{"x509:", "CERTIFICATE_ERROR"},
 	{"error dialing backend", "CONNECTION_ERROR"},
+	{"http2: client connection lost", "CONNECTION_ERROR"},
 	{"dial tcp", "CONNECTION_ERROR"},
 	{"no route to host", "CONNECTION_ERROR"},
 	{"TLS handshake timeout", "CONNECTION_ERROR"},
