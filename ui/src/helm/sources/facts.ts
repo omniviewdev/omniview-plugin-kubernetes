@@ -5,10 +5,10 @@ import { face, type Face } from '../views/words';
 
 export const SOURCES_PAGE = 'helm-sources';
 
-const kinds = { repository: 'Repository', registry: 'Registry' } as const;
+const kinds = { repository: 'Repository', registry: 'Registry', hub: 'Catalog' } as const;
 export type Kind = keyof typeof kinds;
 export const kindWord = (kind: Kind) => kinds[kind];
-const isKind = (value: unknown): value is Kind => value === 'repository' || value === 'registry';
+const isKind = (value: unknown): value is Kind => value === 'repository' || value === 'registry' || value === 'hub';
 
 export type Login = {
   readonly state: 'none' | 'stored' | 'helper' | 'refused' | 'unknown';
@@ -42,6 +42,10 @@ export type Source = {
   readonly imitates?: string | undefined;
   readonly keptIn: 'helm' | 'omniview'; readonly revision: string;
 };
+/** Artifact Hub has nothing to refresh or to change. */
+export const isFixed = ({ kind }: Source) => kind === 'hub';
+/** A repository that Helm does not have is one of an installed public chart, and has no login. */
+export const takesLogin = ({ kind, keptIn }: Source) => kind === 'registry' || (kind === 'repository' && keptIn === 'helm');
 
 const states: readonly Source['state'][] = ['never', 'ok', 'stale', 'failing'], logins: readonly Login['state'][] = ['none', 'stored', 'helper', 'refused', 'unknown'];
 /** A source out of a record, or nothing when it is not one. */
@@ -102,7 +106,7 @@ export function faceOf({ state, kind, cause }: Source, going?: string): Face {
   if (state === 'failing') return causeFace(cause);
   if (state === 'stale') return face('attention', 'Out of date');
   if (state === 'ok') return face('healthy', kind === 'registry' ? 'Reachable' : 'Up to date');
-  return face('stopped', kind === 'registry' ? 'Not checked' : 'Not fetched');
+  return kind === 'hub' ? face('stopped', 'Asked on search') : face('stopped', kind === 'registry' ? 'Not checked' : 'Not fetched');
 }
 export const stateRank = ({ state, cause }: Source) => state === 'failing' ? (cause === 'login' ? 1 : 0) : state === 'stale' ? 2 : state === 'never' ? 3 : 4;
 export const loginWord = ({ state, helper }: Login) => state === 'none' ? 'None' : state === 'refused' ? 'Refused' : state === 'unknown' ? 'Unknown' : state === 'helper' ? helper || 'Helper' : 'Stored';

@@ -14,6 +14,19 @@ type Input = Readonly<Record<string, string | boolean | readonly string[]>>;
 export type Fault = { readonly text: string; readonly field?: string | undefined };
 export type Said<T> = { readonly value: T; readonly fault?: undefined; readonly declined?: undefined } | { readonly fault: Fault; readonly value?: undefined; readonly declined?: undefined } | { readonly fault?: undefined; readonly value?: undefined; /** The person said no. */ readonly declined?: boolean };
 
+const CHANNEL = 'omniview-kubernetes-helm-sources';
+/** The list of sources is one for all windows. What changes it in one is told to the others, and to the other tabs of this one. */
+function tellSources() {
+  const channel = new BroadcastChannel(CHANNEL);
+  channel.postMessage('changed');
+  channel.close();
+}
+export function onSources(listener: () => void) {
+  const channel = new BroadcastChannel(CHANNEL);
+  channel.onmessage = listener;
+  return () => { channel.close(); };
+}
+
 const plain = (text: string) => text.replace(/\.$/, '');
 /** A quiet read. */
 export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
@@ -33,6 +46,7 @@ export async function change<T>(plugin: string, action: string, input: Input, re
   // Nobody was asked: the person said no to the same, or to three like it, a moment ago.
   if (outcome.status === 'denied') return outcome.retryAfterSeconds ? { fault: { text: `Paused for ${outcome.retryAfterSeconds} s` } } : { declined: true };
   if (outcome.status === 'error') { const [field, text] = Object.entries(outcome.fields ?? {})[0] ?? []; return { fault: { text: plain(text ?? outcome.message), field: field?.slice(1) } }; }
+  tellSources();
   const value = read(valueToJSON(outcome.value));
   return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };
 }

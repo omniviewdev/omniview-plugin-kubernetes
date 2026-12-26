@@ -1,9 +1,10 @@
 // Package helmsources is the one list of where charts come from: the repositories of the Helm client of this machine,
-// and the registries that a person added. It reads and writes Helm's own files in Helm's format, so the client sees every
+// and the plugin's own: registries that a person added, and repositories of installed charts of Artifact Hub. It reads and writes Helm's own files in Helm's format, so the client sees every
 // change, and the reverse.
 //
 //   - files.go changes repositories.yaml, and logins.go the logins of registries.
-//   - ask.go asks a server, and store.go keeps what came of it and the registries, of which Helm has no list.
+//   - ask.go asks a server, and store.go keeps what came of it and the sources that are not in Helm's file.
+//   - hub.go lists Artifact Hub and keeps what is installed from it.
 //   - follow.go tells what changes, also by the client. actions.go and type.go are what the host sees. A login goes in and never comes out.
 package helmsources
 
@@ -43,7 +44,7 @@ const (
 // Options are what the rest of the plugin gives.
 type Options struct {
 	// Client is the HTTP client for an entry and the address that the person chose. It refuses private and link-local
-	// addresses that this address leads to, takes no login to another host, and has the certificates of the entry.
+	// addresses that this address leads to, and every one when it has no host, takes no login to another host, and has the certificates of the entry.
 	Client func(entry *repo.Entry, chosen *neturl.URL) (*http.Client, error)
 	// Refusal names what this client refused: private, linkLocal or redirect.
 	Refusal func(error) string
@@ -51,6 +52,8 @@ type Options struct {
 	MaxIndex int64
 	// Store opens the folder of the plugin's own files. Nil: the store of the plugin.
 	Store func() (*os.Root, error)
+	// Listed is told that a registry answered, for each of its charts that is known by name. It can be missing.
+	Listed func(ctx context.Context, reference string)
 }
 
 // Manager is the list and what is done with it.
@@ -95,6 +98,12 @@ type configured struct {
 	helm, own bool
 	// named says that the person called it a registry. Otherwise the server has to say so.
 	named bool
+	// label is the name to show, when the one of the entry has more in it.
+	label string
+	// stranger says that Artifact Hub named the address, and no person.
+	stranger bool
+	// charts are those of a registry that are known by name.
+	charts []string
 }
 
 // address can have a token in its path, so it goes to no window and no agent. shown does, and clear to the person alone.
@@ -155,11 +164,20 @@ func fromEntry(entry repo.Entry) configured {
 	return configured{id: "repo:" + entry.Name, kind: repositoryKind, entry: entry, helm: true}
 }
 
-func fromOwn(held ownRegistry) configured {
-	out := fromEntry(repo.Entry{Name: held.Name, URL: held.Address, CAFile: held.CAFile, CertFile: held.CertFile, KeyFile: held.KeyFile, InsecureSkipTLSverify: held.Insecure})
-	out.helm, out.own, out.plainHTTP = false, true, held.PlainHTTP
+func fromOwn(held ownSource) configured {
+	name, label := held.Name, ""
+	if !registry.IsOCI(held.Address) {
+		// Helm can have a repository of the same name. The two are never one, so this one has its address in its name.
+		label = held.Name
+		name += "~hub" + AddressMark(held.Address)[:12]
+	}
+	out := fromEntry(repo.Entry{Name: name, URL: held.Address, CAFile: held.CAFile, CertFile: held.CertFile, KeyFile: held.KeyFile, InsecureSkipTLSverify: held.Insecure})
+	out.helm, out.own, out.plainHTTP, out.label, out.stranger, out.charts = false, true, held.PlainHTTP, label, held.Hub, held.Charts
 	return out
 }
+
+// title is the name that a person knows.
+func (c configured) title() string { return cmp.Or(c.label, c.entry.Name) }
 
 // plainByDefault is the rule of the Docker client: a registry on this machine has no certificate, unless somebody says
 // something of its certificate.
@@ -168,7 +186,7 @@ func plainByDefault(c configured) bool {
 	return err == nil && onThisMachine(parsed.Hostname()) && c.entry.CAFile == "" && c.entry.CertFile == "" && !c.entry.InsecureSkipTLSverify
 }
 
-// all reads both lists. A registry in both is one source, with the certificates and the name that Helm has.
+// all reads both lists. A source in both is one, with the certificates and the name that Helm has.
 func (m *Manager) all() ([]configured, stored, error) {
 	held, ownErr := m.store.read()
 	data, err := readFile(cli.New().RepositoryConfig)
@@ -197,8 +215,16 @@ func (m *Manager) all() ([]configured, stored, error) {
 	for _, held := range held.Registries {
 		add(fromOwn(held))
 	}
+	for _, source := range ownBeside(held, file.Repositories) {
+		add(source)
+	}
+	for _, one := range held.ofHub.Kept {
+		if source := fromOwn(one); source.kind == registryKind {
+			add(source)
+		}
+	}
 	slices.SortStableFunc(out, func(a, b configured) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.entry.Name), strings.ToLower(b.entry.Name)), strings.Compare(a.id, b.id))
+		return cmp.Or(strings.Compare(strings.ToLower(a.title()), strings.ToLower(b.title())), strings.Compare(a.id, b.id))
 	})
 	if ownErr != nil && len(out) == 0 && !missingStore(m.options.Store) {
 		return nil, held, ownErr
@@ -217,7 +243,7 @@ func missingStore(open func() (*os.Root, error)) bool {
 }
 
 func (m *Manager) find(id string) (configured, stored, error) {
-	list, held, err := m.all()
+	list, held, err := m.listed()
 	if err != nil {
 		return configured{}, held, err
 	}
@@ -268,13 +294,22 @@ func (m *Manager) Whole(reference string) (whole string, ok bool) {
 	return "", false
 }
 
+// speaksFor says whether a chart below the address of a registry is one of this source. Artifact Hub names a registry by the
+// charts that were installed from it, and what a person has beside them is not of its choice.
+func (c configured) speaksFor(chart string) bool {
+	return !c.stranger || len(c.charts) == 0 || len(c.charts) >= maxCharts || slices.Contains(c.charts, chart)
+}
+
 // Access is how a chart in a registry is fetched.
 type Access struct {
 	// Entry has the certificates of the closest source above it. It is nil when no source has it.
 	Entry     *repo.Entry
 	PlainHTTP bool
-	// Login says that a stored login may go along. It may not when it would go to another machine without encryption.
+	// Login says that a stored login may go along. It may not when it would go to another machine without encryption, nor to
+	// a source that Artifact Hub named: what is listed there is public.
 	Login bool
+	// Stranger says that Artifact Hub named the address of the source, so no private one is asked.
+	Stranger bool
 }
 
 func (m *Manager) Access(reference string) Access {
@@ -285,6 +320,10 @@ func (m *Manager) Access(reference string) Access {
 	here := onThisMachine(parsed.Hostname()) // As the Docker client does: a registry on this machine has no certificate.
 	out := Access{PlainHTTP: here, Login: true}
 	list, _, err := m.all()
+	// Without the plugin's own file nobody knows whether Artifact Hub named this address.
+	if _, unread := m.store.read(); unread != nil && !missingStore(m.options.Store) {
+		out.Stranger = true
+	}
 	if err != nil {
 		return out
 	}
@@ -295,11 +334,11 @@ func (m *Manager) Access(reference string) Access {
 	longest := -1
 	for _, source := range list {
 		place := source.place()
-		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest {
+		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest || !source.speaksFor(strings.TrimPrefix(wanted.place(), place+"/")) {
 			continue
 		}
 		found := source.entry
-		out, longest = Access{Entry: &found, PlainHTTP: source.plainHTTP, Login: here || !source.plainHTTP}, len(place)
+		out, longest = Access{Entry: &found, PlainHTTP: source.plainHTTP, Login: !source.stranger && (here || !source.plainHTTP), Stranger: source.stranger}, len(place)
 	}
 	return out
 }
@@ -353,8 +392,8 @@ func (m *Manager) surrounding(list []configured, held stored) around {
 	m.mu.Unlock()
 	out := around{checks: held.Checks, allowed: held.Allowed, heldBack: heldBack, logins: openLogins(), looks: make(map[string]string, len(list)), hosts: map[string]int{}, now: time.Now()}
 	for _, source := range list {
-		if name := look(source.entry.Name); out.looks[name] == "" {
-			out.looks[name] = source.entry.Name
+		if name := look(source.title()); out.looks[name] == "" {
+			out.looks[name] = source.title()
 		}
 		if source.kind == registryKind && !source.hasLogin() {
 			out.hosts[serverOf(source.host())]++
@@ -437,8 +476,8 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 	if source.kind == registryKind && !source.hasLogin() {
 		shared = by.hosts[serverOf(source.host())] - 1
 	}
-	imitates := imitated(source.entry.Name, source.address())
-	if first := by.looks[look(source.entry.Name)]; imitates == "" && first != source.entry.Name {
+	imitates := imitated(source.title(), source.address())
+	if first := by.looks[look(source.title())]; imitates == "" && first != source.title() {
 		imitates = first
 	}
 	keptIn := "helm"
@@ -446,7 +485,7 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 		keptIn = "omniview"
 	}
 	out := map[string]any{
-		"id": source.id, "kind": source.kind, "name": source.entry.Name, "address": source.shown(), "host": source.host(), "keptIn": keptIn,
+		"id": source.id, "kind": source.kind, "name": source.title(), "address": source.shown(), "host": source.host(), "keptIn": keptIn,
 		"state": state, "cause": cause, "checkedAt": instant(checkedAt), "fetchedAt": instant(fetched),
 		"login": map[string]any{"state": known.state, "plain": known.plain, "place": known.place, "helper": known.helper, "store": words, "storePlain": strings.HasPrefix(words, "Plain"), "shared": int64(max(shared, 0)), "docker": known.docker, "heldBack": PublicAddress(held.To), "allowed": allowed},
 		"tls": map[string]any{
@@ -486,6 +525,13 @@ func (m *Manager) refresh(ctx context.Context, source configured) string {
 		came.cause = causeFiles
 	}
 	m.keep(source, came)
+	// One that wants a login for its first address can still say the versions of a public chart.
+	silent := []string{causeTimeout, causeUnreachable, causePrivate, causeLinkLocal, causeCertificate, causeStopped}
+	if source.kind == registryKind && m.options.Listed != nil && !slices.Contains(silent, came.cause) {
+		for _, chart := range source.charts {
+			m.options.Listed(ctx, "oci://"+strings.TrimPrefix(source.id, "oci:")+"/"+chart)
+		}
+	}
 	return came.cause
 }
 

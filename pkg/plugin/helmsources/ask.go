@@ -189,7 +189,11 @@ func (m *Manager) client(source configured) (*http.Client, *neturl.URL, error) {
 			address.Scheme = "http"
 		}
 	}
-	client, err := m.options.Client(&source.entry, address)
+	chosen := address
+	if source.stranger {
+		chosen = new(neturl.URL)
+	}
+	client, err := m.options.Client(&source.entry, chosen)
 	return client, address, err
 }
 
@@ -437,7 +441,7 @@ func (m *Manager) askRegistry(ctx context.Context, source configured, given auth
 	} else if !typed {
 		given.Username, given.Password = loginOf(source.entry)
 	}
-	if given == auth.EmptyCredential && !source.inTheClear() {
+	if given == auth.EmptyCredential && !source.inTheClear() && !source.stranger {
 		if given, err = loginFor(ctx, source.host()); err != nil {
 			return fail(err)
 		}

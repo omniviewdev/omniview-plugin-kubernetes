@@ -607,7 +607,7 @@ func (r *Run) leaves() []string {
 
 func (r *Run) installAnswer(out map[string]any) {
 	p := r.plan
-	out["chart"] = map[string]any{"name": p.chart.Name, "from": "", "to": p.chart.Version}
+	out["chart"] = map[string]any{"name": p.chart.Name, "from": "", "to": p.chart.Version, "origin": p.chart.origin}
 	delete(out, "from")
 	told, ok := out["outcome"].(map[string]any)
 	if !ok {

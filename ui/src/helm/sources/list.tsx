@@ -8,7 +8,7 @@ import { Age, When } from '../views/parts';
 import styles from '../views/views.module.css';
 import { amount, plural, statusProps } from '../views/words';
 
-import { causeFace, faceOf, kindWord, loginWord, marksOf, seen, SOURCES_PAGE, stateRank, type Progress, type Source } from './facts';
+import { causeFace, faceOf, isFixed, kindWord, loginWord, marksOf, seen, SOURCES_PAGE, stateRank, takesLogin, type Progress, type Source } from './facts';
 
 /** The word for a state without the turning of a refresh, to filter by. */
 const stateWord = (row: Source) => faceOf(row).label;
@@ -50,14 +50,14 @@ function SourcePanel({ row, now, visual, menu, act, going, busy }: Pick<ListProp
   const { kind, login, tls, charts, checked, fetched, address } = row, shown = faceOf(row, going);
   return <InspectorPanel title={row.name} visual={{ type: visual, fallback: 'database' }} meta={kindWord(kind)} status={shown.role === 'progress' ? { role: 'progress', label: shown.label, motion: shown.motion } : { role: shown.role, label: shown.label }}
     onClose={() => { act.setParams({ source: undefined }); }} menu={{ id: menu, key: row.id }}
-    primary={{ label: 'Refresh', icon: 'refresh', busy: going === 'running', disabledReason: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } }}>
+    primary={isFixed(row) ? undefined : { label: 'Refresh', icon: 'refresh', busy: going === 'running', disabledReason: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } }}>
     <Stack gap={12}>
       <KeyValue labelWidth={96} rows={[
         { label: 'Address', wide: true, value: <span className={styles.mark}><span className={styles.code}>{seen(row)}</span><IconButton icon="copy" size="row" label="Copy address" onClick={() => { act.copy(address); }} /></span> },
         { label: 'Charts', value: charts === undefined ? <MissingValue name="Unknown" /> : amount(charts) },
         ...(kind === 'repository' ? [{ label: 'Fetched', value: fetched ? <When at={fetched} now={now} /> : 'Never' }] : []),
         ...(checked && checked !== fetched ? [{ label: 'Last try', value: <When at={checked} now={now} /> }] : []),
-        { label: 'Login', value: <span className={styles.mark}>{login.state === 'refused' ? <Status role="error">Refused</Status> : loginWord(login)}{login.place === 'docker' && <Text tone="muted">Docker</Text>}</span> },
+        ...(!takesLogin(row) ? [] : [{ label: 'Login', value: <span className={styles.mark}>{login.state === 'refused' ? <Status role="error">Refused</Status> : loginWord(login)}{login.place === 'docker' && <Text tone="muted">Docker</Text>}</span> }]),
         ...(login.shared > 0 && login.state !== 'none' ? [{ label: 'Shared with', value: plural(login.shared, 'source') }] : []),
         ...(login.docker ? [{ label: 'Also used by', value: 'Docker' }] : []),
         ...(login.heldBack ? [{ label: 'Not sent to', wide: true, value: <span className={styles.code}>{login.heldBack}</span> }] : []),
@@ -69,7 +69,7 @@ function SourcePanel({ row, now, visual, menu, act, going, busy }: Pick<ListProp
         {marksOf(row).map(({ id, label, icon }) => <Chip key={id} size="small" tone="warning" icon={icon}>{label}</Chip>)}
       </div>}
       <div className={styles.group}>
-        {login.state === 'none' || login.state === 'refused' ? <Button size="compact" icon="key-round" onClick={() => { act.login(row); }}>Log in…</Button>
+        {!takesLogin(row) ? null : login.state === 'none' || login.state === 'refused' ? <Button size="compact" icon="key-round" onClick={() => { act.login(row); }}>Log in…</Button>
           : <Button size="compact" icon="unplug" disabledReason={login.place === 'docker' ? DOCKER : undefined} onClick={() => { act.logout(row); }}>Log out…</Button>}
         {login.heldBack && <Button size="compact" icon="shield-check" onClick={() => { act.allow(row); }}>Send login…</Button>}
         {act.charts && <Button size="compact" icon="archive" onClick={() => { act.charts?.(row); }}>Show charts</Button>}
@@ -83,17 +83,16 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
   const goingOf = (id: string) => testing.has(id) ? 'running' : progress?.of.get(id);
   /** `inPanel`: beside the buttons of the panel, which are not said twice. */
   const itemsOf = (row: Source, inPanel: boolean): readonly MenuItem[] => {
-    const { login } = row, none = login.state === 'none' || login.state === 'refused';
+    const { login } = row, none = login.state === 'none' || login.state === 'refused', fixed = isFixed(row), signs = takesLogin(row);
     return [
-      ...(inPanel ? [] : [{ kind: 'action', id: 'refresh', icon: 'refresh', label: 'Refresh', disabled: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } } as const]),
-      { kind: 'action', id: 'test', icon: 'circle-check', label: 'Test', onSelect: () => { act.test(row); } },
+      ...(inPanel || fixed ? [] : [{ kind: 'action', id: 'refresh', icon: 'refresh', label: 'Refresh', disabled: busy ? 'Refresh running' : undefined, onSelect: () => { act.refresh?.([row.id]); } } as const]),
+      ...(fixed ? [] : [{ kind: 'action', id: 'test', icon: 'circle-check', label: 'Test', onSelect: () => { act.test(row); } } as const]),
       ...(act.charts && !inPanel ? [{ kind: 'action', id: 'charts', icon: 'archive', label: 'Show charts', onSelect: () => { act.charts?.(row); } } as const] : []),
       ...(inPanel ? [] : [{ kind: 'action', id: 'copy', icon: 'copy', label: 'Copy address', onSelect: () => { act.copy(row.address); } } as const]),
-      { kind: 'separator', id: 'change' },
-      { kind: 'action', id: 'edit', icon: 'pencil', label: 'Edit…', onSelect: () => { act.edit(row); } },
-      ...(inPanel && none ? [] : [{ kind: 'action', id: 'login', icon: 'key-round', label: none ? 'Log in…' : 'Change login…', onSelect: () => { act.login(row); } } as const]),
-      ...(login.state === 'none' || (inPanel && !none) ? [] : [{ kind: 'action', id: 'logout', icon: 'unplug', label: 'Log out…', disabled: login.place === 'docker' ? DOCKER : undefined, onSelect: () => { act.logout(row); } } as const]),
-      { kind: 'separator', id: 'end' },
+      ...(fixed ? [] : [{ kind: 'separator', id: 'change' } as const, { kind: 'action', id: 'edit', icon: 'pencil', label: 'Edit…', onSelect: () => { act.edit(row); } } as const]),
+      ...(!signs || (inPanel && none) ? [] : [{ kind: 'action', id: 'login', icon: 'key-round', label: none ? 'Log in…' : 'Change login…', onSelect: () => { act.login(row); } } as const]),
+      ...(!signs || login.state === 'none' || (inPanel && !none) ? [] : [{ kind: 'action', id: 'logout', icon: 'unplug', label: 'Log out…', disabled: login.place === 'docker' ? DOCKER : undefined, onSelect: () => { act.logout(row); } } as const]),
+      ...(fixed && inPanel ? [] : [{ kind: 'separator', id: 'end' } as const]),
       { kind: 'action', id: 'remove', icon: 'trash', label: 'Remove…', destructive: true, onSelect: () => { act.remove(row); } },
     ];
   };

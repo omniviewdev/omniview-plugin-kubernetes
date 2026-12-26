@@ -11,33 +11,46 @@ export const CHARTS_PAGE = 'helm-charts', CHART_PAGE = 'helm-chart';
 /** The name that the plugin's catalog gives the type. */
 export const CHART_TYPE = 'helm:charts';
 
-/** One chart everywhere. `source`: `repo:<name>` or `oci:<host>/<path>`. */
+/** One chart everywhere. `source`: `repo:<name>`, `oci:<host>/<path>`, or `hub:<name>` for a repository on Artifact Hub. */
 export type ChartRef = { readonly source: string; /** Which address the repository has that is meant. */ readonly mark?: string | undefined; readonly name: string; readonly version?: string | undefined; readonly digest?: string | undefined; /** The cluster that its page says something of, in a link to it. */ readonly cluster?: string | undefined };
 const REGISTRY = 'oci:';
 export const isRegistry = (source: string) => source.startsWith(REGISTRY);
+/** Artifact Hub as one source, and what the id of each repository there begins with. */
+export const HUB = 'hub', HUB_NAME = 'Artifact Hub';
+export const isHub = (source: string) => source === HUB || source.startsWith('hub:');
 /** A part of the path of a registry can be a token. Then `***` stands for it, and a hash at the end of the id tells two apart that are shown alike. */
 const masked = /^oci:.*~[0-9a-f]{12}$/;
 export const isMasked = (source: string) => masked.test(source);
 const placeOf = (source: string) => source.replace(/^(repo|oci):/, '');
-export const sourceLabel = (source: string) => placeOf(isMasked(source) ? source.slice(0, -13) : source);
+/** A repository of the plugin's own list has a part of the mark of its address at the end of its name, because Helm can have the same name. */
+const kept = /^repo:.*~hub[0-9a-f]{12}$/;
+export const isKept = (source: string) => kept.test(source);
+export const sourceLabel = (source: string) => isHub(source) ? HUB_NAME : placeOf(isMasked(source) ? source.slice(0, -13) : isKept(source) ? source.slice(0, -16) : source);
 const filled = (params: Readonly<Record<string, string | undefined>>) => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
 /** What a link says of the address of a source. A registry has it in its id. */
-export const markOf = (source: string, mark: string | undefined) => isRegistry(source) ? undefined : mark || undefined;
+export const markOf = (source: string, mark: string | undefined) => isRegistry(source) || isHub(source) ? undefined : mark || undefined;
 export const chartTarget = ({ source, mark, name, version, cluster }: ChartRef, more: Params = {}) => ({ page: CHART_PAGE, params: filled({ source, mark, name, version, cluster, ...more }) });
 const addressOf = ({ source, name }: ChartRef) => isRegistry(source) ? `oci://${placeOf(source)}/${name}` : `${placeOf(source)}/${name}`;
+/** Words of a command as a person pastes them. Whatever a shell could take for something else is quoted. */
+const command = (...words: readonly string[]) => words.map(word => /^[A-Za-z0-9@%+=:,./_-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`).join(' ');
+const versionArguments = ({ version }: ChartRef) => version ? ['--version', version] : [];
 /** The arguments of the Helm client for this chart. */
-export const helmArguments = (ref: ChartRef) => `${addressOf(ref)}${ref.version ? ` --version ${ref.version}` : ''}`;
+export const helmArguments = (ref: ChartRef) => command(addressOf(ref), ...versionArguments(ref));
+/** The same for a chart that Artifact Hub names, by the address of its publisher. */
+export const publicArguments = (address: string, ref: ChartRef) => command(...(address.startsWith('oci://') ? [address] : [ref.name, '--repo', address]), ...versionArguments(ref));
 /** The install with this chart chosen. The digest is that of the package which a person looked at. */
-export const installTarget = (ref: ChartRef) => ({ page: INSTALL_PAGE, params: filled({ ...(isRegistry(ref.source) ? { reference: addressOf(ref) } : { repository: sourceLabel(ref.source), mark: ref.mark, chart: ref.name }), version: ref.version, digest: ref.digest }) });
+export const installTarget = (ref: ChartRef) => ({ page: INSTALL_PAGE, params: filled({ ...(isRegistry(ref.source) ? { reference: addressOf(ref) } : isHub(ref.source) ? { hub: ref.source.slice(4), chart: ref.name } : { repository: placeOf(ref.source), mark: ref.mark, chart: ref.name }), version: ref.version, digest: ref.digest }) });
 /** What an address chose, with what a person picked instead. The digest of the address is that of its chart alone. */
 export function withPicked(given: Choice, picked: Partial<Choice>): Choice {
   const other = (['source', 'repository', 'mark', 'chart', 'version', 'reference', 'tag'] as const).some(key => picked[key] !== undefined && picked[key] !== given[key]);
-  return { ...given, ...(other ? { digest: '' } : {}), ...picked };
+  // The name of a repository on Artifact Hub is none of Helm's.
+  const left = given.source === 'hub' && picked.source !== undefined && picked.source !== 'hub' ? { repository: '', chart: '', version: '' } : {};
+  return { ...given, ...(other ? { digest: '' } : {}), ...left, ...picked };
 }
 /** The chart that an address chose for an install. A name without the mark of its address says nothing: the person chooses the repository. */
 export function choiceIn(params: Params, picked: Partial<Choice>): Choice {
-  const { reference = '', mark = '', chart = '', version = '', digest = '' } = params, repository = mark ? params.repository ?? '' : '';
-  return withPicked({ source: reference ? 'oci' : 'repository', repository, mark, chart, version: reference ? '' : version, reference, tag: reference ? version : '', digest }, picked);
+  const { reference = '', mark = '', chart = '', version = '', digest = '', hub = '' } = params, repository = hub || (mark ? params.repository ?? '' : '');
+  return withPicked({ source: hub ? 'hub' : reference ? 'oci' : 'repository', repository, mark, chart, version: reference ? '' : version, reference, tag: reference ? version : '', digest }, picked);
 }
 
 const oneOf = <T extends string>(field: unknown, ...words: readonly T[]) => words.find(word => word === field);
@@ -45,33 +58,38 @@ const yes = (field: unknown) => field === true;
 
 // ---- Search ----
 
-const states = ['ready', 'reading', 'notFetched', 'unreadable', 'tooLarge', 'notListed', 'notFound', 'denied', 'unreachable'] as const;
+const states = ['ready', 'reading', 'notFetched', 'unreadable', 'tooLarge', 'notListed', 'notFound', 'denied', 'unreachable', 'paused'] as const;
 /** What is known of a source, or of the versions of a chart in it. `notListed`: a registry that does not say what it has. */
 export type SourceState = (typeof states)[number];
 export const stateWords: Readonly<Record<Exclude<SourceState, 'ready'>, string>> = {
-  reading: 'Reading', notFetched: 'Not fetched', unreadable: 'Index unreadable', tooLarge: 'Index too large', notListed: 'No listing', notFound: 'Not found', denied: 'Login refused', unreachable: 'Not responding',
+  reading: 'Reading', notFetched: 'Not fetched', unreadable: 'Index unreadable', tooLarge: 'Index too large', notListed: 'No listing', notFound: 'Not found', denied: 'Login refused', unreachable: 'Not responding', paused: 'Paused',
 };
 /** Whether a person can do something about it. That a registry lists nothing is how registries are. */
 export const isFault = (state: SourceState) => state !== 'ready' && state !== 'reading' && state !== 'notListed';
 
 export type Installs = 'known' | 'partial' | 'unknown';
 export type CatalogSource = { readonly id: string; readonly label: string; readonly state: SourceState; readonly charts: number; readonly matched: number; readonly fetched?: string | undefined };
+/** What Artifact Hub says of a chart. */
+export type HubFacts = { /** What the publisher calls itself. Anybody can take any name. */ readonly publisher: string; /** The name of its repository there, which only one has, and the host of that. */ readonly repository: string; readonly host: string; readonly verified: boolean; readonly official: boolean; readonly stars: number; readonly signed: boolean; /** The address of its logo. */ readonly icon?: string | undefined };
+const hubFactsOf = (field: unknown): HubFacts | undefined => { const fields = members(field), publisher = textOf(fields?.publisher), repository = textOf(fields?.repository); return fields && publisher && repository ? { publisher, repository, host: textOf(fields.host) ?? '', verified: yes(fields.verified), official: yes(fields.official), stars: count(fields.stars), signed: yes(fields.signed), icon: textOf(fields.icon) } : undefined; };
 export type CatalogChart = ChartLook & {
-  readonly key: string; readonly source: string; readonly mark?: string | undefined; /** The source as a person knows it. */ readonly label: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
-  readonly created?: string | undefined; readonly versions: number; readonly installed: number; readonly update: boolean;
+  readonly key: string; readonly source: string; readonly mark?: string | undefined; /** The source as a person knows it, and its host. */ readonly label: string; readonly host?: string | undefined; readonly name: string; /** Empty: Artifact Hub names only a pre-release here. */ readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
+  readonly created?: string | undefined; readonly versions: number; readonly installed: number; readonly update: boolean; /** It is from Artifact Hub, and no source has it. */ readonly hub?: HubFacts | undefined;
 };
-export type CatalogPage = { readonly charts: readonly CatalogChart[]; readonly matched: number; readonly total: number; readonly next?: number | undefined; readonly snapshot: string; readonly installs: Installs; readonly sources: readonly CatalogSource[] };
+/** A chart that many people use, as the plugin lists it. */
+export type KnownChart = { readonly source: string; readonly name: string; readonly about?: string | undefined };
+export type CatalogPage = { /** Artifact Hub is one of the sources. */ readonly hub: boolean; readonly known: readonly KnownChart[]; readonly charts: readonly CatalogChart[]; readonly matched: number; readonly total: number; readonly next?: number | undefined; readonly snapshot: string; readonly installs: Installs; readonly sources: readonly CatalogSource[] };
 
 export function catalogOf(body: unknown): CatalogPage | undefined {
   const fields = members(body), snapshot = textOf(fields?.snapshot), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !snapshot || !installs || !Array.isArray(fields.charts)) return undefined;
-  const known = new Map(each(fields.sources, item => ({ id: textOf(item.id), label: textOf(item.label), mark: textOf(item.mark) })).map(item => [item.id, item]));
+  const known = new Map(each(fields.sources, item => ({ id: textOf(item.id), label: textOf(item.label), host: textOf(item.host), mark: textOf(item.mark) })).map(item => [item.id, item]));
   const next = fields.next === undefined ? undefined : count(fields.next);
   return {
-    snapshot, installs, matched: count(fields.matched), total: count(fields.total), next: next || undefined,
+    snapshot, installs, hub: yes(fields.hub), known: each(fields.wellKnown, item => { const source = textOf(item.source), name = textOf(item.name); return source && isHub(source) && name ? { source, name, about: textOf(item.description) } : undefined; }), matched: count(fields.matched), total: count(fields.total), next: next || undefined,
     charts: each(fields.charts, item => {
       const source = textOf(item.source), name = textOf(item.name), version = textOf(item.version);
-      return source && name && version ? { key: `${source}/${name}`, source, mark: markOf(source, known.get(source)?.mark), label: known.get(source)?.label ?? sourceLabel(source), name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
+      return source && name && version ? { key: `${source}/${name}`, source, mark: markOf(source, known.get(source)?.mark), label: known.get(source)?.label ?? sourceLabel(source), host: known.get(source)?.host, name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
         created: instant(item.created), versions: count(item.versions), installed: count(item.installed), update: yes(item.update), icon: textOf(item.icon), sources: texts(item.sources) } : undefined;
     }),
     sources: each(fields.sources, item => {
@@ -79,6 +97,21 @@ export function catalogOf(body: unknown): CatalogPage | undefined {
       return id && state ? { id, label: textOf(item.label) ?? sourceLabel(id), state, charts: count(item.charts), matched: count(item.matched), fetched: instant(item.fetched) } : undefined;
     }),
   };
+}
+
+export type HubPage = { readonly state: 'ready'; readonly charts: readonly CatalogChart[]; readonly total: number; readonly next?: number | undefined } | { readonly state: 'paused'; readonly seconds: number } | { readonly state: 'unreachable' | 'unreadable' | 'stale' };
+/** What Artifact Hub answered. A chart that a source of this computer has too is that of the source. */
+export function hubPageOf(body: unknown): HubPage | undefined {
+  const fields = members(body), state = oneOf(fields?.state, 'ready', 'paused', 'unreachable', 'unreadable', 'stale');
+  if (!fields || !state) return undefined;
+  if (state === 'paused') return { state, seconds: count(fields.seconds) };
+  if (state !== 'ready') return { state };
+  if (!Array.isArray(fields.charts)) return undefined;
+  return { state, total: count(fields.total), next: count(fields.next) || undefined, charts: each(fields.charts, item => {
+    const from = textOf(item.source), name = textOf(item.name), version = textOf(item.version) ?? '', hub = hubFactsOf(item), own = members(item.own), kept = textOf(own?.source), source = kept ?? from;
+    return source && from && isHub(from) && name && hub ? { key: `${source}/${name}`, source, mark: kept ? markOf(kept, textOf(own?.mark)) : undefined, label: kept ? textOf(own?.label) ?? sourceLabel(kept) : HUB_NAME, name, version, app: textOf(item.appVersion), about: textOf(item.description), library: false,
+      deprecated: yes(item.deprecated), created: instant(item.created), icon: textOf(item.icon), sources: texts(item.sources), versions: 0, installed: 0, update: false, hub: kept ? undefined : hub } : undefined;
+  }) };
 }
 
 // ---- Versions ----
@@ -89,12 +122,12 @@ const fitsOf = (field: unknown): Fits => oneOf(field, 'yes', 'no', 'unstated') ?
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly fits: Fits; readonly created?: string | undefined; readonly deprecated: boolean; readonly installed: number };
 /** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
 export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined };
-export type ChartVersions = { readonly state: SourceState; /** What the newest version says of itself. */ readonly icon?: string | undefined; readonly sources: readonly string[]; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
+export type ChartVersions = { readonly state: SourceState; readonly hub?: HubFacts | undefined; /** What the newest version says of itself. */ readonly icon?: string | undefined; readonly sources: readonly string[]; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
-    state, installs, address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
+    state, installs, hub: hubFactsOf(fields.hub), address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
     releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion) } : undefined; }),
   };
@@ -121,6 +154,8 @@ export type Contents = {
   readonly dependencies: readonly Dependency[]; readonly crds: readonly Definition[]; readonly images: readonly ChartImage[]; readonly fields: readonly ValueField[]; readonly remoteSchema: boolean; readonly files: readonly PackageFile[];
   /** How many of a list were left out, by its name. */
   readonly more: Readonly<Record<string, number>>;
+  /** The host of the source. */
+  readonly host?: string | undefined;
   readonly digest: string; /** The source states the same digest. Otherwise it states none. */ readonly stated: boolean; readonly manifestDigest?: string | undefined; readonly provenance: 'unsigned' | 'notVerified' | 'notChecked';
 };
 export function contentsOf(body: unknown): Contents | undefined {
@@ -137,7 +172,7 @@ export function contentsOf(body: unknown): Contents | undefined {
     remoteSchema: yes(fields.remoteSchema),
     files: each(fields.files, item => { const path = textOf(item.path), state = oneOf(item.state, 'text', 'binary', 'large'); return path && state ? { path, state, kind: oneOf(item.kind, ...kinds) ?? 'other', size: count(item.size) } : undefined; }),
     more: Object.fromEntries(Object.entries(more).map(([name, field]) => [name, count(field)])),
-    digest, stated: trust.stated === 'matches', manifestDigest: textOf(trust.manifestDigest), provenance: oneOf(trust.provenance, 'unsigned', 'notVerified') ?? 'notChecked',
+    host: textOf(fields.host), digest, stated: trust.stated === 'matches', manifestDigest: textOf(trust.manifestDigest), provenance: oneOf(trust.provenance, 'unsigned', 'notVerified') ?? 'notChecked',
   };
 }
 export function fileTextOf(body: unknown, path: string): string | undefined {

@@ -1,5 +1,6 @@
 // Package helmcharts lets a person look for charts and into them before one is installed: one search over the indexes of
 // all sources, the versions of a chart, what is in its package, and what changed between two of them. It writes nothing.
+// Artifact Hub is asked by an action of its own, so no other search can send anything (hub.go).
 //
 // It comes before the charts of package helm: Registration takes its own actions and leaves the others. Every package is
 // opened in a process of its own, by package helmreleases. A chart of a registry has no record, so all actions name the
@@ -36,6 +37,7 @@ const (
 	fileAction     = "helm.charts.file"
 	compareAction  = "helm.charts.compare"
 	newerAction    = "helm.charts.newer"
+	hubAction      = "helm.charts.hub"
 )
 
 // IsAction says that this package answers an action of the type of charts.
@@ -55,14 +57,20 @@ type Module struct {
 	indexes    indexes
 	tags       tags
 	packages   packages
+	hub        *hub
 }
 
 // New returns the module. registries lists the registries that the plugin keeps itself. It can be missing.
-func New(registries func() []Registry) *Module { return &Module{registries: registries} }
+func New(registries func() []Registry) *Module { return &Module{registries: registries, hub: newHub()} }
+
+// ListVersions asks a registry which versions of a chart it has, and holds them for what asks nobody.
+func (m *Module) ListVersions(ctx context.Context, reference string) {
+	_, _ = m.tags.of(ctx, reference)
+}
 
 // PluginActions are the same actions without a connection: which releases there are and which Kubernetes is unknown then.
 func (m *Module) PluginActions() *resource.PluginActionRegistration {
-	return &resource.PluginActionRegistration{Actions: descriptors(sdkaction.ScopePlugin), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {
+	return &resource.PluginActionRegistration{Actions: slices.Concat(descriptors(sdkaction.ScopePlugin), hubDescriptors()), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {
 		return m.answer(ctx, req, func() Installs { return Installs{} }, func() string { return "" })
 	}}
 }
@@ -75,7 +83,7 @@ func Registration[T any](former resource.Registration[T], m *Module, o Options[T
 		if !IsAction(req.Action) {
 			return former.Action(ctx, client, req)
 		}
-		if req.TypeTarget == nil {
+		if req.TypeTarget == nil || req.Action == hubAction {
 			return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about the charts of all sources.")
 		}
 		return m.answer(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) }, func() string { return o.Cluster(ctx, client) })
@@ -122,6 +130,12 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		return found.file(text("path"))
 	case compareAction:
 		return m.compare(ctx, asked, text("from"), text("to"))
+	case hubAction:
+		q, err := hubQueryOf(in)
+		if err != nil {
+			return nil, err
+		}
+		return m.hubSearch(ctx, q)
 	case newerAction:
 		charts, err := wantedIn(in["charts"])
 		if err != nil {
@@ -155,6 +169,27 @@ func queryOf(in map[string]any) (query, error) {
 	q.installed, _ = in["installed"].(bool)
 	q.updates, _ = in["updates"].(bool)
 	return q, nil
+}
+
+// hubDescriptors are only of the plugin itself: a question to Artifact Hub is about no cluster and carries none.
+func hubDescriptors() []sdkaction.Descriptor {
+	never := false
+	text := func(description string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
+	}
+	return []sdkaction.Descriptor{{
+		ID: hubAction, Group: "inspection", Order: 160, Label: "Search Artifact Hub", Description: "Send a search to Artifact Hub", Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, OpenWorld: true, Hidden: true, DeadlineSeconds: 180,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{AdditionalProperties: &never, Properties: map[string]sdkaction.SchemaProperty{
+			"query":    text("The words of the person."),
+			"category": {Type: sdkaction.SchemaInteger, Description: "The category of Artifact Hub.", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("11")},
+			"official": {Type: sdkaction.SchemaBoolean, Description: "Only charts of those who make the app."},
+			"sort":     {Type: sdkaction.SchemaString, Description: "The order.", Enum: []string{"match", "stars", "updated"}},
+			"offset":   {Type: sdkaction.SchemaInteger, Description: "How many to leave out.", Minimum: sdkaction.Number("0")},
+			"fresh":    {Type: sdkaction.SchemaBoolean, Description: "Ask, also for what is held."},
+			"held":     {Type: sdkaction.SchemaBoolean, Description: "Answer only from what is held, and ask nobody."},
+		}}.Ptr(),
+	}}
 }
 
 func descriptors(scope sdkaction.Scope) []sdkaction.Descriptor {

@@ -10,9 +10,10 @@ import type { Params } from '../views/facts';
 
 import { useCatalog, useCharts, type Query } from './ask';
 import { CatalogView } from './catalog';
+import { useHub, type HubQuestion } from './hub';
 import { useCompared } from './compared';
-import { chartTarget } from './model';
-import { isShow, isSort, STEP, type Show } from './shows';
+import { chartTarget, HUB } from './model';
+import { isShow, isSort, shelfIn, STEP, type Show } from './shows';
 
 const shows: Readonly<Record<Show, Pick<Query, 'installed' | 'updates' | 'deprecated'>>> = {
   all: { installed: false, updates: false, deprecated: 'any' }, installed: { installed: true, updates: false, deprecated: 'any' }, updates: { installed: false, updates: true, deprecated: 'any' },
@@ -28,9 +29,13 @@ export function Catalog({ context }: { readonly context: CustomPageContextV1 }) 
   // More of the same list, until it is another one.
   const key = JSON.stringify([query, view]), [more, setMore] = useState({ key, steps: 1 }), steps = more.key === key ? more.steps : 1;
   const catalog = useCatalog(plugin, charts, query, steps * STEP[view]), { again } = catalog;
+  // The hub is asked only for what was sent (`hub.ts`). A search was sent with the words that `hub` has: with another key it is another one.
+  const shelf = shelfIn(params.cat), words = text.trim(), asks = catalog.page?.hub === true && show === 'all' && (source === '' || source === HUB);
+  const question = useMemo((): HubQuestion | undefined => !asks ? undefined : shelf ? shelf.question : words && params.hub === words ? { query: words.slice(0, 100) } : undefined, [asks, shelf?.id, words, params.hub]);
+  const hub = useHub(plugin, question, params.sort === 'updated' ? 'updated' : shelf ? 'stars' : 'match', useMemo(() => catalog.page?.sources.map(({ id, state }) => `${id} ${state}`).join('\n'), [catalog.page]));
   // The indexes and the releases can change while a person is elsewhere, and both are on this computer.
   useEffect(() => { window.addEventListener('focus', again); return () => { window.removeEventListener('focus', again); }; }, [again]);
-  return <CatalogView catalog={catalog} view={view} show={show} sort={sort} text={text} source={source} now={now} cluster={params.cluster} compared={compared}
+  return <CatalogView catalog={catalog} hub={hub} shelf={shelf} view={view} show={show} sort={sort} text={text} source={source} now={now} cluster={params.cluster} compared={compared}
     change={(next: Params) => { setParams(written({ ...params, ...next })); }} showMore={() => { setMore({ key, steps: steps + 1 }); }}
     open={ref => { openPage?.(chartTarget({ ...ref, cluster: params.cluster })); }} openSources={of => { openPage?.({ page: SOURCES_PAGE, params: written({ source: of }) }); }} openReleases={() => { openPage?.({ page: ALL_RELEASES_PAGE }); }} />;
 }

@@ -66,6 +66,9 @@ func Release(namespace, name string, revision int, status string, extra map[stri
 	}
 }
 
+// KeepSource keeps nothing.
+func (c *Connection) KeepSource(string, string, string, string) error { return nil }
+
 // Operate gives the login of the test server. Nobody closes the connection of a test.
 func (c *Connection) Operate(ctx context.Context, work func(context.Context, host.Access)) error {
 	work(context.WithoutCancel(ctx), c.access)

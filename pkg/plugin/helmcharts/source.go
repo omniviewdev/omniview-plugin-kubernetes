@@ -25,6 +25,8 @@ var (
 	maskedID = regexp.MustCompile(`^(oci:[a-z0-9.-]{1,253}(?::[0-9]{1,5})?(?:/(?:\*\*\*|[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?)){1,16})~[0-9a-f]{12}$`)
 )
 
+const hubKind = "hub"
+
 const (
 	repositoryPrefix = "repo:"
 	registryPrefix   = "oci:"
@@ -37,7 +39,7 @@ type Registry struct{ ID, Name, Address string }
 // source is a place that charts come from. It has one id everywhere.
 type source struct {
 	id, label string
-	// name is that of the repository in the file of Helm.
+	// name is that of the repository in the file of Helm, or on Artifact Hub.
 	name string
 	// path is where its index is. A registry has none.
 	path string
@@ -50,8 +52,11 @@ type source struct {
 func (s source) registry() bool { return strings.HasPrefix(s.id, registryPrefix) }
 
 func (s source) kind() string {
-	if s.registry() {
+	switch {
+	case s.registry():
 		return "registry"
+	case strings.HasPrefix(s.id, hubPrefix):
+		return hubKind
 	}
 	return "repository"
 }
@@ -94,7 +99,7 @@ func (m *Module) configured() ([]source, error) {
 			continue
 		}
 		paths = append(paths, r.Index)
-		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Name, 253), name: r.Name, path: r.Index, address: r.Address, mark: r.Mark})
+		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Label, 253), name: r.Name, path: r.Index, address: r.Address, mark: r.Mark})
 	}
 	if m.registries != nil {
 		for _, r := range m.registries() {
@@ -112,6 +117,12 @@ func refused(code, field, text string) error {
 // sourceOf answers the source of an id. A chart can be opened from a registry that nobody configured.
 // With a mark it has to be the one with that address: another one can have taken its name.
 func (m *Module) sourceOf(id, mark string) (source, error) {
+	if hubSource.MatchString(id) {
+		if !m.hub.listed() {
+			return source{}, errHubRemoved
+		}
+		return source{id: id, label: hubLabel, name: strings.TrimPrefix(id, hubPrefix)}, nil
+	}
 	open := registryID.MatchString(id)
 	if !open && !strings.HasPrefix(id, repositoryPrefix) && !maskedID.MatchString(id) {
 		return source{}, refused("INVALID_INPUT", "source", "This is no source of charts.")
@@ -155,12 +166,17 @@ type place struct {
 	source source
 	// url and digest are what the index says. A registry says nothing before it is asked.
 	url, digest string
+	// home is the address of the repository of a chart of Artifact Hub.
+	home string
 }
 
 func (m *Module) place(ctx context.Context, s source, r ref) (place, error) {
 	is := place{ref: r, source: s}
-	if s.registry() {
+	switch s.kind() {
+	case "registry":
 		return is, nil
+	case hubKind:
+		return m.hubPlace(ctx, is)
 	}
 	x, state, err := m.indexes.load(ctx, s.path)
 	if err != nil {
@@ -184,8 +200,17 @@ func (m *Module) place(ctx context.Context, s source, r ref) (place, error) {
 	return is, nil
 }
 
-func (p place) fetch(ctx context.Context) (host.Package, error) {
-	if p.source.registry() {
+func (m *Module) fetch(ctx context.Context, p place) (host.Package, error) {
+	switch p.source.kind() {
+	case hubKind:
+		found, err := m.hub.fetch(ctx, p.url, p.Version, p.digest, hubLabel)
+		// Over https the package is compared when it is opened.
+		if err == nil && strings.HasPrefix(p.url, "oci://") && p.digest != "" && found.ManifestDigest != "sha256:"+p.digest && digestOf(found.Data) != "sha256:"+p.digest {
+			return found, refused("CONFLICT", "digest", "The registry has another package than the one that Artifact Hub states.")
+		}
+		found.Repository = p.home
+		return found, err
+	case "registry":
 		return helm.FetchChart(ctx, host.ChartRef{Reference: p.source.reference(p.Name), Version: p.Version})
 	}
 	return helm.FetchIndexed(ctx, host.ChartRef{Repository: p.source.name, Chart: p.Name, Version: p.Version, Mark: p.source.mark}, p.url, p.digest)

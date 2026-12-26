@@ -217,7 +217,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
   const title = shown ?? (past && { ...past, chart: stored?.version && older ? { name: '', from: older, to: stored.version } : undefined });
   const way: PageHeaderCommand[] = (run || seen) && !none ? [{ id: 'release', label: 'Open release', icon: 'package', onSelect: act.openRelease }] : [];
   return <ViewFrame label={`Run of ${release.name}`} fill header={<ChangeHeader title={title ? titleOfRun(title, release.name) : `Run of ${release.name}`} crumb="Rollout" icon="activity" facts={facts} act={act} state={headerState(read, seen, past && pastFace(past, stored))} secondary={way}
-    lines={shown ? [...(shown.operation === 'install' && shown.chart ? [{ text: `${shown.chart.name} ${shown.chart.to}` }] : []), { text: revStep(shown.base ?? shown.from, shown.result) }, { text: blind ? clock(shown.started, true) : spent(shown.started, over || now), icon: 'clock' }]
+    lines={shown ? [...(shown.operation === 'install' && shown.chart ? [{ text: `${shown.chart.name} ${shown.chart.to}` }] : []), ...(shown.chart?.origin ? [{ text: shown.chart.origin, icon: 'database' as const }] : []), { text: revStep(shown.base ?? shown.from, shown.result) }, { text: blind ? clock(shown.started, true) : spent(shown.started, over || now), icon: 'clock' }]
       // The time in the record of an uninstall is that of the change before it.
       : past ? [{ text: revStep(past.from, past.revision) }, ...(past.operation === 'uninstall' ? [] : [{ text: when(past.at, now), icon: 'clock' as const }])] : []} />}>
     <div className={styles.run}>

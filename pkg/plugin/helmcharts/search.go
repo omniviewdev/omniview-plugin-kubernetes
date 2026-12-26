@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -67,7 +68,7 @@ type searched struct {
 }
 
 func (s searched) answer() map[string]any {
-	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "mark": s.mark, "state": s.state, "charts": int64(0)}
+	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "host": hostOf(s.address), "mark": s.mark, "state": s.state, "charts": int64(0)}
 	if s.index != nil {
 		out["charts"], out["fetched"] = int64(len(s.index.charts)), s.index.at.Format(time.RFC3339)
 	}
@@ -178,7 +179,10 @@ func (m *Module) search(ctx context.Context, q query, installs Installs) (map[st
 		one["matched"] = int64(s.matched)
 		told[i] = one
 	}
-	out := map[string]any{"charts": charts, "matched": int64(len(found)), "total": int64(total), "snapshot": digestOf([]byte(snapshot)), "installs": installs.state(), "sources": told}
+	out := map[string]any{"charts": charts, "matched": int64(len(found)), "total": int64(total), "snapshot": digestOf([]byte(snapshot)), "installs": installs.state(), "sources": told, "hub": m.hub.listed()}
+	if q.offset == 0 && len(q.words) == 0 && out["hub"] == true {
+		out["wellKnown"] = m.suggested(sources)
+	}
 	if end := q.offset + len(page); end < len(found) {
 		out["next"] = int64(end)
 	}
@@ -264,11 +268,23 @@ func (m match) answer() map[string]any {
 	if c.library {
 		kind = "library"
 	}
+	about := c.description
+	if v.deprecated {
+		about, _ = givenUp(about) // A mark says it.
+	}
 	return map[string]any{
-		"source": m.source.id, "name": c.name, "version": v.text, "appVersion": v.app, "description": shortened(c.description), "type": kind,
+		"source": m.source.id, "name": c.name, "version": v.text, "appVersion": v.app, "description": shortened(about), "type": kind,
 		"deprecated": v.deprecated, "created": instant(v.created), "versions": int64(len(c.versions)), "installed": int64(m.installed), "update": m.update,
 		"icon": c.icon, "sources": manifests.List(c.sources),
 	}
+}
+
+var givenUpText = regexp.MustCompile(`(?i)^[^\pL\pN]*deprecated\b[^\pL\pN]*`)
+
+// givenUp takes the word off a description that begins with it, which is how many authors say that they gave a chart up.
+func givenUp(text string) (rest string, said bool) {
+	rest = givenUpText.ReplaceAllString(text, "")
+	return rest, rest != text
 }
 
 func shortened(text string) string {
@@ -313,8 +329,23 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 	state, partial := ready, false
 	var icon string
 	var sources []string
-	known := !s.registry()
-	if known {
+	known := s.kind() == "repository"
+	var ofHub map[string]any
+	switch {
+	case s.kind() == hubKind:
+		p, err := m.hub.chart(ctx, s, name, "")
+		fault := hubFault{}
+		switch {
+		case errors.As(err, &fault):
+			if state = fault.state; state == unreadable {
+				state = away
+			}
+		case err != nil:
+			return nil, err
+		default:
+			list, ofHub, icon, s.address = p.list(), p.facts(), p.icon(), p.Repository.URL
+		}
+	case known:
 		var x *index
 		if x, state, err = m.indexes.load(ctx, s.path); err != nil {
 			return nil, err
@@ -326,7 +357,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 				state = notFound
 			}
 		}
-	} else {
+	default:
 		found, err := m.tags.of(ctx, s.reference(name))
 		if err != nil {
 			if state = stateOf(err); state == "" {
@@ -355,7 +386,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 		}
 		told = append(told, one)
 	}
-	return map[string]any{"address": s.address, "mark": s.mark, "label": s.label, "icon": icon, "sources": manifests.List(sources), "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+	return map[string]any{"hub": ofHub, "address": s.address, "mark": s.mark, "label": s.label, "icon": icon, "sources": manifests.List(sources), "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.
