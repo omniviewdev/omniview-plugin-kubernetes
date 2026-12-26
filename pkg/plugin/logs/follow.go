@@ -62,7 +62,7 @@ type podReads struct {
 	flights map[string]*podRead
 	// holds are the openings that are not made again for a while (hold).
 	holds map[string]heldOpening
-	// over are the containers, by their instance, whose followed stream has ended, and when (ended).
+	// over are the containers, by their instance, whose log a follow has told as far as it will be, and when (ended).
 	over map[string]time.Time
 }
 
@@ -91,8 +91,8 @@ func holdKey(req openRequest) string {
 	return instanceKey(req) + "/" + strconv.FormatInt(req.resume.After.UnixNano(), 10) + "/" + strconv.Itoa(req.resume.SkipAt)
 }
 
-// ended notes that a followed stream of the container has ended: one that is opened again is asked about first, whether it delivered a
-// line or none. What ended longer ago than the longest hold is forgotten.
+// ended notes that a follow of the container has told its log as far as it will: one that is opened again is asked about first, whether it
+// delivered a line or none, and is not followed by name where it does not run. What ended longer ago than the longest hold is forgotten.
 func (r *podReads) ended(key string, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -107,7 +107,7 @@ func (r *podReads) ended(key string, now time.Time) {
 	r.over[key] = now
 }
 
-// hasEnded says that a followed stream of the container has ended before.
+// hasEnded says that a follow of the container has ended with all it will have of it.
 func (r *podReads) hasEnded(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -347,6 +347,7 @@ func lineTime(line []byte) (int64, bool) {
 
 // finish ends the follow for good: partial is the last line of a log that nothing more will be read of, and it is the one a person looks for before a crash.
 func (f *containerFollow) finish(end error, partial []byte) {
+	f.k.gets.ended(instanceKey(f.req), f.k.clock.Now())
 	if len(partial) > 0 {
 		f.out = f.keep(append(partial, '\n'))
 	}
@@ -401,7 +402,6 @@ func (f *containerFollow) over(cause error, partial []byte) {
 		return
 	}
 	f.ended = f.k.gets.mark()
-	f.k.gets.ended(instanceKey(f.req), f.k.clock.Now())
 	f.pursue(cause, partial)
 }
 
@@ -578,6 +578,7 @@ func (f *containerFollow) replacedByLog(fate containerFate) (bool, error) {
 // lose says that the rest of the container's log is lost, after whatever is still to be taken, and ends the stream of that container for good: cleanly, so that
 // the session does not open the same container again, which would say the gap a second time. It waits for the new instance that the pod watch gives it.
 func (f *containerFollow) lose() {
+	f.k.gets.ended(instanceKey(f.req), f.k.clock.Now())
 	f.say(lostText)
 	f.end = io.EOF
 }
@@ -754,6 +755,14 @@ func (f *containerFollow) opened(body io.ReadCloser, pod *corev1.Pod) (io.ReadCl
 	}
 	if f.req.resume != nil && read && fate.instance == f.req.instance && !fate.running && !byLog {
 		f.k.gets.hold(holdKey(f.req), f.k.clock.Now())
+	}
+	// A container that has told its log, does not run and will be started again has nothing more to give. The kubelet serves the next one's under its name
+	// before the status names it, so the name is not followed: the pod watch opens the next container when it tells of it.
+	if read && fate.instance == f.req.instance && !fate.running && fate.restarts && f.k.gets.hasEnded(instanceKey(f.req)) {
+		// It is remembered for as long as it is asked for: a back-off lasts as long as a hold.
+		f.k.gets.ended(instanceKey(f.req), f.k.clock.Now())
+		_ = body.Close()
+		return nil, errAnotherContainer
 	}
 	if !replaced && !byLog {
 		f.src = bufio.NewReaderSize(&goneGuard{src: body}, lineBuffer)

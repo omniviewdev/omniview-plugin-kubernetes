@@ -182,6 +182,7 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	if result.err == nil {
 		diag.EndSpan(span, nil, false)
 		log.Debugw(base, "native log stream opened", "follow", req.follow, "include_previous", req.previous)
+		k.catalogs.read(target.origin.connection+"/"+sourceID(target.namespace, target.pod, target.container), req.instance)
 		return result.reader, nil
 	}
 	failure, expected := k.failure(base, log, "open", req.previous, result.err)

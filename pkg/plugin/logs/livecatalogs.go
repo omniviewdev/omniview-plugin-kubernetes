@@ -19,6 +19,31 @@ type originKey struct {
 type liveCatalogs struct {
 	mu       sync.RWMutex
 	byOrigin map[originKey][]*catalog
+	// opened is, for each container that a kind has opened a stream of, the instance it opened last, by "connection/namespace/pod/container".
+	opened map[string]string
+}
+
+// read notes that a stream of this instance of the container was opened.
+func (l *liveCatalogs) read(container, instance string) {
+	if l == nil || instance == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.opened == nil {
+		l.opened = map[string]string{}
+	}
+	l.opened[container] = instance
+}
+
+// lastRead is the instance of the container that a stream was last opened of, and empty where none was.
+func (l *liveCatalogs) lastRead(container string) string {
+	if l == nil {
+		return ""
+	}
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	return l.opened[container]
 }
 
 // add registers the catalog of a session on the origin. The function it returns takes it out again.
