@@ -1,4 +1,4 @@
-import { Badge, Chip, Disclosure, IconButton, LoadingBody, Status, Text, tip } from '@omniviewdev/kit';
+import { Badge, Button, Chip, Disclosure, IconButton, LoadingBody, Status, Text, tip } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
 import { Masked, Unknown } from '../helm';
@@ -10,7 +10,7 @@ import { entrySaid, entryWord } from './says';
 import { endOf, titleOf } from './words';
 
 /** Where an object is said: its kind and name, and its namespace. */
-export const ObjectName = ({ object }: { readonly object: KubeObject }) => <span className={styles.line}><Text>{titleOf(object)}</Text>{object.namespace && <Text tone="muted">{object.namespace}</Text>}{object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
+export const ObjectName = ({ object, open }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined }) => <span className={styles.line}>{open ? <Button size="row" variant="ghost" onClick={open}>{titleOf(object)}</Button> : <Text>{titleOf(object)}</Text>}{object.namespace && <Text tone="muted">{object.namespace}</Text>}{object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
 export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
 const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><code className={styles.path} {...tip(path)}>{endOf(path, 40, '.')}</code>
   <span className={styles.sides}>{hidden ? <><Masked label="Hidden" /><Text tone="muted">Hidden</Text></> : change === 'order' ? <Text tone="muted">Other order</Text> : <><Value value={from} /><Text tone="muted">→</Text><Value value={to} /></>}</span></li>;

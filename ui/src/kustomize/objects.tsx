@@ -1,4 +1,4 @@
-import { CodeEditor, DataTable, DiffEditor, EmptyState, InspectorPanel, LoadingBody, Notice, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, CodeEditor, DataTable, DiffEditor, EmptyState, InspectorPanel, LoadingBody, Notice, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { Masked } from '../helm';
@@ -9,9 +9,9 @@ import styles from './kustomize.module.css';
 import { verdictOf } from './says';
 import { titleOf } from './words';
 
-const columns: readonly DataTableColumn<KubeObject>[] = [
+const columnsOf = (open: (key: string) => void): readonly DataTableColumn<KubeObject>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', text: ({ kind }) => kind, cell: ({ kind }) => kind },
-  { id: 'name', header: 'Name', fit: 'id', required: true, text: ({ name, generated }) => generated ? `${name} Generated` : name, cell: ({ name, generated }) => <span className={styles.line}><Text>{name}</Text>{generated && <Text tone="muted">Generated</Text>}</span> },
+  { id: 'name', header: 'Name', fit: 'id', required: true, text: ({ name, generated }) => generated ? `${name} Generated` : name, cell: item => { const { name, generated } = item; return <span className={styles.line}><Button size="row" variant="ghost" onClick={() => { open(objectKey(item)); }}>{name}</Button>{generated && <Text tone="muted">Generated</Text>}</span>; } },
   { id: 'namespace', header: 'Namespace', fit: 'id', text: ({ namespace }) => namespace ?? '', cell: ({ namespace }) => namespace ?? <Text tone="muted">–</Text> },
   { id: 'file', header: 'File', fit: 'flex', text: ({ file }) => file ?? '', cell: ({ file }) => file ?? <Text tone="muted">Unknown</Text> },
 ];
@@ -52,7 +52,7 @@ export function YamlOfBoth({ from, to, before, after, differs, close, ...at }: O
 }
 
 export function ObjectList({ items, chosen, choose, ...asked }: Props) {
-  const object = useMemo(() => items?.find(item => objectKey(item) === chosen), [items, chosen]);
+  const object = useMemo(() => items?.find(item => objectKey(item) === chosen), [items, chosen]), columns = useMemo(() => columnsOf(choose), [choose]);
   if (!items) return <LoadingBody label="Objects" columns={4} />;
   if (!items.length) return <EmptyState compact icon="box" title="No objects" />;
   return <div className={styles.objects} data-open={object !== undefined || undefined}>

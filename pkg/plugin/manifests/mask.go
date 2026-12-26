@@ -30,7 +30,28 @@ const (
 )
 
 // Masker applies the rules. A closed one tells no value.
-type Masker struct{ Closed bool }
+type Masker struct {
+	Closed bool
+	// Labels tells the value of every label whose name does not speak of a secret and that does not look random. Without it that is
+	// so for the standard ones alone. It is for manifests that a person wrote: a chart puts values into its labels.
+	Labels bool
+}
+
+var secretive = regexp.MustCompile(`(?i)pass|secret|token|key|cred|auth|private|cert`)
+
+// anyLabel is the rule of a label that nobody defined.
+var anyLabel = &rule{show: func(value any) (string, bool) {
+	text, ok := labelRule.show(value)
+	return text, ok && Tellable(text)
+}}
+
+// field is the rule of a named place.
+func (m Masker) field(r *rule, name string) *rule {
+	if own := r.field(name); own != nil || !m.Labels || r != labelsRule || secretive.MatchString(name) {
+		return own
+	}
+	return anyLabel
+}
 
 var plainName = regexp.MustCompile(`^[/._]{0,2}[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$`)
 
@@ -98,7 +119,7 @@ func (m Masker) mask(r *rule, value any, hidden *int) any {
 					*hidden++
 					label = "<hidden name " + strconv.Itoa(unnamed) + ">"
 				}
-				out[label] = m.mask(r.fields[name], v[name], hidden)
+				out[label] = m.mask(m.field(r, name), v[name], hidden)
 			}
 			return out
 		}

@@ -260,4 +260,20 @@
       padding-inline-start: 0;
     }
   }
+  /* So little height is left that the lists have to keep theirs, and the page scrolls. */
+  @media (height < 560px) {
+    .whole,
+    .compare {
+      overflow: auto;
+    }
+
+    .split {
+      min-block-size: 440px;
+    }
+
+    .compare > .objects {
+      flex: none;
+      block-size: 320px;
+    }
+  }
 }

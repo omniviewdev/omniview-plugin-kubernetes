@@ -32,8 +32,23 @@ it('a kustomization stands as what is wrong in it and below it', () => {
     one('unsaid', 'overlay', ['beyond'], [], true), one('later', 'overlay', [], ['invented']), one('half', 'overlay', ['remote', 'later'], [], true),
   ];
   expect(Object.fromEntries(standingsOf(items))).toEqual({ remote: 'unrendered', above: 'unrendered', typo: 'broken', mixed: 'broken', circle: 'broken', unsaid: 'unknown', later: 'unknown', half: 'unknown' });
-  expect(factsOf(items, false, 0)).toEqual(['10 kustomizations', '3 broken', '2 not rendered', '3 unknown']);
+  expect(factsOf(items, false, 0)).toEqual(['10 kustomizations', '3+ broken', '2+ not rendered', '3+ unknown']);
   expect(factsOf(items.slice(0, 1), true, 1)).toEqual(['1+ kustomizations', '1 folder not read']);
+});
+
+it('counts and marks what a build found, and claims a number only when all are built', () => {
+  const items = [one('prod', 'overlay', ['base', 'tls']), one('dev', 'overlay', ['base', 'tls']), one('base', 'base'), one('tls', 'component'), one('far', 'overlay', [], ['remote'])];
+  const none: readonly Problem[] = [], fault = (path: string) => [problem('target', { file: `${path}/kustomization.yaml`, field: 'patches' })];
+  expect(factsOf(items, false, 0)).toEqual(['5 kustomizations', '1+ not rendered']);
+  // The fault is of the base, so all that use it are broken too.
+  const ofBase = new Map([['prod', fault('base')]]);
+  expect(Object.fromEntries(standingsOf(items, ofBase))).toEqual({ prod: 'broken', dev: 'broken', base: 'broken', far: 'unrendered' });
+  expect(factsOf(items, false, 0, ofBase)).toEqual(['5 kustomizations', '3 broken', '1 not rendered']);
+  // One that a component does to its user says nothing of the others.
+  expect(Object.fromEntries(standingsOf(items, new Map([['prod', fault('tls')]])))).toEqual({ prod: 'broken', far: 'unrendered' });
+  expect(factsOf(items, false, 0, new Map([['prod', none], ['dev', none]]))).toEqual(['5 kustomizations', '1+ not rendered']);
+  expect(factsOf(items, false, 0, new Map([['prod', none], ['dev', none], ['base', none]]))).toEqual(['5 kustomizations', '1 not rendered']);
+  expect(factsOf(items, true, 0, new Map([['prod', none], ['dev', none], ['base', none]]))).toEqual(['5+ kustomizations', '1+ not rendered']);
 });
 
 it('says who uses one, and that nobody does only when all was read', () => {

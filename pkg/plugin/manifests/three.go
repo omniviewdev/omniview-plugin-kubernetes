@@ -214,7 +214,7 @@ func (w addedWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 				if !r.names(name) {
 					label = hiddenName
 				}
-				w.compare(join(path, label), r.field(name), [sides]any{member(groups[stored], name), member(groups[live], name), member(groups[after], name)}, w.member(by, name), depth+1)
+				w.compare(join(path, label), w.field(r, name), [sides]any{member(groups[stored], name), member(groups[live], name), member(groups[after], name)}, w.member(by, name), depth+1)
 			}
 			return
 		}
@@ -381,7 +381,7 @@ func (w threeWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 				if goes && next[stored] == any(missing{}) {
 					continue // A default of the cluster goes with the part that it was made for.
 				}
-				w.compare(join(path, label), r.field(name), next, w.member(by, name), depth+1)
+				w.compare(join(path, label), w.field(r, name), next, w.member(by, name), depth+1)
 			}
 			return
 		}

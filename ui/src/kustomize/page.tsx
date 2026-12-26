@@ -1,17 +1,17 @@
 import { Button, Chip, EmptyState, Link, LoadingBody, MiddleEllipsis, Notice, PageHeader, SearchField, Select, Status, TabPanel, Tabs, Text, Tree, ViewFrame } from '@omniviewdev/kit';
 import type { CustomPageContextV1, CustomPageV1, PickFolderResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { useAnswer, useReturns } from './ask';
 import { Compare } from './compare';
 import { EntryList } from './entries';
-import { entriesIn, entryKey, foldersIn, KUSTOMIZE_PAGE, objectsIn, treeIn, type Entry, type Folder, type Kustomization } from './facts';
+import { entriesIn, entryKey, foldersIn, KUSTOMIZE_PAGE, objectsIn, treeIn, type Entry, type Folder, type Kustomization, type Problem } from './facts';
 import styles from './kustomize.module.css';
 import { ObjectList } from './objects';
 import { Problems } from './problems';
 import { useSteps } from './steps';
 import { between, groupId, nodesOf, placeOf } from './tree';
-import { absentWord, factsOf, usersWord, verdictOf } from './says';
+import { absentWord, factsOf, usersWord, verdictOf, type Outcomes } from './says';
 import { choicesOf, roleWords } from './words';
 
 type Params = Readonly<Record<string, string | undefined>>;
@@ -48,10 +48,12 @@ function Folders({ adding: { action: add, note }, folders, fault }: { readonly a
 
 const Head = ({ item: { path, role, file }, top, children }: { readonly item: Kustomization; readonly top: string; readonly children?: ReactNode }) => <div className={styles.head}><span className={styles.title}><MiddleEllipsis path>{path === '.' ? top : path}</MiddleEllipsis></span><Chip size="small" tone="muted">{roleWords[role]}</Chip><Text tone="muted">{file}</Text>{children}</div>;
 
-type DetailProps = PageProps & { readonly folder: Folder; readonly item: Kustomization; /** The whole folder was read. */ readonly whole: boolean; readonly turn: number; readonly refresh: () => void; readonly change: (next: Params) => void };
-function Detail({ context: { plugin, route: { params } }, folder: { id: folder, name: top }, item, whole, turn, refresh, change }: DetailProps) {
+type DetailProps = PageProps & { readonly folder: Folder; readonly item: Kustomization; /** The whole folder was read. */ readonly whole: boolean; readonly turn: number; readonly refresh: () => void; readonly change: (next: Params) => void; /** What came of the build. */ readonly tell: (path: string, turn: number, problems: readonly Problem[]) => void };
+function Detail({ context: { plugin, route: { params } }, folder: { id: folder, name: top }, item, whole, turn, refresh, change, tell }: DetailProps) {
   const { path, role, file, problems: own } = item, input = role === 'component' ? undefined : { folder, path }, tab = params.tab === 'objects' ? 'objects' : 'entries', [open, setOpen] = useState(nothing);
   const entries = useAnswer(plugin, 'kustomize.entries', input, entriesIn, turn), objects = useAnswer(plugin, 'kustomize.result', input, objectsIn, turn);
+  const { value: built, reading: building } = objects;
+  useEffect(() => { if (built && !building) tell(path, turn, built.problems); }, [tell, path, turn, built, building]);
   const explained = useSteps(plugin, folder, path, turn, entries.value?.items ?? none, open);
   const toggle = useCallback((key: string, on: boolean) => { setOpen(last => { const next = new Set(last); if (on) next.add(key); else next.delete(key); return next; }); }, []);
   // A kustomization that cannot be read has entries, and nobody knows which.
@@ -80,13 +82,16 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
   const { last: tree, fault, reading } = useAnswer(plugin, 'kustomize.read', useMemo(() => ({ folder: folder.id }), [folder.id]), treeIn, turn);
   const [words, find] = useState(''), [open, setOpen] = useState<ReadonlySet<string>>(() => new Set((['overlay', 'base', 'component'] as const).map(groupId))), [place, setPlace] = useState<string>();
   const items = tree?.items, item = params.path ? items?.find(({ path }) => path === params.path) : items?.find(({ role, broken }) => role === 'overlay' && !broken) ?? items?.[0];
-  const nodes = useMemo(() => nodesOf(items ?? [], words.trim() ? new Set() : open, folder.name, words), [items, open, folder.name, words]);
+  // Files that are read again can be mended, so what came of the former ones is forgotten.
+  const [told, setTold] = useState<{ readonly turn: number; readonly of: Outcomes }>(), outcomes = told?.turn === turn ? told.of : undefined;
+  const tell = useCallback((path: string, at: number, found: readonly Problem[]) => { setTold(last => ({ turn: at, of: new Map([...(last?.turn === at ? last.of : []), [path, found]]) })); }, []);
+  const nodes = useMemo(() => nodesOf(items ?? [], words.trim() ? new Set() : open, folder.name, words, outcomes), [items, open, folder.name, words, outcomes]);
   // The same one can stand in more places. The one that was pressed is it for as long as it is there.
   const selected = item && (place?.endsWith(between + item.path) && !words.trim() ? place : placeOf(item));
   const change = (next: Params) => { setParams(written({ ...params, ...next })); }, choose = (path: string) => { change({ path, tab: params.tab, object: undefined }); };
   const problems = tree?.problems ?? [], whole = !tree?.cut && !problems.length, comparable = items?.filter(({ role }) => role !== 'component') ?? [];
   if (params.view === 'compare' && items?.length) return <Compare context={context} folder={folder} items={items} comparable={comparable} whole={whole} turn={turn} refresh={refresh} />;
-  const facts = tree && factsOf(tree.items, tree.cut, problems.length).map(text => ({ text }));
+  const facts = tree && factsOf(tree.items, tree.cut, problems.length, outcomes).map(text => ({ text }));
   return <ViewFrame label={folder.name} fill resetKey={folder.id} header={<PageHeader title={folder.name} tile={{ icon: 'layers', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { context.openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: folder.name }]} facts={facts}
     commands={{ secondary: [...(comparable.length > 1 ? [{ id: 'compare', label: 'Compare…', icon: 'git-compare' as const, onSelect: () => { setParams(written({ folder: folder.id, view: 'compare', path: item && item.role !== 'component' ? item.path : undefined }), { history: 'push' }); } }] : []), { id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && items !== undefined, onSelect: refresh }] }} />}>
     {problems.length > 0 && !items?.length ? <EmptyState icon="triangle-alert" title={verdictOf(problems[0].code).word} action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
@@ -99,7 +104,7 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
           {(tree.cut || problems.length > 0 || fault) && <div className={styles.foot}>{fault && <Status role="attention">Not refreshed</Status>}{problems.slice(0, 3).map(({ code, file }) => <span key={file} className={styles.line}><Text>{file}</Text><Status role={verdictOf(code).role}>{verdictOf(code).word}</Status></span>)}{tree.cut && <Text tone="muted">{`First ${items.length.toLocaleString('en-US')}`}</Text>}</div>}
         </div>
         <div className={styles.pick}><Select label="Kustomization" value={item?.path ?? ''} onValueChange={choose} options={[...(item ? [] : [{ value: '', label: params.path ?? '', disabled: true }]), ...choicesOf(items, folder.name)]} /></div>
-        {item ? <Detail key={item.path} context={context} folder={folder} item={item} whole={whole} turn={turn} refresh={refresh} change={change} /> : <EmptyState icon="layers" title={absentWord(whole)} />}
+        {item ? <Detail key={item.path} context={context} folder={folder} item={item} whole={whole} turn={turn} refresh={refresh} change={change} tell={tell} /> : <EmptyState icon="layers" title={absentWord(whole)} />}
       </div></div>}
   </ViewFrame>;
 }

@@ -64,8 +64,8 @@ type template struct {
 	led       map[Key]bool
 	variables []variable
 	// renewed are the files that Kubernetes writes again in a Pod that runs.
-	renewed   []variable
-	files     map[string][]mounted // of each volume, by its name
+	renewed []variable
+	files   map[string][]mounted // of each volume, by its name
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
 	claims, ephemeral []placedClaim
 }

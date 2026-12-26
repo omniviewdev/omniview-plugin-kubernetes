@@ -19,9 +19,27 @@ const unknown: Verdict = { word: 'Unknown', standing: 'unknown', retry: true };
 export const standingFaces = { broken: { role: 'error', label: 'Broken' }, unrendered: { role: 'attention', label: 'Not rendered' }, unknown: { role: 'attention', label: 'Unknown' } } as const satisfies Record<Standing, { readonly role: Tone; readonly label: string }>;
 export const verdictOf = (code: string): Verdict & { readonly role: Tone } => { const verdict = Object.hasOwn(codes, code) ? codes[code] : unknown; return { ...verdict, role: standingFaces[verdict.standing].role }; };
 
+/** What came of the ones that a person opened, by their paths. Much of what Kustomize refuses shows only when it builds, so the files alone never say how many are broken. */
+export type Outcomes = ReadonlyMap<string, readonly Problem[]>;
+const unopened: Outcomes = new Map();
+/** The kustomizations with what a build found. It stands at the one whose file it names, and so at all that use that one. What fails in a component is of the one that was built: another one can use it well. */
+function withOutcomes(items: readonly Kustomization[], outcomes: Outcomes): readonly Kustomization[] {
+  const more = new Map<string, readonly Problem[]>();
+  for (const [path, problems] of outcomes) for (const problem of problems) {
+    const at = items.find(({ file, role }) => file === problem.file && role !== 'component')?.path ?? path;
+    more.set(at, [...more.get(at) ?? [], problem]);
+  }
+  if (!more.size) return items;
+  const known = new Map(items.map(item => [item.path, item]));
+  return items.map(item => {
+    const seen = new Set([item.path]);
+    for (const path of seen) for (const use of known.get(path)?.uses ?? []) seen.add(use.path);
+    return [...seen].some(path => more.has(path)) ? { ...item, broken: true, problems: [...item.problems, ...more.get(item.path) ?? []] } : item;
+  });
+}
 /** Which ones have no result, there or in what they use. One that Kustomize refuses is enough for `broken`. */
-export function standingsOf(items: readonly Kustomization[]): ReadonlyMap<string, Standing> {
-  const known = new Map(items.map(item => [item.path, item])), out = new Map<string, Standing>();
+export function standingsOf(read: readonly Kustomization[], outcomes = unopened): ReadonlyMap<string, Standing> {
+  const items = withOutcomes(read, outcomes), known = new Map(items.map(item => [item.path, item])), out = new Map<string, Standing>();
   for (const item of items) {
     if (!item.broken) continue;
     const seen = new Set([item.path]), found = new Set<Standing>();
@@ -32,9 +50,9 @@ export function standingsOf(items: readonly Kustomization[]): ReadonlyMap<string
 }
 
 const many = (amount: number, one: string) => `${amount.toLocaleString('en-US')} ${amount === 1 ? one : `${one}s`}`;
-/** What the head says of a folder. A list that is not whole never counts as if it were. */
-export function factsOf(items: readonly Kustomization[], cut: boolean, unread: number): readonly string[] {
-  const standings = [...standingsOf(items).values()], of = (standing: Standing, word: string) => { const amount = standings.filter(one => one === standing).length; return amount ? [`${amount} ${word}`] : []; };
+/** What the head says of a folder. A list that is not whole never counts as if it were, nor do those that failed before all are built. */
+export function factsOf(items: readonly Kustomization[], cut: boolean, unread: number, outcomes = unopened): readonly string[] {
+  const stands = standingsOf(items, outcomes), standings = [...stands.values()], all = !cut && !unread && items.every(({ path, role }) => role === 'component' || stands.has(path) || outcomes.has(path)), of = (standing: Standing, word: string) => { const amount = standings.filter(one => one === standing).length; return amount ? [`${amount}${all ? '' : '+'} ${word}`] : []; };
   return [cut ? `${items.length.toLocaleString('en-US')}+ kustomizations` : many(items.length, 'kustomization'), ...of('broken', 'broken'), ...of('unrendered', 'not rendered'), ...of('unknown', 'unknown'), ...(unread ? [`${many(unread, 'folder')} not read`] : [])];
 }
 /** One that the list does not have. Where a part of the folder was not read, it can still be there. */

@@ -128,7 +128,7 @@ func (w manifestWalk) compare(path string, r *rule, before, said, after any, dep
 				if !r.names(name) {
 					label = hiddenName
 				}
-				w.compare(join(path, label), r.field(name), member(a, name), member(told, name), member(b, name), depth+1)
+				w.compare(join(path, label), w.field(r, name), member(a, name), member(told, name), member(b, name), depth+1)
 			}
 			return
 		}
@@ -229,7 +229,7 @@ func (w manifestWalk) identifies(r *rule, keys []string, items ...any) bool {
 		fields, _ := item.(map[string]any)
 		for _, key := range keys {
 			if value, ok := fields[key]; ok {
-				if _, ok := w.show(r.field(key), value); !ok {
+				if _, ok := w.show(w.field(r, key), value); !ok {
 					return false
 				}
 			}
