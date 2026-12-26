@@ -2,9 +2,11 @@ package manifests
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -18,11 +20,15 @@ import (
 // Objects of each kind that the answer lists, and names that one of them lists.
 const (
 	maxAround = 50
-	maxHosts  = 10
+	// A set has more Services than anything else here, and each is a part of a path.
+	maxServices = 250
+	maxHosts    = 10
+	maxRules    = 50
 )
 
 var (
 	serviceKind    = cluster.Kind{Resource: "services"}
+	namespaceKind  = cluster.Kind{Resource: "namespaces"}
 	sliceKind      = cluster.Kind{Group: "discovery.k8s.io", Resource: "endpointslices"}
 	ingressKind    = cluster.Kind{Group: "networking.k8s.io", Resource: "ingresses"}
 	budgetKind     = cluster.Kind{Group: "policy", Resource: "poddisruptionbudgets"}
@@ -35,15 +41,30 @@ var (
 // Around is what else serves the objects: what leads to their Pods, what may disturb them, and what scales them.
 type Around struct{ Services, Ingresses, Budgets, Autoscalers aspect }
 
-// aspect is one kind of them: the items, or why nobody knows.
+// aspect is one kind of them: the items, and where nobody knows them. Each namespace stands for itself.
 type aspect struct {
-	gap   gap
+	gaps  []unread
+	read  bool // One namespace at least gave an answer.
 	items []any
 	more  int
+	limit int
+}
+
+// unread is a namespace that gave no answer, and why.
+type unread struct {
+	namespace string
+	gap       gap
+}
+
+func (p *aspect) lacks(namespace string, why gap) {
+	if !slices.ContainsFunc(p.gaps, func(g unread) bool { return g.namespace == namespace }) {
+		p.gaps = append(p.gaps, unread{namespace, why})
+	}
 }
 
 func (p *aspect) add(item map[string]any) {
-	if len(p.items) == maxAround {
+	p.read = true
+	if len(p.items) == max(p.limit, maxAround) {
 		p.more++
 		return
 	}
@@ -51,19 +72,29 @@ func (p *aspect) add(item map[string]any) {
 }
 
 func (p aspect) object() map[string]any {
-	if !p.gap.none() {
-		return p.gap.object()
-	}
 	if p.items == nil {
 		p.items = []any{}
 	}
-	return map[string]any{"state": "known", "value": map[string]any{"items": p.items, "more": p.more}}
+	out := map[string]any{"state": "known", "value": map[string]any{"items": p.items, "more": p.more}}
+	if !p.read && len(p.gaps) != 0 {
+		out = p.gaps[0].gap.object()
+	}
+	if len(p.gaps) > 1 || p.read && len(p.gaps) != 0 {
+		gaps := make([]any, len(p.gaps))
+		for i, g := range p.gaps {
+			fields := g.gap.object()
+			fields["namespace"] = g.namespace
+			gaps[i] = fields
+		}
+		out["gaps"] = gaps
+	}
+	return out
 }
 
 func (a *Around) write(out map[string]any) {
 	if a == nil {
-		unread := gap{reason: "This read does not follow the cluster."}
-		a = &Around{aspect{gap: unread}, aspect{gap: unread}, aspect{gap: unread}, aspect{gap: unread}}
+		none := aspect{gaps: []unread{{gap: gap{reason: "This read does not follow the cluster."}}}}
+		a = &Around{none, none, none, none}
 	}
 	out["services"], out["ingresses"] = a.Services.object(), a.Ingresses.object()
 	out["budgets"], out["autoscalers"] = a.Budgets.object(), a.Autoscalers.object()
@@ -102,18 +133,33 @@ func (o *LiveObject) ours(kind cluster.Kind) bool {
 }
 
 // around reads the tables. Every kind is looked for in the namespaces where one of the objects is something that it can be about.
-func (b *board) around(objects []LiveObject) *Around {
-	out := &Around{}
+func (b *board) around(objects []LiveObject, read []*template, owner Ownership) *Around {
+	out := &Around{Services: aspect{limit: maxServices}}
 	services := make(map[Key]bool)
 	named := make(map[cluster.Ref]bool)
+	marked := markedBy(read)
 	for i := range objects {
 		o := &objects[i]
 		named[o.ref()] = true
 		if o.ours(serviceKind) {
 			services[Key{o.Namespace, o.Name}] = true
-			out.service(b, o)
+			if item := out.service(b, Key{o.Namespace, o.Name}); item != nil {
+				item["manifest"], item["workloads"] = true, b.selected(o, objects, read, marked)
+				out.Services.add(item)
+			}
 		} else if o.served.Kind == serviceKind && (o.State == Unknown || o.State == Denied) {
-			out.Services.gap = gap{needs: o.Needs, reason: o.Reason}
+			out.Services.lacks(o.Namespace, gap{needs: o.Needs, reason: o.Reason})
+		}
+	}
+	for _, k := range b.needs(objects, read, named) {
+		found, there, _ := b.find(serviceKind, k)
+		if !there {
+			continue
+		}
+		if item := out.service(b, k); item != nil {
+			item["manifest"] = false
+			claim(item, found, owner)
+			out.Services.add(item)
 		}
 	}
 	for _, q := range aroundQueries(objects) {
@@ -121,7 +167,7 @@ func (b *board) around(objects []LiveObject) *Around {
 		var write func(seen) (map[string]any, bool)
 		switch q.Kind {
 		case ingressKind:
-			into, write = &out.Ingresses, func(s seen) (map[string]any, bool) { return ingress(s, services) }
+			into, write = &out.Ingresses, func(s seen) (map[string]any, bool) { return b.ingress(s, services) }
 		case budgetKind:
 			into, write = &out.Budgets, func(s seen) (map[string]any, bool) { return budget(s, objects) }
 		case autoscalerKind:
@@ -131,13 +177,17 @@ func (b *board) around(objects []LiveObject) *Around {
 		}
 		found, g := b.within(q.Kind, q.Namespace)
 		if !g.none() {
-			into.gap = g
+			into.lacks(q.Namespace, g)
 			continue
 		}
+		into.read = true
 		for _, s := range found {
 			manifest := named[cluster.Ref{Kind: q.Kind, Namespace: q.Namespace, Name: s.object.GetName()}]
 			if item, about := write(s); about || manifest {
 				item["name"], item["namespace"], item["manifest"] = s.object.GetName(), q.Namespace, manifest
+				if !manifest {
+					claim(item, s, owner)
+				}
 				into.add(item)
 			}
 		}
@@ -145,17 +195,77 @@ func (b *board) around(objects []LiveObject) *Around {
 	return out
 }
 
+// claim says whose an object is that the set did not bring.
+func claim(item map[string]any, s seen, owner Ownership) {
+	whose, claimedBy := owner(s.object)
+	item["owner"], item["uid"] = whose, string(s.object.GetUID())
+	if claimedBy != "" {
+		item["claimedBy"] = claimedBy
+	}
+}
+
+// mark is one label of the Pods of a workload.
+type mark struct{ name, value string }
+
+// markedBy answers which workloads give a label to their Pods.
+func markedBy(read []*template) map[mark][]int {
+	out := make(map[mark][]int, len(read))
+	for i, t := range read {
+		if t == nil {
+			continue
+		}
+		for name, value := range t.labels {
+			out[mark{name, value}] = append(out[mark{name, value}], i)
+		}
+	}
+	return out
+}
+
+// selected answers the workloads whose Pods a Service selects, also while they have none.
+func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, marked map[mark][]int) []any {
+	out := []any{}
+	found, _, _ := b.find(serviceKind, Key{o.Namespace, o.Name})
+	if found.object == nil {
+		return out
+	}
+	stated := textSet(fieldsAt(found.object.Object, "spec", "selector"))
+	if len(stated) == 0 {
+		return out
+	}
+	var some []int // that have the rarest of its labels
+	first := true
+	for name, value := range stated {
+		if have := marked[mark{name, value}]; first || len(have) < len(some) {
+			some, first = have, false
+		}
+	}
+	selector := labels.SelectorFromSet(stated)
+	for _, i := range some {
+		if w := &objects[i]; w.Owner != Other && w.Namespace == o.Namespace && selector.Matches(read[i].labels) {
+			out = append(out, w.ID)
+		}
+	}
+	return out
+}
+
 // service counts what stands behind a Service, each Pod once however many addresses it has.
-func (a *Around) service(b *board, o *LiveObject) {
-	found, there, unread := b.find(serviceKind, Key{o.Namespace, o.Name})
+func (a *Around) service(b *board, k Key) map[string]any {
+	found, there, unread := b.find(serviceKind, k)
 	if !unread.none() {
-		a.Services.gap = unread
+		a.Services.lacks(k.Namespace, unread)
 	}
 	if !there {
-		return
+		return nil
 	}
-	item := map[string]any{"name": o.Name, "namespace": o.Namespace, "manifest": true, "type": textAt(found.object.Object, "spec", "type"), "ports": servicePorts(found.object.Object)}
-	slicesOf, g := b.ownedBy(sliceKind, o.Namespace, o.Namespace+"/"+o.Name)
+	item := map[string]any{
+		"name": k.Name, "namespace": k.Namespace, "type": textAt(found.object.Object, "spec", "type"), "ports": servicePorts(found.object.Object),
+		"selects": len(fieldsAt(found.object.Object, "spec", "selector")) != 0, "points": points(found),
+	}
+	if item["type"] == "ExternalName" { // It is a name in the DNS, and has no endpoints by nature.
+		item["externalName"] = Clip(textAt(found.object.Object, "spec", "externalName"), maxName)
+		return item
+	}
+	slicesOf, g := b.ownedBy(sliceKind, k.Namespace, k.Namespace+"/"+k.Name)
 	if g.none() {
 		ready := make(map[string]bool)
 		pods := make(map[string]string) // the names of those that are Pods
@@ -189,7 +299,25 @@ func (a *Around) service(b *board, o *LiveObject) {
 	} else {
 		item["endpoints"] = g.object()
 	}
-	a.Services.add(item)
+	return item
+}
+
+// points are the addresses that a load balancer gave to a Service or an Ingress.
+func points(s seen) []any {
+	given := listAt(s.object.Object, "status", "loadBalancer", "ingress")
+	out := make([]any, 0, min(len(given), maxHosts))
+	for _, value := range given {
+		point, _ := value.(map[string]any)
+		if len(out) == maxHosts {
+			break
+		}
+		if ip := textAt(point, "ip"); ip != "" {
+			out = append(out, map[string]any{"ip": Clip(ip, maxName)})
+		} else if name := textAt(point, "hostname"); name != "" {
+			out = append(out, map[string]any{"hostname": Clip(name, maxName)})
+		}
+	}
+	return out
 }
 
 func servicePorts(service map[string]any) []any {
@@ -198,39 +326,100 @@ func servicePorts(service map[string]any) []any {
 	for i := range out {
 		port, _ := stated[i].(map[string]any)
 		item := map[string]any{"port": numberAt(port, "port"), "protocol": cmp.Or(textAt(port, "protocol"), "TCP")}
-		if name := textAt(port, "name"); name != "" {
-			item["name"] = name
+		for _, field := range []string{"name", "appProtocol"} {
+			if text := textAt(port, field); text != "" {
+				item[field] = Clip(text, maxName)
+			}
+		}
+		if node := numberAt(port, "nodePort"); node != 0 {
+			item["nodePort"] = node
 		}
 		out[i] = item
 	}
 	return out
 }
 
-func ingress(s seen, services map[Key]bool) (map[string]any, bool) {
-	about := false
-	hosts, backends := []any{}, []any{}
+// ingress reads where an Ingress leads, and whether that is one of our Services.
+func (b *board) ingress(s seen, services map[Key]bool) (map[string]any, bool) {
+	about, more := false, 0
+	hosts, backends, rules := []any{}, []any{}, []any{}
+	var secured []string
+	for _, value := range listAt(s.object.Object, "spec", "tls") {
+		entry, _ := value.(map[string]any)
+		for _, host := range listAt(entry, "hosts") {
+			name, _ := host.(string)
+			secured = append(secured, name)
+		}
+	}
 	keep := func(list []any, name string) []any {
 		if name == "" || len(list) == maxHosts || slices.Contains(list, any(name)) {
 			return list
 		}
 		return append(list, name)
 	}
-	backend := func(value map[string]any) {
-		if name := textAt(value, "service", "name"); services[Key{s.object.GetNamespace(), name}] {
+	// A path can be a credential, such as the one of a webhook. It is only counted.
+	places := make(map[string]map[string]any)
+	lead := func(index int, host string, backend map[string]any) {
+		service := fieldsAt(backend, "service")
+		name := textAt(service, "name")
+		k := Key{s.object.GetNamespace(), name}
+		if services[k] {
 			about = true
 			backends = keep(backends, name)
 		}
-	}
-	backend(fieldsAt(s.object.Object, "spec", "defaultBackend"))
-	for _, value := range listAt(s.object.Object, "spec", "rules") {
-		rule, _ := value.(map[string]any)
-		hosts = keep(hosts, textAt(rule, "host"))
-		for _, value := range listAt(rule, "http", "paths") {
-			path, _ := value.(map[string]any)
-			backend(fieldsAt(path, "backend"))
+		port := any(textAt(service, "port", "name"))
+		if number := numberAt(service, "port", "number"); number != 0 {
+			port = number
 		}
+		at := fmt.Sprintf("%d/%s/%v", index, name, port)
+		if rule := places[at]; rule != nil {
+			rule["paths"] = rule["paths"].(int) + 1
+			return
+		}
+		if len(rules) == maxRules {
+			more++
+			return
+		}
+		rule := map[string]any{"secure": covers(secured, host), "paths": 0}
+		if index >= 0 {
+			rule["index"], rule["paths"] = index, 1
+		}
+		if host != "" {
+			rule["host"] = Clip(host, maxName)
+		}
+		if port != "" {
+			rule["port"] = port
+		}
+		if name != "" {
+			rule["service"] = Clip(name, maxName)
+			if _, there, unread := b.find(serviceKind, k); unread.none() {
+				rule["there"] = there
+			}
+		}
+		places[at] = rule
+		rules = append(rules, rule)
 	}
-	return map[string]any{"hosts": hosts, "services": backends, "addresses": len(listAt(s.object.Object, "status", "loadBalancer", "ingress"))}, about
+	if backend := fieldsAt(s.object.Object, "spec", "defaultBackend"); backend != nil {
+		lead(-1, "", backend)
+	}
+	for i, value := range listAt(s.object.Object, "spec", "rules") {
+		rule, _ := value.(map[string]any)
+		host := textAt(rule, "host")
+		hosts = keep(hosts, host)
+		each(rule, func(path map[string]any) { lead(i, host, fieldsAt(path, "backend")) }, "http", "paths")
+	}
+	return map[string]any{
+		"hosts": hosts, "services": backends, "rules": rules, "moreRules": more, "points": points(s),
+		"addresses": len(listAt(s.object.Object, "status", "loadBalancer", "ingress")),
+	}, about
+}
+
+// covers says that one of the names of a certificate is the one of a host. A star stands for one label.
+func covers(names []string, host string) bool {
+	_, parent, _ := strings.Cut(host, ".")
+	return host != "" && slices.ContainsFunc(names, func(name string) bool {
+		return strings.EqualFold(name, host) || parent != "" && strings.EqualFold(name, "*."+parent)
+	})
 }
 
 func budget(s seen, objects []LiveObject) (map[string]any, bool) {

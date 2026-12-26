@@ -15,7 +15,7 @@ import type { WorkloadTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { useNow } from './source';
-import { absent, denied, known, noPods, text, unknown, valueOf, type ChangedObject, type ChangeSet, type Known, type Member, type ReleaseAct, type ReleaseFacts } from './views/facts';
+import { absent, denied, known, noPods, text, unknown, valueOf, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
 import { Overview } from './views/overview';
@@ -314,9 +314,10 @@ const stored = (namespace: string, name: string, fields: Record<string, unknown>
     coverage: { kind: 'complete', paths: [] }, representation: { id: 'helm.release', revision: '1' }, ...tellBody(jsonToValue({ ...storefront, metadata: { name, namespace }, ...fields } as never)) },
 });
 const opened: { page: string; params?: Record<string, string> }[] = [];
+let address: Record<string, string> = {};
 function pageOf(page: typeof releases, params: Record<string, string>) {
   const { Body } = page, { read, ...rest } = params;
-  const context = { plugin: 'kubernetes', route: { connection: 'work', params: rest }, ...(read ? { scope: [{ dimension: 'namespace', match: 'oneOf', values: read.split(',') }] } : {}), setParams() {}, openPage: (to: { page: string }) => { opened.push(to); } } as unknown as CustomPageContextV1;
+  const context = { plugin: 'kubernetes', route: { connection: 'work', params: rest }, ...(read ? { scope: [{ dimension: 'namespace', match: 'oneOf', values: read.split(',') }] } : {}), setParams: (next: Record<string, string>) => { address = next; }, openPage: (to: { page: string }) => { opened.push(to); } } as unknown as CustomPageContextV1;
   return show(<Body context={context} />);
 }
 const isRead = (binding: unknown) => (binding as { source: string }).source === 'read';
@@ -559,10 +560,26 @@ describe('the page of a release', () => {
     host.answer = binding => ({ state: { phase: 'ready' }, data: [stored('shop', (binding as ReleaseBinding).scope[1].match === 'oneOf' ? (binding as { scope: readonly { values: readonly string[] }[] }).scope[1]!.values[0]! : '')] });
     pageOf(release, { ...at, tab: 'topology' });
     act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes('Service'))!.click(); });
+    pageOf(release, address);
     const selected = () => document.querySelector('[aria-label="Selected resource"]')!.textContent;
     expect(selected()).toContain('Service');
     pageOf(release, { ...at, name: 'other', tab: 'topology' });
     expect(selected()).toContain('Deployment');
+  });
+
+  it('keeps the object that a person looks at when the cluster takes it away, until they look at another', () => {
+    const { detail, live } = checkoutAnswer, objects = live.objects as { id: string; kind: string; name: string }[], web = objects.find(({ kind }) => kind === 'Deployment')!;
+    const told = (change: Record<string, unknown>) => { host.answer = answering({ ...checkoutAnswer, live: { ...live, objects: objects.map(item => item === web ? { ...item, ...change } : item) } } as never); };
+    const here = { namespace: detail.metadata.namespace, name: detail.metadata.name, tab: 'topology', on: web.id };
+    const panel = () => { pageOf(release, here); return document.querySelector('[aria-label="Selected resource"]')!.textContent; };
+    told({});
+    expect(panel()).toMatch(new RegExp(`^${web.name}(?!Deleted)`));
+    told({ state: 'absent' });
+    expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
+    told({ uid: 'another' });
+    expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes(`Deployment ${web.name}`))!.click(); });
+    expect(panel()).not.toContain('Deleted');
   });
 
   it('asks for a name when its address holds none', () => {
@@ -828,13 +845,28 @@ describe('the objects of a release', () => {
   it('have the glyph that the window has for their kind, in the list, the tree and the graph', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!;
     const own = { ...pod, live: known({ state: { role: 'healthy' as const, label: 'Ready' }, pod: { ready: true } }) };
-    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ kind }) => `type:${kind}` }, members: [...facts.members, own], traffic: known([{ from: service.id, to: own.id, kind: 'selects', proof: '' }]) };
+    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ kind }) => `type:${kind}` }, members: [...facts.members, own], traffic: known([{ from: service.id, to: own.id, kind: 'selects', field: '' }]) };
     const asked = new Set<string>();
     const source = { get(key: string) { asked.add(key); return undefined; }, subscribe: () => () => undefined };
     const keys = (view: ReactNode) => { asked.clear(); show(<VisualSourceProvider source={source}>{view}</VisualSourceProvider>); return [...asked]; };
     expect(keys(<Resources facts={drawn} act={way} params={{}} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment', 'type:Pod']));
     expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'ownership' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment', 'type:Pod']));
     expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'traffic' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Pod']));
+  });
+  it('stay the one that is looked at from tab to tab, and so does a connection with the field that says it', () => {
+    const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, id = 'networking.k8s.io/Ingress/edge/front';
+    const front: Neighbour = { id, ref: { group: 'networking.k8s.io', kind: 'Ingress', namespace: 'edge', name: 'front' }, relation: 'neighbour', of: 'edge/gateway', live: known({ state: { role: 'info', label: 'a.example' } }) };
+    const led: ReleaseFacts = { ...facts, neighbours: [front], traffic: known([{ from: id, to: service.id, kind: 'routes', field: 'spec.rules[0]' }]) };
+    const at = (on: string, view: 'resources' | 'traffic' | 'ownership') => {
+      show(view === 'resources' ? <Resources facts={led} act={way} params={{ on }} /> : <Topology facts={led} act={way} params={{ on, lens: view }} opened={{}} onOpened={() => undefined} />);
+      return document.querySelector('[aria-label="Resource details"], [aria-label="Selected resource"]')?.textContent ?? '';
+    };
+    for (const view of ['resources', 'traffic', 'ownership'] as const) expect(at(service.id, view)).toContain(service.ref.name);
+    expect(at(`${id}>${service.id}`, 'traffic')).toContain('spec.rules[0]');
+    expect(at(id, 'traffic')).toMatch(/front.*edge\/gateway/);
+    // Nothing of the release, so its lists do not have it.
+    expect(at(id, 'resources')).toBe('');
+    expect(at(id, 'ownership')).not.toContain('a.example');
   });
   it('are listed with what runs Pods first where nothing is wrong', () => {
     const members = lived(base(), known({ state: { role: 'info', label: 'Present' } })).members;

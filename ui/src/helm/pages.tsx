@@ -17,10 +17,11 @@ import { useAsked, useRows, useRun } from './source';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { useUninstall } from './uninstallDialog';
 import { askedText, pairOf } from './views/compared';
-import { homeOf, releaseTabs, valueOf, type Member, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
+import { homeOf, releaseTabs, valueOf, type Member, type Neighbour, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
+import { lookAt, type Looked } from './views/looked';
 import { loggedKind, type LoggedKind } from './views/objects';
 import { isActive } from './views/operations';
 import { Overview } from './views/overview';
@@ -107,6 +108,8 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
+  const [kept, setKept] = useState<Looked>(), looked = lookAt(kept, facts, given.on);
+  if (looked !== kept) setKept(looked);
   const release = { namespace, name };
   const tab: ReleaseTab = releaseTabs.find(item => item.id === given.tab)?.id ?? 'overview';
 
@@ -133,7 +136,7 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
 
   // An object of the release has its own page in the plugin, in the same connection.
   const home = facts ? homeOf(facts.release) : namespace;
-  const object = useCallback((member: Member) => targetOf(member, home, objectTarget), [home, objectTarget]);
+  const object = useCallback((member: Member | Neighbour) => targetOf(member, home, objectTarget), [home, objectTarget]);
   const openReleases = () => { openPage?.(listTarget(id)); };
   const [pressed, press] = useState<Pressed>(), [fault, setFault] = useState<string>(), done = useCallback((why?: string) => { press(undefined); setFault(why); }, [press, setFault]);
   // The marks can change between the menu and the press.
@@ -144,9 +147,10 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
     return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
       search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
   }
-  // Each tab has parameters of its own. Only the release goes with them all.
-  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, tab: tab === 'overview' ? undefined : tab, ...more });
-  const change = (next: Params) => { setParams(written({ ...given, ...next })); };
+  // Each tab has parameters of its own. Only the release and the object that a person looks at go with them all.
+  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, on: given.on, tab: tab === 'overview' ? undefined : tab, ...more });
+  // To look at something is to look at what is there now, also under the name of one that is gone.
+  const change = (next: Params) => { if ('on' in next) setKept(undefined); setParams(written({ ...given, ...next })); };
   // A run that ended is the last thing that happened here only while its revision is the newest.
   const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
   const act: ReleaseAct = {
@@ -170,11 +174,11 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   };
   return <>{pressed && id && <WorkloadTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
-    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} />
-      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
   </ReleaseFrame>{dialog}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
-function targetOf({ ref, relation, live }: Member, namespace: string, objectTarget: ObjectTarget) {
+function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
 }

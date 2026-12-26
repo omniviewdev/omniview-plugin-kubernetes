@@ -1,5 +1,5 @@
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
-import { denied, homeOf, idOf, known, unknown, valueOf, type Edge, type Health, type Known, type LiveObject, type Manager, type Member, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
 import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
 
 // The live state of a release, as the backend judged it, in the words of the views. This adds no judgment of its own.
@@ -63,12 +63,13 @@ function liveObject(fields: Fields, gone: boolean): Known<LiveObject> {
     ...(fields.owner === 'unmarked' ? [{ label: 'Helm owner', value: 'Unmarked' }] : []),
   ];
   const facts = noted.length ? noted : undefined, owned = fields.owner === 'release';
-  if (other) return known({ state: face('attention', 'Other release'), problem: { title: `Owned by ${other}` }, readAt, created, facts, owned });
-  if (!verdict || !word) return known({ state: fields.deleting === true ? face('progress', 'Deleting') : face('info', 'Present'), readAt, created, facts, owned });
+  const uid = textOf(fields.uid);
+  if (other) return known({ uid, state: face('attention', 'Other release'), problem: { title: `Owned by ${other}` }, readAt, created, facts, owned });
+  if (!verdict || !word) return known({ uid, state: fields.deleting === true ? face('progress', 'Deleting') : face('info', 'Present'), readAt, created, facts, owned });
   const ready = amountOf(verdict.ready), desired = amountOf(verdict.desired), problem = verdict.problem === true, cause = members(verdict.cause);
   const replicas = ready === undefined || desired === undefined ? undefined : { ready, desired };
   return known({
-    state: healthFace({ word, ready, desired, problem }), readAt, created, facts, owned, replicas,
+    uid, state: healthFace({ word, ready, desired, problem }), readAt, created, facts, owned, replicas,
     ...(problem || word === 'Degraded' ? { problem: { title: replicas && replicas.ready < replicas.desired ? readyOf(replicas.ready, replicas.desired) : textOf(verdict.reason) ?? (word === 'Progressing' ? 'Rollout stopped' : 'Failed'), message: cause ? because(cause) : told(verdict), since: instant(verdict.since) } } : {}),
   });
 }
@@ -133,7 +134,7 @@ export function managerIn(field: unknown): Known<Manager> {
 type Around = {
   /** ReplicaSets and Pods, each under what owns it by UID. */
   readonly made: readonly Member[]; readonly pods: Known<PodsRead>;
-  readonly traffic: Known<readonly Edge[]>; readonly routes?: Unanswered | undefined;
+  readonly traffic: Known<readonly Edge[]>; readonly routes: readonly Gap[]; readonly services: readonly Gap[]; readonly neighbours: readonly Neighbour[];
   /** What is known of an object of the manifest beside its own answer. */
   readonly more: ReadonlyMap<ObjectId, Partial<LiveObject>>;
 };
@@ -146,7 +147,7 @@ function podState(fields: Fields): LiveObject {
   const problem = cause?.problem === true, image = textOf(cause?.image);
   const state: Face = cause ? face(problem ? 'error' : 'progress', textOf(cause.reason) ?? 'Not ready') : face('healthy', 'Ready');
   return {
-    state, created: instant(fields.created), pod: { ready: !cause, node: textOf(fields.node), restarts },
+    state, uid: textOf(fields.uid), created: instant(fields.created), pod: { ready: !cause, node: textOf(fields.node), restarts },
     ...(cause && problem ? { problem: { ...reasonOf(cause), since: instant(cause.since) } } : {}),
     ...(image ? { facts: [{ label: 'Image', value: image, mono: true }] } : {}),
   };
@@ -166,7 +167,7 @@ function madeBy({ id: owner, kind, namespace, fields }: Placed, release: Release
     const ready = count(item.ready), desired = count(item.desired), ref = refIn(release, namespace, { group: 'apps', kind: 'ReplicaSet', name });
     sets.set(name, idOf(ref));
     made.push({ id: idOf(ref), ref, relation: 'controller', owner, template: templateOf(item), live: known({
-      state: healthFace(desired === 0 ? { word: 'Scaled to zero' } : { word: ready < desired ? 'Progressing' : 'Ready', ready, desired, problem: stuck }), created: instant(item.created), replicas: { ready, desired },
+      uid: textOf(item.uid), state: healthFace(desired === 0 ? { word: 'Scaled to zero' } : { word: ready < desired ? 'Progressing' : 'Ready', ready, desired, problem: stuck }), created: instant(item.created), replicas: { ready, desired },
       rollout: all.length > 1 ? item.newest === true ? 'current' : 'previous' : undefined,
     }) });
   });
@@ -188,10 +189,19 @@ function gapOf(parts: readonly Known<unknown>[]): Unanswered | undefined {
   return (refused ?? silent);
 }
 
+/** Why a kind has no answer, for each namespace that gave none. */
+function gapsIn(field: unknown): readonly Gap[] {
+  const whole = answered(field, () => undefined), some = each(members(field)?.gaps, (gap): Gap => ({ namespace: textOf(gap.namespace), why: answered(gap, () => undefined) as Unanswered }));
+  const more = whole.state === 'known' ? count(members(members(field)?.value)?.more) : 0;
+  return some.length ? some : more ? [{ why: unknown(`${more} not listed`) }] : whole.state === 'known' || whole.state === 'stale' ? [] : [{ why: whole }];
+}
+
 const portsOf = (field: unknown) => {
   const ports = each(field, ({ port, protocol, name }) => typeof port === 'number' ? `${port}${typeof protocol === 'string' && protocol !== 'TCP' ? `/${protocol}` : ''}${textOf(name) ? ` ${textOf(name)}` : ''}` : undefined);
   return ports.length ? [{ label: 'Ports', value: ports.join(', ') }] : [];
 };
+/** `spec.rules[0]`. The path is not in the answer: it can be a credential. */
+const ruleField = (rule: Fields | undefined) => typeof rule?.index === 'number' ? `spec.rules[${rule.index}]` : rule ? 'spec.defaultBackend' : 'spec.rules';
 function around(body: Fields, objects: readonly Placed[], release: ReleaseName): Around {
   const workloads = objects.filter(({ fields }) => fields.pods !== undefined);
   const made = workloads.flatMap(item => madeBy(item, release));
@@ -205,29 +215,35 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   const find = (kind: string, item: Fields) => objects.find(object => object.kind === kind && object.name === item.name && object.namespace === item.namespace)?.id;
   const items = (field: unknown) => answered(field, value => each(value.items, item => item));
   const add = (id: ObjectId, next: Partial<LiveObject>) => { const before = more.get(id); more.set(id, { ...before, ...next, facts: [...before?.facts ?? [], ...next.facts ?? []] }); };
-  const edges: Edge[] = [], endpoints: Known<unknown>[] = [];
+  const edges: Edge[] = [], neighbours: Neighbour[] = [], endpoints: Known<unknown>[] = [], unread: Gap[] = [...gapsIn(body.services)];
   const services = items(body.services), ingresses = items(body.ingresses);
   for (const item of valueOf(services) ?? []) {
     const id = find('Service', item);
     if (!id) continue;
-    const type = textOf(item.type) ?? 'Service';
+    const type = textOf(item.type) ?? 'Service', elsewhere = textOf(item.externalName);
+    if (type === 'ExternalName') { add(id, { state: face('info', elsewhere ?? type), facts: [{ label: 'Type', value: type }] }); continue; }
     const behind = answered(item.endpoints, value => ({ ready: count(value.ready), notReady: count(value.notReady), pods: each(value.pods, pod => textOf(pod.name)) }));
     endpoints.push(behind);
+    if (isUnanswered(behind) && !unread.some(gap => gap.namespace === item.namespace)) unread.push({ namespace: textOf(item.namespace), why: behind });
     const seen = valueOf(behind);
     add(id, { state: face('info', seen ? `${type} · ${seen.ready + seen.notReady ? `${seen.ready}/${seen.ready + seen.notReady} ready` : 'no endpoints'}` : type), facts: portsOf(item.ports), ...(seen ? { endpoints: { ready: seen.ready, notReady: seen.notReady } } : {}) });
     for (const name of seen?.pods ?? []) {
       const pod = made.find(({ ref }) => ref.kind === 'Pod' && ref.name === name && (ref.namespace ?? homeOf(release)) === item.namespace);
-      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', proof: 'An endpoint of the Service names this Pod.' });
+      if (pod) edges.push({ from: id, to: pod.id, kind: 'selects', field: 'endpoints[].targetRef' });
     }
   }
   for (const item of valueOf(ingresses) ?? []) {
-    const id = find('Ingress', item), name = textOf(item.name) ?? 'Ingress', hosts = texts(item.hosts);
-    if (id) add(id, { state: face('info', hosts.join(', ') || 'Any host'), facts: [{ label: 'Addresses', value: `${count(item.addresses)}` }] });
+    const own = find('Ingress', item), name = textOf(item.name), hosts = texts(item.hosts);
+    if (!name) continue;
+    const live = { state: face('info', hosts.join(', ') || 'Any host'), facts: [{ label: 'Addresses', value: `${count(item.addresses)}` }] };
+    const ref = refIn(release, textOf(item.namespace) ?? '', { group: 'networking.k8s.io', kind: 'Ingress', name }), id = own ?? idOf(ref);
+    if (own) add(own, live);
+    // It leads here, and this release did not bring it.
+    else neighbours.push({ id, ref, relation: 'neighbour', of: textOf(item.claimedBy), live: known({ ...live, uid: textOf(item.uid) }) });
+    const rules = each(item.rules, rule => rule);
     for (const service of texts(item.services)) {
-      const to = find('Service', { name: service, namespace: item.namespace });
-      if (to && id) edges.push({ from: id, to, kind: 'routes', proof: `The Ingress ${name} names this Service as a backend.` });
-      // It leads here, and this release did not bring it.
-      else if (to) add(to, { facts: [{ label: 'Ingress', value: `${name} (other release)` }] });
+      const to = find('Service', { name: service, namespace: item.namespace }), rule = rules.find(rule => rule.service === service);
+      if (to) edges.push({ from: id, to, kind: 'routes', field: ruleField(rule) });
     }
   }
   for (const item of valueOf(items(body.budgets)) ?? []) {
@@ -247,10 +263,10 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
       if (scaled) add(scaled, { facts: [{ label: 'Autoscaler', value: `${textOf(item.name) ?? target}, ${range} (other release)` }] });
     }
   }
-  return { made, pods, traffic: gapOf([services, ...endpoints]) ?? known(edges), routes: gapOf([ingresses]), more };
+  return { made, pods, traffic: gapOf([services]) ?? (endpoints.length && endpoints.every(isUnanswered) ? gapOf(endpoints) : undefined) ?? known(edges), routes: gapsIn(body.ingresses), services: unread, neighbours, more };
 }
 
-export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'traffic' | 'routes'> & {
+export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'traffic' | 'routes' | 'services' | 'neighbours'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
 };

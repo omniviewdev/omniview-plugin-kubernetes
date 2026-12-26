@@ -75,6 +75,8 @@ type Fact = { readonly label: string; readonly value: string; readonly mono?: bo
 export type LiveObject = {
   /** The role `info` is a fact without a verdict, such as `ClusterIP · 8443`. */
   readonly state: Face;
+  /** Kubernetes gives another one to an object that takes the place of this one. */
+  readonly uid?: string | undefined;
   /** Its marks say that it is of this release. Absent where nobody read them. */
   readonly owned?: boolean | undefined;
   /** What is wrong, in words, with the message as it was reported. */
@@ -122,9 +124,13 @@ export type Relation = Member['relation'];
 export type HookMember = Extract<Member, { relation: 'hook' }>;
 export type Edge = {
   readonly from: ObjectId; readonly to: ObjectId; readonly kind: 'routes' | 'selects';
-  /** The field that proves the connection, as a sentence. */
-  readonly proof: string;
+  /** The field that says so: `spec.rules[0]`. */
+  readonly field: string;
 };
+/** A part that has no answer. `namespace` is set where others of its kind have one. */
+export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered };
+/** An object that the release does not bring, and that leads to one of its own. */
+export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
 export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
@@ -228,8 +234,9 @@ export type ReleaseFacts = {
   /** How many Pods run it. The ones that are listed are members. */
   readonly pods: Known<PodsRead>;
   readonly traffic: Known<readonly Edge[]>;
-  /** Why nobody knows what routes to the Services, when only that is missing. */
-  readonly routes?: Unanswered | undefined;
+  readonly neighbours: readonly Neighbour[];
+  /** Where nobody knows what routes to the Services, or which Pods stand behind them, when the rest is known. */
+  readonly routes: readonly Gap[]; readonly services: readonly Gap[];
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
   readonly manager: Known<Manager>;
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */
@@ -267,7 +274,7 @@ export type ReleaseSheet = (typeof releaseSheets)[number];
 export type ReleaseAct = {
   readonly link: {
     readonly tab: (tab: ReleaseTab, params?: Params) => LinkTarget;
-    readonly object?: ((member: Member) => LinkTarget | undefined) | undefined;
+    readonly object?: ((object: Member | Neighbour) => LinkTarget | undefined) | undefined;
     readonly chart?: ((version: string) => LinkTarget) | undefined;
   };
   readonly openTab: (tab: ReleaseTab, params?: Params) => void;
@@ -276,7 +283,7 @@ export type ReleaseAct = {
   readonly openReleases: () => void;
   readonly copy: (text: string) => Promise<void>;
   readonly refresh?: (() => void) | undefined;
-  readonly openObject?: ((member: Member) => void) | undefined;
+  readonly openObject?: ((object: Member | Neighbour) => void) | undefined;
   readonly openRun?: (() => void) | undefined;
   /** Opens the logs of a workload, or restarts it. `working`: a press is not done yet. */
   readonly logs?: ((member: Member) => void) | undefined;

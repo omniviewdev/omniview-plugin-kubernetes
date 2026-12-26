@@ -23,6 +23,10 @@ const (
 	maxRetry = 30 * time.Second
 	// Changes that a release page follows at once. One upgrade has three.
 	quickReads = 6
+	// What the answers about one open release may cost: a large one waits longer before the next. A change after a
+	// rest is told at once, and what comes in between is told together.
+	liveBytes = 128 << 10 // for each second
+	liveRest  = 5 * time.Second
 )
 
 // followReleases answers a snapshot and then what changes. It holds a share of one watch of Helm's
@@ -97,7 +101,9 @@ type following struct {
 	scopes   int
 	sent     map[releases.Key]releases.Release
 	// body is the live state as it was last sent.
-	body  map[string]any
+	body map[string]any
+	// due is when the live state may be sent again.
+	due   time.Time
 	stale time.Time
 	// missed is what the last coverage said of the second storage.
 	missed string
@@ -139,6 +145,14 @@ func (f *following) follow(ctx context.Context) error {
 		keys, err := f.next(ctx, again, pause)
 		if err != nil {
 			return err
+		}
+		// The state is read after the rest, so the last one is always told.
+		if rest := time.Until(f.due); rest > 0 {
+			select {
+			case <-time.After(rest):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 		if opened(f.format) && len(keys) != 0 {
 			// Each change reads records and objects. A release that changes all the time is read less and less often.
@@ -416,7 +430,7 @@ func (f *following) answer(ctx context.Context, k releases.Key, row releases.Row
 		if reflect.DeepEqual(body, f.body) {
 			return resource.Record{}, nil
 		}
-		f.body = body
+		f.body, f.due = body, time.Now().Add(min(liveRest, time.Duration(sizeOf(body))*time.Second/liveBytes))
 		return f.client.record(live.Row, body, liveFormat, f.from)
 	case f.overview != nil:
 		return f.client.row(row, f.format, f.overview.Health(k), f.from)
@@ -424,4 +438,25 @@ func (f *following) answer(ctx context.Context, k releases.Key, row releases.Row
 		return openRelease(ctx, f.client, f.format, k.Namespace, k.Name, f.from)
 	}
 	return f.client.row(row, f.format, nil, f.from)
+}
+
+// sizeOf is about how many bytes an answer is written with.
+func sizeOf(value any) int {
+	switch v := value.(type) {
+	case string:
+		return len(v) + 3
+	case map[string]any:
+		n := 2
+		for name, item := range v {
+			n += len(name) + 4 + sizeOf(item)
+		}
+		return n
+	case []any:
+		n := 2
+		for _, item := range v {
+			n += sizeOf(item) + 1
+		}
+		return n
+	}
+	return 5
 }

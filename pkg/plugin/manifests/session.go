@@ -29,6 +29,7 @@ type Session struct {
 	before map[string]LiveObject
 	opened map[cluster.Query]bool
 	kinds  <-chan struct{}
+	read   templates
 	poke   func()
 	// rollout follows only what runs Pods, and what tells new Pods from old ones.
 	rollout bool
@@ -126,7 +127,9 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 		}
 	}
 	s.before = remember(out.Objects)
-	out.Around = s.board.around(out.Objects)
+	if !s.rollout { // It follows nothing of that.
+		out.Around = s.board.around(out.Objects, s.read.of(out.Objects), set.Owner)
+	}
 	out.judge()
 	return out, nil
 }
