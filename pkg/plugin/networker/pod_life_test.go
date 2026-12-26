@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 	"github.com/stretchr/testify/assert"
@@ -161,6 +163,7 @@ func TestAPodThatMayNotBeSeenIsNotFollowed(t *testing.T) {
 	for name, only := range map[string]read{
 		"no right to read":  {err: forbidden},
 		"no right to watch": {pod: livePod("web", "one", corev1.PodRunning), refused: forbidden},
+		"its path refused":  {err: apierrors.NewUnauthorized(diag.PathRefused)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clock, _, err := follow(t, only, read{err: apierrors.NewNotFound(pods, "web")})
@@ -208,7 +211,9 @@ type cluster struct {
 	cut chan struct{}
 	// expired: the login is refused, but for tunnels.
 	expired bool
-	reads   int
+	// noTunnels: a good login is refused each tunnel, as by a proxy, and is good for all else.
+	noTunnels bool
+	reads     int
 	// selector is the one that the service has now.
 	selector map[string]string
 	// login is the login command of the kubeconfig, in the place of a token, and token the only one that is taken then.
@@ -251,6 +256,11 @@ func refuse(w http.ResponseWriter, err *apierrors.StatusError) {
 func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, name, _ := strings.Cut(r.URL.Path, "/pods/")
 	if name, tunnel := strings.CutSuffix(name, "/portforward"); tunnel {
+		if c.noTunnels {
+			w.Header().Set("Content-Type", "application/json")
+			refuse(w, apierrors.NewUnauthorized("no"))
+			return
+		}
 		if _, err := httpstream.Handshake(r, w, []string{"portforward.k8s.io"}); err != nil {
 			return
 		}
@@ -267,8 +277,14 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	c.mu.Lock()
-	refused := c.login != nil && r.Header.Get("Authorization") != "Bearer "+c.token
+	refused := c.login != nil && r.Header.Get("Authorization") != "Bearer "+c.token ||
+		c.expired && strings.HasSuffix(r.URL.Path, "/selfsubjectreviews") // The question of the connection, whether the login is good.
 	c.mu.Unlock()
+	if c.noTunnels && strings.HasSuffix(r.URL.Path, "/selfsubjectreviews") {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1","status":{"userInfo":{"username":"somebody"}}}`)
+		return
+	}
 	if refused {
 		refuse(w, apierrors.NewUnauthorized("expired"))
 		return

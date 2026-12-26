@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/portforward"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 )
 
@@ -24,16 +26,17 @@ func TestAnEndHasTheCodeOfWhatHappened(t *testing.T) {
 		err  error
 		want networker.Reason
 	}{
-		"a pod deleted":      {errPodDeleted, networker.ReasonTargetDeleted},
-		"a pod finished":     {fmt.Errorf("tunnel: %w", errPodFinished), networker.ReasonTargetFinished},
-		"a workload deleted": {errWorkloadDeleted, networker.ReasonTargetDeleted},
-		"a job finished":     {errJobFinished, networker.ReasonTargetFinished},
-		"no pod":             {errNoPodForLong, networker.ReasonTargetNotRunning},
-		"no port":            {errPortNotInService, networker.ReasonPortRemoved},
-		"no login":           {errLoginFailed, networker.ReasonLoginFailed},
-		"a login refused":    {apierrors.NewUnauthorized("token of alice"), networker.ReasonLoginFailed},
-		"no cluster":         {errUnreachable, networker.ReasonUnreachable},
-		"no right to read":   {apierrors.NewForbidden(pods, "web", raw), networker.ReasonAccessDenied},
+		"a pod deleted":                      {errPodDeleted, networker.ReasonTargetDeleted},
+		"a pod finished":                     {fmt.Errorf("tunnel: %w", errPodFinished), networker.ReasonTargetFinished},
+		"a workload deleted":                 {errWorkloadDeleted, networker.ReasonTargetDeleted},
+		"a job finished":                     {errJobFinished, networker.ReasonTargetFinished},
+		"no pod":                             {errNoPodForLong, networker.ReasonTargetNotRunning},
+		"no port":                            {errPortNotInService, networker.ReasonPortRemoved},
+		"no login":                           {errLoginFailed, networker.ReasonLoginFailed},
+		"a login refused":                    {apierrors.NewUnauthorized("token of alice"), networker.ReasonLoginFailed},
+		"no cluster":                         {errUnreachable, networker.ReasonUnreachable},
+		"no right to read":                   {apierrors.NewForbidden(pods, "web", raw), networker.ReasonAccessDenied},
+		"a good login that one path refuses": {&url.Error{Op: "Get", URL: "https://cluster.test", Err: apierrors.NewUnauthorized(diag.PathRefused)}, networker.ReasonAccessDenied},
 		"no right to forward": {
 			// client-go keeps the text alone.
 			errors.New(`error upgrading connection: pods "web" is forbidden: User "alice" cannot create resource "pods/portforward" in API group "" in the namespace "ns"`),
@@ -91,6 +94,44 @@ func TestALoopWaitsForALoginThatIsMadeAgain(t *testing.T) {
 	}
 	require.NoError(t, loop.run(t.Context(), "pod-a"))
 	require.Equal(t, []string{"true ", "true LOGIN_PENDING", "true ", "false "}, said, "the reason stands until the login is done")
+}
+
+func TestAGoodLoginThatIsRefusedTheTunnelMayNotForward(t *testing.T) {
+	service := map[string]any{"spec": map[string]any{"selector": map[string]any{"app": "web"}}}
+	for name, c := range map[string]struct {
+		forwarder networker.ResourceForwarder
+		key       string
+		data      map[string]any
+	}{
+		"of a pod":     {&PodResourceForwarder{}, "k8s:/pods", map[string]any{}},
+		"of a service": {&WorkloadResourceForwarder{}, "k8s:/services", service},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := newCluster(t, "web")
+			api.noTunnels = true
+			result, _ := api.forward(t, t.Context(), c.forwarder, c.key, "web", c.data)
+			require.Equal(t, networker.ReasonAccessDenied, endOf(t, drain(t, result.ErrCh)))
+		})
+	}
+}
+
+func TestALoopThatIsRefusedSaysSoAllTheWhile(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+	loop.resolve = func(context.Context) (string, error) { return "", apierrors.NewUnauthorized(diag.PathRefused) }
+	var said []string
+	loop.say = func(update networker.ForwarderUpdate) {
+		said = append(said, fmt.Sprint(update.Reconnecting, " ", update.Reason))
+	}
+	require.Equal(t, networker.ReasonAccessDenied, endOf(t, loop.run(t.Context(), "pod-a")))
+	require.Equal(t, []string{"true ", "true ACCESS_DENIED"}, said)
+}
+
+func endOf(t *testing.T, err error) networker.Reason {
+	t.Helper()
+	var end *networker.EndError
+	require.ErrorAs(t, err, &end)
+	return end.Reason
 }
 
 func TestAWorkloadThatRunsOutOfTriesIsNotDeletedWithItsPod(t *testing.T) {

@@ -208,7 +208,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			case errors.Is(err, kubeauth.ErrLoggingIn):
 				l.looksFor(networker.ReasonLoginPending)
 			case err != nil:
-				l.looksFor(networker.ReasonUnspecified)
+				l.looksFor(reasonOf(err))
 			}
 			if errors.Is(err, errNoRunningPod) {
 				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.
