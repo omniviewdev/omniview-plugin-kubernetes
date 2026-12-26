@@ -1,6 +1,8 @@
 import { Button, Chip, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, SearchField, SectionCard, SegmentedControl, Select, Stack, TextInput } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
+import { lookOf, type ChartLook } from '../look';
+
 import { ChartList, ChosenChart, type Found } from './charts';
 import { digestFault, referenceFault, versionFault, type Choice } from './choice';
 import type { Revision } from './facts';
@@ -13,7 +15,7 @@ export type Repositories = { readonly state: 'reading' | 'failed' } | { readonly
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly at?: string | undefined; readonly deprecated: boolean; readonly kube?: string | undefined; /** The cluster is not among those that the chart allows. */ readonly excluded: boolean; readonly digest?: string | undefined };
 /** The charts that the index of a repository names. `cut`: it has more than were read. */
 export type Charts = { readonly state: 'reading' | 'failed' } | { readonly state: 'ready'; readonly names: readonly string[]; readonly cut: boolean };
-export type Versions = { readonly state: 'reading' } | { readonly state: 'failed'; readonly reason: string } | { readonly state: 'ready'; readonly items: readonly ChartVersion[]; readonly total: number };
+export type Versions = { readonly state: 'reading' } | { readonly state: 'failed'; readonly reason: string } | { readonly state: 'ready'; readonly items: readonly ChartVersion[]; readonly total: number } & Omit<ChartLook, 'name'>;
 export type Sources = {
   readonly repositories: Repositories; /** The chosen repository is not there any more. */ readonly removed: boolean; /** Another address has its name now. */ readonly changed: boolean; readonly charts: Charts | undefined; readonly versions: Versions | undefined;
   /** The charts to choose from while none is chosen, and what they are searched for. */
@@ -87,7 +89,7 @@ export function ChartStep(props: ChartProps) {
       </Stack>
       {charts && absent && <Notice tone="warning" title={`No ${choice.chart} here`} />}
       {found && <ChartList found={found} search={search} searchFor={searchFor} now={now} fetchAgain={fetchAgain} choose={(chart, version) => { change({ chart, version }); }} />}
-      {charts && !found && choice.chart && <ChosenChart name={choice.chart} change={() => { change({ chart: '', version: '' }); }}>{about}</ChosenChart>}
+      {charts && !found && choice.chart && <ChosenChart name={choice.chart} chart={lookOf(choice.chart, versions?.state === 'ready' ? versions : undefined)} change={() => { change({ chart: '', version: '' }); }}>{about}</ChosenChart>}
       {charts && !found && <VersionList key={`${choice.repository}/${choice.chart}`} now={now} base={base} choice={choice} change={change} versions={versions} />}
     </>)}
     {choice.source === 'oci' && <Stack gap={12}>

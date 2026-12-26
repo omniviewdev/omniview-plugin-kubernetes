@@ -5,8 +5,10 @@ import { age, hookFace, lastSeen, plural, rev, revRange, unanswered, unseen, typ
 
 /** The glyph of a release: its own, then that of its kind, then one that needs no store. */
 export const releaseGlyph = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, visual, fallback: 'package' as const });
+/** The same where it stands among other kinds of objects: the glyph of the kind stays in its corner. */
+export const releaseAmongOthers = (connection: Connection, visual?: string) => ({ ...releaseGlyph(connection, visual), marked: true });
 
-export const releaseTile = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, icon: 'package' as const, tone: 'blue' as const, visual });
+export const releaseTile = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, icon: 'package' as const, tone: 'blue' as const, visual, marked: true });
 
 export const shownText = (value: Shown, instead = 'value hidden') => value.masked ? instead : value.text;
 

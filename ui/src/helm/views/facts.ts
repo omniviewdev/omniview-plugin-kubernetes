@@ -332,7 +332,7 @@ export type ReleaseListFacts = {
   };
 };
 /** What a change of a release is about. Before an install and after an uninstall only the name is there. */
-export type ChangeFacts = Pick<ReleaseFacts, 'release' | 'connection'> & Partial<Pick<ReleaseFacts, 'head' | 'record' | 'pending' | 'revisions'>>;
+export type ChangeFacts = Pick<ReleaseFacts, 'release' | 'connection'> & Partial<Pick<ReleaseFacts, 'visual' | 'head' | 'record' | 'pending' | 'revisions'>>;
 export type ReleaseListAct = {
   readonly link: (release: ReleaseRow) => LinkTarget;
   readonly open: (release: ReleaseRow, tab?: ReleaseTab) => void;
