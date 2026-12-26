@@ -127,6 +127,9 @@ const labelText = (label: Label): string => (label.kind === 'value' ? label.valu
 
 const toneOfFact = (name: string, value: unknown): HistoryChip['tone'] => (name === 'phase' && (value === 'Failed' || value === 'Unknown') ? 'removed' : 'changed');
 
+/** The image versions are compared only between two versions that both hold them: versions recorded before the plugin kept them, or with a list too long to keep, say nothing of a change. */
+const sameImageVersions = (was: Readonly<Record<string, unknown>>, now: Readonly<Record<string, unknown>>): boolean => was.imageReferences === undefined || now.imageReferences === undefined || same(was.imageReferences, now.imageReferences);
+
 /** The words on a row for what changed: a fact against the one before it, then the labels. At most what the list draws is read by a person; the rest is in the detail. */
 function chipsOf({ version, previous, recreated }: Entry, sensitive: boolean): readonly HistoryChip[] {
   if (sensitive) {
@@ -150,7 +153,7 @@ function chipsOf({ version, previous, recreated }: Entry, sensitive: boolean): r
   for (const name of factNames(was, now)) {
     const before = was[name];
     const after = now[name];
-    if (same(before, after)) {
+    if (same(before, after) || (name === 'imageReferences' && sameImageVersions(was, now))) {
       continue;
     }
 
@@ -212,7 +215,7 @@ function titleOf({ version, previous, recreated }: Entry, sensitive: boolean): s
     return HISTORY.titles.ready(String(now.readyReplicas));
   }
 
-  if (!same(was.primaryImage, now.primaryImage) || !same(was.images, now.images) || !same(was.imageReferences, now.imageReferences)) {
+  if (!same(was.primaryImage, now.primaryImage) || !same(was.images, now.images) || !sameImageVersions(was, now)) {
     return HISTORY.titles.image;
   }
 

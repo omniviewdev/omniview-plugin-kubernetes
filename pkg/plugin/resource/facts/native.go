@@ -62,6 +62,8 @@ const (
 	// maxContainers bounds lists for images, parts, readiness and restarts.
 	// The status word, like kubectl, must consider even the last report.
 	maxContainers = 256
+	// maxKeptFactBytes is the most of one fact, as JSON, that the host records.
+	maxKeptFactBytes = 1024
 )
 
 type groupResource struct{ group, resource string }
@@ -453,7 +455,8 @@ func workloadImages(containers []any, defaultName string, facts map[string]resou
 
 // imageReferences records each image of the containers with its tag and digest.
 // A list that could not name every one of them would read as another revision,
-// so one that is too long for a fact leaves the fact out.
+// so a list with an image that cannot be read, or one longer than the host
+// records of a fact, leaves the fact out.
 func imageReferences(containers []any, facts map[string]resource.FactValue) {
 	var first *imageFacts
 	var references []string
@@ -461,9 +464,7 @@ func imageReferences(containers []any, facts map[string]resource.FactValue) {
 		container, _ := value.(map[string]any)
 		image := containerImage(container)
 		switch {
-		case image == nil:
-			continue
-		case image.references == nil:
+		case image == nil || image.references == nil:
 			return
 		case first == nil:
 			first = image
@@ -478,12 +479,16 @@ func imageReferences(containers []any, facts map[string]resource.FactValue) {
 			references = append(references, image.references[0])
 		}
 	}
-	switch {
-	case len(references) > resource.MaxFactListItems:
-	case references != nil:
-		facts[ImageReferences] = resource.StringsFact(references)
-	case first != nil:
-		facts[ImageReferences] = resource.FactValue{Strings: first.references}
+	if references == nil && first != nil {
+		references = first.references
+	}
+	// The references need no escaping: each adds its quotes and a comma.
+	size := 1
+	for _, reference := range references {
+		size += len(reference) + 3
+	}
+	if references != nil && len(references) <= resource.MaxFactListItems && size <= maxKeptFactBytes {
+		facts[ImageReferences] = resource.FactValue{Strings: references}
 	}
 }
 
