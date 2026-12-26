@@ -506,7 +506,7 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 		"webhook":             {create: &apierrors.StatusError{ErrStatus: metav1.Status{Code: 400, Message: `admission webhook "no-privileged.example.com" denied the request: privileged pods are not allowed`}}, want: `Admission webhook "no-privileged.example.com" denied the request.`},
 		"rule":                {create: apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("privileged pods are not allowed")), want: "The cluster refused this request."},
 		"no namespace":        {create: apierrors.NewNotFound(corev1.Resource("namespaces"), "omniview-shell"), want: "No namespace · omniview-shell"},
-		"create fails":        {create: apierrors.NewInternalError(errors.New("boom")), want: "Did not start · alpine:3.22"},
+		"create fails":        {create: apierrors.NewInternalError(errors.New("boom")), want: "Removed · "},
 		"image":               {pod: waiting("ErrImagePull"), want: "Image not pulled · alpine:3.22"},
 		"image backs off":     {pod: waiting("ImagePullBackOff"), want: "Image not pulled · alpine:3.22"},
 		"invalid image":       {pod: waiting("InvalidImageName"), want: "Image not pulled · alpine:3.22"},
@@ -527,7 +527,12 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 				kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.nodeErr })
 			}
 			if tc.create != nil {
-				kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) { return true, nil, tc.create })
+				kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+					if !refused(tc.create) { // the store took the Pod
+						assert.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), action.(clienttesting.CreateAction).GetObject(), "omniview-shell"))
+					}
+					return true, nil, tc.create
+				})
 			}
 			reads, live := 0, false
 			kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -545,6 +550,9 @@ func TestAStartThatCannotRunIsToldInOneLabel(t *testing.T) {
 				named = false
 			}
 			require.Len(t, lines, map[bool]int{false: 1, true: 2}[named], lines)
+			if name == "create fails" {
+				tc.want += strings.Split(lines[0], " · ")[1]
+			}
 			assert.Equal(t, tc.want, lines[len(lines)-1])
 			assert.Empty(t, podNames(t, kube), "the Pod is deleted")
 			assert.Equal(t, reads > 0, live, "a shell is the process's own while its Pod is waited for")
@@ -886,4 +894,68 @@ func TestALostPodThatNeverComesIsLeftToTheNextConnection(t *testing.T) {
 	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
 	assert.Empty(t, podNames(t, kube))
 	assert.Empty(t, recordedNames(t))
+}
+
+// A server that gave up on its store answers 500, and the store can still take the Pod after that.
+func TestAPodThatIsStoredAfterA500IsDeleted(t *testing.T) {
+	for _, says := range []string{"etcdserver: request timed out", "failed calling webhook"} {
+		t.Run(says, func(t *testing.T) {
+			defer func(was time.Duration) { lostPodPause = was }(lostPodPause)
+			lostPodPause = time.Millisecond
+			records(t)
+			var deletes atomic.Int32
+			var late *corev1.Pod
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				late = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
+				return true, nil, apierrors.NewInternalError(errors.New(says))
+			})
+			kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if deletes.Add(1) == 2 {
+					assert.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), late, "kube-system"))
+				}
+				return false, nil, nil
+			})
+			lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, false)
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(lines[0], "May have started · "), lines[0])
+			FinishNodeShells(t.Context())
+			assert.Empty(t, podNames(t, kube))
+			assert.Empty(t, recordedNames(t))
+		})
+	}
+}
+
+// Who may not delete Pods is answered "forbidden" also for one that is not there. Nothing is called left before it was seen.
+func TestALostPodThatMayNotBeDeletedIsCalledLeftOnceItIsThere(t *testing.T) {
+	for _, comes := range []bool{false, true} {
+		t.Run(strconv.FormatBool(comes), func(t *testing.T) {
+			defer func(pause, last time.Duration) { lostPodPause, lostPodFor = pause, last }(lostPodPause, lostPodFor)
+			lostPodPause, lostPodFor = time.Millisecond, 50*time.Millisecond
+			records(t)
+			said, before := &raised{}, alerts
+			alerts = said
+			defer func() { alerts = before }()
+			var late *corev1.Pod
+			var deletes atomic.Int32
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				late = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
+				return true, nil, errors.New("EOF")
+			})
+			kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if deletes.Add(1) == 2 && comes {
+					assert.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), late, "kube-system"))
+				}
+				return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("no"))
+			})
+			lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, false)
+			require.NoError(t, err)
+			assert.NotContains(t, strings.Join(lines, "\n"), "left running")
+			assert.Contains(t, lines[1], "Not known whether a Pod is left on worker-1 · remove it with: kubectl delete pod "+late.Name)
+			FinishNodeShells(t.Context())
+			assert.Len(t, said.alerts, map[bool]int{false: 0, true: 1}[comes])
+			assert.Len(t, recordedNames(t), 1)
+		})
+	}
 }

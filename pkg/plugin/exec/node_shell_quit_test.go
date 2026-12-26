@@ -352,6 +352,25 @@ func TestAForbiddenDeleteOfAPodThatIsGoneDropsItsRecord(t *testing.T) {
 	assert.Empty(t, told.alerts)
 }
 
+// A record without a UID whose Pod may not be read says nothing of a Pod: no alert claims that one was left.
+func TestAPodThatMayNotBeReadIsNotCalledLeft(t *testing.T) {
+	records(t)
+	told := &raised{}
+	before := alerts
+	alerts = told
+	t.Cleanup(func() { alerts = before })
+	keep(t, leftRecord(t, "lost", ""))
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("get", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "p", errors.New("no"))
+	})
+
+	require.Error(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
+
+	assert.Empty(t, told.alerts)
+	assert.Equal(t, []string{"lost"}, recordedNames(t))
+}
+
 // The answer to a create was lost, so the server may store the Pod after the delete has found none: the record stays, and
 // the next connect looks again.
 func TestARecordStaysWhenTheAnswerToItsCreateWasLost(t *testing.T) {

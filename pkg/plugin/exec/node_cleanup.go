@@ -90,7 +90,7 @@ func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellR
 		case apierrors.IsNotFound(err):
 			return gone(ctx, shell.Name)
 		case err != nil:
-			return stays(ctx, shell, err)
+			return err // Nobody saw a Pod, so none is called left.
 		case pod.Labels["app.kubernetes.io/managed-by"] != "omniview" || pod.Labels[nodeShellLabel] != "true":
 			return gone(ctx, shell.Name)
 		}

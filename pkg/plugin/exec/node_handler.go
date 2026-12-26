@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -123,7 +122,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	tell := func(line string) error { _, err := tty.WriteString(line + "\r\n"); return err }
 	opened := false     // the person has the shell
 	leftBehind := false // result is a Pod left running, for a terminal that could not be told
-	unsure := false     // the create was given up, or its answer was lost: its Pod may be made yet
+	lost := false       // nobody knows what the create came to: its Pod may be there, or be made yet
 	// The one place for the end of the session or of its connection, at whatever step it came: the question, the Node read, the create,
 	// the wait or the shell. Whatever that step answered, it is a clean end, and a connection that ended is said in the terminal.
 	defer func() { // after the Pod's delete
@@ -137,7 +136,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		case ctx.Context.Err() != nil: // the terminal is closed
 		case opened:
 			_ = tell("\r\nThe connection ended. The Node shell is closed.") // below the shell's prompt
-		case unsure: // said already
+		case lost: // said already
 			_ = tell("The connection ended.")
 		default:
 			_ = tell("The connection ended. No Node shell was started.")
@@ -269,7 +268,6 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		close(tried)
 	}
 	var uid string // of the created Pod, when the server's answer says it
-	var lost bool  // the answer to the create never came: the server may store the Pod yet
 	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid(), Created: time.Now().UTC()}
 	record := func() {
 		if err := recordShell(left); err != nil {
@@ -288,17 +286,24 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			remove := func() error {
 				cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
 				defer cleanupCancel()
-				return detached.Delete(cleanupCtx, debugPodName, deletePinned(uid))
+				err := detached.Delete(cleanupCtx, debugPodName, deletePinned(uid))
+				if lost && apierrors.IsForbidden(err) { // said also of a Pod that is not there
+					if _, getErr := detached.Get(cleanupCtx, debugPodName, metav1.GetOptions{}); getErr != nil {
+						return errPodUnseen
+					}
+				}
+				return err
 			}
 			delErr := remove()
-			if unsure && delErr != nil && !apierrors.IsConflict(delErr) {
+			if lost && delErr != nil && !apierrors.IsConflict(delErr) && !apierrors.IsForbidden(delErr) {
 				// A delete that found none may have overtaken the create. The Pod is privileged: it is looked for until it was there.
 				deleted <- delErr
-				if delErr = removeLost(remove); apierrors.IsForbidden(delErr) {
-					alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
-					_ = stays(alertCtx, left, delErr)
-					cancel()
-				}
+				delErr = removeLost(remove)
+			}
+			if lost && apierrors.IsForbidden(delErr) {
+				alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+				_ = stays(alertCtx, left, delErr)
+				cancel()
 			}
 			class := diag.ClassifyError(delErr, false)
 			span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
@@ -324,10 +329,13 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		case <-generation.Done():
 		case delErr := <-deleted:
 			switch {
-			case unsure && delErr == nil:
+			case lost && delErr == nil:
 				_ = tell("Removed · " + debugPodName)
 				return
-			case unsure && !apierrors.IsForbidden(delErr):
+			case errors.Is(delErr, errPodUnseen):
+				_ = tell("Not known whether a Pod is left on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName))
+				return
+			case lost && !apierrors.IsForbidden(delErr):
 				_ = tell("Omniview removes it if it appears.")
 				return
 			case delErr == nil:
@@ -349,17 +357,15 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
 	created, err := pods.Create(writeoutcome.Join(making, answered.Asked), pod, metav1.CreateOptions{})
-	unsure = err != nil && !answeredCreate(err)
-	if unsure {
+	switch lost = err != nil && !refused(err); { // a server that answers 5xx may store the Pod yet
+	case lost:
 		_ = tell("May have started · " + debugPodName + " · " + namespace)
 		pending.Unsure()
-		lost = true
 		defer cleanup()
-	} else if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
-		_ = tell(debugPodName + " · " + namespace + " · " + image) // named once it is there, or may be
-		lost = err != nil
+	case err == nil:
+		_ = tell(debugPodName + " · " + namespace + " · " + image) // named once it is there
 		defer cleanup()
-	} else {
+	default: // it stored nothing, and its name may be another's
 		forget()
 		release()
 	}
@@ -371,7 +377,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		switch {
 		case leased.Err() != nil:
 			return leased.Err()
-		case unsure:
+		case lost:
 			return nil
 		case answered.Asked.Err() != nil:
 			return fail(outOfTime)
@@ -420,22 +426,8 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	return err
 }
 
-// answeredCreate reports that the API server itself said how a create ended, or that the create never left. Without that its Pod can be
-// made at any moment yet: the request may wait in a proxy.
-func answeredCreate(err error) bool {
-	if refused(err) {
-		return true
-	}
-	var status apierrors.APIStatus
-	if !errors.As(err, &status) {
-		return false
-	}
-	switch status.Status().Code {
-	case http.StatusRequestTimeout, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return false
-	}
-	return true
-}
+// errPodUnseen is a delete that is forbidden, of a Pod that nobody saw.
+var errPodUnseen = errors.New("not known whether the Pod is there")
 
 // removeLost deletes a Pod whose create was given up, again and again until it was there, or until lostPodFor is over. A delete that is
 // forbidden stays so.
