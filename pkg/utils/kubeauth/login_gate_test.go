@@ -24,11 +24,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 )
@@ -174,7 +176,7 @@ func start(t *testing.T, path, name string) *connection {
 	loginGates.mu.Lock()
 	if kept, ok := loginGates.m[[2]string{path, name}]; ok {
 		kept.gate.mu.Lock()
-		kept.gate.closedAt = kept.gate.now().Add(-loginGrace) // A person starts it, and not a page right after another.
+		kept.gate.ran = time.Time{} // It is a while ago.
 		kept.gate.mu.Unlock()
 	}
 	loginGates.mu.Unlock()
@@ -220,7 +222,7 @@ func (g *loginGate) at(now time.Time) {
 	g.now, g.up = func() time.Time { return now }, func() time.Duration { return now.Sub(started) }
 }
 
-func TestARefusedLoginRunsItsProgramTwiceAtMostForEachStart(t *testing.T) {
+func TestARefusedLoginRunsItsProgramOnceForEachStart(t *testing.T) {
 	server := newSignedIn(t)
 	server.takes.Store("another")
 	path := server.kubeconfig(t, server.byProgram(), "x")
@@ -232,15 +234,14 @@ func TestARefusedLoginRunsItsProgramTwiceAtMostForEachStart(t *testing.T) {
 				require.True(t, apierrors.IsUnauthorized(err), "%v", err)
 			}
 		}
-		require.LessOrEqual(t, server.runs(t)-before, 2, "press %d", press)
-		require.Positive(t, server.runs(t)-before)
+		require.Equal(t, 1, server.runs(t)-before, "press %d", press)
 		asked := server.asked.Load()
 		c.gate.at(time.Now().Add(24 * time.Hour))
 		for _, err := range c.all(t, 5) {
 			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
 		}
 		require.Equal(t, asked, server.asked.Load(), "a closed gate sends nothing")
-		require.LessOrEqual(t, server.runs(t)-before, 2)
+		require.Equal(t, 1, server.runs(t)-before)
 	}
 }
 
@@ -290,52 +291,70 @@ func TestAKubeconfigThatWasWrittenOpensTheGate(t *testing.T) {
 	}
 }
 
-func TestAProgramThatFailsIsTriedAfterEachPauseAndThenNoMore(t *testing.T) {
+func TestAProgramThatFailsForAPersonIsNotRunAgainByItself(t *testing.T) {
 	server := newSignedIn(t)
 	server.program(t, "exit 255")
 	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
 	now := time.Now()
-	c.gate.at(now)
-	failing := func(runs int, why string) {
-		t.Helper()
+	for _, later := range []time.Duration{0, loginAgain, 24 * time.Hour} {
+		now = now.Add(later)
+		c.gate.at(now)
 		for _, err := range c.all(t, 10) {
 			require.ErrorContains(t, err, "getting credentials: exec: executable")
 			require.True(t, diag.LoginFailed(err))
 		}
-		require.Equal(t, runs, server.runs(t), why)
+		require.Equal(t, 1, server.runs(t))
 	}
-	failing(1, "all that ask at once have one run")
-	for i, pause := range []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, 2 * time.Minute} {
-		now = now.Add(pause - time.Millisecond)
-		c.gate.at(now)
-		failing(i+1, "before the pause is over")
-		now = now.Add(time.Millisecond)
-		c.gate.at(now)
-		failing(i+2, "after it")
-	}
-	now = now.Add(24 * time.Hour)
-	c.gate.at(now)
-	failing(5, "none by itself")
 	server.answers(t, "one")
 	for _, err := range start(t, c.path, "x").all(t, 3) {
 		require.NoError(t, err)
 	}
-	require.Equal(t, 6, server.runs(t))
+	require.Equal(t, 2, server.runs(t))
 }
 
-func TestAProgramThatWorksAgainIsForgiven(t *testing.T) {
-	server := newSignedIn(t)
-	server.program(t, "exit 1")
-	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
-	now := time.Now()
-	c.gate.at(now)
-	c.all(t, 1)
-	server.answers(t, "one")
-	c.gate.at(now.Add(time.Second))
-	for _, err := range c.all(t, 2) {
-		require.NoError(t, err)
+func TestALoginThatFailsQuicklyWhenItIsRenewedIsMadeOnceMore(t *testing.T) {
+	for name, heals := range map[string]bool{"and works then": true, "and fails again": false} {
+		for how, ends := range map[string]func(*lawful){"refused": func(l *lawful) { l.takes = "two" }, "over": func(l *lawful) { l.held, l.takes = "", "two" }} {
+			t.Run(how+" "+name, func(t *testing.T) {
+				l := newLawful()
+				l.gate.start()
+				require.NoError(t, l.ask(http.MethodGet, "pods"))
+				ticks(time.Minute)(l)
+				ends(l)
+				l.makes = ""
+				for range 5 {
+					err := l.ask(http.MethodGet, "pods")
+					require.ErrorIs(t, err, ErrLoggingIn)
+					require.False(t, diag.LoginFailed(err), "nobody has to do anything yet")
+				}
+				require.Equal(t, 2, l.runs)
+				ticks(loginAgain - time.Millisecond)(l)
+				require.ErrorIs(t, l.ask(http.MethodGet, "pods"), ErrLoggingIn)
+				if heals {
+					l.makes = "two"
+				}
+				ticks(time.Millisecond)(l)
+				for range 5 {
+					err := l.ask(http.MethodGet, "pods")
+					require.Equal(t, !heals, err != nil && diag.LoginFailed(err), "%v", err)
+					ticks(time.Hour)(l)
+				}
+				require.Equal(t, 3, l.runs)
+			})
+		}
 	}
-	require.Zero(t, c.gate.tries)
+}
+
+func TestALoginThatAPersonGaveUpWhenItWasRenewedIsNotMadeOnceMore(t *testing.T) {
+	l := newLawful()
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	l.takes, l.makes, l.took = "two", "", loginQuick
+	for range 5 {
+		require.True(t, diag.LoginFailed(l.ask(http.MethodGet, "pods")))
+		ticks(time.Hour)(l)
+	}
+	require.Equal(t, 2, l.runs)
 }
 
 func TestAllWaitForAPersonWhoSignsIn(t *testing.T) {
@@ -477,7 +496,7 @@ func TestAProxyThatRefusesOnePathClosesNothing(t *testing.T) {
 				asked := server.asked.Load()
 				_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
 				require.True(t, apierrors.IsUnauthorized(err), "%v", err)
-				require.ErrorContains(t, err, "Login not accepted")
+				require.ErrorContains(t, err, PathRefused)
 				require.Equal(t, asked+2, server.asked.Load(), "itself, and whether it is the login")
 				require.NoError(t, list(t.Context(), c.pages.Clientset))
 			}
@@ -576,31 +595,90 @@ func TestNoLoginIsMadeWhileTheClusterDoesNotAnswer(t *testing.T) {
 	require.Equal(t, 2, server.runs(t), "one run, once it answers")
 }
 
-func TestAClusterThatIsAwayWhenItIsAskedClosesNothing(t *testing.T) {
-	for name, user := range map[string]func(*signedIn) map[string]any{
-		"with a program": (*signedIn).byProgram, "with a token": func(*signedIn) map[string]any { return map[string]any{"token": "one"} },
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := newSignedIn(t)
-			c := start(t, server.kubeconfig(t, user(server), "x"), "x")
-			now := time.Now()
-			c.gate.at(now)
-			require.NoError(t, list(t.Context(), c.pages.Clientset))
-			server.refuses.Store("/api/v1/namespaces/ns/pods")
-			server.mute.Store(true)
-			asked := time.Now()
-			err := list(t.Context(), c.pages.Clientset)
-			require.ErrorIs(t, err, errAway, "nobody said that the login is refused")
-			require.Less(t, time.Since(asked), 5*time.Second, "it is told at once")
-			server.refuses.Store("none")
-			server.mute.Store(false)
-			c.gate.at(now.Add(loginLook))
-			require.NoError(t, list(t.Context(), c.pages.Clientset))
-		})
+func TestAQuestionThatIsDroppedIsNoClusterThatIsAway(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	server.mute.Store(true)
+	server.answers(t, "two")
+	server.takes.Store("two")
+	for _, err := range c.all(t, 3) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 2, server.runs(t))
+}
+
+func TestAPersonGetsPastALookThatIsWrong(t *testing.T) {
+	l := newLawful()
+	l.seen, l.answer = false, 2
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	l.takes, l.makes = "two", "two"
+	require.ErrorIs(t, l.ask(http.MethodGet, "pods"), errAway)
+	runs := l.runs
+	ticks(time.Hour)(l)
+	require.ErrorIs(t, l.ask(http.MethodGet, "pods"), errAway)
+	require.Equal(t, runs, l.runs, "none by itself")
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	require.Equal(t, runs+1, l.runs)
+}
+
+func TestAPressIsKeptWhereTheLoginOnlySeemedGood(t *testing.T) {
+	l := newLawful()
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	require.Equal(t, 1, l.runs, "a page that starts a connection that works costs nothing")
+	ticks(time.Minute)(l)
+	l.seen, l.answer, l.takes, l.makes = false, 2, "two", "two"
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	require.Equal(t, 2, l.runs)
+}
+
+func TestAPersonWhoPressesDuringALookGetsPastIt(t *testing.T) {
+	l := newLawful()
+	l.seen, l.makes = false, ""
+	l.gate.start()
+	require.ErrorIs(t, l.ask(http.MethodGet, "pods"), errAway)
+	l.makes = "one"
+	ticks(time.Minute)(l)
+	l.looking = func() {
+		l.looking = nil
+		l.gate.start()
+	}
+	_ = l.ask(http.MethodGet, "pods")
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	require.Equal(t, 2, l.runs)
+}
+
+func TestAWriteThatFirstMeetsTheEndOfALoginLeavesNoDoubt(t *testing.T) {
+	l := newLawful()
+	l.gate.start()
+	require.NoError(t, l.ask(http.MethodGet, "pods"))
+	l.answer = 1
+	for _, token := range []string{"two", "three", "four"} {
+		l.takes, l.makes = token, token
+		runs := l.runs
+		require.Error(t, l.ask(http.MethodPost, "pods"))
+		require.NoError(t, l.ask(http.MethodGet, "services"))
+		require.NoError(t, l.ask(http.MethodPost, "pods"))
+		require.Equal(t, runs+1, l.runs)
 	}
 }
 
-func TestAComputerThatSleptTriesAFailedLoginOnceMore(t *testing.T) {
+func TestATokenFileThatWasRenewedIsTheSameLogin(t *testing.T) {
+	file := func(token string) [32]byte {
+		return loginPrint(&rest.Config{Host: "h", BearerToken: token, BearerTokenFile: "/token"})
+	}
+	require.Equal(t, file("one"), file("two"))
+	kept := func(token string) [32]byte { return loginPrint(&rest.Config{Host: "h", BearerToken: token}) }
+	require.NotEqual(t, kept("one"), kept("two"))
+}
+
+func TestAComputerThatSleptTriesAFailedLoginAgain(t *testing.T) {
 	server := newSignedIn(t)
 	server.program(t, "exit 1")
 	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
@@ -613,16 +691,11 @@ func TestAComputerThatSleptTriesAFailedLoginOnceMore(t *testing.T) {
 	}
 	clock()
 	c.all(t, 1)
-	for _, pause := range loginPauses {
-		now, up = now.Add(pause), up+pause
-		clock()
-		c.all(t, 1)
-	}
-	require.Equal(t, 5, server.runs(t))
+	require.Equal(t, 1, server.runs(t))
 	now, up = now.Add(24*time.Hour), up+24*time.Hour
 	clock()
 	c.all(t, 3)
-	require.Equal(t, 5, server.runs(t), "it was awake all the time")
+	require.Equal(t, 1, server.runs(t), "it was awake all the time")
 	for night := 1; night <= 2; night++ {
 		now, up = now.Add(8*time.Hour), up+time.Second
 		clock()
@@ -630,7 +703,7 @@ func TestAComputerThatSleptTriesAFailedLoginOnceMore(t *testing.T) {
 		now, up = now.Add(time.Hour), up+time.Hour
 		clock()
 		c.all(t, 3)
-		require.Equal(t, 5+night, server.runs(t))
+		require.Equal(t, 1+2*night, server.runs(t), "it failed quickly, so it is made once more")
 	}
 }
 
@@ -678,7 +751,7 @@ func TestALoginThatRanOutAndCannotBeMadeSaysSo(t *testing.T) {
 	time.Sleep(time.Until(ends) + 10*time.Millisecond)
 	for range 5 {
 		err := list(t.Context(), c.pages.Clientset)
-		require.True(t, diag.LoginFailed(err), "%v", err)
+		require.ErrorIs(t, err, ErrLoggingIn)
 	}
 	require.Equal(t, 2, server.runs(t))
 }
@@ -698,7 +771,8 @@ func TestAWriteAsksWhetherItsLoginLasts(t *testing.T) {
 
 func TestAnAnswerOfAProxyThatIsDownOpensNothing(t *testing.T) {
 	for code, opens := range map[int]bool{http.StatusOK: true, http.StatusForbidden: true, http.StatusServiceUnavailable: false, http.StatusBadGateway: false} {
-		gate := &loginGate{path: "none", now: time.Now, up: awake, refused: true, tries: 1}
+		gate := newLoginGate("none")
+		gate.belief = loginBelief{login: loginRefused}
 		request := httptest.NewRequest(http.MethodGet, "https://host/api/v1/pods", nil)
 		response, err := (&gatedTransport{gate: gate, login: &login{}, base: answering(func(*http.Request) *http.Response {
 			return &http.Response{StatusCode: code, Body: http.NoBody}
@@ -785,7 +859,7 @@ func TestAnAPIServerThatDoesNotKnowTheQuestionTookTheLogin(t *testing.T) {
 	server.refuses.Store("/api/v1/namespaces/ns/secrets")
 	for range 3 {
 		_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
-		require.ErrorContains(t, err, "Login not accepted")
+		require.ErrorContains(t, err, PathRefused)
 	}
 	require.Equal(t, 1, server.runs(t))
 
@@ -798,24 +872,20 @@ func TestAnAPIServerThatDoesNotKnowTheQuestionTookTheLogin(t *testing.T) {
 	require.True(t, c.gate.isRefused(), "it is nobody to the API server")
 }
 
-func TestPagesThatStartARefusedConnectionByThemselvesHaveOneAnswer(t *testing.T) {
-	for name, fails := range map[string]func(*testing.T, *signedIn){
-		"refused": func(_ *testing.T, s *signedIn) { s.takes.Store("two") },
-		"failed":  func(t *testing.T, s *signedIn) { s.program(t, "exit 1") },
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := newSignedIn(t)
-			fails(t, server)
-			path := server.kubeconfig(t, server.byProgram(), "x")
-			require.Error(t, list(t.Context(), start(t, path, "x").pages.Clientset))
-			before := server.runs(t)
-			for range 5 {
-				pages, err := LoadResourceKubeClients(t.Context(), path, "x")
-				require.NoError(t, err)
-				require.Error(t, list(t.Context(), pages.Clientset))
+func TestPagesThatStartAConnectionByThemselvesShareOneLogin(t *testing.T) {
+	server := newSignedIn(t)
+	server.takes.Store("two")
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	require.Error(t, list(t.Context(), start(t, path, "x").pages.Clientset))
+	var wait sync.WaitGroup
+	for range 5 {
+		wait.Go(func() {
+			pages, err := LoadResourceKubeClients(t.Context(), path, "x")
+			if assert.NoError(t, err) {
+				assert.Error(t, list(t.Context(), pages.Clientset))
 			}
-			require.LessOrEqual(t, server.runs(t)-before, 1, "a failed one is due after a second")
-			require.LessOrEqual(t, server.runs(t), 2)
 		})
 	}
+	wait.Wait()
+	require.Equal(t, 2, server.runs(t), "the first, and one for all of them after a moment")
 }

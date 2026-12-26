@@ -112,14 +112,31 @@ echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","s
 	require.NoError(t, os.WriteFile(token, []byte("two"), 0o600))
 	for range 5 {
 		require.NoError(t, f.start(ctx))
-		require.Error(t, f.list(ctx), "the pages that start it by themselves have one answer")
 	}
-	require.Equal(t, refused, ran())
-
-	time.Sleep(5100 * time.Millisecond)
+	require.NoError(t, f.list(ctx))
 	require.NoError(t, f.start(ctx))
 	require.NoError(t, f.list(ctx))
-	require.Equal(t, refused+1, ran())
+	require.Equal(t, refused+1, ran(), "the pages that start it by themselves share one login")
+}
+
+func TestAConnectionWhoseLoginIsMadeOnceMoreSaysSo(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the login program is a shell script")
+	}
+	program := filepath.Join(t.TempDir(), "login")
+	ends := time.Now().Add(5 * time.Second)
+	require.NoError(t, os.WriteFile(program, []byte(`#!/bin/sh
+echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one","expirationTimestamp":"`+ends.UTC().Format(time.RFC3339Nano)+`"}}'
+`), 0o700))
+	f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
+	ctx := t.Context()
+	require.NoError(t, f.start(ctx))
+	require.NoError(t, os.WriteFile(program, []byte("#!/bin/sh\nexit 1\n"), 0o700))
+	time.Sleep(time.Until(ends) + 5100*time.Millisecond)
+	status, err := f.provider.CheckConnection(ctx, "connection")
+	require.NoError(t, err)
+	require.Equal(t, types.ConnectionStatusUnavailable, status.Status, "it is not unauthorized: nobody has to sign in yet")
+	require.Equal(t, "Logging in", status.Error)
 }
 
 func TestAnotherLoginInTheKubeconfigSaysWhatHelps(t *testing.T) {

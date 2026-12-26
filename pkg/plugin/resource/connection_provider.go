@@ -296,6 +296,10 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		}
 		cause := "other"
 		switch {
+		case errors.Is(err, kubeauth.ErrLoggingIn):
+			// Not unauthorized: the host asks nobody for a login while it is made by itself, and asks again.
+			result.Status, result.Error, result.Details = types.ConnectionStatusUnavailable, "Logging in", "Logging in"
+			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"
 			result.Status = types.ConnectionStatusUnauthorized

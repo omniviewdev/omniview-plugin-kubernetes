@@ -66,6 +66,32 @@ func TestAClusterIsReachedWithoutALogin(t *testing.T) {
 	require.Zero(t, requests.Load())
 }
 
+func TestABalancerBeforeAClusterThatIsAwayIsNoAnswer(t *testing.T) {
+	for name, takes := range map[string]func(net.Conn){
+		"it hangs up": func(conn net.Conn) { _ = conn.Close() },
+		"it reads and hangs up": func(conn net.Conn) {
+			_, _ = conn.Read(make([]byte, 1024))
+			_ = conn.Close()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			door, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = door.Close() })
+			go func() {
+				for {
+					conn, err := door.Accept()
+					if err != nil {
+						return
+					}
+					takes(conn)
+				}
+			}()
+			require.False(t, kubeauth.Reachable(t.Context(), &rest.Config{Host: "https://" + door.Addr().String()}))
+		})
+	}
+}
+
 func TestForwardsOfAConnectionShareALoginThatFailed(t *testing.T) {
 	gate := &loginGate{asking: map[string]chan struct{}{}, failed: map[string]time.Time{}}
 	clock := &fakeClock{now: time.Unix(1000, 0)}
@@ -117,7 +143,7 @@ func (c *cluster) withLogin(t *testing.T, token string, expires time.Duration) (
 	}
 	require.NoError(t, os.WriteFile(script, []byte(fmt.Sprintf(`#!/bin/sh
 echo run >> '%s'
-token=$(cat '%s') || exit 1
+token=$(cat '%s') || { sleep 3.2; exit 1; } # as one that asks a person, and is not run again
 echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"'"$token"'"%s}}'
 `, log, file, expiry)), 0o700))
 	c.token, c.login = token, &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: script, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}

@@ -147,17 +147,17 @@ func (e *eksAuthTransport) roundTripOver(base http.RoundTripper, req *http.Reque
 }
 
 // ready makes a token where there is none that lasts.
-func (e *eksAuthTransport) ready() error {
+func (e *eksAuthTransport) ready() (ran bool, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !time.Now().After(e.expiresAt) {
-		return nil
+		return false, nil
 	}
-	return e.refreshTokenLocked(context.Background())
+	return true, e.refreshTokenLocked(context.Background())
 }
 
-// renew has the next request make a token.
-func (e *eksAuthTransport) renew() {
+// expire has the next request make a token.
+func (e *eksAuthTransport) expire() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.expiresAt = time.Time{}

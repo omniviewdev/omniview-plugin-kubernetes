@@ -190,6 +190,9 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 func (p *kubernetesProvider) StartConnection(ctx context.Context, id string) (types.ConnectionStatus, error) {
 	var refused error
 	// A connection that does not run is started below, with a login of its own.
+	if status, err := p.GetConnectionStatus(ctx, id); err != nil || status.Status != types.ConnectionStatusConnected {
+		return p.Controller.StartConnection(ctx, id)
+	}
 	_ = p.WithClient(ctx, resourcev2.AccessRoute{Connection: id}, func(ctx context.Context, client *clients.ClientSet) error {
 		if client.StartAgain != nil {
 			refused = client.StartAgain(ctx)
