@@ -100,7 +100,9 @@ export function useValueHelp(plugin: string, connection: string | undefined, cho
       : { source: `${source === 'hub' ? 'hub' : 'repo'}:${repository}`, name: chart, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}) };
   }, [asked]);
   const { answer } = useAnswer(plugin, asked && charts.subject !== OF_PLUGIN ? charts : none, 'helm.charts.read', input, contentsOf), contents = readyIn(answer);
+  // The names are of one namespace in one cluster, and none of them is offered in another.
+  const about = JSON.stringify([connection, namespace]);
   const { subject } = useTypeIn(plugin, connection, asked ? namespace : undefined);
-  const { answer: found } = useAnswer(plugin, useMemo(() => ({ subject }), [subject]), 'helm.release.choices', asked ? nothing : undefined, namesOf), names = readyIn(found);
+  const { answer: found } = useAnswer(plugin, useMemo(() => ({ subject, about }), [subject, about]), 'helm.release.choices', asked ? nothing : undefined, namesOf), names = readyIn(found);
   return useMemo(() => contents && (contents.fields.length > 0 || contents.closed.length > 0) ? valueSchema(contents, names) : undefined, [contents, names]);
 }
