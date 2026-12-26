@@ -195,7 +195,7 @@ func TestAStopAtTheVeryEndOfALoginEndsNothingElse(t *testing.T) {
 
 func TestALoginProgramHasALimit(t *testing.T) {
 	server := newSignedIn(t)
-	pids := server.waits(t, "sleep 300 & echo $! >> PIDS; exec sleep 300")
+	pids := server.waits(t, "echo $$ >> PIDS; exec sleep 300")
 	by := newProgramOf(&clientcmdapi.ExecConfig{Command: filepath.Join(server.dir, "login")}, 500*time.Millisecond)
 	began := time.Now()
 	require.Error(t, exec.Command(by.runs.Command, by.runs.Args...).Run())
@@ -302,4 +302,77 @@ func TestAProgramIsLookedForInThePathOfThePlugin(t *testing.T) {
 	t.Setenv("PATH", server.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	user := map[string]any{"apiVersion": "client.authentication.k8s.io/v1", "command": "login", "interactiveMode": "Never", "env": []any{map[string]any{"name": "PATH", "value": "/usr/bin:/bin"}}}
 	require.NoError(t, list(t.Context(), start(t, server.kubeconfig(t, map[string]any{"exec": user}, "x"), "x").pages.Clientset))
+}
+
+// A person reads on in the browser that the login opened, whichever way it was opened.
+func TestTheEndOfALoginClosesNoBrowser(t *testing.T) {
+	for name, how := range map[string]string{
+		"by an opener that waits for it": "xdg-open",
+		"by an opener that goes":         "xdg-open-and-go",
+		"by itself":                      "firefox",
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			page := filepath.Join(server.dir, "page")
+			for script, lines := range map[string]string{
+				"xdg-open":        "sleep 300 >/dev/null 2>&1 & echo $! > " + page + "; wait",
+				"xdg-open-and-go": "sleep 300 >/dev/null 2>&1 & echo $! > " + page,
+				"firefox":         "echo $$ > " + page + "; while :; do sleep 0.2; done",
+			} {
+				require.NoError(t, os.WriteFile(filepath.Join(server.dir, script), []byte("#!/bin/sh\n"+lines+"\n"), 0o700))
+			}
+			browser := func() int {
+				text, _ := os.ReadFile(page)
+				pid, _ := strconv.Atoi(strings.TrimSpace(string(text)))
+				return pid
+			}
+			t.Cleanup(func() {
+				if pid := browser(); pid > 0 {
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			})
+			pids := server.waits(t, filepath.Join(server.dir, how)+" https://login & sleep 300 & echo $$ $! >> PIDS; wait")
+			path := server.kubeconfig(t, server.byProgram(), "x")
+			c := start(t, path, "x")
+			heard := make(chan error, 1)
+			go func() { heard <- list(t.Context(), c.pages.Clientset) }()
+			require.Eventually(t, func() bool { return len(pids()) == 2 && browser() > 0 }, 20*time.Second, 10*time.Millisecond)
+			EndLogin(path, "x")
+			require.True(t, diag.LoginFailed(<-heard))
+			for _, pid := range pids() {
+				require.Eventually(t, func() bool { return !alive(pid) }, 5*time.Second, 10*time.Millisecond)
+			}
+			time.Sleep(1500 * time.Millisecond)
+			require.True(t, alive(browser()))
+		})
+	}
+}
+
+// The login is over with its program, whoever holds its output on.
+func TestALoginWhoseChildHoldsItsOutput(t *testing.T) {
+	server := newSignedIn(t)
+	pids := server.waits(t, `sleep 300 & echo $! >> PIDS; echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one"}}'`)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	t.Cleanup(func() { _ = syscall.Kill(pids()[0], syscall.SIGKILL) })
+	began := time.Now()
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	require.Less(t, time.Since(began), 30*time.Second)
+	require.True(t, alive(pids()[0]), "what it left behind goes on")
+	require.Equal(t, 1, server.runs(t))
+}
+
+func TestAStopAfterTheKubeconfigGotAnotherLogin(t *testing.T) {
+	server := newSignedIn(t)
+	pids := server.waits(t, "echo $$ >> PIDS; exec sleep 300")
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	c := start(t, path, "x")
+	heard := make(chan error, 1)
+	go func() { heard <- list(t.Context(), c.pages.Clientset) }()
+	require.Eventually(t, func() bool { return len(pids()) == 1 }, 20*time.Second, 10*time.Millisecond)
+	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(readFile(t, path), `"Never"`, `"Never","args":["other"]`)), 0o600))
+	_, err := LoadKubeClients(t.Context(), path, "x")
+	require.NoError(t, err)
+	EndLogin(path, "x")
+	require.True(t, diag.LoginFailed(<-heard))
+	require.False(t, alive(pids()[0]))
 }

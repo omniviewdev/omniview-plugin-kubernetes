@@ -78,6 +78,8 @@ type loginGate struct {
 	// print is that of the login, and program what makes it, if a program does.
 	print   [sha256.Size]byte
 	program *programOf
+	// before is the gate of the login that the context had before, for which a program can still run.
+	before *loginGate
 
 	now func() time.Time
 	// file is the kubeconfig as it is now.
@@ -154,6 +156,7 @@ func loginGateOf(kubeconfigPath, kubeContext string, config *rest.Config) *login
 	if signs := config.ExecProvider; signs != nil {
 		gate.program = newProgramOf(signs, loginLongest)
 	}
+	gate.before = loginGates.m[key].gate
 	loginGates.m[key] = keptGate{login: print, gate: gate}
 	return gate
 }
@@ -206,6 +209,10 @@ func (g *loginGate) start() {
 func (g *loginGate) end() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.before != nil {
+		g.before.end()
+		g.before = nil
+	}
 	if p := g.program; p != nil && p.launched != nil && p.launched.End() && g.busy != nil {
 		g.ended = true
 	}

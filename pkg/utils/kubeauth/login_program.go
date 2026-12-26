@@ -3,6 +3,8 @@ package kubeauth
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -42,7 +44,7 @@ type programOf struct {
 	mu sync.Mutex
 }
 
-// newProgramOf has the program run by itself where the launcher cannot run it. It cannot be ended then.
+// newProgramOf has the program run by itself where the launcher cannot run it, as where there is no place for its socket. Neither a stop nor the limit ends it then.
 func newProgramOf(asked *clientcmdapi.ExecConfig, longest time.Duration) *programOf {
 	p := &programOf{asked: asked, runs: asked}
 	launched, err := launch.New()
@@ -92,8 +94,11 @@ func (p *programOf) words(err error) error {
 	}
 	launcher := filepath.Clean(p.runs.Command)
 	said := strings.ReplaceAll(err.Error(), "executable "+launcher+" failed", "executable "+p.asked.Command+" failed")
-	if strings.Contains(said, launcher) {
-		return errReplaced // Of the launcher itself there is nothing else to say.
+	if !strings.Contains(said, launcher) {
+		return errors.New(said)
 	}
-	return errors.New(said)
+	if _, err := os.Stat(p.runs.Command); errors.Is(err, fs.ErrNotExist) {
+		return errReplaced
+	}
+	return fmt.Errorf("getting credentials: exec: executable %s could not be started", p.asked.Command)
 }

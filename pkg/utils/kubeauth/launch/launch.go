@@ -1,4 +1,4 @@
-// Package launch runs a login program of a kubeconfig in a process group of its own, so that it can be ended with all that it started. client-go runs such a
+// Package launch runs a login program of a kubeconfig so that it can be ended. client-go runs such a
 // program by itself and says of no process that it is that of a login. So the plugin has it run the plugin's own binary, which runs the program: it hands on
 // input, output, environment and exit code, writes nothing of its own, and reports to the plugin by a socket. What is told there is told to that program alone.
 package launch
@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"crypto/rand"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -53,11 +54,13 @@ func run(socket, id, limit, program string, args []string) int {
 		}
 	}
 	cmd := exec.Command(program, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
+	// The output is copied and not handed on: client-go reads until nobody holds it any more, and a child can hold it for good after the program ended.
+	cmd.Stdout, cmd.WaitDelay = struct{ io.Writer }{os.Stdout}, patience
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, ending...)
-	group, err := start(cmd)
-	if err != nil {
+	apart(cmd)
+	if err := cmd.Start(); err != nil {
 		var missing *exec.Error
 		if errors.As(err, &missing) || errors.Is(err, fs.ErrNotExist) {
 			report(notFound)
@@ -81,12 +84,7 @@ func run(socket, id, limit, program string, args []string) int {
 	case <-signals:
 	case <-over.C:
 	}
-	group.ask()
-	select {
-	case <-ended:
-	case <-time.After(patience):
-	}
-	group.end()
+	end(cmd.Process.Pid)
 	<-ended
 	return codeOf(cmd.ProcessState)
 }
@@ -105,6 +103,8 @@ type Program struct {
 	// conn is the launcher that runs it now, and gone is closed once that is over.
 	conn net.Conn
 	gone chan struct{}
+	// came is closed once the launcher of this run reported.
+	came chan struct{}
 	// begun says that client-go was told to run it, and ending that it was told to end before the launcher reported.
 	begun, ending bool
 	// why is what the launcher reported of the last run, where it did not start.
@@ -120,7 +120,8 @@ func (p *Program) Command(program string, args []string, longest time.Duration) 
 func (p *Program) Begin() (done func()) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.begun, p.ending, p.why = true, false, 0
+	p.begun, p.ending, p.why, p.came, p.gone = true, false, 0, make(chan struct{}), nil
+	server.keep()
 	return func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -142,13 +143,22 @@ func (p *Program) End() bool {
 
 // Failure is why the program of the run that just ended did not start, and nil where it did.
 func (p *Program) Failure() error {
+	// The launcher can be gone before it was listened to.
+	late := time.After(patience)
+	p.mu.Lock()
+	came := p.came
+	p.mu.Unlock()
+	select {
+	case <-came:
+	case <-late:
+	}
 	p.mu.Lock()
 	gone := p.gone
 	p.mu.Unlock()
 	if gone != nil {
 		select {
 		case <-gone:
-		case <-time.After(patience):
+		case <-late:
 		}
 	}
 	p.mu.Lock()
@@ -166,6 +176,9 @@ func (p *Program) serve(conn net.Conn, from *bufio.Reader) {
 	gone := make(chan struct{})
 	p.mu.Lock()
 	p.conn, p.gone = conn, gone
+	if p.came != nil && !isClosed(p.came) {
+		close(p.came)
+	}
 	if p.ending {
 		_ = conn.Close()
 	}
@@ -182,12 +195,30 @@ func (p *Program) serve(conn net.Conn, from *bufio.Reader) {
 	close(gone)
 }
 
+func isClosed(c chan struct{}) bool {
+	select {
+	case <-c:
+		return true
+	default:
+		return false
+	}
+}
+
 // server is where the launchers of this process report.
-var server struct {
+var server listening
+
+type listening struct {
 	once         sync.Once
 	err          error
 	self, socket string
 	programs     sync.Map // by id
+}
+
+// keep has what cleans the directory of temporary files take the socket for one that is in use.
+func (l *listening) keep() {
+	now := time.Now()
+	_ = os.Chtimes(filepath.Dir(l.socket), now, now)
+	_ = os.Chtimes(l.socket, now, now)
 }
 
 // New is a program that can be ended. Where that is not possible, as with a directory for temporary files that is too deep for a socket, it is an error.
