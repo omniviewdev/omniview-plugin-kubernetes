@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -188,11 +189,33 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 			}
 			writes(answers("two"))
 
-			_, err = f.provider.StopConnection(ctx, "connection")
-			require.NoError(t, err)
-			require.NoError(t, f.start(ctx))
-			require.NoError(t, f.list(ctx))
-			<-held // Whoever waited is told something, and does not wait for good.
+			signedIn := make(chan error, 1)
+			go func() {
+				_, err := f.provider.StopConnection(ctx, "connection")
+				if err == nil {
+					err = f.start(ctx)
+				}
+				if err == nil {
+					err = f.list(ctx)
+				}
+				signedIn <- err
+			}()
+			late := time.After(2 * time.Minute)
+			for _, waited := range []struct {
+				what string
+				ends <-chan error
+				err  bool
+			}{{"the stop and the start after it", signedIn, false}, {"the request that waited for the login", held, true}} {
+				select {
+				case err := <-waited.ends:
+					if !waited.err { // Whoever waited is told something.
+						require.NoError(t, err)
+					}
+				case <-late:
+					kubeauth.EndLogin(f.path, "context") // Or the end of the test would wait for it too.
+					t.Fatalf("the stop did not end the login program: %s still waits", waited.what)
+				}
+			}
 		})
 	}
 }
