@@ -62,6 +62,9 @@ var errNoRunningPod = errors.New("no running pod")
 // errPodStarting is an errNoRunningPod where a pod is there and does not run yet.
 var errPodStarting = errors.New("a pod is starting")
 
+// errNoneWanted is an errNoRunningPod where none is meant to run: what makes the pods is scaled to 0.
+var errNoneWanted = errors.New("no pod is wanted")
+
 // resolveBackingPod lists pods matching the label selector and returns the name
 // of the first Running pod. Pods are sorted by readiness (ready first), then by
 // creation time (newest first) to prefer fresh pods during rollouts.

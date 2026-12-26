@@ -3,6 +3,7 @@ package networker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -27,6 +28,7 @@ const (
 	errJobFinished      = forwardEnd("Job finished")
 	errPortNotInService = forwardEnd("Port not in Service")
 	errNoPodForLong     = forwardEnd("No running Pod")
+	errScaledToZero     = forwardEnd("Scaled to 0")
 	errLoginFailed      = forwardEnd("Login failed")
 	errUnreachable      = forwardEnd("Cluster not reachable")
 )
@@ -45,6 +47,8 @@ type workload struct {
 	// served says that the Service has had the port, and portName what it calls it, if anything.
 	served   bool
 	portName string
+	// zero says that it was scaled to 0 when it was read last.
+	zero bool
 }
 
 // workloadOf is the workload of a resource key such as "k8s:apps/deployments". Every kind that is forwarded is served as v1.
@@ -96,16 +100,24 @@ func (w *workload) pod(ctx context.Context, clientset kubernetes.Interface, name
 		}
 		return "", over
 	}
+	known := err == nil
 	name, err := resolveBackingPod(ctx, clientset, namespace, w.selector)
-	if over != nil && errors.Is(err, errNoRunningPod) {
+	if !errors.Is(err, errNoRunningPod) {
+		return name, err
+	}
+	if over != nil {
 		return "", over
 	}
-	return name, err
+	if known && !errors.Is(err, errPodStarting) && (w.zero || w.key == "k8s:/services" && noneBehind(ctx, clientset, namespace, w.selector)) {
+		err = fmt.Errorf("%w: %w", errNoneWanted, err)
+	}
+	return "", err
 }
 
 // read takes the selector and the port that the workload has now, and says why the forward ends, or nil while it may go on. A workload that could not be read
 // keeps those it had.
 func (w *workload) read(ctx context.Context) (over, failed error) {
+	w.zero = false
 	object, err := w.objects.Get(ctx, w.name, metav1.GetOptions{})
 	switch {
 	case missing(err, w.resource, w.name):
@@ -125,6 +137,7 @@ func (w *workload) read(ctx context.Context) (over, failed error) {
 	if w.resource.Resource == "jobs" && finished(object) {
 		return errJobFinished, nil
 	}
+	w.zero = atZero(object)
 	return nil, nil
 }
 

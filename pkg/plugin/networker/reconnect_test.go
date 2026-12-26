@@ -3,6 +3,7 @@ package networker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -268,7 +269,7 @@ func TestLineCountWriterRetainsNoContent(t *testing.T) {
 	assert.Equal(t, 1, w.Lines())
 }
 
-// lookups makes a loop find what each step says: "" no pod, "starting" one that does not run yet, "away" no answer, and else the pod of that name.
+// lookups makes a loop find what each step says: "" no pod, "none" none that is wanted, "starting" one that does not run yet, "away" no answer, and else the pod of that name.
 func lookups(loop *reconnectLoop, steps []string) *int {
 	at := new(int)
 	loop.resolve = func(ctx context.Context) (string, error) {
@@ -277,6 +278,8 @@ func lookups(loop *reconnectLoop, steps []string) *int {
 		switch step {
 		case "":
 			return resolveBackingPod(ctx, fake.NewClientset(livePod("done", "done", corev1.PodSucceeded)), "ns", "app=web")
+		case "none":
+			return "", fmt.Errorf("%w: %w", errNoRunningPod, errNoneWanted)
 		case "starting":
 			return resolveBackingPod(ctx, fake.NewClientset(livePod("web", "web", corev1.PodPending)), "ns", "app=web")
 		case "away":
@@ -407,4 +410,37 @@ func TestLineCountWriterTellsOfEachUse(t *testing.T) {
 	_, _ = w.Write([]byte("Handling connection for 80\n"))
 	require.Len(t, w.used, 1)
 	require.Equal(t, 3, w.Lines())
+}
+
+func TestReconnectEndsSoonWhereNoPodIsWanted(t *testing.T) {
+	sec := time.Second
+	for name, c := range map[string]struct {
+		drops int
+		steps []string
+		waits []time.Duration
+		ends  string
+	}{
+		"scaled to 0":                       {0, []string{"none"}, []time.Duration{2 * sec, 4 * sec, 6 * sec}, "Scaled to 0"},
+		"seen first after a long pause":     {4, []string{"b", "b", "b", "b", "none"}, []time.Duration{2 * sec, 4 * sec, 8 * sec, 16 * sec, 30 * sec, 10 * sec}, "Scaled to 0"},
+		"restarted by a scale to 0 and up":  {0, []string{"none", "starting", "pod-b"}, []time.Duration{2 * sec, 4 * sec, 8 * sec}, ""},
+		"and again, which begins from zero": {0, []string{"none", "", "none"}, []time.Duration{2 * sec, 4 * sec, 8 * sec, 10 * sec}, "Scaled to 0"},
+		"not known for a while":             {0, []string{"none", "away", "none"}, []time.Duration{2 * sec, 4 * sec, 8 * sec, 10 * sec}, "Scaled to 0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &fakeClock{now: time.Unix(1000, 0)}
+			drops := []tunnelStep{{uptime: time.Hour, err: lost()}}
+			for range c.drops {
+				drops = append(drops, tunnelStep{uptime: time.Second, err: lost()})
+			}
+			loop, _ := newTestLoop(clock, drops)
+			lookups(loop, c.steps)
+			err := loop.run(context.Background(), "pod-a")
+			if c.ends == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, c.ends)
+			}
+			require.Equal(t, c.waits, clock.Waits())
+		})
+	}
 }
