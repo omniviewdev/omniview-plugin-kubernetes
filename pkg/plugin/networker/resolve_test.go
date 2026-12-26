@@ -29,7 +29,7 @@ func TestExtractPodSelector_Service(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sel["app"] != "frontend" {
+	if sel != "app=frontend" {
 		t.Fatalf("got %v, want app=frontend", sel)
 	}
 }
@@ -46,7 +46,7 @@ func TestExtractPodSelector_ReplicationController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sel["tier"] != "backend" {
+	if sel != "tier=backend" {
 		t.Fatalf("got %v, want tier=backend", sel)
 	}
 }
@@ -66,7 +66,7 @@ func TestExtractPodSelector_Deployment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sel["app"] != "api" || sel["env"] != "prod" {
+	if sel != "app=api,env=prod" {
 		t.Fatalf("got %v, want app=api,env=prod", sel)
 	}
 }
@@ -89,8 +89,31 @@ func TestExtractPodSelector_AllMatchLabelsTypes(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", key, err)
 		}
-		if sel["app"] != "x" {
+		if sel != "app=x" {
 			t.Fatalf("%s: got %v", key, sel)
+		}
+	}
+}
+
+func TestExtractPodSelector_WithExpressions(t *testing.T) {
+	selector := map[string]any{"matchLabels": map[string]any{"app": "web"}, "matchExpressions": []any{
+		map[string]any{"key": "track", "operator": "In", "values": []any{"canary"}},
+		map[string]any{"key": "old", "operator": "DoesNotExist"},
+	}}
+	sel, err := extractPodSelector("k8s:apps/deployments", taggedFixture(map[string]any{"spec": map[string]any{"selector": selector}}))
+	if err != nil || sel != "app=web,!old,track in (canary)" {
+		t.Fatalf("got %q, %v", sel, err)
+	}
+}
+
+func TestExtractPodSelector_RefusesOneThatFindsEveryPod(t *testing.T) {
+	for key, selector := range map[string]any{
+		"k8s:/services":        map[string]any{},
+		"k8s:apps/deployments": map[string]any{"matchLabels": map[string]any{}},
+		"k8s:batch/jobs":       map[string]any{"matchExpressions": []any{map[string]any{"key": "a", "operator": "Sometimes"}}},
+	} {
+		if sel, err := extractPodSelector(key, taggedFixture(map[string]any{"spec": map[string]any{"selector": selector}})); err == nil {
+			t.Fatalf("%s: got %q", key, sel)
 		}
 	}
 }
@@ -164,7 +187,7 @@ func TestResolveBackingPod_PrefersReadyPod(t *testing.T) {
 		makePod("ready-pod", "default", corev1.PodRunning, true, now.Add(-time.Minute)),
 	)
 
-	name, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	name, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +203,7 @@ func TestResolveBackingPod_PrefersNewestAmongReady(t *testing.T) {
 		makePod("new-ready", "default", corev1.PodRunning, true, now),
 	)
 
-	name, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	name, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +220,7 @@ func TestResolveBackingPod_SkipsPendingAndFailed(t *testing.T) {
 		makePod("running", "default", corev1.PodRunning, true, now),
 	)
 
-	name, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	name, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +236,7 @@ func TestResolveBackingPod_SkipsSucceededPods(t *testing.T) {
 		makePod("alive", "default", corev1.PodRunning, true, now),
 	)
 
-	name, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	name, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +250,7 @@ func TestResolveBackingPod_NoRunningPods(t *testing.T) {
 		makePod("pending", "default", corev1.PodPending, false, time.Now()),
 	)
 
-	_, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	_, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err == nil {
 		t.Fatal("expected error when no running pods exist")
 	}
@@ -236,7 +259,7 @@ func TestResolveBackingPod_NoRunningPods(t *testing.T) {
 func TestResolveBackingPod_NoPods(t *testing.T) {
 	cs := fake.NewSimpleClientset()
 
-	_, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	_, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err == nil {
 		t.Fatal("expected error when no pods exist")
 	}
@@ -249,7 +272,7 @@ func TestResolveBackingPod_FallsBackToNotReady(t *testing.T) {
 		makePod("not-ready-2", "default", corev1.PodRunning, false, now),
 	)
 
-	name, err := resolveBackingPod(context.Background(), cs, "default", map[string]string{"app": "test"})
+	name, err := resolveBackingPod(context.Background(), cs, "default", "app=test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -439,30 +462,6 @@ func TestResolveServiceTargetPort_IntTargetPort(t *testing.T) {
 	got := resolveServiceTargetPort(fixtureValue(ports).List, 80).number
 	if got != 9090 {
 		t.Fatalf("got %d, want 9090", got)
-	}
-}
-
-// ---------------------------------------------------------------------------
-// selectorToString
-// ---------------------------------------------------------------------------
-
-func TestSelectorToString(t *testing.T) {
-	tests := []struct {
-		name     string
-		selector map[string]string
-		want     string
-	}{
-		{"single", map[string]string{"app": "web"}, "app=web"},
-		{"sorted", map[string]string{"z": "1", "a": "2"}, "a=2,z=1"},
-		{"empty", map[string]string{}, ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := selectorToString(tt.selector)
-			if got != tt.want {
-				t.Fatalf("got %q, want %q", got, tt.want)
-			}
-		})
 	}
 }
 

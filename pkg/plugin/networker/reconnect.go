@@ -124,8 +124,12 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			}
 
 			resolved, err := l.resolve(ctx)
+			if errors.Is(err, errWorkloadDeleted) || errors.Is(err, errJobFinished) {
+				log.Infow(ctx, "workload port-forward: no pod comes any more", "reason", err.Error())
+				return err
+			}
 			if errors.Is(err, errNoRunningPod) {
-				// A workload that has no pod for a while (it starts a slow image, or is scaled to none) is waited for, at the longest pause.
+				// A workload that has no pod for a while (it starts a slow image, or is scaled to none) is waited for as long as it is there, at the longest pause.
 				attempt = min(attempt, longestBackoffAttempt-1)
 			}
 			if err != nil {

@@ -252,7 +252,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		return nil, err
 	}
 
-	_, namespace, err := nativeForwardTarget(pctx, opts.Resource, opts.Resource.ResourceKey)
+	name, namespace, err := nativeForwardTarget(pctx, opts.Resource, opts.Resource.ResourceKey)
 	if err != nil {
 		return nil, err
 	}
@@ -316,9 +316,10 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	}
 	ctx = session
 
+	owner := workloadOf(clients.Dynamic, resourceKey, namespace, name, selector)
 	loop := workloadLoop(log, pctx.Connection, resourceKey, namespace,
 		func(ctx context.Context) (string, error) {
-			return resolveBackingPod(ctx, clients.Clientset, namespace, selector)
+			return owner.pod(ctx, clients.Clientset, namespace)
 		},
 		func(ctx context.Context, podName string, ready chan struct{}) error {
 			remotePort, err := reconnectPort(ctx, clients.Clientset, namespace, podName, target)

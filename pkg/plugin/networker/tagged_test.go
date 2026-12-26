@@ -50,7 +50,7 @@ func TestTaggedSelectorAndPortsKeepExactWideFields(t *testing.T) {
 	data.Map["wide"] = resourcev2.Value{Kind: "uint64", Uint: "18446744073709551615"}
 	selector, err := extractPodSelector("k8s:/services", data)
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"app": "web"}, selector)
+	require.Equal(t, "app=web", selector)
 	require.Equal(t, "18446744073709551615", data.Map["wide"].Uint)
 	for _, malformed := range []resourcev2.Value{
 		{Kind: "uint64", Uint: "18446744073709551615"},
