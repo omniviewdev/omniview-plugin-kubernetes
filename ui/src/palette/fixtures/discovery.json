@@ -1,6 +1,6 @@
 {
   "server": "v1.34.0",
-  "source": "kubectl --context kind-kind get --raw <groupVersion path>: the API discovery document of each group the plugin lists, resources only (no subresource), as the server answers it",
+  "source": "kubectl --context kind-kind get --raw <groupVersion path>: the API discovery document of each group the plugin lists, resources only (no subresource), as the server answers it; certificates.k8s.io/v1 and cert-manager.io/v1 (its CustomResourceDefinition) from a kube-apiserver v1.34.1 (envtest)",
   "groupVersions": {
     "/api/v1": [
       {
@@ -295,6 +295,27 @@
         "namespaced": false,
         "shortNames": [
           "vac"
+        ]
+      }
+    ],
+    "/apis/cert-manager.io/v1": [
+      {
+        "name": "certificaterequests",
+        "kind": "CertificateRequest",
+        "namespaced": true,
+        "shortNames": [
+          "cr",
+          "crs"
+        ]
+      }
+    ],
+    "/apis/certificates.k8s.io/v1": [
+      {
+        "name": "certificatesigningrequests",
+        "kind": "CertificateSigningRequest",
+        "namespaced": false,
+        "shortNames": [
+          "csr"
         ]
       }
     ],

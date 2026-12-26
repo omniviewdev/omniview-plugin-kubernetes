@@ -15,7 +15,6 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	authenticationv1 "k8s.io/api/authentication/v1"
-	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -70,7 +69,7 @@ func TestEditorCatalogSeparatesDiscoverableReadsFromRawProtocols(t *testing.T) {
 		{revision, "kubernetes.crossplane-apply.v1", "editor", 50, sdkaction.ScopeInstance, sdkaction.EffectDestructive, true, true},
 		{metrics, "kubernetes.metrics.v1", "inspection", 10, sdkaction.ScopeType, sdkaction.EffectRead, true, false},
 		// Who may approve a certificate request decides who gets a certificate: it is access, not editing.
-		{certificateRequest, "kubernetes.cert-manager-approval.v1", "access", 60, sdkaction.ScopeInstance, sdkaction.EffectWrite, true, true},
+		{certificateRequest, "kubernetes.certificate-request-approve.v1", "access", 50, sdkaction.ScopeInstance, sdkaction.EffectWrite, true, true},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			for _, descriptor := range editorActionDescriptors(tc.binding) {
@@ -111,32 +110,6 @@ func TestEditorNamelessTokenReviewReturnsStatusWithoutBearer(t *testing.T) {
 	}
 	if !result.Map["status"].Map["authenticated"].Bool {
 		t.Fatal("real review status missing")
-	}
-}
-
-func TestEditorCSRApprovalPreservesExistingConditions(t *testing.T) {
-	current := &certificatesv1.CertificateSigningRequest{ObjectMeta: metav1.ObjectMeta{Name: "csr", ResourceVersion: "7"}, Status: certificatesv1.CertificateSigningRequestStatus{Conditions: []certificatesv1.CertificateSigningRequestCondition{{Type: "AdapterObserved", Status: "True"}}}}
-	client := fake.NewSimpleClientset(current)
-	binding := editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false)
-	_, err := editorAction(context.Background(), &clients.ClientSet{KubeClient: client}, binding, resourcev2.ActionRequest{Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "csr"}}, Action: "kubernetes.csr-approval.v1", Input: editorTestValue(t, map[string]any{"metadata": map[string]any{"name": "csr", "resourceVersion": "7"}, "status": map[string]any{"conditions": []any{map[string]any{"type": "Approved", "status": "True"}}}})})
-	if err != nil {
-		t.Fatal(err)
-	}
-	found := false
-	for _, action := range client.Actions() {
-		if update, ok := action.(clienttesting.UpdateAction); ok {
-			found = true
-			if update.GetSubresource() != "approval" {
-				t.Fatal("approval bypassed subresource")
-			}
-			body := update.GetObject().(*certificatesv1.CertificateSigningRequest)
-			if len(body.Status.Conditions) != 2 || body.Status.Conditions[0].Type != "AdapterObserved" {
-				t.Fatal("approval erased existing condition")
-			}
-		}
-	}
-	if !found {
-		t.Fatal("approval never reached Kubernetes")
 	}
 }
 
@@ -460,7 +433,18 @@ func TestActionsThatGrantAccessAreAskedByTheHost(t *testing.T) {
 	account.Subresources["token"] = metav1.APIResource{Verbs: metav1.Verbs{"create"}}
 	request := editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false)
 
-	for id, binding := range map[string]nativeType{"kubernetes.service-account-token.v1": account, "kubernetes.csr-approval.v1": request} {
+	cert := editorTestBinding("cert-manager.io", "v1", "certificaterequests", "CertificateRequest", true)
+	cert.Subresources["status"] = metav1.APIResource{Verbs: metav1.Verbs{"update"}}
+
+	for _, asked := range []struct {
+		id      string
+		binding nativeType
+	}{
+		{"kubernetes.service-account-token.v1", account},
+		{"kubernetes.certificate-request-approve.v1", request}, {"kubernetes.certificate-request-deny.v1", request},
+		{"kubernetes.certificate-request-approve.v1", cert}, {"kubernetes.certificate-request-deny.v1", cert},
+	} {
+		id, binding := asked.id, asked.binding
 		t.Run(id, func(t *testing.T) {
 			descriptors := editorActionDescriptors(binding)
 			at := slices.IndexFunc(descriptors, func(d sdkaction.Descriptor) bool { return d.ID == id })

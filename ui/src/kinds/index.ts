@@ -19,6 +19,7 @@ import { PROVIDER, rowTarget, typeKeyOf, type KindDefinition } from './definitio
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
+import { certificateRequestDefinition, certificateSigningRequestDefinition } from './certificates/definitions';
 import { withPage } from './detail/plain';
 import { hasOverview } from './detail/useKindDetailPage';
 import { endpointsDefinition } from './endpoints/definition';
@@ -83,7 +84,7 @@ export const NETWORK: readonly AnyKind[] = [serviceDefinition, endpointsDefiniti
 export const STORAGE: readonly AnyKind[] = [persistentVolumeDefinition, persistentVolumeClaimDefinition, storageClassDefinition, volumeAttachmentDefinition, csiDriverDefinition, csiNodeDefinition, csiStorageCapacityDefinition];
 
 /** The Access control group of the mock (ServiceAccounts, Roles, ClusterRoles, RoleBindings, ClusterRoleBindings, CertificateSigningRequests): the ones this plugin lists so far. */
-export const ACCESS: readonly AnyKind[] = [serviceAccountDefinition, roleDefinition, clusterRoleDefinition, roleBindingDefinition, clusterRoleBindingDefinition];
+export const ACCESS: readonly AnyKind[] = [serviceAccountDefinition, roleDefinition, clusterRoleDefinition, roleBindingDefinition, clusterRoleBindingDefinition, certificateSigningRequestDefinition];
 
 /** The Admission group of the mock (webhook configurations, admission policies and their bindings; the mutating policies, which it names too, are not built). */
 export const ADMISSION: readonly AnyKind[] = [mutatingWebhookConfigurationDefinition, validatingWebhookConfigurationDefinition, validatingAdmissionPolicyDefinition, validatingAdmissionPolicyBindingDefinition];
@@ -104,6 +105,9 @@ export const SIDEBAR_GROUPS = [
 /** Every kind, in the order of the sidebar, each with a page of one object: the pages are made from it. */
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS, ...ADMISSION].map(withPage);
 
+/** Every kind that has pages: those of the sidebar's groups, and a custom resource the plugin draws itself, which the sidebar lists among the custom resources. */
+export const PAGED_KINDS: readonly AnyKind[] = [...KINDS, ...[certificateRequestDefinition].map(withPage)];
+
 /** The types of the kinds, which the sidebar counts and a prefetch asks the size of: one array, so that both read one binding. */
 export const KIND_TYPES: readonly string[] = KINDS.map(({ type }) => type);
 
@@ -121,7 +125,7 @@ function resourceTarget({ provider, type, id, scope }: PaletteResourceAddressV1)
   if (type === RELEASE_TYPE) return namespaced ? releaseTarget({ name: id, namespace }) : undefined;
 
   // A type with no page here, such as a custom resource, is answered with nothing: the host then opens its own page of the object.
-  const kind = KINDS.find((candidate) => candidate.type === type);
+  const kind = PAGED_KINDS.find((candidate) => candidate.type === type);
   return rowTarget(kind?.namespaced === namespaced ? kind.detail : undefined, { name: id, namespace });
 }
 
@@ -176,13 +180,13 @@ export function sidebarNodes(counts?: SidebarCounts, served?: ReadonlySet<string
  * the plugin's own, and is a page like any other here.)
  */
 export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget | undefined {
-  const found = KINDS.find((candidate) => candidate.kind === kind);
+  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind);
   return rowTarget(found?.detail, { name, namespace });
 }
 
 /** Where the page of an object is that a stored manifest names: `detailTarget` for a reference that says its API group, because another group can have a kind of the same name. */
 export function objectTarget({ group, kind, name, namespace }: ObjectRef & { readonly group: string }) {
-  const found = KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
+  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
   return rowTarget(found?.detail, { name, namespace });
 }
 
@@ -192,14 +196,14 @@ export function objectTarget({ group, kind, name, namespace }: ObjectRef & { rea
  */
 export function kindPages(): Readonly<Record<string, PageV1>> {
   return Object.fromEntries([
-    ...KINDS.map((kind): [string, PageV1] => [kind.page, { ...listPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchKind(kind, context, KIND_TYPES); } }]),
-    ...KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, { ...detailPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchObject(kind, context); } }]),
+    ...PAGED_KINDS.map((kind): [string, PageV1] => [kind.page, { ...listPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchKind(kind, context, KIND_TYPES); } }]),
+    ...PAGED_KINDS.filter(hasOverview).map((kind): [string, PageV1] => [kind.detail.page, { ...detailPage(kind, detailTarget), usePrefetch: (context) => { usePrefetchObject(kind, context); } }]),
   ]);
 }
 
 /** The key of the look of an object's kind in the window's store, which every page of the plugin draws it by, or that of `one` object of it. */
 export function objectVisual({ group, kind }: { readonly group: string; readonly kind: string }, one?: { readonly authority: string; readonly namespace: string; readonly name: string }) {
-  const found = KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
+  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
   if (!found || !one) {
     return found && typeKeyOf(found);
   }
