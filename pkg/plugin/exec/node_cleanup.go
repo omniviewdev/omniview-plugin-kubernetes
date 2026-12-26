@@ -152,6 +152,21 @@ func stays(ctx context.Context, shell shellRecord, err error) error {
 	return err
 }
 
+// mayStay says of a Pod that nobody saw, and that may be made yet, that it may be left.
+func mayStay(ctx context.Context, shell shellRecord) {
+	if alerts == nil {
+		return
+	}
+	_, _ = alerts.UpsertAlert(ctx, activity.AlertRequest{
+		Spec: activity.Spec{Severity: "warning", Presentation: resourcev2.ActivityPresentation{
+			Title:   "Node shell Pod may be left on node " + shell.Node,
+			Message: "Remove it with: " + removalCommand(shell.Namespace, shell.Name),
+		}},
+		Key:        alertKey(shell.Name),
+		ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
 func alertKey(name string) string { return "node-shell-left/" + name }
 
 func removalCommand(namespace, name string) string {

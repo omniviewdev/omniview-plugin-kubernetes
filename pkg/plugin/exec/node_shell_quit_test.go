@@ -232,14 +232,22 @@ func TestAConnectRemovesOnlyTheRecordedPodsThatAreOver(t *testing.T) {
 	assert.Equal(t, map[string]string{pod("left"): "u1", pod("lost"): "u5", pod("vanished"): "u7"}, pinned)
 }
 
-type raised struct{ alerts []activity.AlertRequest }
+type raised struct {
+	alerts   []activity.AlertRequest
+	resolved []string
+	onAlert  func()
+}
 
 func (r *raised) UpsertAlert(_ context.Context, alert activity.AlertRequest) (activity.Record, error) {
 	r.alerts = append(r.alerts, alert)
+	if r.onAlert != nil {
+		r.onAlert()
+	}
 	return activity.Record{}, nil
 }
 
-func (*raised) ResolveAlert(context.Context, activity.ResolveAlertRequest) (activity.Record, error) {
+func (r *raised) ResolveAlert(_ context.Context, alert activity.ResolveAlertRequest) (activity.Record, error) {
+	r.resolved = append(r.resolved, alert.Key)
 	return activity.Record{}, nil
 }
 
@@ -374,20 +382,13 @@ func TestAPodThatMayNotBeReadIsNotCalledLeft(t *testing.T) {
 // The answer to a create was lost, so the server may store the Pod after the delete has found none: the record stays, and
 // the next connect looks again.
 func TestARecordStaysWhenTheAnswerToItsCreateWasLost(t *testing.T) {
-	defer func(pause, last time.Duration) { lostPodPause, lostPodFor = pause, last }(lostPodPause, lostPodFor)
-	lostPodPause, lostPodFor = time.Millisecond, time.Millisecond
 	records(t)
-	kube, name := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue)), ""
-	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		name = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
-		return true, nil, apierrors.NewTimeoutError("too slow", 1)
-	})
-	_, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, false)
-	require.NoError(t, err)
-	FinishNodeShells(t.Context())
-	require.Equal(t, []string{strings.TrimPrefix(name, debugPodPrefix)}, recordedNames(t))
+	kube := fake.NewSimpleClientset()
+	keep(t, leftRecord(t, "lost", ""))
+	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
+	require.Equal(t, []string{"lost"}, recordedNames(t), "it was asked for a moment ago, so not there is not never")
 
-	require.NoError(t, kube.Tracker().Add(runningPod(strings.TrimPrefix(name, debugPodPrefix), "late"))) // stored after all
+	require.NoError(t, kube.Tracker().Add(runningPod("lost", "late"))) // stored after all
 	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
 	assert.Empty(t, podNames(t, kube))
 	assert.Empty(t, recordedNames(t))

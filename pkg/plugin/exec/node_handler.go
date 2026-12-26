@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -209,7 +210,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 				{
 					Name:    "debug",
 					Image:   image,
-					Command: []string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash"},
+					Command: []string{"nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash", "-c", nodeShellWaits(nodeShellMark(debugPodName), int(nodeShellUnused/time.Second))},
 					Stdin:   true,
 					TTY:     true,
 					SecurityContext: &corev1.SecurityContext{
@@ -298,7 +299,11 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			if lost && delErr != nil && !apierrors.IsConflict(delErr) && !apierrors.IsForbidden(delErr) {
 				// A delete that found none may have overtaken the create. The Pod is privileged: it is looked for until it was there.
 				deleted <- delErr
-				delErr = removeLost(remove)
+				delErr = removeLost(generation, remove, func() {
+					alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+					defer cancel()
+					mayStay(alertCtx, left)
+				})
 			}
 			if lost && apierrors.IsForbidden(delErr) {
 				alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
@@ -308,6 +313,13 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			class := diag.ClassifyError(delErr, false)
 			span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
 			switch {
+			case lost && (delErr == nil || apierrors.IsNotFound(delErr) && time.Since(left.Created) >= lostRecordFor):
+				goneCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+				if err := gone(goneCtx, debugPodName); err != nil {
+					log.Warnw(baseCtx, "node debug pod record was not removed", diag.ClassifyError(err, false).LogFields()...)
+				}
+				cancel()
+				delErr = nil
 			case delErr == nil:
 				log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
 				forget()
@@ -418,7 +430,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 
 	// Exec into the debug pod, which stays leased until the shell ends. The exec is by name, so it is made only into the Pod that was created.
 	target := podShellTarget{namespace: namespace, name: debugPodName, uid: string(created.UID), container: "debug", id: up.ContainerID, restart: strconv.Itoa(int(up.RestartCount)),
-		command: podShellArgv(nil, true)}
+		command: nodeShellArgv(nodeShellMark(debugPodName))}
 	if err = target.stream(leased, native, tty, sizes, func() { quietInput(leased); opened = true }); err != nil && !opened && leased.Err() == nil {
 		log.Warnw(baseCtx, "node debug exec setup failed", diag.ClassifyError(err, false).LogFields()...)
 		return fail("Did not start · " + image)
@@ -426,17 +438,45 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	return err
 }
 
+// nodeShellUnused is how long the Pod waits for its shell: one that nobody came to, as after a create that was given up, ends itself.
+const nodeShellUnused = 5 * time.Minute
+
+// nodeShellMark is the file on the node with which the shell says that it is there. The exec has no other way to the process of the Pod
+// that needs no further right, and both see the node's files.
+func nodeShellMark(pod string) string { return "/run/" + pod }
+
+// nodeShellWaits is what the Pod runs until its shell comes.
+func nodeShellWaits(mark string, seconds int) string {
+	return fmt.Sprintf("for ((i = 0; i < %d; i++)); do [ -e '%s' ] && rm -f '%s' && exec /bin/bash; sleep 1; done", seconds, mark, mark)
+}
+
+// nodeShellArgv is a Pod shell that says first that it is there. One that cannot is not opened, as its Pod would end under it.
+func nodeShellArgv(mark string) []string {
+	argv := podShellArgv(nil, true)
+	argv[2] = ": > '" + mark + "' || exit 1\n" + argv[2]
+	return argv
+}
+
 // errPodUnseen is a delete that is forbidden, of a Pod that nobody saw.
 var errPodUnseen = errors.New("not known whether the Pod is there")
 
-// removeLost deletes a Pod whose create was given up, again and again until it was there, or until lostPodFor is over. A delete that is
+// removeLost deletes a Pod whose create was given up, again and again until it was there, or until lostRecordFor is over; without the
+// connection, only until lostPodFor is. By then it has not come, and told says that it may be left. A delete that is
 // forbidden stays so.
-func removeLost(remove func() error) error {
-	pause, until := lostPodPause, time.Now().Add(lostPodFor)
+func removeLost(connection context.Context, remove func() error, told func()) error {
+	pause, began, said := lostPodPause, time.Now(), false
 	for {
 		time.Sleep(pause)
 		err := remove()
-		if err == nil || apierrors.IsConflict(err) || apierrors.IsForbidden(err) || time.Now().After(until) {
+		if err == nil || apierrors.IsConflict(err) || apierrors.IsForbidden(err) {
+			return err
+		}
+		passed := time.Since(began)
+		if passed >= lostPodFor && !said {
+			said = true
+			told()
+		}
+		if passed >= lostRecordFor || said && connection.Err() != nil {
 			return err
 		}
 		pause = min(2*pause, 10*time.Second)

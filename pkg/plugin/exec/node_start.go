@@ -19,10 +19,11 @@ var (
 	attachGrace     = 2 * time.Second
 	debugPodTimeout = 60 * time.Second
 	debugPodPoll    = 500 * time.Millisecond
-	// A create whose answer was lost can still be on its way: its Pod is looked for this long, first after lostPodPause and then ever more seldom.
+	// A create whose answer was lost can still be on its way: its Pod is looked for, first after lostPodPause and then ever more seldom. After
+	// lostPodFor the person is told.
 	lostPodFor   = 2 * time.Minute
 	lostPodPause = 500 * time.Millisecond
-	// lostRecordFor is how long a Pod that is not there is no proof that its create came to nothing.
+	// lostRecordFor is how long a Pod that is not there is no proof that its create came to nothing, and so how long it is looked for.
 	lostRecordFor = 10 * time.Minute
 )
 
