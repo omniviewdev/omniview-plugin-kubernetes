@@ -8,6 +8,7 @@ import (
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -18,6 +19,11 @@ import (
 )
 
 const rolloutObservationLostMessage = "The restart was requested, but its outcome could not be observed."
+
+const (
+	rolloutReplacedMessage  = "Replaced by a newer rollout."
+	rolloutNoContactMessage = "No contact"
+)
 
 var errRolloutTargetChanged = errors.New("requested rollout was replaced or superseded")
 
@@ -64,12 +70,23 @@ func checkRolloutTarget(patched, current metav1.Object) error {
 	if current.GetGeneration() <= patched.GetGeneration() {
 		return nil
 	}
-	// A Deployment that was paused, resumed or scaled still rolls out the same Pods.
-	before, ok := patched.(*appsv1.Deployment)
-	if now, same := current.(*appsv1.Deployment); ok && same && equality.Semantic.DeepEqual(before.Spec.Template, now.Spec.Template) {
+	// One that was paused, resumed or scaled still rolls out the same Pods.
+	if equality.Semantic.DeepEqual(rolloutTemplate(patched), rolloutTemplate(current)) {
 		return nil
 	}
 	return errRolloutTargetChanged
+}
+
+func rolloutTemplate(workload metav1.Object) *corev1.PodTemplateSpec {
+	switch object := workload.(type) {
+	case *appsv1.Deployment:
+		return &object.Spec.Template
+	case *appsv1.StatefulSet:
+		return &object.Spec.Template
+	case *appsv1.DaemonSet:
+		return &object.Spec.Template
+	}
+	return nil
 }
 
 func openRolloutWatch[T rolloutWorkload](

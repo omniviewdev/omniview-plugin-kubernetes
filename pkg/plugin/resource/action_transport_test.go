@@ -775,7 +775,7 @@ func TestNativeRestartAdmissionAndCancellationThroughGRPC(t *testing.T) {
 	testNativeRestartTerminationThroughGRPC(t, false)
 }
 
-func TestNativeRestartOfAnObjectThatCannotBeReadReportsUnknownThroughGRPC(t *testing.T) {
+func TestNativeRestartOfAnObjectThatMayNotBeReadReportsUnknownThroughGRPC(t *testing.T) {
 	testNativeRestartTerminationThroughGRPC(t, true)
 }
 
@@ -800,7 +800,9 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 			if r.Method == http.MethodGet {
 				select {
 				case <-releaseWatch:
-					return false
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"Forbidden","code":403}`)
+					return true
 				default:
 				}
 			}

@@ -93,7 +93,7 @@ func TestARolloutPastItsDeadlineIsStalledAndGoesOn(t *testing.T) {
 			dep.Spec.Template.Spec.Containers = []corev1.Container{{Name: "work", Image: "later"}}
 		})
 		require.NoError(r.t, <-r.done)
-		require.Equal(r.t, sdkaction.EventUnknown, (<-r.events).Type)
+		require.Equal(r.t, sdkaction.EventCancelled, (<-r.events).Type)
 	})
 	whenStalled(t, "paused and resumed", func(r *stalledRestart) {
 		r.says(func(dep *appsv1.Deployment) {

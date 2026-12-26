@@ -272,6 +272,9 @@ func (d *DeploymentResourcer) streamRestart(
 		case observation, ok := <-observations:
 			dep, err, lost := observedRolloutWorkload(observation, ok, patched)
 			if err != nil {
+				if lost && diagnostic.goesOn(ctx, stream, err) {
+					continue
+				}
 				if lost {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
@@ -281,6 +284,7 @@ func (d *DeploymentResourcer) streamRestart(
 				continue
 			}
 			if dep.Generation < patched.Generation || dep.Status.ObservedGeneration < patched.Generation || dep.Status.ObservedGeneration < dep.Generation {
+				progressEmitted = progressEmitted && !diagnostic.heard()
 				continue
 			}
 
@@ -291,9 +295,13 @@ func (d *DeploymentResourcer) streamRestart(
 			diagnostic.operation = "list_ready_pods"
 			readyPods, err := rolloutReadyPods(ctx, client.KubeClient, "Deployment", patched, patched.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"])
 			if err != nil {
+				if diagnostic.goesOn(ctx, stream, err) {
+					continue
+				}
 				return diagnostic.observationLost(ctx, stream, err)
 			}
 			diagnostic.operation = "observe"
+			progressEmitted = progressEmitted && !diagnostic.heard()
 
 			state, reason, message := deploymentStands(dep)
 			snapshot := progressed{[6]int32{desired, readyPods, dep.Status.UpdatedReplicas, dep.Status.ReadyReplicas, dep.Status.Replicas, dep.Status.AvailableReplicas}, state, reason, message}
@@ -308,8 +316,10 @@ func (d *DeploymentResourcer) streamRestart(
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
+				told := deploymentActivity(input.Reference, dep, desired, readyPods, state, reason, message)
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: deploymentActivity(input.Reference, dep, desired, readyPods, state, reason, message)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: told}:
+					diagnostic.told = told
 					lastProgress, progressEmitted = snapshot, true
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())

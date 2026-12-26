@@ -3,6 +3,7 @@ package resourcers
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -11,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 type rolloutDiagnostic struct {
@@ -20,25 +22,36 @@ type rolloutDiagnostic struct {
 	connection, resourceType, resourceID, namespace string
 	observationErr                                  error
 	preview                                         bool
+
+	kind string
+	// replaced says that another rollout took the place of the one that is followed.
+	replaced bool
+	// told is the last progress, noContact since when no read succeeded, and silent that this was told.
+	told      *resource.ActivityPresentation
+	noContact time.Time
+	silent    bool
 }
 
 func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, action string, preview bool, input resource.ActionRequest) (context.Context, *rolloutDiagnostic) {
 	ctx, span := startActionSpan(ctx, kind, action, preview)
 	namespace, _ := nativeRequestNamespace(input.Reference.Address.Scope)
-	resourceType := ""
+	resourceType, title := "", ""
 	switch kind {
 	case "deployment":
-		resourceType = "k8s:apps/deployments"
+		resourceType, title = "k8s:apps/deployments", "Deployment"
 	case "statefulset":
-		resourceType = "k8s:apps/statefulsets"
+		resourceType, title = "k8s:apps/statefulsets", "StatefulSet"
 	case "daemonset":
-		resourceType = "k8s:apps/daemonsets"
+		resourceType, title = "k8s:apps/daemonsets", "DaemonSet"
 	}
 	return ctx, &rolloutDiagnostic{span: span, log: log, action: action, preview: preview, stage: "validation", operation: "validate",
-		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace}
+		connection: input.Route.Connection, resourceType: resourceType, resourceID: input.Reference.Address.ID, namespace: namespace, kind: title}
 }
 
 func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], cause error) error {
+	if errors.Is(cause, errRolloutTargetChanged) {
+		return d.endReplaced(ctx, stream)
+	}
 	if err := sendUnknownActionOutcome(ctx, stream, rolloutObservationLostMessage); err != nil {
 		if context.Cause(ctx) == errRolloutObservationDeadline {
 			// The SDK can send the terminal event after our observation context expires.
@@ -50,8 +63,59 @@ func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- s
 	return nil
 }
 
+// endReplaced says that the rollout is over because a newer one took its place, which is no loss of contact.
+func (d *rolloutDiagnostic) endReplaced(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]) error {
+	select {
+	case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{
+		Type:     sdkaction.EventCancelled,
+		Activity: &resource.ActivityPresentation{Title: "Restart " + d.kind + " " + d.resourceID, Message: rolloutReplacedMessage},
+	}:
+		d.replaced = true
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// goesOn says whether a rollout is followed on after a read of it failed. The answer of a server that refuses the read
+// for good ends it. One that nobody hears from is asked for rolloutContactWindow, and a second failure is told.
+func (d *rolloutDiagnostic) goesOn(ctx context.Context, stream chan<- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], err error) bool {
+	if errors.Is(err, errRolloutTargetChanged) || errors.Is(err, errRolloutWatchClosed) || errors.Is(err, errRolloutUnexpected) ||
+		apierrors.IsForbidden(err) || apierrors.IsNotFound(err) || ctx.Err() != nil {
+		return false
+	}
+	if d.noContact.IsZero() {
+		d.noContact = time.Now()
+		return true
+	}
+	if time.Since(d.noContact) >= rolloutContactWindow {
+		return false
+	}
+	if !d.silent && d.told != nil {
+		said := *d.told
+		said.Message = rolloutNoContactMessage
+		select {
+		case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Activity: &said}:
+			d.silent = true
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
+}
+
+// heard ends a silence, and says whether it was told, so that the progress has to be told again.
+func (d *rolloutDiagnostic) heard() bool {
+	told := d.silent
+	d.noContact, d.silent = time.Time{}, false
+	return told
+}
+
 func (d *rolloutDiagnostic) finish(err error) {
 	defer d.span.End()
+	if d.replaced {
+		err = context.Canceled
+	}
 	if d.observationErr != nil {
 		err = d.observationErr
 	}
