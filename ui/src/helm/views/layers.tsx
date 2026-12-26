@@ -22,9 +22,23 @@ function rounded(points: readonly Point[]): string {
   }
   return path;
 }
-type Drawn = LayerLine & { readonly path: string; readonly end: Point; readonly down: boolean };
-type Box = { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number; readonly lane: number };
-
+type Route = { readonly path: string; readonly end: Point; /** Of the head, in degrees. */ readonly turn: number };
+type Drawn = LayerLine & Route;
+export type Box = { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number; readonly lane: number };
+/** The way from one card to another. It turns only between the lanes, where no card stands. `track` tells the sources of a lane apart. */
+export function routeOf(a: Box, b: Box, track: number, stacked: boolean, boxes: Iterable<Box>): Route {
+  const ay = (a.top + a.bottom) / 2, by = (b.top + b.bottom) / 2, apart = 5 * track;
+  if (stacked) { const x = a.left - 10 - apart; return { path: rounded([[a.left, ay], [x, ay], [x, by], [b.left - 2, by]]), end: [b.left - 2, by], turn: 0 }; }
+  const on = b.left >= a.right;
+  // What leads back leaves where lines come in and ends where they leave. Below the middle it lies on none of those.
+  const [from, y1, first] = on ? [a.right, ay, a.right + 14 + apart] : [a.left, a.bottom - 10, a.left - 10 - apart], [end, y2, last] = on ? [b.left - 2, by, b.left - 14 - apart] : [b.right + 2, b.bottom - 10, b.right + 10 + apart];
+  const turn = on ? 0 : 180;
+  if (Math.abs(a.lane - b.lane) < 2) { const x = on ? last : first; return { path: rounded(Math.abs(y1 - y2) < 1 ? [[from, y1], [end, y2]] : [[from, y1], [x, y1], [x, y2], [end, y2]]), end: [end, y2], turn }; }
+  // Past the lanes between them it goes at a height where none of their cards stands, the nearest one to its end.
+  const between = [...boxes].filter(({ lane }) => (lane - a.lane) * (lane - b.lane) < 0), isFree = (y: number) => between.every(({ top, bottom }) => y <= top - 2 || y >= bottom + 2);
+  const y = [y2, y1, ...between.flatMap(({ top, bottom }) => [top - 4, bottom + 4])].filter(isFree).sort((one, other) => Math.abs(one - y2) - Math.abs(other - y2))[0] ?? y2;
+  return { path: rounded([[from, y1], [first, y1], [first, y], [last, y], [last, y2], [end, y2]]), end: [end, y2], turn };
+}
 /** The lines between the cards as they stand. */
 function linesIn(root: HTMLElement, lines: readonly LayerLine[]): readonly Drawn[] {
   const origin = root.getBoundingClientRect(), boxes = new Map<string, Box>();
@@ -40,12 +54,7 @@ function linesIn(root: HTMLElement, lines: readonly LayerLine[]): readonly Drawn
     if (!a || !b) return [];
     const own = tracks.get(b.lane) ?? [];
     if (!own.includes(line.from)) { own.push(line.from); tracks.set(b.lane, own); }
-    const track = own.indexOf(line.from) % 3, ay = (a.top + a.bottom) / 2, by = (b.top + b.bottom) / 2;
-    if (stacked) { const x = a.left - 10 - 5 * track; return { ...line, path: rounded([[a.left, ay], [x, ay], [x, by], [b.left - 2, by]]), end: [b.left - 2, by], down: false }; }
-    if (b.left >= a.right) { const x = b.left - 14 - 5 * track; return { ...line, path: Math.abs(ay - by) < 1 ? rounded([[a.right, ay], [b.left - 2, by]]) : rounded([[a.right, ay], [x, ay], [x, by], [b.left - 2, by]]), end: [b.left - 2, by], down: false }; }
-    // Back to an earlier lane: between the rows, then into the top of the card.
-    const x = a.left + 24, y = b.top - 10, end = (b.left + b.right) / 2;
-    return { ...line, path: rounded([[x, y > a.bottom ? a.bottom : a.top], [x, y], [end, y], [end, b.top - 2]]), end: [end, b.top - 2], down: true };
+    return { ...line, ...routeOf(a, b, own.indexOf(line.from) % 3, stacked, boxes.values()) };
   });
 }
 
@@ -69,6 +78,13 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, l
     if (root.current) for (const element of [root.current, ...root.current.querySelectorAll('[data-node]')]) observer.observe(element);
     return () => { observer.disconnect(); };
   }, [measure, strands]);
+  // What held the focus can go away with the choice, such as a row of the panel beside the map. The keyboard goes on at the card then.
+  const last = useRef(selected);
+  useLayoutEffect(() => {
+    if (last.current === selected) return;
+    last.current = selected;
+    if (document.activeElement === document.body) [...root.current?.querySelectorAll<HTMLElement>('[data-node]') ?? []].find(item => item.dataset.node === selected)?.querySelector('button')?.focus();
+  }, [selected]);
   // The map is one stop of the Tab key. Inside, Left and Right follow the lines of a card, Up and Down go to its Pods and to the next card.
   const move = (event: KeyboardEvent<HTMLElement>) => {
     const box = root.current, { key, target } = event;
@@ -103,12 +119,12 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, l
     go(near[0]?.element.querySelector('button'));
   };
   const alive = ({ id, from, to }: LayerLine) => chosen ? id === chosen : !strong || (strong.has(from) && strong.has(to));
-  return <div className={styles.scroll}><div ref={root} className={styles.map} role="group" aria-label={label} onKeyDown={move} style={{ '--lanes': lanes.length } as CSSProperties}>
+  return <div className={styles.scroll} data-layers=""><div ref={root} className={styles.map} role="group" aria-label={label} onKeyDown={move} style={{ '--lanes': lanes.length } as CSSProperties}>
     <div className={styles.heads}>{lanes.map(lane => <div key={lane.id}>{lane.label}</div>)}</div>
     <svg className={styles.lines}>
       {/* What stands back is drawn first, so that nothing of it lies over what a person looks at. */}
       {[...drawn].sort((a, b) => Number(alive(a)) - Number(alive(b))).map(item => <g key={item.id} data-tone={item.tone} data-back={!alive(item) || undefined} data-strong={((strong || chosen) && alive(item)) || undefined}>
-        <path className={styles.line} d={item.path} aria-hidden="true" /><path className={styles.arrow} aria-hidden="true" d="M-5 -3.5L0 0L-5 3.5" transform={`translate(${item.end[0]} ${item.end[1]}) rotate(${item.down ? 90 : 0})`} />
+        <path className={styles.line} d={item.path} aria-hidden="true" /><path className={styles.arrow} aria-hidden="true" d="M-5 -3.5L0 0L-5 3.5" transform={`translate(${item.end[0]} ${item.end[1]}) rotate(${item.turn})`} />
         {onLine && lineName?.(item.id) !== undefined && <path className={styles.press} d={item.path} role="button" tabIndex={-1} aria-label={lineName(item.id)} aria-pressed={item.id === chosen} data-line={item.id} data-from={item.from} data-to={item.to} onClick={() => { onLine(item.id); }} />}
       </g>)}
     </svg>

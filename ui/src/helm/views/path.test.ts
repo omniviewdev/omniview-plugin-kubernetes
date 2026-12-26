@@ -90,6 +90,9 @@ describe('the path of a release', () => {
     const configs = Array.from({ length: 96 }, (_, i) => beside('ConfigMap', `conf-${i}`)), login = beside('Secret', 'login');
     const path = draw(facts([web], [...configs, login]), [...configs, login].map(item => edge(web, item, 'needs')));
     expect([...path.nodes.values()].map(({ title }) => title)).toEqual(['web', '96 ConfigMaps', 'login']);
+    // It says how old the oldest read of them is.
+    const read = (at: string, i: number) => object('ConfigMap', `own-${i}`, known({ state: { role: 'info', label: 'Present' }, readAt: at })), own = ['2026-12-23T19:09:50Z', '2026-12-23T19:05:00Z', '2026-12-23T19:08:00Z'].map(read);
+    expect([...draw(facts([web, ...own]), own.map(item => edge(web, item, 'needs'))).nodes.values()].at(-1)).toMatchObject({ title: '3 ConfigMaps', lines: ['Read 5\u00a0min ago'] });
   });
 
   it('is broken at a needed Service that nothing answers for, of this release or of another', () => {

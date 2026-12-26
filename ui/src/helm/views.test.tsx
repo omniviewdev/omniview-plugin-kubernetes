@@ -835,6 +835,14 @@ describe('the objects of a release', () => {
     expect(press('ArrowUp')).toMatch(/^Deployment/);
     expect(press('ArrowLeft', 'ArrowLeft')).toMatch(/^Service/);
   });
+  it('of a path keep the keyboard when a connection in the panel leads to another one', () => {
+    const facts = base(), web = facts.members.find(({ ref }) => ref.kind === 'Deployment')!, service = facts.members.find(({ ref }) => ref.kind === 'Service')!;
+    const at = (on: string) => <Topology facts={{ ...facts, members: [service, web], path: known([{ from: service.id, to: web.id, kind: 'selects', field: 'spec.selector' }]) }} act={way} params={{ lens: 'path', on }} opened={{}} onOpened={() => undefined} />;
+    show(at(web.id));
+    act(() => { document.querySelector<HTMLElement>('[aria-label="Selected resource"] [aria-label="Connections"] button')!.focus(); });
+    show(at(service.id));
+    expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Service/);
+  });
   it('of a path begin with what is broken in it, also where every workload is well', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, gone: Neighbour = { id: '/Service//gone', ref: { group: '', kind: 'Service', name: 'gone' }, relation: 'neighbour', live: { state: 'absent', expected: true } };
     const front: Neighbour = { id: 'front', ref: { group: 'networking.k8s.io', kind: 'Ingress', name: 'front' }, relation: 'neighbour', live: known({ state: { role: 'info', label: 'a.example' } }) };

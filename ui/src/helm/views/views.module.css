@@ -132,6 +132,11 @@
       grid-template: 360px auto / minmax(0, 1fr);
     }
 
+    /* A map that scrolls inside of a page that scrolls shows too little of itself. */
+    .split:has([data-layers]) {
+      grid-template-rows: auto auto;
+    }
+
     .inspector {
       border-block-start: 1px solid var(--ov-border-subtle);
       border-inline-start: 0;

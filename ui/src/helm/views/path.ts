@@ -18,6 +18,8 @@ export type PathNode = {
   /** The release that it belongs to, where that is another one. */
   readonly of?: string | undefined;
   readonly count?: string | undefined; /** Its Pods, the ones that fail first. */ readonly pods?: readonly Pip[] | undefined;
+  /** When it was read, where nobody follows it. */
+  readonly read?: string | undefined;
   /** It stands for these. */
   readonly fold?: readonly { readonly id: ObjectId; readonly ref: ObjectRef; readonly state: Face }[] | undefined;
 };
@@ -58,6 +60,7 @@ function podsOf(members: readonly Member[]) {
 /** `web:1.2` of `registry.example.com/shop/web:1.2@sha256:…` */
 const imageName = (image: string) => image.slice(image.lastIndexOf('/') + 1).replace(/@.*/, '');
 
+const ageOf = (read: string | undefined, now: string) => read !== undefined && Date.parse(now) - Date.parse(read) >= OLD && `Read ${age(read, now)} ago`;
 function nodesOf({ release, members, neighbours, routes, now }: ReleaseFacts, edges: readonly Edge[]): readonly PathNode[] {
   const pods = podsOf(members), needed = new Set(edges.flatMap(edge => edge.kind === 'needs' ? edge.to : [])), leads = new Set(edges.flatMap(edge => edge.kind === 'routes' ? edge.to : []));
   const faults = new Map(edges.flatMap(({ from, fault }) => fault ? [[from, fault] as const] : [])), runs = new Set(edges.flatMap(({ from, to, kind }) => kind === 'selects' ? [from, to] : []));
@@ -85,14 +88,14 @@ function nodesOf({ release, members, neighbours, routes, now }: ReleaseFacts, ed
       // A count of ready Pods says nothing where none of them has the port.
       isService(ref) && !fault && !dead && (value?.elsewhere ?? (!idle && served)),
       value?.others !== undefined && `+${plural(value.others, 'Pod')} of others`,
-      value?.readAt && Date.parse(now) - Date.parse(value.readAt) >= OLD && `Read ${age(value.readAt, now)} ago`,
+      ageOf(value?.readAt, now),
       lane === 'need' && live.state === 'unknown' && !unread && 'Not read',
       item.relation === 'neighbour' && lane === 'workload' && shown.role === 'info' && shown.label,
       unread || loud ? shown.label : stale ? stateOf(item).label : lane === 'workload' && value?.replicas?.desired === 0 ? 'Scaled to zero' : undefined,
     ].filter(line => typeof line === 'string');
     return {
       id, lane, ref, title: hosts.length ? `${hosts[0]}${hosts.length > 1 ? ` +${hosts.length - 1}` : ''}` : ref.name, lines, tone, state: loud ? shown : undefined,
-      of: item.relation === 'neighbour' ? item.of : undefined, count: value?.replicas?.desired ? `${amount(value.replicas.ready)}/${amount(value.replicas.desired)}` : undefined,
+      read: value?.readAt, of: item.relation === 'neighbour' ? item.of : undefined, count: value?.replicas?.desired ? `${amount(value.replicas.ready)}/${amount(value.replicas.desired)}` : undefined,
       pods: mine.length ? mine.map(pod => ({ id: pod.id, name: pod.ref.name, state: stateOf(pod) })) : undefined,
     };
   });
@@ -150,7 +153,7 @@ export function pathOf(facts: ReleaseFacts, edges: readonly Edge[], { selected, 
     const [first] = some;
     if (!isFold(id)) { shown.set(id, first); continue; }
     const [one, many] = words[first.ref.kind] ?? [first.ref.kind];
-    shown.set(id, { id, lane: first.lane, ref: first.ref, title: plural(some.length, one, many), lines: first.lane === 'workload' ? tally(some, states) : first.lines.filter(line => line !== first.ref.kind && some.every(item => item.lines.includes(line))), tone: first.tone, of: first.of, fold: some.map(({ id: item, ref }) => ({ id: item, ref, state: states.get(item) ?? unseen.unknown })) });
+    shown.set(id, { id, lane: first.lane, ref: first.ref, title: plural(some.length, one, many), lines: [...(first.lane === 'workload' ? tally(some, states) : first.lines.filter(line => line !== first.ref.kind && !line.startsWith('Read ') && some.every(item => item.lines.includes(line)))), ageOf(some.flatMap(({ read }) => read ?? []).sort()[0], facts.now)].filter(line => typeof line === 'string'), tone: first.tone, of: first.of, fold: some.map(({ id: item, ref }) => ({ id: item, ref, state: states.get(item) ?? unseen.unknown })) });
   }
 
   // ---- Lines and rows ----
