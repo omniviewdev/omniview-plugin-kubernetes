@@ -155,13 +155,14 @@ func (c *CronJobResourcer) executeTrigger(
 	telemetry.stage, telemetry.operation = "fetching", "get_cronjob"
 	cj, err := client.KubeClient.BatchV1().CronJobs(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to get cronjob %s: %w", input.Reference.Address.ID, err)
+		// Here and below: the Job was not asked for yet, so nothing was written.
+		return resource.Value{}, resource.WriteRefused(fmt.Errorf("failed to get cronjob %s: %w", input.Reference.Address.ID, err))
 	}
 	if err := nativeActionObjectMatches(input, cj); err != nil {
-		return resource.Value{}, err
+		return resource.Value{}, resource.WriteRefused(err)
 	}
 	if err := ctx.Err(); err != nil {
-		return resource.Value{}, err
+		return resource.Value{}, resource.WriteRefused(err)
 	}
 	telemetry.stage, telemetry.operation = "creating", "create_job"
 	job := cronJobManualJob(cj)

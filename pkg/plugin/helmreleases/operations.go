@@ -437,7 +437,7 @@ func inputOf(input resource.Value) (map[string]any, error) {
 // RunResourceType describes the runs. scope is that of the releases.
 func RunResourceType() resource.ResourceType {
 	out := resource.ResourceType{
-		Type: RunType, DisplayName: "Run", Description: "A change of a Helm release that Omniview made, step by step. It is kept in memory: after a restart Helm's record is all that is known.",
+		Type: RunType, DisplayName: "Run", Plural: "Runs", Description: "A change of a Helm release that Omniview made, step by step. It is kept in memory: after a restart Helm's record is all that is known.",
 		IdentityDimensions: []resource.Dimension{{Name: "namespace"}}, QueryDimensions: []resource.Dimension{{Name: "namespace"}, {Name: "name", SelectsID: true}},
 		Representations: []resource.Representation{runFormat}, DefaultRepresentation: runFormat.ID, AgentValues: resource.AgentValuesHidden,
 	}

@@ -455,7 +455,8 @@ func dataUpdate(ctx context.Context, client *clients.ClientSet, binding nativeTy
 			store.binary[change.key] = change.binary
 		}
 		if dataSize(store.entries) > dataMaxBytes {
-			return result, resourcev2.NewError("RESOURCE_LIMIT", "The data is larger than 1 MiB")
+			// Never sent: a try before this one was refused as a conflict, or there was none.
+			return result, resourcev2.WriteRefused(resourcev2.NewError("RESOURCE_LIMIT", "The data is larger than 1 MiB"))
 		}
 		version, err := store.write(ctx, store.entries, store.binary)
 		if err != nil {
@@ -464,7 +465,7 @@ func dataUpdate(ctx context.Context, client *clients.ClientSet, binding nativeTy
 				continue
 			}
 			if apierrors.IsRequestEntityTooLargeError(err) {
-				return result, resourcev2.NewError("RESOURCE_LIMIT", "The data is larger than 1 MiB")
+				return result, writeoutcome.Mark(err, resourcev2.NewError("RESOURCE_LIMIT", "The data is larger than 1 MiB"))
 			}
 			return result, writeoutcome.Mark(err, err)
 		}
