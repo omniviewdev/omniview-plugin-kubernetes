@@ -9,7 +9,9 @@ import { reviewTarget } from '../fleet/links';
 import { lacking } from '../views/choice';
 import { sourceOf } from '../wizard';
 
-import { chartPages } from '.';
+import { chartPages as pagesOf } from '.';
+
+const chartPages = pagesOf(() => undefined);
 import { allowChart, useHub } from './hub';
 import { choiceIn } from './model';
 
@@ -348,7 +350,7 @@ it('asks nothing for a chart in a tab that is opened again, until Load is presse
   expect(asked).toEqual([]);
   expect(said()).toContain('web 2.0.0');
   await press('Load');
-  expect(asked.map(({ action }) => action)).toEqual(['helm.charts.versions', 'helm.charts.read']);
+  expect(asked.map(({ action }) => action)).toEqual(['helm.charts.versions', 'helm.charts.read', 'helm.charts.render']);
   expect(said()).toContain('Org Inc · Official');
   // The way back to it in the same window is no second press, for five minutes.
   page.leave();

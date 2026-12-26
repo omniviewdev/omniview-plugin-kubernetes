@@ -148,6 +148,9 @@ type bound struct {
 
 // gives answers what an account has by them.
 func (b *bound) gives(namespace, name string) (out judged) {
+	if b == nil { // Nobody asks a cluster.
+		return out
+	}
 	if !b.reads("") || !b.reads(namespace) {
 		out.unknown = "account"
 	}
@@ -328,6 +331,12 @@ func (j *judge) read(kind, namespace, name string) judged {
 	}
 	if kind == "ClusterRole" && (name == "admin" || name == "edit") {
 		out.grants = []string{name}
+	}
+	if j.w.reads == nil {
+		if len(out.grants) == 0 {
+			out.unknown = "role"
+		}
+		return out
 	}
 	client, err := rbacs.NewForConfigAndClient(j.w.reads.config, j.w.reads.client)
 	if err != nil {

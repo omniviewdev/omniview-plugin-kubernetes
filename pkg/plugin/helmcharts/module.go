@@ -28,6 +28,9 @@ type (
 	chartFile       = helmreleases.ChartFile
 	chartChanges    = helmreleases.ChartChanges
 	chartChange     = helmreleases.ChartChange
+	chartOutline    = helmreleases.ChartOutline
+	chartKind       = helmreleases.ChartKind
+	chartSpace      = helmreleases.ChartSpace
 )
 
 const (
@@ -36,6 +39,7 @@ const (
 	readAction     = "helm.charts.read"
 	fileAction     = "helm.charts.file"
 	compareAction  = "helm.charts.compare"
+	renderAction   = "helm.charts.render"
 	newerAction    = "helm.charts.newer"
 	hubAction      = "helm.charts.hub"
 )
@@ -58,6 +62,7 @@ type Module struct {
 	tags       tags
 	packages   packages
 	hub        *hub
+	outlines   outlines
 }
 
 // New returns the module. registries lists the registries that the plugin keeps itself. It can be missing.
@@ -128,6 +133,12 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 			return nil, err
 		}
 		return found.file(text("path"))
+	case renderAction:
+		found, err := m.open(ctx, asked)
+		if err != nil {
+			return nil, err
+		}
+		return m.outlines.of(ctx, found, cluster())
 	case compareAction:
 		return m.compare(ctx, asked, text("from"), text("to"))
 	case hubAction:
@@ -229,6 +240,9 @@ func descriptors(scope sdkaction.Scope) []sdkaction.Descriptor {
 		})),
 		read(fileAction, "Read a file of a chart", "Read one file of one version of a chart", 130, true, []string{"source", "name", "version", "path"}, named(map[string]sdkaction.SchemaProperty{
 			"version": text("One exact version."), "digest": text("The digest that the package has to have."), "path": text("The path in the package."),
+		})),
+		read(renderAction, "Render a chart", "Say what one version of a chart makes with its own values", 170, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
+			"version": text("One exact version."), "digest": text("The digest that the package has to have."),
 		})),
 		read(compareAction, "Compare versions", "Say what changed between two versions of a chart", 140, true, []string{"source", "name", "from", "to"}, named(map[string]sdkaction.SchemaProperty{
 			"from": text("The version to compare with."), "to": text("The version that is looked at."),
