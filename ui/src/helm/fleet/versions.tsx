@@ -102,15 +102,16 @@ type Column = { readonly header: MatrixHeader; readonly where: string; readonly 
 const checkWords: Partial<Record<Checked['state'], string>> = { reading: 'Checking', slow: 'No answer', failed: 'Not checked', partial: 'Partly checked' };
 /** The clusters in the way of the environments, or one column for each environment. A head says what its cells cannot vouch for. */
 function columnsOf(clusters: readonly Cluster[], places: VersionsProps['places'], checked: HealthCheck['found'], folded: boolean, now: string): readonly Column[] {
-  const shown = clusters.filter(({ state, rows: own }) => own.length > 0 || state !== 'away').map((cluster, at) => ({ cluster, at, place: places.get(cluster.id) })).sort((a, b) => wayOf(a.place) - wayOf(b.place) || a.at - b.at);
+  const shown = clusters.filter(({ state, rows: own }) => own.length > 0 || state !== 'away').map((cluster, at) => ({ cluster, at, place: places.get(cluster.id) })).sort((a, b) => wayOf(a.place) - wayOf(b.place) || (b.place ?? '').localeCompare(a.place ?? '') || a.at - b.at);
   if (folded) return [...groupsOf(shown, ({ place }) => place ?? '')].map(([place, own]) => {
     const all = own.map(({ cluster }) => cluster), known = all.filter(cluster => isKnown(cluster)).length, unchecked = checked.size ? uncheckedIn(checked, all) : 0;
     const word = `${environmentWord(place || undefined) ?? 'No environment'} ${known < all.length ? `${known} of ${all.length}` : all.length}`;
     return { header: { id: `${PLACE}${place}`, label: unchecked ? `${word} · ${unchecked} not checked` : word }, where: word, clusters: all.map(({ id }) => id) };
   });
+  const named = Matrix.supportsColumnGroups && shown.some(({ place }) => environmentWord(place));
   return shown.map(({ cluster, place }) => {
     const { id, label } = cluster, word = environmentWord(place), check = checked.get(id)?.state, stands = [!['live', 'reading'].includes(standOf(cluster)) && standWord(cluster, now), check && checkWords[check]].filter(Boolean).join(' · ');
-    return { header: { id, label: [word ? `${word} / ${label}` : label, stands].filter(Boolean).join(' · '), to: { page: ALL_RELEASES_PAGE, params: { cluster: conditionOf(label)! } } }, where: label, clusters: [id] };
+    return { header: { id, ...(named ? { group: { id: word ?? '', label: word ?? 'No environment' } } : {}), label: [word && !named ? `${word} / ${label}` : label, stands].filter(Boolean).join(' · '), to: { page: ALL_RELEASES_PAGE, params: { cluster: conditionOf(label)! } } }, where: label, clusters: [id] };
   });
 }
 
@@ -171,7 +172,7 @@ function Grid({ plugin, fleet: { clusters, now }, rows, homes, holds: { holdOf, 
         <SearchField label={`Search ${noun}`} placeholder={`Search ${noun}`} value={params.q ?? ''} onValueChange={q => { setParams({ q: q || undefined }); }} />
       </Stack>
     </WorkspaceToolbar>
-    {shown.length ? <Matrix label={`Chart versions by ${folded ? 'environment' : 'cluster'}`} corner={apps ? 'App' : 'Chart'} layout="expanded" columnSizing={folded ? 'stretch' : 'content'} rows={heads} columns={sized} cell={cell} viewport={{ height: 'fill', resetKey: `${needle} ${only} ${noun} ${String(folded)}` }} />
+    {shown.length ? <Matrix label={`Chart versions by ${folded ? 'environment' : 'cluster'}`} corner={apps ? 'App' : 'Chart'} layout="expanded" columnSizing={folded ? 'stretch' : 'content'} markAlign="start" rows={heads} columns={sized} cell={cell} viewport={{ height: 'fill', resetKey: `${needle} ${only} ${noun} ${String(folded)}` }} />
       : <div className={styles.message}><EmptyState icon="search-x" title={`No matching ${noun}`} action={{ label: 'Clear filters', onSelect: () => { setParams({ q: undefined, differs: undefined, unwell: undefined }); } }} /></div>}
   </div>;
 }
