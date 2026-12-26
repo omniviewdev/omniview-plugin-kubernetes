@@ -8,12 +8,13 @@ import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
 import styles from '../views/views.module.css';
 import { age, amount, healthFace, healthRank, plural, statusProps, type HealthFact } from '../views/words';
+import { countWord } from '../grasp';
 
 import type { Fleet } from './clusters';
 import { healthAt, uncheckedIn, unknownIn, unknownWord, type Checked, type HealthCheck } from './health';
 import { holdRefusal, type Holds } from './holds';
 import { releaseIn } from './links';
-import { emptyOf, factsOf, HoldNotice, standWord, useClusters } from './parts';
+import { emptyOf, graspOfFleet, factsOf, HoldNotice, standWord, useClusters } from './parts';
 import { tile, Views } from './releases';
 import { appsIn, chartsIn, isKnown, standOf, type AppCell, type Cluster, type FleetRow, type Homes } from './rows';
 import { compareVersions } from './semver';
@@ -43,7 +44,7 @@ export function Versions(props: VersionsProps) {
     <PageHeader title="Chart versions" tile={{ ...tile, icon: 'list-ordered' }} facts={[...factsOf(fleet), ...(apps ? healthFact(health, notKnown, fleet.now) : [])]}
       commands={apps && control.connected ? { secondary: [{ id: 'health', label: 'Check health', icon: 'heart-pulse', busy: health.checking, onSelect: health.check }] } : undefined} />
     <HoldNotice holds={holds} refused={notHeld} />
-    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{plural(rows.length, 'release')}</Text></WorkspaceToolbar>
+    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{countWord(graspOfFleet(fleet), rows.length, 'release')}</Text></WorkspaceToolbar>
     <Grid {...props} notKnown={notKnown} setNotHeld={setNotHeld} apps={apps} empty={emptyOf(fleet, control, 'No Helm releases')} />
     {control.sheet}
   </div>;

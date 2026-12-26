@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -62,7 +63,6 @@ func newLab(t testing.TB) *lab {
 	l.module = New(func() ([]Registry, bool) { return l.more, !l.part }, nil)
 	l.run = Registration(resource.Registration[client]{}, l.module, Options[client]{
 		Installs: func(context.Context, *client, resource.AccessRoute) Installs { return l.installs },
-		Cluster:  func(context.Context, *client) string { return l.cluster },
 	}).Action
 	return l
 }
@@ -84,6 +84,10 @@ func (l *lab) source(name, url string, charts ...*repo.ChartVersion) {
 
 func (l *lab) ask(action string, in map[string]any) (map[string]any, error) {
 	l.t.Helper()
+	if _, says := in["kubeVersion"]; !says && l.cluster != "" && (action == versionsAction || action == readAction || action == renderAction) {
+		in = maps.Clone(in)
+		in["kubeVersion"] = l.cluster
+	}
 	input, err := resource.ValueFromNative(in)
 	require.NoError(l.t, err)
 	value, err := l.run(l.t.Context(), nil, resource.ActionRequest{TypeTarget: &resource.TypeActionTarget{Type: "helm:charts"}, Action: action, Input: input})
@@ -603,6 +607,7 @@ func BenchmarkSearchTenThousandCharts(b *testing.B) {
 // A page that is read in no connection asks the same of the plugin itself. It learns nothing of a cluster, and is not told that there is no release.
 func TestChartsAreReadWithNoConnection(t *testing.T) {
 	l := newLab(t)
+	l.cluster = "" // Nobody knows one.
 	l.installs = Installs{Known: true, All: true}
 	l.source("lab", "https://lab.test", &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0", KubeVersion: ">=1.30.0"}})
 	own := l.module.PluginActions()

@@ -13,8 +13,10 @@ export const digestFault = (digest: string) => !digest || /^sha256:[0-9a-f]{64}$
 /** Helm's rule for the name of a release. */
 export const nameFault = (name: string) => !name ? 'Enter a name' : name.length > 53 ? '53 characters at most' : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/.test(name) ? undefined : 'Small letters, digits, - and .';
 export const namespaceFault = (name: string) => !name ? 'Enter a namespace' : name.length > 63 ? '63 characters at most' : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) ? undefined : 'Small letters, digits and -';
+/** The chart of this choice. A reference ends with it. */
+export const chartNamed = ({ source, chart, reference: text }: Choice) => source === 'oci' ? text.split('/').at(-1) ?? '' : chart;
 /** A name for a release of this chart: the one of the chart, as far as Helm takes it. */
-export const proposedName = ({ source, chart, reference: text }: Choice) => (source === 'oci' ? text.split('/').at(-1) ?? '' : chart).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 53).replace(/^-+|-+$/g, '');
+export const proposedName = (choice: Choice) => chartNamed(choice).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 53).replace(/^-+|-+$/g, '');
 /** An address without its login and without what follows its path, as `host` and `path`. None where nobody can say where the login ends: one can hold a sign that an address has too. */
 const cleaned = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^\s/@?#]*@)?([^\s/@?#]+)(\/[^\s@?#]*)?(?:[?#][^@]*)?$/i;
 /** The host of an address. */

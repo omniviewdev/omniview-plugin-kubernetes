@@ -1,8 +1,10 @@
 import { callAction, jsonToValue, runAction, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { textOf, members } from '../fields';
+import { count, textOf, members } from '../fields';
 import { OF_PLUGIN, refusalOf, requestFor } from '../operate';
+
+import { plural } from '../views/words';
 
 import { addressesIn, progressIn, sourcesIn, type Progress, type Source } from './facts';
 
@@ -43,15 +45,17 @@ export async function ask<T>(plugin: string, action: string, input: Input, read:
 export async function change<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
   const outcome = await runAction({ ...requestFor(plugin, OF_PLUGIN, action, jsonToValue(input)), ...(signal ? { signal } : {}) });
   if (outcome.status === 'cancelled') return {};
+  if (outcome.status !== 'denied') tellSources(); // One that failed can have changed something too.
   // Nobody was asked: the person said no to the same, or to three like it, a moment ago.
   if (outcome.status === 'denied') return outcome.retryAfterSeconds ? { fault: { text: `Paused for ${outcome.retryAfterSeconds} s` } } : { declined: true };
   if (outcome.status === 'error') { const [field, text] = Object.entries(outcome.fields ?? {})[0] ?? []; return { fault: { text: plain(text ?? outcome.message), field: field?.slice(1) } }; }
-  tellSources();
   const value = read(valueToJSON(outcome.value));
   return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };
 }
 export const idIn = (body: unknown) => textOf(members(body)?.id);
 export const done = (body: unknown) => members(body) ? true : undefined;
+/** How many sources a refresh was about, and of how many it read nothing. */
+const cameIn = (body: unknown) => { const fields = members(body); return fields ? { total: count(fields.total), failed: count(fields.failed) } : undefined; };
 /** Whether a login stayed after its source was removed. */
 export const keptIn = (body: unknown) => { const fields = members(body); return fields ? { kept: fields.loginKept === true } : undefined; };
 export const causeIn = (body: unknown) => { const cause = members(body)?.cause; return typeof cause === 'string' ? { cause } : undefined; };
@@ -112,10 +116,10 @@ export function useRefreshing(plugin: string) {
     const controller = new AbortController();
     hold(controller);
     blame(undefined);
-    const { fault: why } = await change(plugin, 'helm.source.refresh', sources.length ? { sources } : {}, done, controller.signal);
+    const { fault: why, value: came } = await change(plugin, 'helm.source.refresh', sources.length ? { sources } : {}, cameIn, controller.signal);
     hold(undefined);
     watch(true);
-    if (why) blame(why.text);
+    if (why) blame(why.text); else if (came?.failed) blame(`${came.failed} of ${plural(came.total, 'source')} not read`);
   }, [plugin]);
   return { progress, busy: own !== undefined || progress !== undefined, fault, refresh, stop: own && (() => { own.abort(); }) };
 }

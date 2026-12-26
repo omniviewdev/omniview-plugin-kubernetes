@@ -1,6 +1,7 @@
 import { callAction, jsonToValue, useResolvedResourceTarget, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useServerVersion } from '../host';
 import { OF_PLUGIN, refusalOf, requestFor, type Subject } from '../operate';
 import { onSources } from '../sources/ask';
 
@@ -20,17 +21,34 @@ export const readyIn = <T>(answer: Answer<T> | undefined) => answer?.state === '
 
 const everywhere = [{ dimension: 'domain', match: 'any' as const }, { dimension: 'repository', match: 'any' as const }];
 /** Undefined: nobody knows yet who is asked. */
-export type Charts = { readonly subject?: Subject | undefined };
-/** Whom the questions about charts go to. With a cluster the answers say which charts it has and takes. Without one, or where it does not answer, the plugin itself says the rest. */
-export function useCharts(plugin: string, { id: connection, pending }: Pick<Compared, 'id' | 'pending'>): Charts {
-  const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: CHART_TYPE, scope: everywhere, enabled: connection !== undefined });
-  return useMemo(() => {
-    if (pending) return {};
-    if (connection === undefined || error) return { subject: OF_PLUGIN };
-    if (!data) return {};
+export type Charts = { readonly subject?: Subject | undefined; /** The cluster that the questions are about, also where the plugin itself answers for it. */ readonly about?: string | undefined; /** The Kubernetes of the cluster, as the connection knows it. A chart is shown without it, and told anew when it comes. */ readonly kube?: string | undefined };
+/** The questions whose answer says whether a chart fits the cluster, or what it makes there. */
+const ofCluster: ReadonlySet<string> = new Set(['helm.charts.versions', 'helm.charts.read', 'helm.charts.render']);
+export const withKube = <T extends object>(action: string, input: T, kube: string | undefined): T => kube && ofCluster.has(action) ? { ...input, kubeVersion: kube } : input;
+/** Whether an answer stays in sight while the same is asked again: it is about the same cluster, or it was asked of none and for no Kubernetes. */
+export const goesOnWith = (before: Omit<Charts, 'subject'>, now: Omit<Charts, 'subject'>) => before.about === now.about || (before.about === undefined && before.kube === undefined);
+/** How long a cluster has to say what its charts are, in milliseconds. */
+const SOON = 300;
+/** Whom the questions about charts go to. With a cluster the answers say which charts it has and takes. Without one, or where it does not answer, the plugin itself says the rest. On a page that is in no cluster (`where`) it does so meanwhile too. */
+export function useCharts(plugin: string, { id: connection, pending, where }: Pick<Compared, 'id' | 'pending'> & Partial<Pick<Compared, 'where'>>): Charts {
+  const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: CHART_TYPE, scope: everywhere, enabled: connection !== undefined }), kube = useServerVersion(plugin, connection);
+  // The charts are on this computer, so a slow cluster keeps nobody from them. One that answers soon is asked alone.
+  const waits = !pending && connection !== undefined && !data && !error && where !== undefined && !where.here, [slow, setSlow] = useState<string>();
+  useEffect(() => {
+    if (!waits) return;
+    const timer = setTimeout(() => { setSlow(connection); }, SOON);
+    return () => { clearTimeout(timer); };
+  }, [waits, connection]);
+  if (slow !== undefined && !waits) setSlow(undefined);
+  const instead = waits && slow === connection;
+  const subject = useMemo((): Subject | undefined => {
+    if (pending) return undefined;
+    if (connection === undefined || error || instead) return OF_PLUGIN;
+    if (!data) return undefined;
     const { route, provider, authority, type, scope } = data.target;
-    return { subject: { route, typeTarget: { provider, authority, type, scope } } };
-  }, [data, error, connection, pending]);
+    return { route, typeTarget: { provider, authority, type, scope } };
+  }, [data, error, connection, pending, instead]);
+  return useMemo(() => ({ subject, about: connection, kube }), [subject, connection, kube]);
 }
 
 type Input = Readonly<Record<string, string | number | boolean | readonly string[]>>;
@@ -41,23 +59,27 @@ const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified'
 const fieldOf = (message: string) => message === 'Source changed' || /not configured|not in the list|index of this \w+ (?:is|was) not/i.test(message) ? '/source' : /no such chart|another chart/.test(message) ? '/name' : /version/.test(message) ? '/version' : undefined;
 export const refusedOf = (error: unknown): Refused => { const refused = refusalOf(error); return refused.field ? refused : { ...refused, field: fieldOf(refused.message) }; };
 
-/** The answer to one question. Another question, or `again`, asks once more. Without an input nothing is asked. `read` stays the same function. */
-export function useAnswer<T>(plugin: string, { subject }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
+type Question = Omit<Charts, 'subject'> & { readonly key: string; readonly turn: number };
+const stands = ({ asked, answer }: { readonly asked: Question; readonly answer: { readonly state: string } }, now: Question) => answer.state === 'ready' && asked.key === now.key && asked.turn === now.turn && goesOnWith(asked, now);
+/** The answer to one question. Another question, or `again`, asks once more. The same question to a cluster that came up, or that said its version, leaves the last answer in sight. Without an input nothing is asked. `read` stays the same function. */
+export function useAnswer<T>(plugin: string, { subject, about, kube }: Charts, action: string, input: Input | undefined, read: (body: unknown) => T | undefined): { readonly answer: Answer<T> | undefined; readonly again: () => void; readonly stop: () => void } {
   const key = input && JSON.stringify(input), [turn, setTurn] = useState(0);
-  const asked = useMemo(() => subject && key ? { subject, key, turn } : undefined, [subject, key, turn]);
-  const [held, setHeld] = useState<{ readonly asked: object; readonly answer: Answer<T> }>(), going = useRef<AbortController>(undefined);
+  const told = ofCluster.has(action) ? kube : undefined;
+  const asked = useMemo(() => subject && key ? { subject, about, key, turn, kube: told } : undefined, [subject, about, key, turn, told]);
+  const [held, setHeld] = useState<{ readonly asked: NonNullable<typeof asked>; readonly answer: Answer<T> }>(), going = useRef<AbortController>(undefined);
   useEffect(() => {
     if (!asked) return;
     const controller = new AbortController(), { signal } = controller, turn = nextTurn();
     going.current = controller;
-    const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld({ asked, answer }); };
-    ask(plugin, asked.subject, action, JSON.parse(asked.key) as Input, signal).then(
+    // What was read of the chart is still so when the cluster gives no answer.
+    const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld(last => ({ asked, answer: answer.state === 'failed' && last && stands(last, asked) ? last.answer : answer })); };
+    ask(plugin, asked.subject, action, withKube(action, JSON.parse(asked.key) as Input, asked.kube), signal).then(
       body => { const value = read(body); hold(value === undefined ? { state: 'failed', refused: unverified } : { state: 'ready', value, turn }); },
       (error: unknown) => { hold({ state: 'failed', refused: refusedOf(error) }); });
     return () => { controller.abort(); };
   }, [plugin, action, asked, read]);
   const again = useCallback(() => { setTurn(last => last + 1); }, []), stop = useCallback(() => { if (!asked) return; going.current?.abort(); setHeld({ asked, answer: { state: 'failed', refused: stopped } }); }, [asked]);
-  return { answer: !key ? undefined : held && held.asked === asked ? held.answer : reading, again, stop };
+  return { answer: !key ? undefined : held && (held.asked === asked || stands(held, { about, key, turn })) ? held.answer : reading, again, stop };
 }
 
 /** How a tab reads what belongs to the version on screen. */
@@ -71,16 +93,18 @@ export function useFile({ plugin, charts, chart: { source, mark, name }, version
 
 export type Query = { readonly query: string; readonly sources: readonly string[]; readonly sort: string; readonly deprecated: string; readonly installed: boolean; readonly updates: boolean; /** The Kubernetes of the cluster, where it is known: what it excludes is no update. */ readonly kubeVersion?: string };
 const PAGE = 100;
-type Rows = { readonly subject: Subject; readonly key: string; readonly turn: number; readonly charts: readonly CatalogChart[]; readonly page: CatalogPage };
+/** The seconds before each further look at releases that are not all read. */
+export const PAUSES: readonly number[] = [1, 2, 4, 8, 15, 30, 60];
+type Rows = Omit<Charts, 'subject'> & { readonly subject: Subject; readonly key: string; readonly turn: number; readonly charts: readonly CatalogChart[]; readonly page: CatalogPage; /** What the same search had before, for as long as this one has fewer charts. */ readonly before?: Pick<Rows, 'charts' | 'page'> | undefined };
 export type Catalog = {
-  /** The charts of the last answer. They stay while another search is on its way, and `searching` says so. */
+  /** The charts of the last answer. They stay while another search is on its way, and `searching` says so. Those of another cluster do not: they say what is installed there. */
   readonly charts: readonly CatalogChart[]; readonly page: CatalogPage | undefined; readonly searching: boolean; readonly refused: Refused | undefined; readonly again: () => void;
 };
 /** The charts that a search finds, page by page until there are as many as are wanted. */
-export function useCatalog(plugin: string, { subject }: Charts, query: Query, wanted: number): Catalog {
+export function useCatalog(plugin: string, { subject, about }: Charts, query: Query, wanted: number): Catalog {
   const key = JSON.stringify(query), [turn, setTurn] = useState(0), [held, setHeld] = useState<Rows>(), [fault, setFault] = useState<{ readonly of: object; readonly refused: Refused }>();
-  const asked = useMemo(() => subject && { subject, key, turn }, [subject, key, turn]);
-  const current = held !== undefined && held.subject === subject && held.key === key && held.turn === turn;
+  const asked = useMemo(() => subject && { subject, about, kube: query.kubeVersion, key, turn }, [subject, about, query.kubeVersion, key, turn]);
+  const current = held !== undefined && held.subject === subject && held.about === about && held.key === key && held.turn === turn;
   const next = !current ? 0 : held.charts.length < wanted ? held.page.next : undefined, failed = fault !== undefined && fault.of === asked;
   useEffect(() => {
     if (!asked || next === undefined || failed) return;
@@ -90,9 +114,10 @@ export function useCatalog(plugin: string, { subject }: Charts, query: Query, wa
       const page = catalogOf(body);
       if (!page) { setFault({ of: asked, refused: unverified }); return; }
       setHeld(last => {
-        if (next === 0) return { ...asked, page, charts: page.charts };
+        const fill = (charts: readonly CatalogChart[], before: Rows['before']): Rows => ({ ...asked, page, charts, before: before && page.next !== undefined && charts.length < before.charts.length ? before : undefined });
+        if (next === 0) return fill(page.charts, last && last.key === asked.key && goesOnWith(last, asked) ? last.before ?? last : undefined);
         // The index changed between two pages, so a chart could be missing or come twice. The next pass begins again.
-        return last?.page.snapshot === page.snapshot ? { ...last, page, charts: [...last.charts, ...page.charts] } : undefined;
+        return last?.page.snapshot === page.snapshot ? fill([...last.charts, ...page.charts], last.before) : undefined;
       });
     }, (error: unknown) => { if (!signal.aborted) setFault({ of: asked, refused: refusalOf(error) }); });
     return () => { controller.abort(); };
@@ -101,10 +126,23 @@ export function useCatalog(plugin: string, { subject }: Charts, query: Query, wa
   useEffect(() => onSources(again), [again]);
   // The plugin answers with the indexes that it has read. The others come with a later question.
   const more = current && !failed && held.page.sources.some(({ state }) => state === 'reading');
+  // The releases come in after the page opened. Until all are read it asks again, ever more seldom. No source and no cluster is asked for it.
+  const awaits = current && !failed && !more && subject !== OF_PLUGIN && held.page.installs !== 'known', tries = useRef(0);
+  useEffect(() => { tries.current = 0; }, [subject]);
+  useEffect(() => {
+    const pause = PAUSES[tries.current];
+    if (!awaits || pause === undefined) return;
+    const next = setTimeout(() => { tries.current += 1; again(); }, pause * 1000);
+    return () => { clearTimeout(next); };
+  }, [awaits, held, again]);
   useEffect(() => {
     if (!more) return;
     const next = setTimeout(again, 600);
     return () => { clearTimeout(next); };
   }, [more, held, again]);
-  return { charts: held?.charts ?? [], page: held?.page, searching: subject !== undefined && !failed && !current, refused: failed ? fault.refused : undefined, again };
+  // As many as were in sight, or as many as the page wants now.
+  const filling = held?.before !== undefined && held.charts.length < Math.min(held.before.charts.length, wanted);
+  if (held?.before && !filling) setHeld({ ...held, before: undefined }); // They never come back.
+  const shown = held && goesOnWith(held, { about }) ? filling ? held.before : held : undefined;
+  return { charts: shown?.charts ?? [], page: shown?.page, searching: subject !== undefined && !failed && !current, refused: failed ? fault.refused : undefined, again };
 }

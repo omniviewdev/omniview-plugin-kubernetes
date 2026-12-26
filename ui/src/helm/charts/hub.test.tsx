@@ -20,6 +20,7 @@ import { choiceIn } from './model';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(), runAction: vi.fn(),
+  useBinding: () => { return { data: undefined, generation: 0, state: { phase: 'idle' }, refresh: async () => undefined }; }, useConnections: () => ({ connections: { data: [], isPending: false } }),
   // The cluster is silent, so the plugin itself is asked.
   useResolvedResourceTarget: () => silent, pluginData: () => store,
 }));

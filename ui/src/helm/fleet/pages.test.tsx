@@ -718,7 +718,7 @@ it('tells the page of a release and the list of nothing newer for one that is he
   const one = [{ namespace: 'shop', name: 'checkout', chart: 'web', version: '1.0.0', app: '7', revision: 3, status: 'Deployed' as const, firstDeployed: '2026-12-01T08:00:00.000Z' }];
   const newerNow = async () => {
     host.stores = {};
-    const { result, unmount } = renderHook(() => useNewer('kubernetes', 'eu', one));
+    const { result, unmount } = renderHook(() => useNewer('kubernetes', 'eu', one).newerOf);
     await answers();
     const told = result.current(one[0])?.version;
     unmount();
@@ -969,4 +969,37 @@ it('looks again at an upgrade that goes on, and not for ever', async () => {
   expect(said()).toContain('Progressing');
   for (let turn = 0; turn < 20; turn += 1) { act(() => { vi.advanceTimersByTime(10_000); }); await answers(); settle(); await answers(); settle(); }
   expect(checks()).toBe(13);
+});
+
+describe('a cluster that is not read', () => {
+  const ways = {
+    'was lost before it answered': { phase: { phase: 'stale' } }, 'gave no answer': { phase: { phase: 'failed' } }, 'refuses the read': { phase: { phase: 'denied' } },
+    'answered in part': { phase: { coverage: 'partial', message: 'Part' } }, 'is still read': { phase: { phase: 'loading' } },
+  };
+  const pages = ['helm-all-releases', 'helm-versions', 'helm-updates', 'helm-compare'] as const;
+  const none = /\b0 (releases|updates)|No (Helm )?releases|Up to date|Nothing/;
+  it.each(Object.entries(ways).flatMap(([way, { phase }]) => pages.map(page => [page, way, phase] as const)))('is not told as an empty one: %s, where it %s', async (page, _, phase) => {
+    host.rows.eu = [];
+    host.phase.eu = phase;
+    open(page, connectionsOf(connection('eu', 'connected')).handle);
+    await answers();
+    expect(said()).not.toMatch(none);
+  });
+  it.each([['are still read', { loaded: false, failed: false }], ['could not be read', { loaded: true, failed: true }], ['are not there', { loaded: true, failed: false }]])('counts nothing where the connections %s', (_, stands) => {
+    for (const page of ['helm-all-releases', 'helm-versions'] as const) {
+      const { handle } = connectionsOf(), view = { ...handle.getSnapshot(), ...stands };
+      open(page, { ...handle, getSnapshot: () => view } as ConnectionsHostV1);
+      expect(said()).not.toMatch(/0 releases(?! loaded)/);
+      expect(said()).toContain(stands.loaded ? 'Not known' : 'Loading…');
+      cleanup();
+    }
+    open('helm-all-releases', connectionsOf(connection('dev', 'disconnected')).handle);
+    expect(said()).not.toMatch(/0 releases(?! loaded)/);
+  });
+  it('leaves the number of the others as what is known', () => {
+    host.phase.us = { phase: 'stale' };
+    host.rows.us = [];
+    open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+    expect(said()).toContain('1 release known');
+  });
 });

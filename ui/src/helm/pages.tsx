@@ -71,7 +71,7 @@ export function Releases(props: ReleaseProps) {
   const asking = useMemo(() => ({ fields: projection, instead: many ? chosen : undefined }), [chosen, many]);
   const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
   const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
-  const { complete, state } = snapshot, newerOf = useNewer(plugin, id, snapshot.rows);
+  const { complete, state } = snapshot, { newerOf } = useNewer(plugin, id, snapshot.rows);
   const rows = useMemo(() => markStuck(snapshot.rows, now).map(row => { // Only of what runs: a failed attempt can have another chart than the one before it.
     const newer = row.status === 'Deployed' ? newerOf(row) : undefined; return newer ? { ...row, newer } : row; }), [snapshot.rows, now, newerOf]);
   useHolding(binding, state.kind === 'ready' ? answered : undefined);
@@ -114,12 +114,12 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
   const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app, revision = base?.number, status = base?.status, firstDeployed = read?.record.firstDeployed, origin = base?.origin;
   const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed, origin }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed, origin?.id, origin?.mark]);
-  const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
+  const { newerOf, sourceOf } = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
   const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
   const usage = useUsage(plugin, subject, read, !given.tab || given.tab === 'overview');
   const facts = useMemo(() => read && { ...read, newer, held, usage, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held, usage]);
-  // A copy begins with the chart that this revision came from. Without one the person chooses it.
-  const [copying, setCopying] = useState(false), source = origin && chart && version ? { source: origin.id, mark: origin.mark, name: chart, version } : undefined;
+  // A copy begins with the chart that this revision came from. Without that one it takes the source that an upgrade would. Without one the person chooses it, and the page says which chart it was.
+  const [copying, setCopying] = useState(false), source = origin && chart && version ? { source: origin.id, mark: origin.mark, name: chart, version } : installed[0] && sourceOf(installed[0]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
@@ -226,7 +226,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}
   {copying && id && context.connections && <ClusterSheet title={`Copy ${name}`} connections={context.connections} close={() => { setCopying(false); }}
-    to={cluster => installIn(plugin, cluster, name, written({ ...(source ? installTarget(source).params : {}), ...copyParams({ cluster: id, namespace, name })}))} />}</>;
+    to={cluster => installIn(plugin, cluster, name, written({ ...(source ? installTarget(source).params : {}), ...copyParams({ cluster: id, namespace, name }), ran: [chart, version].filter(Boolean).join(' ') || undefined }))} />}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
 function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {

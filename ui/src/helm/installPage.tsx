@@ -23,7 +23,7 @@ import { useValueHelp } from './valueHelp';
 import { ChartStep } from './views/chart';
 import { Defaults, Readme, ReadmeButton, type ChartFile } from './views/charts';
 import { CopiedValues } from './views/copying';
-import { lacking, nameFault, namespaceFault, placeOf, proposedName, type Choice } from './views/choice';
+import { chartNamed, lacking, nameFault, nameIn, namespaceFault, placeOf, proposedName, type Choice } from './views/choice';
 import type { Params, ReleaseName } from './views/facts';
 import { InstallReview, Names } from './views/install';
 import { isActive, stopOf, type Options } from './views/operations';
@@ -58,6 +58,8 @@ export function Install({ context, objectVisual }: ReleaseProps) {
 
   // Each value that is left out waits for a decision, and there is no plan and no review before that.
   const source = useSource(context.connections, from), copying = useCopying(plugin, from, id, chosen, checked, text, draft?.copy, source?.away === true), lacksValues = copying?.holds, step = wanted === 'review' && copying && !copying.input && !copying.reading ? 'values' : wanted;
+  // The release itself says what ran. Until it is read, the page that led here does.
+  const was = copying?.table?.from, linked = params.ran ?? '', ran = was ? [was.chart, was.version].filter(Boolean).join(' ') : linked.length <= 120 && /^[\w.+-]+(?: [\w.+-]+)?$/.test(linked) ? linked : undefined;
   const open = (next: typeof wanted) => { if (next !== 'review' || !lacksValues) goTo(next); };
 
   // A name is asked about once a person stops typing it.
@@ -99,7 +101,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   if (missing && (step === 'chart' || waits) && sources.repositories.state !== 'ready') return missing;
   if (waits) return <LoadingBody label="Chart" columns={2} />;
   if (step === 'review') return <>
-    <InstallReview title={copyOf} facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} copied={copying && source && <CopiedValues {...copying} reviewed source={source} version={version} />} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
+    <InstallReview title={copyOf} facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} copied={copying && source && <CopiedValues {...copying} reviewed source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
       ...act, change: choose, openText: (object, hook) => { change({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
     }} />
     {question}
@@ -109,7 +111,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   return <>
     <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb={copyOf ? 'Copy' : 'Install'} icon={copyOf ? 'copy' : 'plus'} qualifier={words} facts={facts} act={act}
       state={step === 'values' && lacksValues && !copying.reading ? { role: 'attention', label: lacksValues } : step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
-      lines={[...(chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : [])] : [])]}
+      lines={[...(chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : [])] : []), ...(step === 'chart' && copyOf && ran ? [{ text: `Chart was ${ran}` }] : [])]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked ?? lacksValues, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}><Stack gap={16}>{unkept}{step === 'chart'
@@ -120,7 +122,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
         : <>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
           <Names release={release} change={next => { rename(last => ({ ...last, ...next })); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
-          {copying && source && <CopiedValues {...copying} source={source} version={version} />}
+          {copying && source && <CopiedValues {...copying} source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />}
           <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help}
             beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />
         </>}</Stack></div>

@@ -89,7 +89,7 @@ export function WhatYouGet({ asking, objectVisual }: { readonly asking: Asking; 
   const { chart, version } = asking, { source } = chart, { answer, again } = useOutline(asking);
   const outline = answer?.state === 'ready' ? answer.value : undefined, retry = <IconButton icon="refresh" size="row" label="Render again" onClick={again} />;
   const at = outline?.where && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: outline.where })}>{outline.where}</Link>;
-  return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
+  return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}${asking.charts.kube || asking.charts.about === undefined ? '' : ', cluster not known'}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
     {answer?.state === 'failed' ? <Fault refused={answer.refused} source={source} retry={again} />
       : !outline ? <LoadingBody label="What you get" columns={2} />
       : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectVisual={objectVisual} />
