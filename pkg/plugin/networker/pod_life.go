@@ -14,6 +14,7 @@ import (
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/portforward"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -39,13 +40,15 @@ type podLife struct {
 	clock reconnectClock
 	// allowed says whether the connection may still run as the identity its clients were built under.
 	allowed func() error
+	// used tells that somebody connected to the local port.
+	used <-chan struct{}
 }
 
 // lifeOf is the pod's life as the clients of its forward see it.
-func lifeOf(clients *kubeauth.KubeClientBundle, connection *plugintypes.Connection, namespace, name string) podLife {
+func lifeOf(clients *kubeauth.KubeClientBundle, connection *plugintypes.Connection, namespace, name string, used <-chan struct{}) podLife {
 	return podLife{
 		pods: clients.Clientset.CoreV1().Pods(namespace), name: name, clock: realClock{},
-		allowed: func() error { return utils.RequireFileIdentity(connection) },
+		allowed: func() error { return utils.RequireFileIdentity(connection) }, used: used,
 	}
 }
 
@@ -84,6 +87,20 @@ func (l podLife) end(ctx context.Context) error {
 		if ctx.Err() != nil || apierrors.IsForbidden(err) {
 			return nil
 		}
+		if apierrors.IsUnauthorized(err) || err != nil && diag.LoginFailed(err) {
+			// Each request may run the login command of the kubeconfig, which may open a browser. Nobody is asked to sign in for a forward that nobody uses.
+			select {
+			case <-l.used:
+			default:
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-l.used:
+			}
+			delay = time.Second
+			continue
+		}
 		if l.clock.Now().Sub(opened) >= healthyTunnelThreshold {
 			delay = time.Second
 			continue
@@ -100,7 +117,7 @@ func (l podLife) end(ctx context.Context) error {
 // follow reads the pod and watches it until the watch ends. uid is the pod that is followed, from the first read on.
 func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	pod, err := l.pods.Get(ctx, l.name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) && !apierrors.IsUnexpectedServerError(err) {
+	if l.missing(err) {
 		return errPodDeleted
 	}
 	if err != nil {
@@ -136,6 +153,16 @@ func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 		}
 	}
 	return nil
+}
+
+// missing says whether the API server answered that it has no such pod. A proxy in front of it answers 404 too, for a path or a cluster it does not know.
+func (l podLife) missing(err error) bool {
+	var answer apierrors.APIStatus
+	if !apierrors.IsNotFound(err) || apierrors.IsUnexpectedServerError(err) || !errors.As(err, &answer) {
+		return false
+	}
+	details := answer.Status().Details
+	return details != nil && details.Kind == "pods" && details.Group == "" && details.Name == l.name
 }
 
 // goneBy says how the pod uid is gone, by what the API server has under its name.

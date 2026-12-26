@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ type read struct {
 	uptime  time.Duration
 }
 
-// follow runs the life of the pod "web" over the scripted reads. After the last one the context ends.
+// follow runs the life of the pod "web" over the scripted reads. After the last one the context ends. Somebody uses the forward all the while.
 func follow(t *testing.T, reads ...read) (*fakeClock, int, error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -89,7 +90,17 @@ func follow(t *testing.T, reads ...read) (*fakeClock, int, error) {
 		stream.Stop()
 		return true, stream, nil
 	})
-	life := podLife{pods: client.CoreV1().Pods("ns"), name: "web", clock: clock, allowed: func() error { return nil }}
+	used := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case used <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	life := podLife{pods: client.CoreV1().Pods("ns"), name: "web", clock: clock, allowed: func() error { return nil }, used: used}
 	err := life.end(ctx)
 	return clock, watches, err
 }
@@ -130,13 +141,15 @@ func TestWhatIsNotTheEndOfAPodEndsNothing(t *testing.T) {
 		read{pod: running, watched: []watch.Event{{Type: watch.Error, Object: &expired}}},
 		read{err: errors.New("connection refused")},
 		read{err: gateway},
-		read{err: apierrors.NewUnauthorized("the token is renewed")},
+		// What a proxy of many clusters answers for a cluster it does not have, in the form of an API server.
+		read{err: apierrors.NewNotFound(schema.GroupResource{Group: "management.example.com", Resource: "clusters"}, "web")},
+		read{err: apierrors.NewNotFound(pods, "another")},
 		read{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: terminating}, {Type: watch.Deleted, Object: livePod("web", "another", corev1.PodRunning)}}, uptime: time.Hour},
 		read{pod: running},
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 3, watches)
-	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, time.Second}, clock.Waits(), "each failure waits longer, and a watch that lasted starts over at once")
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, time.Second}, clock.Waits(), "each failure waits longer, and a watch that lasted starts over at once")
 }
 
 func TestAPodThatMayNotBeSeenIsNotFollowed(t *testing.T) {
@@ -153,6 +166,24 @@ func TestAPodThatMayNotBeSeenIsNotFollowed(t *testing.T) {
 	}
 }
 
+func TestALoginThatFailedIsTriedAgainOnceTheForwardIsUsed(t *testing.T) {
+	for name, failed := range map[string]error{
+		"refused":              apierrors.NewUnauthorized("expired"),
+		"no login to be had":   &url.Error{Op: "Get", URL: "https://api", Err: errors.New("getting credentials: exec: executable login failed with exit code 1")},
+		"no login for a watch": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			first := read{err: failed}
+			if failed == nil {
+				first = read{pod: livePod("web", "one", corev1.PodRunning), refused: apierrors.NewUnauthorized("expired")}
+			}
+			clock, _, err := follow(t, first, first, read{err: apierrors.NewNotFound(pods, "web")})
+			require.ErrorIs(t, err, errPodDeleted)
+			assert.Empty(t, clock.Waits(), "no time brings it back, which would run the login command each time")
+		})
+	}
+}
+
 // cluster is an API server with the pods of one workload: it reads, lists and watches them and opens tunnels.
 type cluster struct {
 	*httptest.Server
@@ -164,6 +195,9 @@ type cluster struct {
 	left    chan string
 	// cut ends one tunnel from the side of the API server.
 	cut chan struct{}
+	// expired: the login is refused, but for tunnels.
+	expired bool
+	reads   int
 }
 
 func newCluster(t *testing.T, names ...string) *cluster {
@@ -188,6 +222,14 @@ func (c *cluster) delete(name string) {
 	if stream := c.watches[name]; stream != nil {
 		stream <- watch.Event{Type: watch.Deleted, Object: pod}
 	}
+}
+
+// refuse answers as an API server does.
+func refuse(w http.ResponseWriter, err *apierrors.StatusError) {
+	status := err.Status()
+	status.TypeMeta = metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}
+	w.WriteHeader(int(status.Code))
+	_ = json.NewEncoder(w).Encode(status)
 }
 
 func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -237,10 +279,14 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(list)
 		return
 	}
+	c.reads++
+	if c.expired {
+		refuse(w, apierrors.NewUnauthorized("expired"))
+		return
+	}
 	pod := c.pods[name]
 	if pod == nil {
-		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(apierrors.NewNotFound(pods, name).Status())
+		refuse(w, apierrors.NewNotFound(pods, name))
 		return
 	}
 	_ = json.NewEncoder(w).Encode(pod)
@@ -350,4 +396,25 @@ func TestAForwardThatLosesItsTunnelLeavesNoWatch(t *testing.T) {
 	require.Error(t, err)
 	require.NotErrorAs(t, err, new(*podGoneError), "the pod lives")
 	require.Equal(t, "web", next(t, c.left))
+}
+
+func TestAForwardWhoseLoginExpiredAsksAgainWhenItIsUsed(t *testing.T) {
+	c := newCluster(t, "web")
+	c.expired = true
+	result, address := c.forward(t, t.Context(), &PodResourceForwarder{}, "k8s:/pods", "web", map[string]any{})
+	<-result.Ready
+	reads := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.reads
+	}
+	require.Eventually(t, func() bool { return reads() == 1 }, 10*time.Second, 10*time.Millisecond)
+	time.Sleep(1500 * time.Millisecond)
+	require.Equal(t, 1, reads(), "nobody uses it, so nobody is asked to sign in")
+	c.delete("web")
+	c.mu.Lock()
+	c.expired = false
+	c.mu.Unlock()
+	require.True(t, listens(address))
+	require.EqualError(t, drain(t, result.ErrCh), "Pod deleted")
 }

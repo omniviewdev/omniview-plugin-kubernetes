@@ -155,7 +155,7 @@ func (f *PodResourceForwarder) ForwardResource(
 	stopCh := make(chan struct{}, 1)
 	readyCh := make(chan struct{}, 1)
 	errCh := make(chan error, 1)
-	out, errOut := new(lineCountWriter), new(lineCountWriter)
+	out, errOut := newLineCountWriter(), newLineCountWriter()
 
 	fw, err := utils.NewPortForwarder(
 		ctx,
@@ -178,7 +178,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		started := time.Now()
 		log.Info(ctx, "pod port-forward: ForwardPorts starting")
 		diag.PortForward("started")
-		err := whilePodLives(ctx, log, lifeOf(clients, pctx.Connection, namespace, name), func(tunnel context.Context) error {
+		err := whilePodLives(ctx, log, lifeOf(clients, pctx.Connection, namespace, name, out.used), func(tunnel context.Context) error {
 			// stop when the parent context is cancelled, or the pod is gone
 			defer context.AfterFunc(tunnel, func() {
 				log.Info(ctx, "pod port-forward: stopping tunnel",
@@ -328,9 +328,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 					append([]any{"target_port", target.name}, diag.ClassifyError(err, false).LogFields()...)...)
 				return err
 			}
-			return whilePodLives(ctx, log, lifeOf(clients, pctx.Connection, namespace, podName), func(tunnel context.Context) error {
-				return f.forwardToPod(tunnel, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
-			})
+			return f.forwardToPod(ctx, log, clients, pctx.Connection, namespace, podName, opts.Options.LocalPort, remotePort, ready)
 		})
 	return loop.start(ctx, podName), nil
 }
@@ -394,6 +392,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	ctx context.Context,
 	log logging.Logger,
 	clients *kubeauth.KubeClientBundle,
+	connection *types.Connection,
 	namespace, podName string,
 	localPort, remotePort int32,
 	readyCh chan struct{},
@@ -409,7 +408,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	)
 
 	stopCh := make(chan struct{}, 1)
-	out, errOut := new(lineCountWriter), new(lineCountWriter)
+	out, errOut := newLineCountWriter(), newLineCountWriter()
 
 	fw, err := utils.NewPortForwarder(
 		ctx,
@@ -427,19 +426,6 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 		return err
 	}
 
-	// Stop when the parent context is cancelled.
-	go func() {
-		select {
-		case <-ctx.Done():
-			log.Info(ctx, "forwardToPod: stopping tunnel",
-				logging.String("pod", podName),
-				logging.String("reason", forwardStopReason(ctx)),
-			)
-			close(stopCh)
-		case <-stopCh:
-		}
-	}()
-
 	log.Info(ctx, "forwardToPod: ForwardPorts starting",
 		logging.String("pod", podName),
 		logging.Int("local_port", int(localPort)),
@@ -448,7 +434,17 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 
 	started := time.Now()
 	diag.PortForward("started")
-	fwErr := fw.ForwardPorts()
+	fwErr := whilePodLives(ctx, log, lifeOf(clients, connection, namespace, podName, out.used), func(tunnel context.Context) error {
+		// Stop when the parent context is cancelled, or the pod is gone.
+		defer context.AfterFunc(tunnel, func() {
+			log.Info(ctx, "forwardToPod: stopping tunnel",
+				logging.String("pod", podName),
+				logging.String("reason", forwardStopReason(tunnel)),
+			)
+			close(stopCh)
+		})()
+		return fw.ForwardPorts()
+	})
 	if fwErr != nil {
 		diag.PortForward("failed")
 	} else {

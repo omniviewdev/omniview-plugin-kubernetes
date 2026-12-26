@@ -2,10 +2,7 @@ package resource
 
 import (
 	"context"
-	"errors"
-	"net"
 	"net/http/httptrace"
-	"strings"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -59,18 +56,10 @@ func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, r
 	return <-done, true
 }
 
-// loginFault says that a request failed for want of a login: none could be had, or the server refused what was offered in the handshake (a TLS alert). Such a
-// request is often never sent, and reaches its caller like one that got no answer.
-func loginFault(err error) bool {
-	var alert *net.OpError
-	return resourcev2.ErrorCode(err) == "UNAUTHORIZED" || errors.As(err, &alert) && alert.Op == "remote error" ||
-		strings.Contains(err.Error(), "getting credentials") || strings.Contains(err.Error(), "failed to generate EKS token")
-}
-
 // networkFailure is what kept a request from the cluster, where that is all that happened: not a login, and not a request that this plugin refused or cut.
 func networkFailure(err error) (diag.TransportFailure, bool) {
 	failure, ok := diag.ClassifyTransport(err)
-	if !ok || failure.Class != diag.ClassNetwork || loginFault(err) || tie.RequestRefused(err) || tie.RequestCut(err) {
+	if !ok || failure.Class != diag.ClassNetwork || diag.LoginFailed(err) || tie.RequestRefused(err) || tie.RequestCut(err) {
 		return diag.TransportFailure{}, false
 	}
 	return failure, true
@@ -89,7 +78,7 @@ func startFault(err error) error {
 	if err == nil {
 		return nil
 	}
-	if loginFault(err) {
+	if diag.LoginFailed(err) {
 		return &resourcev2.ResourceOperationError{Code: "UNAUTHORIZED", Message: signInAgain, Err: err}
 	}
 	if failure, ok := networkFailure(err); ok {
