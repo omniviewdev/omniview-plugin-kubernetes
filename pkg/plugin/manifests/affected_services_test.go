@@ -517,6 +517,29 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 	for name, as := range map[string]string{"web-0": "primary", "web-1": "replica"} {
 		set = append(set, `{"metadata":{"name":"`+name+`","labels":{"app":"web","role":"`+as+`","statefulset.kubernetes.io/pod-name":"`+name+`"},"ownerReferences":[{"controller":true,"kind":"StatefulSet","name":"web"}]},"status":{"phase":"Running"}}`)
 	}
+	back := same("Service", "api", service("api", p80))
+	// paths makes one rule for one host, of pairs as `/api=api`.
+	paths := func(all ...string) string {
+		list := make([]string, len(all))
+		for i, one := range all {
+			at, to, _ := strings.Cut(one, "=")
+			list[i] = `{"path":"` + at + `","backend":{"service":{"name":"` + to + `","port":{"number":80}}}}`
+		}
+		return `{"spec":{"rules":[{"host":"shop.test","http":{"paths":[` + strings.Join(list, ",") + `]}}]}}`
+	}
+	shares := func(all ...string) string {
+		list := make([]string, len(all))
+		for i, one := range all {
+			at, to, _ := strings.Cut(one, "=")
+			var refs []string
+			for _, ref := range strings.Split(to, "+") {
+				name, weight, _ := strings.Cut(ref, ":")
+				refs = append(refs, `{"name":"`+name+`","port":80,"weight":`+weight+`}`)
+			}
+			list[i] = `{"matches":[{"path":{"value":"` + at + `"}}],"backendRefs":[` + strings.Join(refs, ",") + `]}`
+		}
+		return `{"spec":{"hostnames":["shop.test"],"rules":[` + strings.Join(list, ",") + `]}}`
+	}
 	redirect := func(to string) string {
 		return `{"spec":{"hostnames":["shop.test"],"rules":[{"filters":[{"requestRedirect":{"hostname":"` + to + `"}}]}]}}`
 	}
@@ -576,6 +599,16 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		"an autoscaler with another name":     {[]Touched{web, scaler("old", true), scaler("new", false)}, nil, "scale Deployment/web", ""},
 		"an autoscaler, and others have one":  {[]Touched{web, scaler("old", true)}, map[string][]string{"HorizontalPodAutoscaler": {`{"metadata":{"name":"theirs"},"spec":{"scaleTargetRef":{"kind":"Deployment","name":"web"}}}`}}, "", ""},
 		"an autoscaler":                       {[]Touched{web, scaler("old", true)}, nil, "unscaled Deployment/web", ""},
+		"two paths change their Services":     {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=api", "/api=web"))}, nil, "entry Service/api,entry Service/web", ""},
+		"two paths change their places":       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/api=api", "/=web"))}, nil, "", ""},
+		"one path of two has another name":    {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/v2=api"))}, nil, "entry Service/api", ""},
+		"one path more":                       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/api=api", "/docs=web"))}, nil, "", "Ingress/in rule"},
+		"one path less":                       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web"))}, nil, "unreached Service/api", ""},
+		"one path of two to the other":        {[]Touched{front, back, ingress(paths("/=web", "/x=web", "/api=api"), paths("/=web", "/x=api", "/api=api"))}, nil, "entry Service/web", "Ingress/in rule"},
+		"a twin with all paths stays":         {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"twin"},` + paths("/=web", "/api=api")[1:]}}, "", ""},
+		"a route by another path":             {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=web:1", "/v2=api:1"))}, nil, "entry Service/api", ""},
+		"a route that changes its paths":      {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=api:1", "/api=web:1"))}, nil, "entry Service/api,entry Service/web", ""},
+		"a route with other shares":           {[]Touched{front, back, gateway(shares("/=web:90+api:10"), shares("/=web:50+api:50"))}, nil, "", "HTTPRoute/in rule"},
 		"an Ingress to a bucket":              {[]Touched{ingress(bucket("a"), bucket("b"))}, nil, "", "Ingress/in rule"},
 		"a redirect to somewhere else":        {[]Touched{gateway(redirect("a.test"), redirect("b.test"))}, nil, "", "HTTPRoute/in rule"},
 		"a redirect that goes":                {[]Touched{gateway(redirect("a.test"), ``)}, nil, "", "HTTPRoute/in rule"},

@@ -156,6 +156,8 @@ type Affects struct {
 	ends map[usedKey]string
 	// parts are those of a route that are settled once each way which it loses ends somewhere.
 	parts map[string][]string
+	// opened are the ways that a route of the change has only after it.
+	opened map[string][]way
 	// beyond says that a Service goes, or a port of one: webhooks and other namespaces can name it, and nobody looks there.
 	beyond  bool
 	queries []cluster.Query
@@ -284,7 +286,7 @@ func downIn(o Object, body map[string]any, now, next int64) (int64, string) {
 
 // AffectsOf reads what follows from the objects of a change alone. The rest needs what Queries names.
 func AffectsOf(change []Touched) *Affects {
-	a := &Affects{outside: make(map[Key]bool), scalers: make(map[usedKey]bool), numbers: make(map[Key]map[string]int64), ends: make(map[usedKey]string), parts: make(map[string][]string), open: make(ledger), depends: make(map[string][]string), stay: make(map[Key]told), workloads: make(map[usedKey]told), ways: make(map[way]bool), shown: make(map[string]bool), asked: make(map[cluster.Query][]string), closed: make(map[usedKey]closedPorts), own: make(map[usedKey]bool), ports: make(map[usedKey][]int64), gone: make(map[usedKey]string), changed: make(map[usedKey]changedItems), scaled: make(map[usedKey]scaling), served: make(map[usedKey][]string)}
+	a := &Affects{opened: make(map[string][]way), outside: make(map[Key]bool), scalers: make(map[usedKey]bool), numbers: make(map[Key]map[string]int64), ends: make(map[usedKey]string), parts: make(map[string][]string), open: make(ledger), depends: make(map[string][]string), stay: make(map[Key]told), workloads: make(map[usedKey]told), ways: make(map[way]bool), shown: make(map[string]bool), asked: make(map[cluster.Query][]string), closed: make(map[usedKey]closedPorts), own: make(map[usedKey]bool), ports: make(map[usedKey][]int64), gone: make(map[usedKey]string), changed: make(map[usedKey]changedItems), scaled: make(map[usedKey]scaling), served: make(map[usedKey][]string)}
 	for i := range change {
 		t := &change[i]
 		k := keyOf(t.Object)
@@ -821,7 +823,7 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 	all := &Affects{
 		effects: slices.Clone(a.effects), followers: slices.Clone(a.followers), own: a.own, gone: a.gone, ports: a.ports, changed: a.changed, scaled: a.scaled, served: a.served,
 		closed: a.closed, backings: a.backings, services: slices.Clone(a.services), open: a.open.clone(), beyond: a.beyond,
-		closings: a.closings, stay: a.stay, workloads: a.workloads, shown: a.shown, moving: a.moving, ends: a.ends, parts: a.parts, outside: a.outside, unscaled: a.unscaled,
+		closings: a.closings, stay: a.stay, workloads: a.workloads, shown: a.shown, moving: a.moving, ends: a.ends, parts: a.parts, opened: a.opened, outside: a.outside, unscaled: a.unscaled,
 	}
 	unread := []any{}
 	ways, blind := maps.Clone(a.ways), make(map[string]bool) // Namespaces where nobody knows every way in.
