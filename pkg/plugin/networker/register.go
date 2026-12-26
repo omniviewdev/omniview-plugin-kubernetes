@@ -2,6 +2,7 @@ package networker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -177,7 +178,16 @@ func (f *PodResourceForwarder) ForwardResource(
 		started := time.Now()
 		log.Info(ctx, "pod port-forward: ForwardPorts starting")
 		diag.PortForward("started")
-		err := safeCall(ctx, log, "pod port-forward", fw.ForwardPorts)
+		err := whilePodLives(ctx, log, lifeOf(clients, pctx.Connection, namespace, name), func(tunnel context.Context) error {
+			// stop when the parent context is cancelled, or the pod is gone
+			defer context.AfterFunc(tunnel, func() {
+				log.Info(ctx, "pod port-forward: stopping tunnel",
+					logging.String("reason", forwardStopReason(tunnel)),
+				)
+				close(stopCh)
+			})()
+			return safeCall(ctx, log, "pod port-forward", fw.ForwardPorts)
+		})
 		class := diag.ClassifyError(err, false)
 		fields := append([]any{
 			"duration_ms", time.Since(started).Milliseconds(),
@@ -188,25 +198,15 @@ func (f *PodResourceForwarder) ForwardResource(
 			diag.PortForward("failed")
 			log.Debugw(ctx, "pod port-forward: ForwardPorts returned error", "resource_id", name, "resource_namespace", namespace)
 			log.Errorw(ctx, "pod port-forward: ForwardPorts returned error", fields...)
-			errCh <- remoteerr.Sanitize("port-forward tunnel", err)
+			if !errors.As(err, new(*podGoneError)) {
+				err = remoteerr.Sanitize("port-forward tunnel", err)
+			}
+			errCh <- err
 		} else {
 			diag.PortForward("ended")
 			log.Infow(ctx, "pod port-forward: ForwardPorts exited cleanly", append(fields, "resource_id", name, "resource_namespace", namespace)...)
 		}
 		close(errCh)
-	}()
-
-	// stop when the parent context is cancelled
-	go func() {
-		select {
-		case <-ctx.Done():
-			log.Info(ctx, "pod port-forward: stopping tunnel",
-				logging.String("reason", forwardStopReason(ctx)),
-			)
-			close(stopCh)
-		case <-stopCh:
-			log.Debug(ctx, "pod port-forward: stopCh closed externally")
-		}
 	}()
 
 	return &networker.ForwarderResult{
@@ -328,7 +328,9 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 					append([]any{"target_port", target.name}, diag.ClassifyError(err, false).LogFields()...)...)
 				return err
 			}
-			return f.forwardToPod(ctx, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
+			return whilePodLives(ctx, log, lifeOf(clients, pctx.Connection, namespace, podName), func(tunnel context.Context) error {
+				return f.forwardToPod(tunnel, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
+			})
 		})
 	return loop.start(ctx, podName), nil
 }
@@ -490,6 +492,9 @@ func forwardStopReason(ctx context.Context) string {
 	cause := context.Cause(ctx)
 	if cause == nil {
 		return "context_canceled"
+	}
+	if errors.As(cause, new(*podGoneError)) {
+		return "pod_gone"
 	}
 	switch class := diag.ClassifyError(cause, false); class.Class {
 	case "canceled", "deadline_exceeded":
