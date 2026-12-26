@@ -252,6 +252,24 @@ func TestAVariableThatIsCalledAHostNamesAService(t *testing.T) {
 	})
 }
 
+// `DB_HOST=db.data` names a Service of another namespace. It is a link where that one was read, and unread elsewhere.
+func TestAHostWithItsNamespaceIsLookedForThere(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.data"), variable("GONE_HOST", "gone.data"), variable("FAR_HOST", "far.other"), variable("MAIL_HOST", "example.com"))))
+		p.put("Service", "web", "", service("web"))
+		p.set.Objects = append(p.set.Objects, manifests.Planned{Object: manifests.Object{APIVersion: "v1", Kind: "Service", Namespace: "data", Name: "front"}})
+		for _, name := range []string{"front", "db"} {
+			p.server.Object("/api/v1/namespaces/data/services/"+name, fields{"apiVersion": "v1", "kind": "Service", "metadata": fields{"name": name, "namespace": "data", "uid": name}})
+		}
+		p.open(t.Context())
+		defer p.session.Close()
+		if got := p.says(t, `{"field":"containers[app].env[DB_HOST]","kind":"Service","name":"db","named":true,"namespace":"data"}`, `"unreadServices":1`); strings.Contains(got, `"gone"`) {
+			t.Error(got)
+		}
+	})
+}
+
 // Without a Service of its own a release follows none, and says so where a text names one.
 func TestAnAddressThatNobodyCanLookForIsUnread(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

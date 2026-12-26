@@ -56,7 +56,7 @@ func TestAWordIsAHostOnlyWhereItsVariableEndsSo(t *testing.T) {
 	for _, c := range []struct{ variable, text, want string }{
 		{"DB_HOST", "postgres", "postgres"}, {"db_hostname", "postgres", "postgres"}, {"CACHE_ADDR", "redis", "redis"}, {"X_ADDRESS", "a", "a"}, {"X_ENDPOINT", "a", "a"}, {"SMTP_SERVER", "mail", "mail"}, {"API_SERVICE", "api", "api"}, {"HOST", "api", "api"},
 		{"SMTP_SERVER_LOGIN", "admin", ""}, {"ADMIN", "admin", ""}, {"SERVER_ROLE", "worker", ""}, {"SERVER_NAME", "web", ""}, {"GHOST", "a", ""}, {"DBHOST", "a", ""}, {"DB_HOSTS", "a", ""}, {"SECRET_HOST", "a", ""},
-		{"DB_HOST", "localhost", ""}, {"DB_HOST", "10", ""}, {"USE_SERVER", "true", ""}, {"DB_HOST", "a.b", ""}, {"DB_HOST", "a b", ""}, {"DB_HOST", "", ""}, {"DB_HOST", "a,b", ""}, {"DB_HOST", "Postgres", ""},
+		{"DB_HOST", "localhost", ""}, {"DB_HOST", "10", ""}, {"USE_SERVER", "true", ""}, {"DB_HOST", "a.b", "a"}, {"DB_HOST", "10.b", ""}, {"DB_HOST", "a.b.c", ""}, {"DB_HOST", "10.0.0.1", ""}, {"ROLE", "a.b", ""}, {"DD_SERVICE", "api", ""}, {"API_SERVICE", "web", ""}, {"API_HOST", "web", "web"}, {"DB_HOST", "a b", ""}, {"DB_HOST", "", ""}, {"DB_HOST", "a,b", ""}, {"DB_HOST", "Postgres", ""},
 	} {
 		o := workloadOf(t, `{}`)
 		o.body["spec"].(map[string]any)["template"].(map[string]any)["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "env": []any{map[string]any{"name": c.variable, "value": c.text}}}}}
