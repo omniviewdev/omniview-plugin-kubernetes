@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
@@ -34,12 +35,42 @@ func EndLogin(kubeconfigPath, kubeContext string) {
 	}
 }
 
-// MakesLogin says whether a login program runs for a connection to the context.
+// NotStarted is a login program that could not be started, so that no person could sign in by it. Its text is that of client-go, which names the path.
+type NotStarted struct {
+	// Name is what a person may be shown of it: no path, and nothing that is not a plain character.
+	Name    string
+	Missing bool
+	said    string
+}
+
+func (e *NotStarted) Error() string { return e.said }
+
+// nameLongest is the most characters of a program's name that are shown.
+const nameLongest = 31
+
+// nameOfProgram is the name of the program without its path, which may be one of Windows: it comes from a file, so it is short and of plain characters.
+func nameOfProgram(command string) string {
+	name := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, command[strings.LastIndexAny(command, `/\`)+1:]))
+	switch {
+	case len(name) == 0:
+		return "The login command"
+	case len(name) > nameLongest:
+		return string(name[:nameLongest-1]) + "…"
+	}
+	return string(name)
+}
+
+// MakesLogin says whether the login program of a connection to the context runs. One of a login that the kubeconfig had before says nothing of it.
 func MakesLogin(kubeconfigPath, kubeContext string) bool {
 	loginGates.mu.Lock()
 	gate := loginGates.m[[2]string{kubeconfigPath, kubeContext}].gate
 	loginGates.mu.Unlock()
-	return gate.stillRuns() != nil
+	return gate != nil && gate.program != nil && gate.program.launched != nil && gate.program.launched.Runs()
 }
 
 // programOf is the login program of one connection, for all of its clients. Two connections that name the same program run one each, so that none ends that of
@@ -96,9 +127,15 @@ func (p *programOf) words(err error) error {
 		if p.asked.InstallHint != "" {
 			hint = "\n\n" + p.asked.InstallHint
 		}
-		return fmt.Errorf("getting credentials: exec: executable %s not found%s", p.asked.Command, hint)
+		return &NotStarted{
+			Name: nameOfProgram(p.asked.Command), Missing: true,
+			said: fmt.Sprintf("getting credentials: exec: executable %s not found%s", p.asked.Command, hint),
+		}
 	default:
-		return fmt.Errorf("getting credentials: exec: executable %s %w", p.asked.Command, why)
+		return &NotStarted{
+			Name: nameOfProgram(p.asked.Command),
+			said: fmt.Sprintf("getting credentials: exec: executable %s %v", p.asked.Command, why),
+		}
 	}
 	launcher := filepath.Clean(p.runs.Command)
 	said := strings.ReplaceAll(err.Error(), "executable "+launcher+" failed", "executable "+p.asked.Command+" failed")

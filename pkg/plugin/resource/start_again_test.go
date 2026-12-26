@@ -233,3 +233,29 @@ func TestACheckThatMeetsTheEndOfALoginSaysThatOneIsMade(t *testing.T) {
 	_, err = f.provider.StopConnection(ctx, "connection")
 	require.NoError(t, err)
 }
+
+// A login program that cannot be started is no login that a person can make: the start names the program, by its name alone.
+func TestAStartNamesTheLoginProgramThatCannotBeStarted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the login program is a shell script")
+	}
+	program := filepath.Join(t.TempDir(), "kubelogin")
+	f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+		APIVersion: "client.authentication.k8s.io/v1", Command: program, Args: []string{"--secret=x"}, InstallHint: "Get it there.",
+		InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+	}})
+	fault := func() resourcev2.ResourceOperationError {
+		var said *resourcev2.ResourceOperationError
+		require.ErrorAs(t, f.start(t.Context()), &said)
+		return resourcev2.ResourceOperationError{Code: said.Code, Message: said.Message}
+	}
+	require.Equal(t, resourcev2.ResourceOperationError{Code: "NOT_FOUND", Message: "kubelogin not found."}, fault())
+	require.NoError(t, os.WriteFile(program, []byte("#!/bin/sh\necho 'words of the program' >&2; exit 1\n"), 0o600))
+	require.Equal(t, resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: "kubelogin can't be run."}, fault())
+	require.NoError(t, os.Chmod(program, 0o700))
+	require.Equal(t, resourcev2.ResourceOperationError{Code: "UNAUTHORIZED", Message: signInAgain}, fault(), "it ran, and a person can sign in")
+	require.NoError(t, os.WriteFile(program, []byte(`#!/bin/sh
+echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one"}}'
+`), 0o700))
+	require.NoError(t, f.start(t.Context()))
+}

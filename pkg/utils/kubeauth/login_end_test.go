@@ -385,6 +385,7 @@ func TestAStopAfterTheKubeconfigGotAnotherLogin(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(readFile(t, path), `"Never"`, `"Never","args":["other"]`)), 0o600))
 	_, err := LoadKubeClients(t.Context(), path, "x")
 	require.NoError(t, err)
+	require.False(t, MakesLogin(path, "x"), "the program of the login before says nothing of this one")
 	EndLogin(path, "x")
 	require.True(t, diag.LoginFailed(<-heard))
 	require.False(t, alive(pids()[0]))
