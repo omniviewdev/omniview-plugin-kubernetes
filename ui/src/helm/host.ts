@@ -3,6 +3,8 @@
 
 export { connectionName, homeIn, useChosenConnection } from '../connection';
 export { PROVIDER } from '../kinds/definition';
+export { bytesText } from '../kinds/fields';
+export { quantityOf } from '../kinds/quantity';
 export { lacksPermission } from '../kinds/saveOutcome';
 export { environmentWord, isEnvironment } from '../landing/organization/environments';
 export { useIdentities } from '../landing/organization/identities';

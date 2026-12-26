@@ -26,6 +26,8 @@ func serveAll(server *kubetest.Server) {
 	server.Serve("discovery.k8s.io/v1", "EndpointSlice", "endpointslices", true)
 	server.Serve("networking.k8s.io/v1", "Ingress", "ingresses", true)
 	server.Serve("policy/v1", "PodDisruptionBudget", "poddisruptionbudgets", true)
+	server.Serve("apps/v1", "StatefulSet", "statefulsets", true)
+	server.Serve("v1", "PersistentVolumeClaim", "persistentvolumeclaims", true)
 	server.Serve("autoscaling/v1", "HorizontalPodAutoscaler", "horizontalpodautoscalers", true)
 }
 
@@ -297,4 +299,51 @@ func TestARedactedRecordKeepsItsShapeAndNoValue(t *testing.T) {
 	if config["replicaCount"] != manifests.HiddenText || !manifests.Redacted(config) || manifests.Redacted(map[string]any{"replicaCount": 2}) {
 		t.Errorf("%v", config)
 	}
+}
+
+func TestAReleaseTellsTheClaimsThatHoldItsData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, server := serving(t, stored(t, 1, map[string]any{"manifest": manifestOf("apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: db}")}))
+		serveAll(server)
+		set := running("db")
+		set["kind"] = "StatefulSet"
+		set["spec"].(map[string]any)["volumeClaimTemplates"] = []any{map[string]any{"metadata": map[string]any{"name": "data"}}}
+		server.Object("/apis/apps/v1/namespaces/payments/statefulsets/db", set)
+		claim := func(name, phase string) {
+			server.Object("/api/v1/namespaces/payments/persistentvolumeclaims/"+name, controlled("PersistentVolumeClaim", name, "", map[string]any{
+				"spec":   map[string]any{"storageClassName": "standard", "resources": map[string]any{"requests": map[string]any{"storage": "8Gi"}}},
+				"status": map[string]any{"phase": phase},
+			}))
+		}
+		claim("data-db-0", "Bound")
+		claim("data-theirs-0", "Bound")
+
+		session := reader.OpenSession(t.Context(), "payments", "checkout", func() {})
+		defer session.Close()
+		says := func(want string) func() bool {
+			return func() bool {
+				got, err := session.Read(t.Context(), false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(got.Object()["claims"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw) == want
+			}
+		}
+		item := func(name, phase string) string {
+			return `{"class":"standard","deleting":false,"manifest":false,"name":"` + name + `","namespace":"payments","phase":"` + phase + `","size":"8Gi","usedBy":"StatefulSet/db"}`
+		}
+		// The first answer has them, so that no card comes late.
+		if !says(`{"state":"known","value":{"items":[` + item("data-db-0", "Bound") + `],"more":0}}`)() {
+			got, _ := session.Read(t.Context(), false)
+			t.Fatalf("%v", got.Object()["claims"])
+		}
+		claim("data-db-1", "Pending")
+		eventually(t, "a claim that comes later is not told", says(`{"state":"known","value":{"items":[`+item("data-db-0", "Bound")+`,`+item("data-db-1", "Pending")+`],"more":0}}`))
+		session.Close()
+		eventually(t, "a watch stays open", func() bool { return server.Watches() == 0 })
+	})
 }

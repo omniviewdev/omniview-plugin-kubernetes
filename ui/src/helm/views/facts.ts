@@ -272,6 +272,8 @@ export type ReleaseFacts = {
   readonly routes: readonly Gap[]; readonly services: readonly Gap[]; readonly needs: readonly Gap[];
   readonly neighbours: readonly Neighbour[];
   readonly usage?: Usage | undefined;
+  /** The claims that hold its data. Undefined: nobody asked. */
+  readonly volumes?: Known<Volumes> | undefined;
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
   readonly manager: Known<Manager>;
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */
@@ -308,6 +310,10 @@ export const releaseTabs = [
 export type ReleaseTab = (typeof releaseTabs)[number]['id'];
 export const releaseSheets = ['record', 'notes', 'hooks', 'manifest'] as const;
 export type ReleaseSheet = (typeof releaseSheets)[number];
+/** `usedBy`: what of the release has it, such as `StatefulSet/db`. */
+export type Volume = { readonly ref: ObjectRef; readonly state: Face; readonly size?: string | undefined; readonly storageClass?: string | undefined; readonly usedBy?: string | undefined };
+/** `gaps`: where nobody knows of any, beside those that are known. */
+export type Volumes = { readonly items: readonly Volume[]; readonly more: number; readonly gaps: readonly Gap[] };
 export type ReleaseAct = {
   readonly link: {
     readonly tab: (tab: ReleaseTab, params?: Params) => LinkTarget;

@@ -104,6 +104,7 @@ type LiveObject struct {
 	served  cluster.Served
 	expires bool
 	labels  map[string]any // of its Pods
+	volumes volumes
 	marks   marks
 	stored  []StoredTemplate
 	// counted is the verdict without the one before it and without the Pods.
@@ -415,6 +416,7 @@ func (o *LiveObject) observe(found *unstructured.Unstructured, owner Ownership) 
 	}
 	o.Owner, o.ClaimedBy = owner(found)
 	o.marks = marksOf(found)
+	o.volumes = volumesOf(o.Object, found)
 	if verdict, ok := health.Of(found); ok {
 		o.Health, o.counted = &verdict, verdict
 		o.labels = fieldsAt(found.Object, "spec", "template", "metadata", "labels")
