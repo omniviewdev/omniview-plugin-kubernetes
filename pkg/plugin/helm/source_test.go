@@ -75,7 +75,7 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 	code, prov = 200, 404
 	found, err := FetchChart(t.Context(), web)
 	require.NoError(t, err)
-	require.Equal(t, host.Package{Data: []byte("package"), Origin: "lab", Address: server.URL + "/charts/web-1.0.0.tgz", Digest: digestOf([]byte("package")), Signature: "unsigned"}, found)
+	require.Equal(t, host.Package{Data: []byte("package"), Origin: "lab · " + strings.TrimPrefix(server.URL, "http://"), Address: server.URL + "/charts/web-1.0.0.tgz", Digest: digestOf([]byte("package")), Signature: "unsigned"}, found)
 	require.Equal(t, []string{"/charts/web-1.0.0.tgz bob:hunter2", "/charts/web-1.0.0.tgz.prov bob:hunter2"}, asked)
 	for answer, want := range map[int]string{200: "notVerified", 500: "notChecked"} {
 		prov = answer

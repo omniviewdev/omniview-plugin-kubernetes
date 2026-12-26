@@ -1,17 +1,17 @@
 import { Button, Chip, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, SearchField, SectionCard, SegmentedControl, Select, Stack, TextInput } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import { lookOf, type ChartLook } from '../look';
+import { ChartMark, lookOf, type ChartLook } from '../look';
 
 import { ChartList, ChosenChart, type Found } from './charts';
-import { digestFault, referenceFault, versionFault, type Choice } from './choice';
+import { digestFault, hostOf, referenceFault, versionFault, type Choice } from './choice';
 import type { Revision } from './facts';
 import { brief, type Source } from './operations';
 import { Age } from './parts';
 import styles from './views.module.css';
 import { rev, utc } from './words';
 
-export type Repositories = { readonly state: 'reading' | 'failed' } | { readonly state: 'ready'; readonly items: readonly { readonly name: string; readonly address: string; /** Tells the whole address from another one. */ readonly mark: string; /** A registry has no index to list. */ readonly registry: boolean }[] };
+export type Repositories = { readonly state: 'reading' | 'failed' } | { readonly state: 'ready'; readonly items: readonly { readonly name: string; /** The name that a person knows. */ readonly label: string; readonly address: string; /** Tells the whole address from another one. */ readonly mark: string; /** A registry has no index to list. */ readonly registry: boolean }[] };
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly at?: string | undefined; readonly deprecated: boolean; readonly kube?: string | undefined; /** The cluster is not among those that the chart allows. */ readonly excluded: boolean; readonly digest?: string | undefined };
 /** The charts that the index of a repository names. `cut`: it has more than were read. */
 export type Charts = { readonly state: 'reading' | 'failed' } | { readonly state: 'ready'; readonly names: readonly string[]; readonly cut: boolean };
@@ -30,6 +30,10 @@ type ChartProps = Sources & {
   readonly base?: Revision | undefined;
   /** What there is to read of the chosen chart. */
   readonly about?: ReactNode;
+  /** What a chart of Artifact Hub says of itself. */
+  readonly look?: ChartLook | undefined;
+  /** Its repository there, and the host of that. */
+  readonly place?: string | undefined;
 };
 const SHOWN = 8;
 
@@ -68,7 +72,8 @@ export function ChartStep(props: ChartProps) {
   const names = charts?.state === 'ready' ? charts.names : [], absent = charts?.state === 'ready' && choice.chart !== '' && !names.includes(choice.chart);
   return <div className={styles.column} data-narrow>
     <Stack direction="row"><SegmentedControl<Source> label="Chart source" value={choice.source} onValueChange={source => { change({ source }); }} options={[
-      ...(base ? [{ value: 'release', label: 'Stored chart', icon: 'package' } as const] : []), { value: 'repository', label: 'Repository', icon: 'archive' }, { value: 'oci', label: 'Registry', icon: 'server' }]} /></Stack>
+      ...(base ? [{ value: 'release', label: 'Stored chart', icon: 'package' } as const] : []), { value: 'repository', label: 'Repository', icon: 'archive' }, { value: 'oci', label: 'Registry', icon: 'server' }, ...(choice.source === 'hub' ? [{ value: 'hub', label: 'Artifact Hub', icon: 'globe' } as const] : [])]} /></Stack>
+    {choice.source === 'hub' && <SectionCard title="Chart"><ListRows label="Chosen chart" rows={[{ id: choice.chart, icon: <ChartMark name={choice.chart} chart={props.look} />, title: choice.chart, detail: choice.version, meta: props.place ?? choice.repository }]} /></SectionCard>}
     {base && choice.source === 'release' && <SectionCard title={base.chart ?? 'Chart'}><ListRows label="Stored chart" rows={[{ id: 'stored', icon: <Icon name="circle-dot" />, title: base.version ?? 'Unknown', detail: base.app && `App ${base.app}`, meta: <Chip>{rev(base.number)}</Chip> }]} /></SectionCard>}
     {choice.source === 'repository' && (repositories.state === 'ready' && !items.length ? <EmptyState icon="archive" title="No repositories" action={{ label: 'Use a registry', onSelect: () => { change({ source: 'oci' }); } }} /> : <>
       <Stack gap={12}>
@@ -78,7 +83,7 @@ export function ChartStep(props: ChartProps) {
         {changed && <Notice tone="warning" title="Source changed" />}
         {charts?.state === 'failed' && <Notice tone="warning" title="Index not read" />}
         <div className={styles.fields} data-action={charts ? true : undefined}>
-          <Field label="Repository" layout="stacked" info={repository?.address || undefined}><Select width="fill" value={choice.repository} placeholder={repositories.state === 'reading' ? 'Reading…' : 'Choose a repository'} options={items.map(item => ({ value: item.name, label: item.name }))}
+          <Field label="Repository" layout="stacked" aside={repository && hostOf(repository.address)} info={repository?.address || undefined}><Select width="fill" value={choice.repository} placeholder={repositories.state === 'reading' ? 'Reading…' : 'Choose a repository'} options={items.map(item => ({ value: item.name, label: item.label }))}
             onValueChange={next => { change({ repository: next, mark: items.find(({ name }) => name === next)?.mark ?? '', version: '' }); }} /></Field>
           {repository?.registry && <Field label="Chart" layout="stacked" message={said('chart', choice.chart ? undefined : 'Enter a chart', choice.chart)}>
             <TextInput width="fill" mono value={choice.chart} onValueChange={next => { change({ chart: next.trim(), version: '' }); }} onBlur={() => { touch({ ...touched, chart: true }); }} /></Field>}

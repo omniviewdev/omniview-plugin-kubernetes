@@ -147,6 +147,13 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 		}
 		return
 	}
+	if from := r.plan.chart; from.home != "" {
+		// The release needs its source for the next upgrade, whatever comes of this run.
+		if err := r.keep(from.keep, from.home, from.Name, from.Version); err != nil {
+			r.finish(refused, "sourceNotKept", "The source of the chart could not be kept. Nothing was changed.")
+			return
+		}
+	}
 	r.end(atCheck, passed, "", "")
 	r.change(func() {
 		if r.why == nil {

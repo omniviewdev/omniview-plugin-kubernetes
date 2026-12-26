@@ -72,7 +72,7 @@ func (m *Manager) follow(ctx context.Context, request resource.SourceRequest, em
 		if !covered {
 			return nil, nil, nil, nil
 		}
-		list, held, err := m.all()
+		list, held, err := m.listed()
 		if err != nil {
 			return nil, nil, nil, err
 		}

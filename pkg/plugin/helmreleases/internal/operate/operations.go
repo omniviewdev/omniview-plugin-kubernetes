@@ -242,7 +242,7 @@ func (o *Operations) add(r *Run) {
 // changes nothing.
 func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *Run {
 	r := newRun(o, p)
-	r.sees = from
+	r.sees, r.keep = from, from.KeepSource
 	o.add(r)
 	go func() {
 		defer close(r.done)

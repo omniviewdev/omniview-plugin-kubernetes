@@ -146,6 +146,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
 	provider.helmCharts = helmcharts.New(chartRegistries)
+	helm.ListVersions(provider.helmCharts.ListVersions)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,
 		DynamicStreamingActions: true,

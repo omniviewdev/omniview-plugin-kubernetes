@@ -121,7 +121,7 @@ export function rollbackPlanOf(answer: Value, release: ReleaseName, to: number):
 }
 
 function chartOf(value: unknown): PlannedChart | undefined {
-  const fields = members(value), name = textOf(fields?.name), version = textOf(fields?.version), source = oneOf(fields?.source, 'release', 'repository', 'oci'), from = members(fields?.from), former = textOf(from?.name);
+  const fields = members(value), name = textOf(fields?.name), version = textOf(fields?.version), source = oneOf(fields?.source, 'release', 'repository', 'oci', 'hub'), from = members(fields?.from), former = textOf(from?.name);
   // Without a name the package could not be opened, and the checks say why.
   if (!fields || !name || !version || !source) return undefined;
   return {
@@ -146,10 +146,12 @@ function definitionOf(fields: Fields): Definition | undefined {
   return name ? { name, action: oneOf(fields.action, 'create', 'leave', 'skip'), state: oneOf(fields.state, 'missing', 'same', 'differs') ?? 'unknown', changedInChart: fields.changedInChart === true, versions: texts(fields.versions), served: texts(fields.servedVersions), fields: each(fields.fields, fieldOf), more: count(fields.moreFields) } : undefined;
 }
 const fallbackOf = (fields: Fields): Fallback => ({ hooks: each(fields.hooks, hookOf), deletesData: texts(fields.deletesData), open: texts(fields.deletesDataOpen), stays: texts(fields.stays) });
+/** A v before a version says nothing, and some lists leave it out. */
+const bareVersion = (version: string | undefined) => version?.replace(/^v/, '');
 /** What a plan says of the chart. It has to be about the version that was asked for. `undo`: what follows a failure. */
 function chartedOf(fields: Fields, version: string | undefined, undo: unknown): Charted | undefined {
   const chart = chartOf(fields.chart), after = members(undo);
-  if (chart && version !== undefined && chart.version !== version) return undefined;
+  if (chart && version !== undefined && bareVersion(chart.version) !== bareVersion(version)) return undefined;
   // What was asked for and cannot be read is not the same as none.
   if (undo !== null && undo !== undefined && !after) return undefined;
   return { chart, values: valuesOf(fields.values), crds: each(fields.crds, definitionOf), fallback: after && fallbackOf(after) };
@@ -243,7 +245,7 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
   if (nested && rollback?.operation !== 'rollback') return undefined;
   const waiting = members(fields.waiting), since = instant(waiting?.since), until = instant(waiting?.until), stop = members(fields.stop), outcome = members(fields.outcome), code = textOf(outcome?.code);
   const run: LiveRun = {
-    source: 'live', id, plan, operation, state, undoing: fields.phase === 'uninstall', text: textOf(fields.text) ?? '', from, to, result, base: amountOf(fields.base), chart: chartName && chartTo ? { name: chartName, from: textOf(chart?.from), to: chartTo } : undefined, rollback, options: optionsOf(fields.options), started, ended: instant(fields.ended), steps: each(fields.steps, stepOf),
+    source: 'live', id, plan, operation, state, undoing: fields.phase === 'uninstall', text: textOf(fields.text) ?? '', from, to, result, base: amountOf(fields.base), chart: chartName && chartTo ? { name: chartName, from: textOf(chart?.from), to: chartTo, origin: textOf(chart?.origin) } : undefined, rollback, options: optionsOf(fields.options), started, ended: instant(fields.ended), steps: each(fields.steps, stepOf),
     waiting: waiting && since && until ? { what: textOf(waiting.what) ?? '', objects: texts(waiting.objects), since, until } : undefined,
     stop: { possible: stop?.possible === true, requested: instant(stop?.requested), reason: textOf(stop?.reason) },
     record: stored && { ...stored, settled: record?.settled === true, previous: storedOf(record?.previous) },

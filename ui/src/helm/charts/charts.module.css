@@ -31,6 +31,230 @@
     min-block-size: 0;
   }
 
+  /* Where the charts of Artifact Hub would stand: what it can be asked, or how it answers. It follows the cards, and stays in sight below many. */
+  .hub {
+    padding: 0 var(--ov-spacing-4) var(--ov-spacing-12);
+  }
+
+  .hub > .heading {
+    margin-block-start: var(--ov-spacing-12);
+  }
+
+  .cards[data-short] {
+    flex: 0 1 auto;
+  }
+
+  .footer {
+    margin-block-start: auto;
+  }
+
+  /* On a low window, as with 200 % zoom, the page scrolls as a whole. */
+  @media (height < 640px) {
+    .page {
+      overflow-y: auto;
+    }
+
+    .page > * {
+      flex: none;
+    }
+
+    .page > .results {
+      block-size: 100%;
+    }
+  }
+
+  /* Its line goes across. */
+  .footer > div > :first-child {
+    flex: 1 1 auto;
+  }
+
+  /* One look and one space above for every heading. */
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    min-block-size: 28px;
+    margin: var(--ov-spacing-24) 0 var(--ov-spacing-12);
+  }
+
+  .cards > .heading:first-child,
+  .browse > .heading {
+    margin-block-start: 0;
+  }
+
+  .heading > h2 {
+    margin: 0;
+    font-size: var(--ov-fs-16);
+    font-weight: 600;
+    line-height: var(--ov-lh-20);
+  }
+
+  .count {
+    color: var(--ov-fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .browse {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--ov-spacing-4);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr));
+    gap: var(--ov-spacing-12);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .grid > li {
+    display: grid;
+    min-inline-size: 0;
+  }
+
+  .card {
+    position: relative;
+    display: grid;
+    grid-template: auto 1fr auto / minmax(0, 1fr);
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    padding: var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-tab);
+    background: var(--ov-bg-inline);
+  }
+
+  .card:hover {
+    border-color: var(--ov-border-rest);
+    background: var(--ov-bg-feedback);
+  }
+
+  /* The link is the whole card, and so is its focus. What has a tip stands over it. */
+  .name a::after {
+    position: absolute;
+    border-radius: inherit;
+    content: '';
+    inset: 0;
+  }
+
+  .name a:focus-visible {
+    outline: none;
+  }
+
+  .card:has(.name a:focus-visible) {
+    outline: 2px solid var(--ov-accent);
+    outline-offset: 2px;
+  }
+
+  .head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--ov-spacing-8);
+  }
+
+  .names {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
+  }
+
+  .name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .name a {
+    color: var(--ov-fg) !important; /* The whole card is the link. */
+  }
+
+  .under {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+  }
+
+  .number {
+    flex: none;
+    max-inline-size: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Two lines, also where there are fewer words. */
+  .text {
+    display: -webkit-box;
+    overflow: hidden;
+    min-block-size: calc(2 * var(--ov-lh-16));
+    margin: 0;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .end {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+
+  .by {
+    display: inline-flex;
+    vertical-align: middle;
+    max-inline-size: 100%;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  .by > :global(svg),
+  .tick {
+    flex: none;
+  }
+
+  .repository {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The repository gives way to it. Cut on the left: the end of an address says whose it is. */
+  .host {
+    flex: none;
+    max-inline-size: 100%;
+    direction: rtl;
+    overflow: hidden;
+    color: var(--ov-fg-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tick + .host {
+    max-inline-size: calc(100% - 16px);
+  }
+
+  .tick {
+    display: inline-flex;
+    color: var(--ov-link);
+  }
+
   .message {
     display: grid;
     flex: 1;
@@ -121,11 +345,12 @@
 
   .foot {
     display: flex;
-    flex: 1;
     align-items: center;
-    justify-content: space-between;
     gap: var(--ov-spacing-8);
+    min-block-size: 22px;
     min-inline-size: 0;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
   }
 
   .foot > .chips {

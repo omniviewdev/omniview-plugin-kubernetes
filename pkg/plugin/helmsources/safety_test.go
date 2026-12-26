@@ -64,7 +64,7 @@ func TestAStoredLoginOfARegistryIsNotSentInTheClear(t *testing.T) {
 		"login in the entry": func(w *world) string {
 			w.repositories(fmt.Sprintf("repositories:\n- {name: team, url: '%s', username: %q, password: %q}\n", address, user, secret))
 			require.NoError(t, w.m.store.change(func(held *stored) error {
-				held.Registries = []ownRegistry{{Name: "team", Address: address, PlainHTTP: true}}
+				held.Registries = []ownSource{{Name: "team", Address: address, PlainHTTP: true}}
 				return nil
 			}))
 			return w.do(id, testAction, nil)["cause"].(string)

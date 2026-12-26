@@ -15,8 +15,17 @@ export const nameFault = (name: string) => !name ? 'Enter a name' : name.length 
 export const namespaceFault = (name: string) => !name ? 'Enter a namespace' : name.length > 63 ? '63 characters at most' : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) ? undefined : 'Small letters, digits and -';
 /** A name for a release of this chart: the one of the chart, as far as Helm takes it. */
 export const proposedName = ({ source, chart, reference: text }: Choice) => (source === 'oci' ? text.split('/').at(-1) ?? '' : chart).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 53).replace(/^-+|-+$/g, '');
-/** Who offers this chart: the repository by its name, or the host of the registry. A path can hold what is not to be shown. */
-export const placeOf = ({ source, repository, reference: text }: Choice) => source === 'oci' ? /^oci:\/\/([^\s/@]+)\//.exec(text)?.[1] : source === 'repository' ? repository || undefined : undefined;
+/** The host of an address. */
+export const hostOf = (address: string) => /^[a-z]+:\/\/([^\s/@?#]+)/i.exec(address)?.[1];
+/** A source by its name and its host, because anybody can choose a name. */
+export const originOf = (name: string, host: string | undefined) => host ? `${name} · ${host}` : name;
+/** Who offers this chart. A path can hold what is not to be shown. `hub`: the host of the publisher of a chart of Artifact Hub, once it is known. */
+export function placeOf({ source, repository, reference: text }: Choice, repositories: readonly { readonly name: string; readonly label: string; readonly address: string }[], hub?: string): string | undefined {
+  if (source === 'oci') return hostOf(text);
+  if (source === 'hub') return originOf(repository, hub);
+  const own = source === 'repository' ? repositories.find(({ name }) => name === repository) : undefined;
+  return own ? originOf(own.label, hostOf(own.address)) : source === 'repository' ? repository || undefined : undefined;
+}
 /** Why nothing can be planned with this choice yet. */
 export function lacking({ source, repository, chart, version, reference: text, tag, digest }: Choice): string | undefined {
   if (source === 'release') return undefined;

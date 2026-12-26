@@ -1695,6 +1695,7 @@
     "plan": "PLAN-1",
     "release": "shop/web",
     "result": 4,
+    "source": "lab",
     "summary": "Upgrades web to 2.0.0 (r3 -\u003e r4). Changes 1, deletes 2."
    }
   },
@@ -2169,6 +2170,7 @@
     "plan": "PLAN-1",
     "release": "shop/web",
     "result": 3,
+    "source": "lab",
     "summary": "Upgrades web to 2.0.0 (r2 -\u003e r3). Changes 1, creates 1, deletes 1."
    }
   },

@@ -124,6 +124,7 @@ type Run struct {
 	undo *Run
 	// sees is the shared watches of the connection. rolls follows the Pods with them, and rollout is what it saw last.
 	sees    cluster.Connection
+	keep    func(name, address, chart, version string) error // host.Charts.KeepSource
 	rolls   *rolls
 	rollout map[string]any
 	// logs are the last lines of what failed. Only Logs tells them. forgets says that no more are kept.
@@ -544,7 +545,7 @@ func (r *Run) Object() map[string]any {
 	switch p.op {
 	case upgrades:
 		out["base"], out["rollback"] = int64(p.base.revision), nil
-		out["chart"] = map[string]any{"name": p.chart.Name, "from": p.chart.from.version, "to": p.chart.Version}
+		out["chart"] = map[string]any{"name": p.chart.Name, "from": p.chart.from.version, "to": p.chart.Version, "origin": p.chart.origin}
 		if r.undo != nil {
 			out["rollback"] = r.undo.Object()
 		}

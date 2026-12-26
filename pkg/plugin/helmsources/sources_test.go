@@ -56,6 +56,7 @@ func newWorld(t *testing.T) *world {
 	} {
 		t.Setenv(name, value)
 	}
+	w.write(filepath.Join(w.own, hubStoreName), `{"version":1,"removed":true}`) // hub_test.go has it.
 	w.m = New(Options{Client: func(*repo.Entry, *neturl.URL) (*http.Client, error) {
 		return &http.Client{Transport: &http.Transport{}}, nil
 	}, MaxIndex: 1 << 20, Store: func() (*os.Root, error) { return os.OpenRoot(w.own) }})
@@ -528,7 +529,7 @@ func TestARegistryInBothListsIsOne(t *testing.T) {
 	w := newWorld(t)
 	w.repositories("repositories:\n- {name: ghcr, url: 'oci://ghcr.io/team/', username: " + user + ", password: x}\n- {name: again, url: 'oci://GHCR.io/team'}\n")
 	require.NoError(t, w.m.store.change(func(held *stored) error {
-		held.Registries = []ownRegistry{{Name: "mine", Address: "oci://ghcr.io/team"}}
+		held.Registries = []ownSource{{Name: "mine", Address: "oci://ghcr.io/team"}}
 		return nil
 	}))
 	list := w.sources()
