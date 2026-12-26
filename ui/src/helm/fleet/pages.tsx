@@ -59,10 +59,11 @@ function UpdatesPage({ context }: PageProps) {
 
 function ComparePage({ context }: PageProps) {
   const page = usePage(context), { plugin, params, fleet: { clusters } } = page, key = JSON.stringify([placeIn(params, 'one'), placeIn(params, 'other')]);
-  // Only the two namespaces are asked how their releases are, and not two whole clusters.
+  // Only the two releases are asked how they are, and not all of two clusters.
   const two = useMemo(() => (JSON.parse(key) as readonly (ReturnType<typeof placeIn> | null)[]).flatMap((place, _, all) => {
     const cluster = place && clusters.find(({ id }) => id === place.cluster);
-    return cluster && place ? [{ ...cluster, only: [...new Set(all.flatMap(other => other?.cluster === place.cluster ? [other.namespace] : []))].join(', ') }] : [];
+    const of = (field: 'namespace' | 'name') => [...new Set(all.flatMap(other => other && other.cluster === place?.cluster ? [other[field]] : []))].join(', ');
+    return cluster ? [{ ...cluster, only: of('namespace'), names: of('name') }] : [];
   }).filter((cluster, at, all) => all.findIndex(({ id }) => id === cluster.id) === at), [clusters, key]);
   const health = useHealthCheck(plugin, two, true);
   return <>{page.fleet.readers}{health.readers}<Compare {...page} health={health} /></>;
