@@ -3,6 +3,7 @@ package networker
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/kubernetes/fake"
 	"k8s.io/client-go/tools/portforward"
 )
@@ -266,31 +268,119 @@ func TestLineCountWriterRetainsNoContent(t *testing.T) {
 	assert.Equal(t, 1, w.Lines())
 }
 
-func TestReconnectWaitsForAPodAsLongAsThereIsNone(t *testing.T) {
-	clock := &fakeClock{now: time.Unix(1000, 0)}
-	loop, calls := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {uptime: time.Hour, err: lost()}})
-	resolves := 0
+// lookups makes a loop find what each step says: "" no pod, "starting" one that does not run yet, "away" no answer, and else the pod of that name.
+func lookups(loop *reconnectLoop, steps []string) *int {
+	at := new(int)
 	loop.resolve = func(ctx context.Context) (string, error) {
-		resolves++
-		if resolves <= 40 {
-			return resolveBackingPod(ctx, fake.NewClientset(), "ns", "app=web")
+		step := steps[min(*at, len(steps)-1)]
+		*at++
+		switch step {
+		case "":
+			return resolveBackingPod(ctx, fake.NewClientset(livePod("done", "done", corev1.PodSucceeded)), "ns", "app=web")
+		case "starting":
+			return resolveBackingPod(ctx, fake.NewClientset(livePod("web", "web", corev1.PodPending)), "ns", "app=web")
+		case "away":
+			return "", errors.New("connection refused")
+		default:
+			return step, nil
 		}
-		return "pod-b", nil
 	}
+	return at
+}
+
+func total(waits []time.Duration) (sum time.Duration) {
+	for _, wait := range waits {
+		sum += wait
+	}
+	return sum
+}
+
+func TestReconnectEndsWhereNoPodRunsForFiveMinutes(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+	lookups(loop, []string{""})
+	require.EqualError(t, loop.run(context.Background(), "pod-a"), "No running Pod")
+	require.Equal(t, 5*time.Minute, total(clock.Waits()))
+}
+
+func TestReconnectWaitsLongerForTheNextTryOfAJob(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+	loop.resourceKey = "k8s:batch/jobs"
+	lookups(loop, []string{""})
+	require.EqualError(t, loop.run(context.Background(), "pod-a"), "No running Pod")
+	require.Equal(t, 10*time.Minute, total(clock.Waits()), "a Job may wait six minutes between two tries")
+}
+
+func TestReconnectCountsTheTimeWithoutAPodAnew(t *testing.T) {
+	none := func(n int) []string { return make([]string, n) }
+	for name, between := range map[string][]string{
+		"a pod that ran":                  {"pod-b"},
+		"a pod with a slow image":         slices.Repeat([]string{"starting"}, 40),
+		"a pod that ran for a short time": {"pod-b", "pod-c"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &fakeClock{now: time.Unix(1000, 0)}
+			loop, _ := newTestLoop(clock, slices.Repeat([]tunnelStep{{uptime: time.Hour, err: lost()}}, 10))
+			// Twelve looks are a little less than five minutes.
+			steps := slices.Concat(none(12), between, none(20))
+			at := lookups(loop, steps)
+			require.EqualError(t, loop.run(context.Background(), "pod-a"), "No running Pod")
+			require.Greater(t, *at, 12+len(between)+9, "five whole minutes after the last pod that was there")
+		})
+	}
+}
+
+func TestReconnectDoesNotCountTheTimeInWhichNobodyAnswers(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {}})
+	away := 0
+	loop.reach = func(context.Context) bool {
+		// Four minutes away in the middle, and the Mac asleep for a night.
+		if len(clock.Waits()) > 11 && away < 4 {
+			away++
+			clock.Advance(8 * time.Hour)
+			return false
+		}
+		return true
+	}
+	at := lookups(loop, slices.Concat(make([]string, 12), []string{"pod-b"}))
 	require.NoError(t, loop.run(context.Background(), "pod-a"))
-	require.Equal(t, 3, *calls)
-	waits := clock.Waits()
-	require.Equal(t, 2*time.Second, waits[0])
-	require.Equal(t, maxReconnectBackoff, waits[39])
-	require.Equal(t, 2*time.Second, waits[41], "a pod that ran starts over")
+	require.Equal(t, 13, *at)
 }
 
 func TestReconnectGivesUpWhereItMayNotAskForAPod(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	loop, _ := newTestLoop(clock, []tunnelStep{{err: lost()}})
-	loop.resolve = func(context.Context) (string, error) { return "", errors.New("getting credentials: exec: no login") }
+	loop.resolve = func(context.Context) (string, error) { return "", errors.New("connection refused") }
 	require.ErrorContains(t, loop.run(context.Background(), "pod-a"), "exceeded")
 	require.Len(t, clock.Waits(), maxReconnectAttempts-1)
+}
+
+func TestReconnectLooksForAClusterThatDoesNotAnswerBeforeItAsksForALogin(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {uptime: time.Hour, err: lost()}})
+	answers := []bool{false, false, true, false, false, false, false, false, false}
+	loop.reach = func(context.Context) bool {
+		answered := answers[0]
+		answers = answers[1:]
+		return answered
+	}
+	asked := 0
+	loop.resolve = func(context.Context) (string, error) { asked++; return "pod-b", nil }
+	require.EqualError(t, loop.run(context.Background(), "pod-a"), "Cluster not reachable")
+	require.Equal(t, 1, asked, "only where the cluster answered")
+	require.Empty(t, answers)
+	const s, m = time.Second, time.Minute
+	require.Equal(t, []time.Duration{2 * s, 30 * s, m, 2 * s, 30 * s, m, m, m, m}, clock.Waits())
+}
+
+func TestReconnectEndsWithALoginThatFailed(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{err: lost()}})
+	loop.resolve = func(context.Context) (string, error) { return "", errLoginFailed }
+	require.EqualError(t, loop.run(context.Background(), "pod-a"), "Login failed")
+	require.Len(t, clock.Waits(), 1)
 }
 
 func TestLineCountWriterTellsOfEachUse(t *testing.T) {

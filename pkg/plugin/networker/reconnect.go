@@ -28,6 +28,12 @@ const (
 
 	maxReconnectBackoff = 30 * time.Second
 
+	// maxWithoutPod is how long a workload that is there is waited for while it has no pod, not even one that starts. Nothing listens on the local port
+	// meanwhile, and the session cannot say so.
+	maxWithoutPod = 5 * time.Minute
+	// maxWithoutPodOfJob is longer than the six minutes that a Job waits at the most between two tries.
+	maxWithoutPodOfJob = 10 * time.Minute
+
 	// longestBackoffAttempt is the first attempt that waits maxReconnectBackoff.
 	longestBackoffAttempt = 5
 )
@@ -52,6 +58,8 @@ type reconnectLoop struct {
 	resourceKey string
 	namespace   string
 
+	// reach says whether the cluster answers, without a login. Nil: it is not asked.
+	reach func(ctx context.Context) bool
 	// resolve returns the pod to forward to.
 	resolve func(ctx context.Context) (string, error)
 	// forward opens one tunnel to podName and blocks until it closes. The
@@ -100,6 +108,12 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 	log := l.log
 	sessionStarted := time.Now()
 	firstAttempt := true
+	// The pauses since a pod was there last. They are added up and not read from the clock, so that a computer that slept adds nothing.
+	var withoutPod time.Duration
+	longest := maxWithoutPod
+	if l.resourceKey == "k8s:batch/jobs" {
+		longest = maxWithoutPodOfJob
+	}
 
 	for attempt := 0; attempt < maxReconnectAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -123,21 +137,37 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			case <-l.clock.After(backoff):
 			}
 
-			resolved, err := l.resolve(ctx)
-			if errors.Is(err, errWorkloadDeleted) || errors.Is(err, errJobFinished) {
-				log.Infow(ctx, "workload port-forward: no pod comes any more", "reason", err.Error())
+			if err := l.answers(ctx); err != nil {
+				log.Infow(ctx, "workload port-forward: the cluster does not answer", "reason", err.Error())
 				return err
 			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			resolved, err := l.resolve(ctx)
+			var end forwardEnd
+			if errors.As(err, &end) {
+				log.Infow(ctx, "workload port-forward: no pod is looked for any more", "reason", end.Error())
+				return end
+			}
 			if errors.Is(err, errNoRunningPod) {
-				// A workload that has no pod for a while (it starts a slow image, or is scaled to none) is waited for as long as it is there, at the longest pause.
+				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.
 				attempt = min(attempt, longestBackoffAttempt-1)
+				withoutPod += backoff
+				if errors.Is(err, errPodStarting) {
+					withoutPod = 0
+				}
+				if withoutPod >= longest {
+					log.Infow(ctx, "workload port-forward: no pod is looked for any more", "reason", errNoPodForLong.Error())
+					return errNoPodForLong
+				}
 			}
 			if err != nil {
 				log.Warnw(ctx, "workload port-forward: failed to resolve backing pod on reconnect",
 					append([]any{"attempt", attempt + 1}, diag.ClassifyError(err, false).LogFields()...)...)
 				continue
 			}
-			podName = resolved
+			podName, withoutPod = resolved, 0
 			log.Info(ctx, "workload port-forward: re-resolved backing pod",
 				logging.String("pod", podName),
 			)
@@ -180,6 +210,27 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 		logging.Int("max_attempts", maxReconnectAttempts),
 	)
 	return fmt.Errorf("exceeded %d reconnect attempts for %s", maxReconnectAttempts, l.resourceKey)
+}
+
+// answers blocks until the cluster answers, and gives up after the last of reachPauses. It answers nil too when ctx ends.
+func (l *reconnectLoop) answers(ctx context.Context) error {
+	if l.reach == nil {
+		return nil
+	}
+	for tries := 0; !l.reach(ctx); tries++ {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if tries == len(reachPauses) {
+			return errUnreachable
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-l.clock.After(reachPauses[tries]):
+		}
+	}
+	return nil
 }
 
 // attempt runs one tunnel with its own ready channel and reports the first

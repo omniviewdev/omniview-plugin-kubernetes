@@ -19,7 +19,8 @@ import (
 
 func TestWhetherAWorkloadIsOver(t *testing.T) {
 	object := func(uid string, conditions ...any) *unstructured.Unstructured {
-		return &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "web", "uid": uid}, "status": map[string]any{"conditions": conditions}}}
+		return &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "web", "uid": uid},
+			"spec": map[string]any{"selector": map[string]any{"app": "web", "matchLabels": map[string]any{"app": "web"}}}, "status": map[string]any{"conditions": conditions}}}
 	}
 	complete := map[string]any{"type": "Complete", "status": "True"}
 	for name, c := range map[string]struct {
@@ -52,7 +53,7 @@ func TestWhetherAWorkloadIsOver(t *testing.T) {
 				return true, c.answer, nil
 			})
 			started := "app=web"
-			w := workloadOf(client, c.key, "ns", "web", started)
+			w := workloadOf(client, c.key, "ns", "web", started, 80, nil)
 			over, _ := w.read(t.Context())
 			require.Equal(t, c.want, over)
 			require.Equal(t, started, w.selector, "an answer without a selector leaves the one it had")
@@ -76,7 +77,7 @@ func TestAWorkloadIsFoundByTheSelectorItHasNow(t *testing.T) {
 			client.PrependReactor("get", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
 				return true, &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "web"}, "spec": map[string]any{"selector": c.selector}}}, nil
 			})
-			w := workloadOf(client, c.key, "ns", "web", "app=web")
+			w := workloadOf(client, c.key, "ns", "web", "app=web", 80, nil)
 			_, err := w.read(t.Context())
 			require.NoError(t, err)
 			require.Equal(t, c.want, w.selector)
@@ -139,7 +140,7 @@ func TestThePodsAreNotListedAfterALoginThatFailed(t *testing.T) {
 	var answer error
 	objects.PrependReactor("get", "*", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, answer })
 	pods := fake.NewClientset(livePod("web", "web", corev1.PodRunning))
-	w := workloadOf(objects, "k8s:/services", "ns", "web", "app=web")
+	w := workloadOf(objects, "k8s:/services", "ns", "web", "app=web", 80, nil)
 
 	answer = apierrors.NewUnauthorized("expired")
 	_, err := w.pod(t.Context(), pods, "ns")
@@ -150,5 +151,86 @@ func TestThePodsAreNotListedAfterALoginThatFailed(t *testing.T) {
 		name, err := w.pod(t.Context(), pods, "ns")
 		require.NoError(t, err, "%v", answer)
 		require.Equal(t, "web", name, "a pod that runs is found by the labels it had")
+	}
+}
+
+func TestAServiceThatSelectsNothingHasNoPod(t *testing.T) {
+	service := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "web", "uid": "one"}, "spec": map[string]any{}}}
+	objects := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	objects.PrependReactor("get", "*", func(k8stesting.Action) (bool, runtime.Object, error) { return true, service, nil })
+	pods := fake.NewClientset(livePod("web", "web", corev1.PodRunning))
+	w := workloadOf(objects, "k8s:/services", "ns", "web", "app=web", 80, nil)
+	_, err := w.pod(t.Context(), pods, "ns")
+	require.ErrorIs(t, err, errNoRunningPod, "it is waited for")
+	require.Empty(t, pods.Actions(), "a list without a selector finds every pod")
+
+	service.Object["spec"] = map[string]any{"selector": map[string]any{"app": "web"}}
+	name, err := w.pod(t.Context(), pods, "ns")
+	require.NoError(t, err)
+	require.Equal(t, "web", name)
+}
+
+func TestAServiceIsForwardedToThePortItHasNow(t *testing.T) {
+	ports := func(target any) map[string]any {
+		return map[string]any{"selector": map[string]any{"app": "web"}, "ports": []any{map[string]any{"port": int64(80), "targetPort": target}}}
+	}
+	service := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "web", "uid": "one"}}}
+	var failed error
+	objects := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	objects.PrependReactor("get", "*", func(k8stesting.Action) (bool, runtime.Object, error) { return true, service, failed })
+	pods := fake.NewClientset(livePod("web", "web", corev1.PodRunning))
+	w := workloadOf(objects, "k8s:/services", "ns", "web", "app=web", 80, nil)
+	for _, c := range []struct {
+		target any
+		failed error
+		want   containerPort
+	}{
+		{int64(9090), nil, containerPort{number: 9090}},
+		{"http", nil, containerPort{name: "http"}},
+		{int64(1), errors.New("connection refused"), containerPort{name: "http"}},
+	} {
+		service.Object["spec"], failed = ports(c.target), c.failed
+		_, err := w.pod(t.Context(), pods, "ns")
+		require.NoError(t, err)
+		require.Equal(t, c.want, w.target)
+	}
+}
+
+func TestAForwardStaysOnThePortOfItsService(t *testing.T) {
+	port := func(name string, number, target int64) map[string]any {
+		entry := map[string]any{"port": number, "targetPort": target}
+		if name != "" {
+			entry["name"] = name
+		}
+		return entry
+	}
+	for name, c := range map[string]struct {
+		before, after []any
+		want          int32
+	}{
+		"dropped":                               {[]any{port("", 80, 8080)}, []any{port("", 81, 8080)}, 0},
+		"dropped, with another left":            {[]any{port("http", 80, 8080), port("metrics", 9100, 9100)}, []any{port("metrics", 9100, 9100)}, 0},
+		"renumbered under its name":             {[]any{port("http", 80, 8080)}, []any{port("http", 81, 8081)}, 8081},
+		"renamed":                               {[]any{port("http", 80, 8080)}, []any{port("web", 80, 9090)}, 9090},
+		"its number given to another":           {[]any{port("http", 80, 8080)}, []any{port("admin", 80, 1), port("http", 81, 8081)}, 8081},
+		"asked for by a number it does not say": {[]any{port("http", 443, 8443)}, []any{port("http", 443, 8444)}, 80},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := func(ports []any) map[string]any {
+				return map[string]any{"selector": map[string]any{"app": "web"}, "ports": ports}
+			}
+			service := &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"name": "web", "uid": "one"}, "spec": spec(c.after)}}
+			objects := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+			objects.PrependReactor("get", "*", func(k8stesting.Action) (bool, runtime.Object, error) { return true, service, nil })
+			pods := fake.NewClientset(livePod("web", "web", corev1.PodRunning))
+			w := workloadOf(objects, "k8s:/services", "ns", "web", "app=web", 80, taggedFixture(map[string]any{"spec": spec(c.before)}))
+			_, err := w.pod(t.Context(), pods, "ns")
+			if c.want == 0 {
+				require.EqualError(t, err, "Port not in Service", "also while a pod runs")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, containerPort{number: c.want}, w.target)
+		})
 	}
 }
