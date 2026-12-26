@@ -79,6 +79,20 @@ func TestALoopSaysThatItsWorkloadIsScaledToZero(t *testing.T) {
 	require.Equal(t, []string{"true ", "true TARGET_SCALED_TO_ZERO"}, said)
 }
 
+func TestALoopWaitsForALoginThatIsMadeAgain(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {}})
+	loop.signsIn = true
+	loop.reach = func(context.Context) bool { return true }
+	lookups(loop, []string{"login", "login", "pod-b"})
+	var said []string
+	loop.say = func(update networker.ForwarderUpdate) {
+		said = append(said, fmt.Sprint(update.Reconnecting, " ", update.Reason))
+	}
+	require.NoError(t, loop.run(t.Context(), "pod-a"))
+	require.Equal(t, []string{"true ", "true LOGIN_PENDING", "true ", "false "}, said, "the reason stands until the login is done")
+}
+
 func TestAWorkloadThatRunsOutOfTriesIsNotDeletedWithItsPod(t *testing.T) {
 	onPod := namedPortPod("web-1", "metrics", 9100)
 	_, noPort := reconnectPort(t.Context(), fake.NewClientset(onPod), "ns", "web-1", containerPort{name: "http"})
