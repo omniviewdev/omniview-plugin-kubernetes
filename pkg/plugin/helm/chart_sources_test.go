@@ -35,7 +35,10 @@ func sourceFixture(t *testing.T) func(action string, input map[string]any) (map[
 	list := helmsources.New(helmsources.Options{Client: repositoryClient, Refusal: refusedAddress, MaxIndex: maxIndexBytes, Store: func() (*os.Root, error) { return os.OpenRoot(own) }})
 	former := sourceList
 	sourceList = list
-	t.Cleanup(func() { sourceList = former })
+	t.Cleanup(func() {
+		keeping.Wait()
+		sourceList = former
+	})
 	return func(action string, input map[string]any) (map[string]any, error) {
 		value, err := resource.ValueFromNative(input)
 		require.NoError(t, err)

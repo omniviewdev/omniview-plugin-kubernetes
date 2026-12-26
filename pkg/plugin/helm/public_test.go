@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
@@ -123,15 +122,12 @@ func TestALaterInstallFetchesTheIndexOnceMore(t *testing.T) {
 			return new(net.Dialer).DialContext(ctx, network, to.Host)
 		}}}, nil
 	}})
-	has := func(version string) func() bool {
-		return func() bool {
-			index, ok, err := loadConfiguredIndex(t.Context(), sourceList.Own(nil)[0].Name)
-			return err == nil && ok && index.Has("web", version)
-		}
-	}
 	for _, version := range []string{"1.0.0", "2.0.0", "2.0.0"} {
 		require.NoError(t, KeepSource("good", "https://charts.good.test", "web", version))
-		require.Eventually(t, has(version), 20*time.Second, 5*time.Millisecond, version)
+		keeping.Wait()
+		index, ok, err := loadConfiguredIndex(t.Context(), sourceList.Own(nil)[0].Name)
+		require.NoError(t, err)
+		require.True(t, ok && index.Has("web", version), version)
 	}
 	require.EqualValues(t, 2, asked.Load(), "what the index has needs none")
 }

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"strings"
+	"sync"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v3/pkg/registry"
@@ -68,6 +69,9 @@ func FetchPublic(ctx context.Context, address, version, digest, origin string) (
 	return out, nil
 }
 
+// keeping are the sources whose index is on its way. Nobody waits for them but who ends what they read.
+var keeping sync.WaitGroup
+
 // KeepSource puts a source that Artifact Hub names into the plugin's own list. When what is stored of it does not have the
 // chart in this version, its index is fetched, or its registry asked for the versions, behind the back of whoever waits
 // for an install.
@@ -80,7 +84,7 @@ func KeepSource(name, address, chart, version string) error {
 		return err
 	}
 	source, indexed := strings.CutPrefix(id, "repo:")
-	go func() {
+	keeping.Go(func() {
 		ctx := context.Background()
 		if indexed {
 			if index, ok, err := loadConfiguredIndex(ctx, source); err == nil && ok && index.Has(chart, version) {
@@ -88,6 +92,6 @@ func KeepSource(name, address, chart, version string) error {
 			}
 		}
 		_, _ = sourceList.Refresh(ctx, id) // It has a limit of its own, and the list says what came of it.
-	}()
+	})
 	return nil
 }
