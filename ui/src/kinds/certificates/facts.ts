@@ -73,8 +73,8 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
     title: 'Certificate asked for',
     priority: 10,
     rows: [
-      ...(warnings.length === 0 ? ['None'] : warnings).map((words, at) => ({ id: WARNINGS[at]!, label: 'Warning', cell: { kind: 'text' as const, text: words } })),
-      ...ROWS.map(([id, label]) => ({ id, label, cell: { kind: 'text' as const, text: facts?.[id] ?? missing } })),
+      ...(warnings.length === 0 ? ['None'] : warnings).map((words, at) => ({ id: WARNINGS[at]!, label: 'Warning', cell: { kind: 'text', text: words } })),
+      ...ROWS.map(([id, label]) => ({ id, label, cell: { kind: 'text', text: facts?.[id] ?? missing } })),
     ],
   };
   return { sections: [section] };
