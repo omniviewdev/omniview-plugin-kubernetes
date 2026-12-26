@@ -34,8 +34,8 @@ export function checkedIn(body: unknown): Checked | undefined {
 }
 
 type Tell = (id: string, turn: number, checked: Checked) => void;
-const Checker = memo(function Checker({ plugin, id, only, turn, tell }: { readonly plugin: string; readonly id: string; readonly only?: string | undefined; readonly turn: number; readonly tell: Tell }): ReactNode {
-  const scope = useMemo((): QueryScope => [only === undefined ? { dimension: 'namespace', match: 'any' } : { dimension: 'namespace', match: 'oneOf', values: only.split(', ') }, { dimension: 'name', match: 'any' }], [only]);
+const Checker = memo(function Checker({ plugin, id, only, names, turn, tell }: { readonly plugin: string; readonly id: string; readonly only?: string | undefined; readonly names?: string | undefined; readonly turn: number; readonly tell: Tell }): ReactNode {
+  const scope = useMemo((): QueryScope => [only === undefined ? { dimension: 'namespace', match: 'any' } : { dimension: 'namespace', match: 'oneOf', values: only.split(', ') }, names === undefined ? { dimension: 'name', match: 'any' } : { dimension: 'name', match: 'oneOf', values: names.split(', ') }], [only, names]);
   const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: id }, type: RELEASE_TYPE, scope, enabled: true });
   useEffect(() => {
     if (error) tell(id, turn, { state: 'failed', why: parseAppError(error).detail, releases: none });
@@ -57,6 +57,8 @@ export type HealthCheck = {
   /** Has to be on the page: it reads. */
   readonly readers: ReactNode;
 };
+/** A cluster whose health is asked. `names`: only of the releases of these names. */
+export type Checkable = Cluster & { readonly names?: string | undefined };
 /** Whether something can be asked of a cluster now. What was read of one whose login is gone is not shown any more. */
 const answers = ({ state }: Cluster) => state !== 'away' && state !== 'denied' && state !== 'failed';
 /** Clusters that answer at the same time are told together, as their releases are. */
@@ -64,7 +66,7 @@ const TOGETHER = 100;
 /** Who is asked for this long has not answered. The read goes on. */
 const SLOW = 10_000;
 type Told = ReadonlyMap<string, Checked & { readonly turn: number }>;
-export function useHealthCheck(plugin: string, clusters: readonly Cluster[], shown: boolean): HealthCheck {
+export function useHealthCheck(plugin: string, clusters: readonly Checkable[], shown: boolean): HealthCheck {
   const [asked, ask] = useState<{ readonly turn: number; readonly of: readonly string[]; /** What each of them was at the press. */ readonly identities: ReadonlyMap<string, string | undefined> }>({ turn: 0, of: [], identities: new Map() }), [told, set] = useState<Told>(() => new Map()), [slow, setSlow] = useState(0);
   const waits = useRef(new Map<string, Checked & { readonly turn: number }>()), timer = useRef<number>(undefined);
   const tell = useCallback<Tell>((id, turn, checked) => {
@@ -99,7 +101,7 @@ export function useHealthCheck(plugin: string, clusters: readonly Cluster[], sho
     return [[id, last?.turn === asked.turn ? last : late ? { state: 'slow', releases: none } : { ...(last ?? { releases: none }), state: 'reading' }]];
   })), [asked, here, told, late]);
   const waiting = asked.of.filter(id => { const state = found.get(id)?.state; return state === 'reading' || state === 'slow'; });
-  return { check, checking: waiting.length > 0, found, readers: waiting.map(id => <Checker key={`${id} ${asked.turn}`} plugin={plugin} id={id} only={here.get(id)?.only} turn={asked.turn} tell={tell} />) };
+  return { check, checking: waiting.length > 0, found, readers: waiting.map(id => <Checker key={`${id} ${asked.turn}`} plugin={plugin} id={id} only={here.get(id)?.only} names={here.get(id)?.names} turn={asked.turn} tell={tell} />) };
 }
 /** Of how many clusters with releases on the page the health is not known, or not of all of them. */
 export const uncheckedIn = (found: HealthCheck['found'], clusters: readonly Cluster[]) => clusters.filter(({ id, rows }) => rows.length > 0 && found.get(id)?.state !== 'ready').length;

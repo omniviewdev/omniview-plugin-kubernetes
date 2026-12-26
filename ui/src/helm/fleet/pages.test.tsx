@@ -18,7 +18,7 @@ import { useNewer, useOwnHolds } from './ownNewer';
 type Row = Readonly<Record<string, unknown>>;
 type Asked = { readonly connection: string; readonly type: string; readonly representation: string };
 const host = vi.hoisted(() => ({
-  asked: [] as Asked[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
+  asked: [] as Asked[], scopes: [] as string[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
   /** What is saved under other keys than that of the sources. */ held: {} as Record<string, unknown>, stores: {} as Record<string, unknown>,
   /** Who reads the rows, for an answer that comes while the page is open. */ readers: new Set<() => void>(),
   rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, kube: {} as Record<string, string>, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
@@ -55,7 +55,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   },
   useConnections: () => ({ connections: { data: [], isPending: false } }),
   useConnectionReadiness: () => { throw new Error('a page of all clusters watches no single connection'); },
-  useResolvedResourceTarget: ({ route, type, enabled }: { route: { connection: string }; type: string; enabled: boolean }) => {
+  useResolvedResourceTarget: ({ route, type, scope, enabled }: { route: { connection: string }; type: string; scope?: unknown; enabled: boolean }) => {
+    if (enabled) host.scopes.push(`${type} ${route.connection} ${JSON.stringify(scope)}`);
     const key = `target ${route.connection} ${type}`;
     if (!host.records.has(key)) host.records.set(key, { targetId: 'one', target: { route, provider: 'kubernetes', authority: 'a', type, scope: [], representation: '' } });
     return { data: enabled ? host.records.get(key) : undefined, error: null };
@@ -933,6 +934,17 @@ it('waits for no comparison without an end, and keeps the last one', async () =>
   await answers();
   expect(said()).toContain('No answerRetry');
   expect(said()).toMatch(/(1 min|\d+ s) ago · Values 1 · Objects 2/);
+});
+
+it('asks for the health of the two releases, and of no other one', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.scopes = [];
+  open('helm-compare', connections.handle, sides);
+  await answers();
+  // The two sides are resolved by their namespace alone, without a name dimension: they lend and compare.
+  const asked = [...new Set(host.scopes)].filter(scope => scope.includes('"name"'));
+  const only = JSON.stringify([{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }, { dimension: 'name', match: 'oneOf', values: ['checkout'] }]);
+  expect(asked).toEqual([`helm:releases eu ${only}`, `helm:releases us ${only}`]);
 });
 
 it('reads the health again for another revision', async () => {
