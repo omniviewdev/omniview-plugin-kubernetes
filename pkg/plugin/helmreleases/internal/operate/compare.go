@@ -89,7 +89,7 @@ func (o *Operations) CompareLive(ctx context.Context, from host.Connection, key 
 		}
 		defer context.AfterFunc(ends, func() { w.dry.close(ends.Err()) })()
 		if w.target == nil {
-			return sdk.NewError("UNAVAILABLE", "Revision "+strconv.Itoa(revision)+" could not be read.")
+			return notReadable(revision)
 		}
 		w.base, w.onServer = w.target, w.target.ApplyMethod == string(release.ApplyMethodServerSideApply)
 		all, err := w.comparable()
@@ -106,6 +106,10 @@ func (o *Operations) CompareLive(ctx context.Context, from host.Connection, key 
 		return nil
 	})
 	return answer, err
+}
+
+func notReadable(revision int) error {
+	return sdk.NewError("UNAVAILABLE", "Revision "+strconv.Itoa(revision)+" could not be read.")
 }
 
 // What a rollback to the compared revision would do with the objects, as far as its own dry runs said it.

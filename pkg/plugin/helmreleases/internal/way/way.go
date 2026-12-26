@@ -56,6 +56,25 @@ func Look(ctx context.Context, from host.Operator, f func(context.Context, Looki
 	return lease(ctx, from, func(ctx context.Context, all Changing) error { return f(ctx, all.Looking()) })
 }
 
+// Hearing is the same way, and tells heard the head of each answer. Requests run side by side.
+func (l Looking) Hearing(heard func(http.Header)) Looking {
+	l.transport = &hears{l.transport, heard}
+	return l
+}
+
+type hears struct {
+	base  http.RoundTripper
+	heard func(http.Header)
+}
+
+func (h *hears) RoundTrip(req *http.Request) (*http.Response, error) {
+	answer, err := h.base.RoundTrip(req)
+	if err == nil {
+		h.heard(answer.Header)
+	}
+	return answer, err
+}
+
 // Change calls f with the way that writes. Only what a person started and confirmed may ask for it.
 func Change(ctx context.Context, from host.Operator, f func(context.Context, Changing) error) error {
 	return lease(ctx, from, f)

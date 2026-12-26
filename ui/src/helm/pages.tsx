@@ -10,7 +10,7 @@ import { addressesOf } from './access';
 import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
-import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
+import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, useNamespaceScope, usePageGraph, useRecordOpen } from './host';
 import { usePlan, type Subject } from './operate';
 import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
@@ -19,6 +19,7 @@ import { strangerIn } from './live';
 import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
 import { useUsage } from './usage';
+import { useLife } from './useLife';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { useUninstall } from './uninstallDialog';
 import { Addresses } from './views/access';
@@ -143,8 +144,10 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const before = useStored(plugin, subject, release, asked?.before, chosen, true), after = useStored(plugin, subject, release, asked?.after, chosen);
 
   // The cluster is asked only when a person presses, and again only when one presses again: nothing here follows it.
-  const [live, setLive] = useState<{ readonly subject: Subject; readonly input: { readonly revision: number; readonly storage: string } }>(), inspected = live?.input.revision ?? 0;
+  const [live, setLive] = useState<{ readonly subject: Subject; readonly input: { readonly revision: number; readonly storage: string }; readonly first?: string | undefined }>(), inspected = live?.input.revision ?? 0;
   const check = usePlan(plugin, live?.subject, COMPARE_LIVE, live?.input, useCallback((answer: Value) => liveDiffOf(answer, inspected), [inspected]));
+
+  const life = useLife(plugin, usePageGraph(context, id), subject, facts, tab === 'history');
 
   // An object of the release has its own page in the plugin, in the same connection.
   const home = facts ? homeOf(facts.release) : namespace;
@@ -196,8 +199,8 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     ...(id ? { logs: context.panel && ask('logs'), restart: ask('restart'), copyEntry, copied, working: pressed?.task, forward: context.panel?.ports && (at => { if (!pressed) { setFault(undefined); press({ task: 'forward', kind: 'Service', ...at }); } }) } : {}),
     ...(id ? { secret: member => <SecretKeys plugin={plugin} connection={id} namespace={member.ref.namespace ?? home} name={member.ref.name} to={object(member)} stranger={stranger} away={reach !== 'there'} revision={`${facts.head.number} ${facts.head.status}`} /> } : {}),
     copy, openReleases,
-    compareLive: subject && facts.deployed ? () => {
-      setLive({ subject, input: { revision: facts.deployed!.number, storage: storageIn(facts) } });
+    compareLive: subject && facts.deployed ? first => {
+      setLive({ subject, first, input: { revision: facts.deployed!.number, storage: storageIn(facts) } });
       if (tab !== 'history') setParams(at('history'), { history: 'push' });
     } : undefined,
     // What is followed comes by itself. The rest is asked for again.
@@ -212,7 +215,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
-      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again }} />}
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again, first: live.first }} life={life} />}
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}</>;
 }

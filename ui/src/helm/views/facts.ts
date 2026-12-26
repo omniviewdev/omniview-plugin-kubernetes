@@ -364,7 +364,8 @@ export type ReleaseAct = {
   readonly forward?: ((at: NonNullable<Way['forward']>) => void) | undefined;
   /** Draws the keys of a Secret of the release. */
   readonly secret?: ((member: Member) => ReactNode) | undefined;
-  readonly compareLive?: (() => void) | undefined;
+  /** `first`: the object to look at. */
+  readonly compareLive?: ((first?: ObjectId) => void) | undefined;
   /** Opens the review of an upgrade, with this version filled in. */
   readonly upgrade?: ((to?: Newer) => void) | undefined;
   /** `repair`: only while this revision is the deployed one. */

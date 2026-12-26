@@ -653,7 +653,7 @@ describe('the page of a release', () => {
     expect(page).toContain('containers[web].imageregistry.k8s.io/pause:3.10registry.invalid/missing:1');
     expect(page).toContain('Valueimage');
     expect(heard()).toContain('Value withheld');
-    expect(host.asked.filter(isRead).every(item => (item as { action: string }).action === 'helm.release.compare')).toBe(true);
+    expect(host.asked.filter(isRead).every(item => ['helm.release.compare', 'helm.release.outside'].includes((item as { action: string }).action))).toBe(true);
   });
 
   it('keeps what the history says of two neighbours while the comparison is read, and says why there is none', () => {

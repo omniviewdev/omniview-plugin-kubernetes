@@ -49,6 +49,8 @@ const read = (plugin: string, { route, record: { reference } }: HostRecord, acti
   ({ source: 'read', plugin, action, target: { route, reference }, params: jsonToValue(params) });
 /** Two stored revisions of the release in this record. */
 export const compareOf = (plugin: string, release: HostRecord, from: number, to: number) => read(plugin, release, 'helm.release.compare', { from, to });
+/** Who wrote to the objects of a stored revision beside Helm. */
+export const outsideOf = (plugin: string, release: HostRecord, revision: number, storage: string) => read(plugin, release, 'helm.release.outside', { revision, storage });
 /** One object of one stored revision. */
 export const manifestOf = (plugin: string, release: HostRecord, revision: number, { ref, hook }: StoredObject) => read(plugin, release, 'helm.release.manifest', {
   revision, apiVersion: apiVersionOf(ref), kind: ref.kind, name: ref.name, ...(ref.namespace ? { namespace: ref.namespace } : {}), ...(hook ? { hook } : {}),

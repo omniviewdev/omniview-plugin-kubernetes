@@ -52,7 +52,7 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
     {drift.map(({ object, path, stored, live }) => {
       const member = members.find(item => item.id === object);
       return <Notice key={`${object}:${path}`} tone="warning" icon="file-diff" title={[member && titleOf(member.ref), `${path.replace(/^spec\./, '')}${stored.masked || live.masked ? ' changed' : `: ${stored.text} → ${live.text}`}`].filter(Boolean).join(' ')}
-        actions={act.compareLive && <Button size="compact" icon="file-diff" onClick={act.compareLive}>Compare with live</Button>} />;
+        actions={act.compareLive && <Button size="compact" icon="file-diff" onClick={() => { act.compareLive?.(); }}>Compare with live</Button>} />;
     })}
     {record.deprecated && <Notice title={['Chart', head.chart, 'is deprecated'].filter(Boolean).join(' ')} />}
   </>;

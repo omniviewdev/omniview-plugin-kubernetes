@@ -1,5 +1,5 @@
 import { detailStateOf, useBinding, useConnectionReadiness, valueToJSON, type BindingProjection, type ConnectionReadinessPhase, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { oldestRead } from './live';
 import { runOf } from './operations';
@@ -280,9 +280,12 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
 }
 
 /** One question that a person asked. `read` finds the answer, and says when it is about something else. */
-export function useAsked<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): Asked<T> {
-  const { data, state } = useBinding(binding);
-  return useMemo((): Asked<T> => {
+export const useAsked = <T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): Asked<T> => useAskedAgain(binding, needs, read).answer;
+/** The same, for an answer that can be another one a moment later. */
+export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): { readonly answer: Asked<T>; readonly again: () => void } {
+  const { data, state, refresh } = useBinding(binding);
+  const again = useCallback(() => { void refresh().catch(() => undefined); }, [refresh]);
+  const answer = useMemo((): Asked<T> => {
     switch (state.phase) {
       case 'idle': case 'loading': return { state: 'reading' };
       case 'ready': return data === undefined ? { state: 'reading' } : read(valueToJSON(data)) ?? unknown('The answer could not be verified');
@@ -296,6 +299,7 @@ export function useAsked<T>(binding: ReadBinding | undefined, needs: string, rea
       }
     }
   }, [data, state, needs, read]);
+  return { answer, again };
 }
 
 /** What is known of a run, and how far to trust it. `none`: the source answered, and it has nothing. `lost`: nobody follows it now, and `run` is the last that was seen. */
