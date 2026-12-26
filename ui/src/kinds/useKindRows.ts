@@ -51,6 +51,8 @@ export type KindView<TRow extends KindRow> = {
   readonly live: boolean;
   /** A refresh or a resynchronisation is running on a set that is shown. */
   readonly refreshing: boolean;
+  /** When the host last heard of what the read holds: of a server that does not answer, its last answer. */
+  readonly asOf: string | undefined;
   /** Starts the connection. Only the caller decides to call it: a read never connects (plan D4). */
   readonly connect: () => Promise<void>;
   /** Asks again for what failed: the connection check, the catalog, the target, or the collection. */
@@ -524,6 +526,7 @@ export function useKindRows<TRow extends KindRow>(
     read: plan.read,
     live,
     refreshing,
+    asOf: 'asOf' in read ? read.asOf : undefined,
     connect,
     retry,
     refresh,

@@ -1,7 +1,7 @@
 import type { PodRow } from '../kinds/pods/row';
 
 import type { Observation } from './assess';
-import { narrowed, type ClusterRow } from './model';
+import { narrowed, NOT_READ_YET, type ClusterRow } from './model';
 
 // How many Pods are in each state, by the word that the Pods list shows of each (kubectl's STATUS), the most first.
 
@@ -28,6 +28,10 @@ export function podStatesOf(pods: Observation, counts: ReadonlyMap<string, numbe
   if (counts.size === 0) {
     if (pods.complete && pods.problem === undefined) {
       return [{ id: 'none', label: 'Pods', value: { kind: 'text', text: 'None' } }];
+    }
+
+    if (pods.unread === true) {
+      return [{ id: 'unknown', label: 'Pods', value: { kind: 'words', text: NOT_READ_YET } }];
     }
 
     return [{

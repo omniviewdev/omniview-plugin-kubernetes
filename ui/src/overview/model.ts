@@ -113,6 +113,8 @@ export type Inputs = {
   readonly facts: Facts;
   /** A read's server does not answer. */
   readonly unanswered?: boolean;
+  /** When what is shown was read, where the header does not say it. */
+  readonly asOf?: string | undefined;
 };
 
 const NOT_REPORTED = 'Not reported by the server';
@@ -204,6 +206,11 @@ function attentionOf(ranked: readonly Observation[], groups: Fact): Attention {
         ? []
         : [{ id: `${observation.kind.page}:unreadable`, severity: 'attention', title: `${observation.kind.nouns.other} can't be listed`, detail: { text: observation.problem.cause }, to: undefined }]),
   ];
+  const unread = served.filter((observation) => observation.unread === true).map((observation) => observation.kind.nouns.other);
+  if (unread.length > 0) {
+    rows.push({ id: 'unread', severity: 'attention', title: NOT_READ_YET, detail: { text: `The cluster does not answer, and ${unread.join(', ')} were not read before.` }, to: undefined });
+  }
+
   const unavailable = groupsFactRow(groups);
   if (unavailable !== undefined) {
     rows.push(unavailable);
@@ -251,7 +258,13 @@ const LOADING: Figure = { kind: 'missing', name: 'Not loaded yet' };
 const NOT_AVAILABLE: Figure = { kind: 'text', text: 'Not available' };
 
 /** What a figure says when there is nothing to count: a read that failed says so, and one that is on its way is a dash. */
-const unknownFigure = ({ problem }: Observation): Figure => (problem === undefined ? LOADING : NOT_AVAILABLE);
+const unknownFigure = ({ problem, unread }: Observation): Figure => {
+  if (unread === true) {
+    return { kind: 'text', text: NOT_READ_YET };
+  }
+
+  return problem === undefined ? LOADING : NOT_AVAILABLE;
+};
 
 function totalFigure(observation: Observation): Figure {
   const text = totalOf(observation);
@@ -277,7 +290,11 @@ function failingFigure(observation: Observation): Figure {
 }
 
 /** What is known first: what fails, then what could not be read, then what is on its way, then that nothing is wrong. */
-function statusOf({ failing, problem, complete }: Observation): WorkloadRow['status'] {
+function statusOf({ failing, problem, complete, unread }: Observation): WorkloadRow['status'] {
+  if (unread === true) {
+    return { role: 'attention', label: NOT_READ_YET };
+  }
+
   if (failing.length > 0) {
     return { role: failing.some((item) => item.role === 'error') ? 'error' : 'attention', label: 'Needs attention' };
   }
@@ -337,7 +354,16 @@ function valueOf(fact: Fact, say: (text: string) => { readonly text: string; rea
 const asGiven = (text: string): { readonly text: string } => ({ text });
 
 /** What a count row says when there is nothing to count. */
-const unknownValue = ({ problem }: Observation): Value => (problem === undefined ? { kind: 'loading' } : { kind: 'words', text: problem.denied ? 'Access denied' : COULD_NOT_BE_READ });
+const unknownValue = ({ problem, unread }: Observation): Value => {
+  if (unread === true) {
+    return { kind: 'words', text: NOT_READ_YET };
+  }
+
+  return problem === undefined ? { kind: 'loading' } : { kind: 'words', text: problem.denied ? 'Access denied' : COULD_NOT_BE_READ };
+};
+
+/** What is said of what was not read before its server stopped answering. */
+export const NOT_READ_YET = 'Not read yet';
 
 const COULD_NOT_BE_REFRESHED = 'could not be refreshed';
 
@@ -420,7 +446,7 @@ export function overviewModel(inputs: Inputs): OverviewModel {
   const attention = attentionOf(ranked, facts.groups);
   return {
     ...(inputs.unanswered === true ? {} : { state: { role: 'healthy' as const, label: 'Connected' } }),
-    facts: factsOf(facts, inputs.unanswered === true),
+    facts: [...factsOf(facts, inputs.unanswered === true), ...(inputs.asOf === undefined ? [] : [{ text: inputs.asOf }])],
     attention,
     workloads: workloadsOf(table),
     cluster: clusterOf(inputs),
