@@ -272,7 +272,7 @@ func TestAPortThatIsNotThereIsTold(t *testing.T) {
 		p.open(t.Context())
 		defer p.session.Close()
 		lacks := func(of int, names ...string) string {
-			return fmt.Sprintf(`"noPort":[{"names":["%s"],"of":%d,"pods":%d,"port":"admin"}]`, strings.Join(names, `","`), of, len(names))
+			return fmt.Sprintf(`"noPort":[{"at":1,"names":["%s"],"of":%d,"pods":%d,"port":"admin"}]`, strings.Join(names, `","`), of, len(names))
 		}
 		got := p.says(t, lacks(1, "web-1"), `{"index":2,"noPort":true,"paths":1,"port":8081,`, `{"index":3,"noPort":true,"paths":1,"port":"http",`)
 		if n := strings.Count(got, `"noPort":true`); n != 2 {

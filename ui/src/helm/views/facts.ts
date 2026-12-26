@@ -159,6 +159,27 @@ export type Gap = { readonly namespace?: string | undefined; readonly why: Unans
 /** An object that the release does not bring, and that leads to one of its own or is needed by one. */
 export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
+/** Where an Ingress leads from. `base` is the address without its path. */
+export type Entry = { readonly namespace: string; readonly name: string; readonly at: { readonly host: string; readonly service: string; readonly port: string }; readonly base: string };
+/** `whole`: it is an address as it stands, and no pattern of many. */
+export type EntryAddress = { readonly address: string; readonly whole: boolean };
+/** One address of a release, as an Ingress or a Service states it. Nobody asked whether it answers. */
+export type Way = {
+  readonly id: string; readonly address: string; readonly to: string;
+  /** What a person can paste elsewhere. */
+  readonly copies?: string | undefined;
+  /** How many paths lead there, when it is more than one. A path can hold the secret of a webhook: `entry` says which Ingress to read for them, at a press. */
+  readonly paths?: number | undefined;
+  readonly entry?: Entry | undefined;
+  /** The Ingress names a certificate for the host. */
+  readonly secure?: boolean | undefined;
+  /** The Pods behind it, or why nobody knows. */
+  readonly state?: Face | undefined; readonly unread?: string | undefined;
+  readonly forward?: { readonly namespace: string; readonly name: string; readonly port: number } | undefined;
+};
+/** `gap`: what could not be read beside them. */
+export type Access = { readonly ways: readonly Way[]; readonly more: number; readonly gap?: Unanswered | undefined };
+
 export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
 export type Place = { readonly path: string; readonly change: Difference | 'order'; readonly from?: Shown | undefined; readonly to?: Shown | undefined };
@@ -271,6 +292,7 @@ export type ReleaseFacts = {
   /** Why nobody knows a part of it, when the rest is known. No connection is drawn there, which is not the same as none. */
   readonly routes: readonly Gap[]; readonly services: readonly Gap[]; readonly needs: readonly Gap[];
   readonly neighbours: readonly Neighbour[];
+  readonly access: Known<Access>;
   readonly usage?: Usage | undefined;
   /** The claims that hold its data. Undefined: nobody asked. */
   readonly volumes?: Known<Volumes> | undefined;
@@ -331,7 +353,13 @@ export type ReleaseAct = {
   /** Opens the logs of a workload, or restarts it. `working`: a press is not done yet. */
   readonly logs?: ((member: Member) => void) | undefined;
   readonly restart?: ((member: Member) => void) | undefined;
-  readonly working?: 'logs' | 'restart' | undefined;
+  readonly working?: 'logs' | 'restart' | 'forward' | 'paths' | undefined;
+  /** Reads the paths of an Ingress, and copies the address or lists the several. */
+  readonly copyEntry?: ((entry: Entry) => void) | undefined;
+  /** The entry whose address was copied last. */
+  readonly copied?: Entry | undefined;
+  /** Opens the dialog that forwards a port of a Service. */
+  readonly forward?: ((at: NonNullable<Way['forward']>) => void) | undefined;
   /** Draws the keys of a Secret of the release. */
   readonly secret?: ((member: Member) => ReactNode) | undefined;
   readonly compareLive?: (() => void) | undefined;

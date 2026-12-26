@@ -1,6 +1,7 @@
 import { Button, DataTable, IconButton, KeyValue, Link, Notice, SectionCard, SectionGrid, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
+import { AccessCard } from './access';
 import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { CredentialsCard } from './credentials';
@@ -163,7 +164,7 @@ export function Overview({ facts, act }: ReleaseViewProps) {
           <HookDetails member={failedHook} now={now} />
           {logs && <Stack direction="row"><CopyRequest copy={act.copy} text={accessRequest(connection.label, logs, `The log says why ${titleOf(failedHook.ref)} of ${nameOf(release)} failed.`)} /></Stack>}
         </Stack></FactsCard>}
-        {!stopped && <>{!(moves && drawsPods(members)) && <Workloads facts={facts} act={act} />}<Contents facts={facts} act={act} /></>}
+        {!stopped && <><AccessCard facts={facts} act={act} />{!(moves && drawsPods(members)) && <Workloads facts={facts} act={act} />}<Contents facts={facts} act={act} /></>}
       </Stack> },
       { id: 'change', content: <Stack gap={16}>
         {steps && <FactsCard title={`What ${rev(head.number)} did`} meta={head.at && when(head.at, now)}><Stack gap={8}>

@@ -5,7 +5,8 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 
 import { storageIn, takenBy } from './change';
 import { CHARTS_PAGE } from './charts/model';
-import type { ObjectTarget, ObjectVisual, SecretReader, WorkloadTasks } from './contribution';
+import { addressesOf } from './access';
+import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
@@ -19,8 +20,9 @@ import { useAsked, useRows, useRun } from './source';
 import { useUsage } from './usage';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { useUninstall } from './uninstallDialog';
+import { Addresses } from './views/access';
 import { askedText, pairOf } from './views/compared';
-import { homeOf, releaseTabs, valueOf, type Member, type Neighbour, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
+import { homeOf, releaseTabs, valueOf, type Entry, type EntryAddress, type Member, type Neighbour, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
@@ -93,10 +95,10 @@ export function Releases(props: ReleaseProps) {
 
 const nothing: readonly never[] = [];
 export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
-/** One press on a workload that is not done yet. */
-type Pressed = { readonly task: 'logs' | 'restart'; readonly kind: LoggedKind; readonly namespace: string; readonly name: string };
-export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadTasks; readonly SecretKeys: SecretReader }) {
-  const { context, objectTarget, objectVisual, WorkloadTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
+/** One press on an object that is not done yet. */
+type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
+export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {
+  const { context, objectTarget, objectVisual, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
@@ -150,7 +152,20 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
   const [pressed, press] = useState<Pressed>(), [fault, setFault] = useState<string>(), done = useCallback((why?: string) => { press(undefined); setFault(why); }, [press, setFault]);
   // The marks can change between the menu and the press.
   const stranger = useCallback((body: unknown) => strangerIn(body, { namespace, name }), [namespace, name]);
-  const ask = (task: Pressed['task']) => ({ ref }: Member) => { const kind = loggedKind(ref); if (kind && !pressed) { setFault(undefined); press({ task, kind, namespace: ref.namespace ?? home, name: ref.name }); } };
+  const ask = (task: 'logs' | 'restart') => ({ ref }: Member) => { const kind = loggedKind(ref); if (kind && !pressed) { setFault(undefined); press({ task, kind, namespace: ref.namespace ?? home, name: ref.name }); } };
+  const [copied, setCopied] = useState<Entry>(), [listed, list] = useState<readonly EntryAddress[]>();
+  const copyEntry = (entry: Entry) => {
+    if (pressed) return;
+    const { namespace, name, at, base } = entry;
+    setFault(undefined);
+    setCopied(undefined);
+    press({ task: 'paths', kind: 'Ingress', namespace, name, entry: at, found: paths => {
+      const [only, ...more] = addressesOf(base, paths);
+      // A window can refuse to copy so long after the press. The list then has a press of its own.
+      if (only?.whole && !more.length) void copy(only.address).then(() => { setCopied(entry); }, () => { list([only]); });
+      else list(addressesOf(base, paths));
+    } });
+  };
   if (!facts) {
     if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;
     return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
@@ -170,7 +185,7 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
     } : {}),
-    ...(id ? { logs: context.panel && ask('logs'), restart: ask('restart'), working: pressed?.task } : {}),
+    ...(id ? { logs: context.panel && ask('logs'), restart: ask('restart'), copyEntry, copied, working: pressed?.task, forward: context.panel?.ports && (at => { if (!pressed) { setFault(undefined); press({ task: 'forward', kind: 'Service', ...at }); } }) } : {}),
     ...(id ? { secret: member => <SecretKeys plugin={plugin} connection={id} namespace={member.ref.namespace ?? home} name={member.ref.name} to={object(member)} stranger={stranger} away={reach !== 'there'} revision={`${facts.head.number} ${facts.head.status}`} /> } : {}),
     copy, openReleases,
     compareLive: subject && facts.deployed ? () => {
@@ -186,10 +201,11 @@ export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadT
     setParams: change,
     openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },
   };
-  return <>{pressed && id && <WorkloadTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
+  return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again }} />}
+    {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */

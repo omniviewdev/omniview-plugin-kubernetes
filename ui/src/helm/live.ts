@@ -1,3 +1,4 @@
+import { accessOf } from './access';
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
 import { bytesText, quantityOf } from './host';
 import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type CauseKind, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered, type Volume, type Volumes } from './views/facts';
@@ -342,7 +343,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   return { made, volumes, pods, path: known([...edges.values()]), routes: gapsIn(body.ingresses), services: unread, needs, neighbours: [...neighbours.values()], more };
 }
 
-export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours' | 'volumes'> & {
+export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours' | 'volumes' | 'access'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
 };
@@ -363,7 +364,7 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
     const sets = new Set([workload, ...made.filter(item => item.relation === 'controller' && item.owner === workload).map(item => item.id)]);
     return made.find(item => item.ref.kind === 'Pod' && item.ref.name === name && item.relation === 'controller' && sets.has(item.owner))?.id;
   };
-  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), ...rest };
+  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), access: accessOf(fields, release, answered), ...rest };
 }
 
 /** Since when nobody looked again at some object, of those that no watch tells about. */

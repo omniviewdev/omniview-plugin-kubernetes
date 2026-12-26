@@ -9,7 +9,7 @@ import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail, unsee
 /** Everything that a stored record cannot answer. */
 const notRead = {
   health: { ...unknown('The state of the workloads is not read yet'), word: 'Loading' }, manager: unknown('What manages it is not read yet'),
-  pods: unknown('The Pods are not read yet'), path: unknown('The path is not read yet'),
+  pods: unknown('The Pods are not read yet'), path: unknown('The path is not read yet'), access: unknown('Its addresses are not read yet'),
   live: unknown('Its state is not read yet'), logs: unknown('Its logs are not read here'), change: unknown('What it changed is not read yet'),
 } as const;
 
@@ -217,7 +217,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
     health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: live ? dated(live.manager) : notRead.manager, drift: [],
-    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, path: live ? dated(live.path) : answer === notRead.health ? notRead.path : why, routes: live?.routes ?? [], services: live?.services ?? [], needs: live?.needs ?? [], volumes: live?.volumes && dated(live.volumes), neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: old && item.live.state === 'absent' ? { state: 'stale', value: { state: unseen.missing }, since: live.at } : dated(item.live) })) ?? [],
+    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, path: live ? dated(live.path) : answer === notRead.health ? notRead.path : why, routes: live?.routes ?? [], services: live?.services ?? [], needs: live?.needs ?? [], volumes: live?.volumes && dated(live.volumes), neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: old && item.live.state === 'absent' ? { state: 'stale', value: { state: unseen.missing }, since: live.at } : dated(item.live) })) ?? [], access: live ? dated(live.access) : answer === notRead.health ? notRead.access : why,
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),
