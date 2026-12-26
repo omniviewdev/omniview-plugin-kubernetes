@@ -10,6 +10,7 @@ import (
 	"time"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
+	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -101,7 +102,7 @@ func TestReconnectLoopSurvivesRepeatedReadyClose(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	loop, calls := newTestLoop(clock, []tunnelStep{{err: lost()}, {err: lost()}})
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	require.NoError(t, drain(t, result.ErrCh))
 	assert.Equal(t, 3, *calls, "two reconnects after the first tunnel")
@@ -123,7 +124,7 @@ func TestReconnectLoopReportsFirstReadinessOnly(t *testing.T) {
 		return nil
 	}
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	select {
 	case <-result.Ready:
@@ -140,7 +141,7 @@ func TestReconnectLoopStatesWhereItListens(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	loop, _ := newTestLoop(clock, nil)
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	require.NoError(t, drain(t, result.ErrCh))
 	assert.Equal(t, "localhost", result.LocalHost)
@@ -151,7 +152,7 @@ func TestReconnectLoopNotReadyWhenTunnelNeverComesUp(t *testing.T) {
 	loop, _ := newTestLoop(clock, nil)
 	loop.forward = func(context.Context, string, chan struct{}) error { return errors.New("dial failed") }
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	require.Error(t, drain(t, result.ErrCh))
 	select {
@@ -166,7 +167,7 @@ func TestReconnectLoopTunnelPanicBecomesSessionError(t *testing.T) {
 	loop, _ := newTestLoop(clock, nil)
 	loop.forward = func(context.Context, string, chan struct{}) error { panic("close of closed channel") }
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	err := drain(t, result.ErrCh)
 	require.Error(t, err)
@@ -187,7 +188,7 @@ func TestReconnectBudgetIsConsecutiveWithoutHealthyTunnel(t *testing.T) {
 	}
 	loop, calls := newTestLoop(clock, steps)
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	err := drain(t, result.ErrCh)
 	require.Error(t, err)
@@ -209,7 +210,7 @@ func TestReconnectBudgetAndBackoffResetAfterHealthyTunnel(t *testing.T) {
 	}
 	loop, calls := newTestLoop(clock, steps)
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	require.NoError(t, drain(t, result.ErrCh), "session must outlive the old lifetime budget")
 	assert.Equal(t, len(steps)+1, *calls)
@@ -235,7 +236,7 @@ func TestReconnectBackoffDoesNotResetBelowHealthyThreshold(t *testing.T) {
 	}
 	loop, _ := newTestLoop(clock, steps)
 
-	result := loop.start(context.Background(), "pod-a")
+	result := heard(t, loop.start(context.Background(), "pod-a"))
 
 	require.NoError(t, drain(t, result.ErrCh))
 	assert.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}, clock.Waits())
@@ -443,4 +444,19 @@ func TestReconnectEndsSoonWhereNoPodIsWanted(t *testing.T) {
 			require.Equal(t, c.waits, clock.Waits())
 		})
 	}
+}
+
+// heard reads the updates of a forward, as the SDK's manager does until the session ends.
+func heard(t *testing.T, result *networker.ForwarderResult) *networker.ForwarderResult {
+	t.Helper()
+	go func() {
+		for {
+			select {
+			case <-result.Updates:
+			case <-t.Context().Done():
+				return
+			}
+		}
+	}()
+	return result
 }
