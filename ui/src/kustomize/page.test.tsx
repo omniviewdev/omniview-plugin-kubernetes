@@ -437,10 +437,10 @@ it('asks for a folder in the dialog of the window, and says what came of it', as
   settings = { open, pickFolder };
   answers['kustomize.folders'] = { folders: [] };
   await show({});
-  for (const [answer, word] of [['cancelled', undefined], ['saved', 'Added after a restart'], ['there', 'Already added'], ['failed', 'Not added']] as const) {
+  for (const [answer, word] of [['cancelled', undefined], ['saved', 'Added after a restart'], ['there', 'Already added'], ['failed', 'Not added'], ['busy', 'Another dialog is open']] as const) {
     pickFolder.mockResolvedValueOnce(answer);
     await press('Add folder…');
-    for (const said_ of ['Added after a restart', 'Already added', 'Not added']) expect(said().includes(said_)).toBe(said_ === word);
+    for (const said_ of ['Added after a restart', 'Already added', 'Not added', 'Another dialog is open']) expect(said().includes(said_)).toBe(said_ === word);
   }
   expect(open).not.toHaveBeenCalled();
   answers['kustomize.folders'] = usual()['kustomize.folders'];

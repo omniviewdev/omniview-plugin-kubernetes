@@ -21,7 +21,7 @@ const nothing: ReadonlySet<string> = new Set(), none: readonly Entry[] = [];
 type PageProps = { readonly context: CustomPageContextV1 };
 const FOLDERS = 'kustomize_folders';
 /** What came of a folder that a person chose, where the list does not say it. */
-const came: Partial<Record<PickFolderResultV1, { readonly role: 'attention' | 'error'; readonly word: string }>> = { saved: { role: 'attention', word: 'Added after a restart' }, there: { role: 'attention', word: 'Already added' }, failed: { role: 'error', word: 'Not added' } };
+const came: Partial<Record<PickFolderResultV1, { readonly role: 'attention' | 'error'; readonly word: string }>> = { saved: { role: 'attention', word: 'Added after a restart' }, there: { role: 'attention', word: 'Already added' }, busy: { role: 'attention', word: 'Another dialog is open' }, failed: { role: 'error', word: 'Not added' } };
 type Adding = { readonly action?: { readonly label: string; readonly onSelect: () => void } | undefined; readonly note?: ReactNode };
 /** Asks for a folder in the dialog of the window. A window without one, or a host that does not have it yet, shows the setting, where a path is typed. */
 function useAdding({ settings }: CustomPageContextV1, again: () => void): Adding {
