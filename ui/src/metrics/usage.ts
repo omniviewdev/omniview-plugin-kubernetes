@@ -20,9 +20,13 @@ export const HISTORY_PRIORITY = 80;
 
 /** The connections this window has found no metrics server in: their pages say so from the first frame, not only once a read has answered. */
 const withoutMetrics = new Set<string>();
-export const forgetMissingMetrics = (): void => {
+/** The connections that have drawn both charts of an hour in this window: their next pages hold two from the first frame, and keep two where a source has nothing of one. */
+const drewBoth = new Set<string>();
+export const forgetWhatConnectionsSaid = (): void => {
   withoutMetrics.clear();
+  drewBoth.clear();
 };
+export const drawsTwo = (where: string): boolean => drewBoth.has(where);
 
 export const HISTORY_NONE = 'No points in the last hour.';
 /** Nothing at all of the object: a source that labels clusters answers so until this one's name is said, on the source's page. */
@@ -117,6 +121,34 @@ export function useUsageNow(
   }, [record, subjects, query, references, unbounded, where]);
 }
 
+/** Notes what the hour of a connection came to, for its next pages. */
+export function useHourSeen(where: string, hour: readonly DetailSection[]): void {
+  const both = hour.filter((section) => section.kind === 'chart' && section.series.some(({ points }) => points.length > 0)).length === RESOURCES.length;
+  const sourceless = hour.some((section) => 'needsSource' in section);
+  useEffect(() => {
+    if (both) {
+      drewBoth.add(where);
+    } else if (sourceless) {
+      drewBoth.delete(where);
+    }
+  }, [where, both, sourceless]);
+}
+
+type HourChart = ReturnType<typeof historyChart>;
+
+/** An hour while it is read: a chart each where two are expected, else one card. */
+export function readingHour(two: boolean, chartOf: (resource: (typeof RESOURCES)[number]) => HourChart): readonly DetailSection[] {
+  if (two) {
+    return RESOURCES.map((resource): ChartBeingRead => ({ ...chartOf(resource), loading: true }));
+  }
+
+  const card: ChartBeingRead = { ...chartOf(RESOURCES[0]), id: 'history', title: 'Last hour', loading: true };
+  return [card];
+}
+
+/** A chart that stands with nothing to draw, and says why in its heading. */
+export const emptyChart = (chart: HourChart, words: string): HourChart => ({ ...chart, title: `${chart.title} · ${words.replace(/\.$/, '')}` });
+
 /** A chart of one resource's last hour with the request and the limit across it; `mark` follows the title. */
 export function historyChart({ id, label, unit }: (typeof RESOURCES)[number], points: LineChartSeries['points'], request: number | undefined, limit: number | undefined, mark: string) {
   return {
@@ -146,7 +178,8 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
     setDrawn({ of, results: now });
   }
   const kept = query.off && drawn?.of === of ? drawn.results : undefined;
-  return useMemo(() => {
+  const where = record === undefined ? '' : `${pluginID}\n${record.route.connection}`;
+  const hour = useMemo((): readonly DetailSection[] => {
     const [subject] = subjects;
     if (record === undefined || subject === undefined) {
       return [];
@@ -162,8 +195,7 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
     const sourceless = RESOURCES.every(({ signal }) => OF_THE_SOURCE.has(resultOf(signal)?.status));
     // While neither is answered yet, as when a source was just shared, the card stands at its height and says nothing of either. Off, nothing is being read.
     if (!query.off && query.phase !== 'ready' && query.phase !== 'error' && RESOURCES.every(({ signal }) => query.resultOf(subject, signal) === undefined)) {
-      const reading: ChartBeingRead = { ...chartOf(RESOURCES[0], []), id: 'history', title: 'Last hour', loading: true };
-      return [reading];
+      return readingHour(drawsTwo(where), (resource) => chartOf(resource, []));
     }
 
     for (const resource of RESOURCES) {
@@ -183,7 +215,12 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
       const points: LineChartSeries['points'] = series?.times.flatMap((time, at) => (time === null ? [] : [{ timeMs: time / 1000, value: series.values[at] ?? null }])) ?? [];
       if (!points.some(({ value }) => value !== null)) {
         const unread = query.off ? OFF : query.phase === 'ready' || query.phase === 'error' ? UNREAD : 'Still reading history.';
-        without.push({ label, words: result === undefined ? unread : HISTORY_WORDS[result.status as keyof typeof HISTORY_WORDS] });
+        const words = result === undefined ? unread : HISTORY_WORDS[result.status as keyof typeof HISTORY_WORDS];
+        if (drawsTwo(where)) {
+          charts.push(emptyChart(chartOf(resource, []), words));
+        } else {
+          without.push({ label, words });
+        }
         continue;
       }
 
@@ -206,7 +243,9 @@ export function usePodHistory(pluginID: string, record: HostRecord | undefined):
         rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })),
       },
     ];
-  }, [record, subjects, query, kept]);
+  }, [record, subjects, query, kept, where]);
+  useHourSeen(where, hour);
+  return hour;
 }
 
 const nodeUnbounded = () => 'Allocatable amount not reported.';

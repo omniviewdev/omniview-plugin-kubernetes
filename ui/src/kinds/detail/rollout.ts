@@ -67,7 +67,8 @@ export function rolloutSection(kind: WorkloadKind, workload: HostRecord, pods: r
     placement: 'main',
     priority: ROLLOUT_PRIORITY,
     ...(revision === undefined ? {} : { label: `Revision ${revision}` }),
-    parts: pods === undefined ? [{ label: 'Reading Pods', value: 0, tone: 'neutral' }] : parts,
+    // With no part the host draws no card, and everything under it would move up once the Pods are read.
+    parts: pods === undefined || parts.length === 0 ? [{ label: pods === undefined ? 'Reading Pods' : 'Pods', value: 0, tone: 'neutral' }] : parts,
     max: Math.max(desired, sides.length),
     legend: 'row',
   };
@@ -84,7 +85,6 @@ const columns = (): DetailTableSection<SetRow>['columns'] => [
 ];
 const COLUMNS = columns();
 
-/** The ReplicaSets of a Deployment, the newest first, with the old ones that have no Pods put away until `all` asks for them. */
 /** The table while the lists are read: as many rows as a Deployment then shows, one at rest and its old set too while a rollout is under way. */
 export function replicaSetsToCome(workload: HostRecord): DetailSection | undefined {
   const desired = desiredOf('Deployment', workload);
@@ -109,6 +109,7 @@ export function replicaSetsToCome(workload: HostRecord): DetailSection | undefin
   return section;
 }
 
+/** The ReplicaSets of a Deployment, the newest first, with the old ones that have no Pods put away until `all` asks for them. */
 export function replicaSetsSection(workload: HostRecord, sets: readonly HostRecord[], resolve: Resolve | undefined, all: boolean, onToggle: () => void): DetailSection | undefined {
   if (sets.length === 0) {
     return undefined;

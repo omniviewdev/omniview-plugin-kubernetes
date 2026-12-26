@@ -233,6 +233,12 @@ function beingMade(metadata: unknown, status: unknown, now: number): boolean {
 
 /** How many rows of Pods a workload whose state word is a fault will have, as far as its status says: none while some of its Pods are still of the template before. */
 function rowsToCome(role: KindStatus['role'] | undefined, wanted: number, status: unknown): number {
+  // Where the cluster refused to make any, there is no Pod to have a row: the refusal is the one row.
+  const refused = objects(member(status, 'conditions'))?.some((condition) => condition.type === 'ReplicaFailure' && condition.status === 'True') === true;
+  if (refused && (count(member(status, 'replicas')) ?? 0) === 0) {
+    return Math.min(wanted, 1);
+  }
+
   const updated = count(member(status, 'updatedReplicas')) ?? count(member(status, 'updatedNumberScheduled')) ?? wanted;
   if ((role !== 'error' && role !== 'attention') || updated < wanted) {
     return 0;
