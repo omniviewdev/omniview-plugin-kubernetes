@@ -94,11 +94,13 @@ func TestDrainStateSaysWhatADrainHitsBeforeItIsPressed(t *testing.T) {
 
 	assert.Equal(t, map[string]said{
 		// Local data and a Pod without an owner stop a drain at the form's starting values: no number of evictions is promised over them.
-		"evicted":   {value: "5 Pods", detail: "if nothing stops it"},
-		"stays":     {value: "3 Pods", detail: "1 DaemonSet · 1 static · 1 finished"},
-		"budgets":   {value: "2 Pods wait", detail: "cart-pdb allows 0", tone: "error"},
-		"localData": {value: "Stops drain if kept", detail: "1 Pod · cache-0", tone: "error"},
-		"unowned":   {value: "Stops drain if kept", detail: "1 Pod · debug-x", tone: "error"},
+		"evicted": {value: "5 Pods", detail: "if nothing stops it"},
+		// A DaemonSet's Pod stays only while they are ignored, which the read is not told.
+		"stays":   {value: "3 Pods if ignored", detail: "1 DaemonSet · 2 other"},
+		"budgets": {value: "2 Pods wait unless forced", detail: "cart-pdb", tone: "error"},
+		// The count is in the words that are never cut; a long name gives way, not the count.
+		"localData": {value: "1 Pod stops it if kept", detail: "cache-0", tone: "error"},
+		"unowned":   {value: "1 Pod stops it if kept", detail: "debug-x", tone: "error"},
 	}, drainFacts(t, client))
 }
 
@@ -110,7 +112,7 @@ func TestDrainStateNamesOnePodAndCountsTheRestAndSaysNoneWhereThereIsNone(t *tes
 		"stays":     {value: "None"},
 		"budgets":   {value: "None"},
 		"localData": {value: "None"},
-		"unowned":   {value: "Stops drain if kept", detail: "3 Pods · lone-1 +2", tone: "error"},
+		"unowned":   {value: "3 Pods stop it if kept", detail: "lone-1 +2", tone: "error"},
 	}, drainFacts(t, client))
 }
 
@@ -132,8 +134,13 @@ func TestDrainStateCountsThePodsBeyondWhatABudgetAllows(t *testing.T) {
 	)
 	facts := drainFacts(t, client)
 	assert.Equal(t, said{value: "5 Pods"}, facts["evicted"])
-	assert.Equal(t, said{value: "2 Pods wait", detail: "cart-pdb allows 1", tone: "error"}, facts["budgets"])
+	assert.Equal(t, said{value: "2 Pods wait unless forced", detail: "cart-pdb", tone: "error"}, facts["budgets"])
 
 	client = fake.NewClientset(nodePod("web-1", "ReplicaSet"), budget("web-pdb", "web", 1), budget("other-pdb", "web", 1))
-	assert.Equal(t, said{value: "1 Pod waits", detail: "other-pdb +1, two budgets", tone: "error"}, drainFacts(t, client)["budgets"])
+	assert.Equal(t, said{value: "1 Pod waits unless forced", detail: "other-pdb +1", tone: "error"}, drainFacts(t, client)["budgets"])
+}
+
+func TestDrainStateSaysWhatStaysWithoutADaemonSetPlainly(t *testing.T) {
+	static := nodePod("etcd-1", "Node", func(p *corev1.Pod) { p.Annotations = map[string]string{corev1.MirrorPodAnnotationKey: "m"} })
+	assert.Equal(t, said{value: "1 Pod", detail: "1 static"}, drainFacts(t, fake.NewClientset(static))["stays"])
 }

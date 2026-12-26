@@ -69,17 +69,19 @@ func drainPods(n int) string {
 }
 
 // drainHeld is the line of the Pods that stop a drain before anything is changed: how many, and the first of them by name. The read is not told what stands
-// in the form, so the words say when they stop it and stay true once the switch that lifts it is on.
+// in the form, so the words say when they stop it and stay true once the switch that lifts it is on. The count stands in the value, which the form never cuts.
 func drainHeld(names []string) drainFact {
 	if len(names) == 0 {
 		return drainFact{value: "None"}
 	}
 	slices.Sort(names)
-	detail := drainPods(len(names)) + " · " + names[0]
-	if len(names) > 1 {
+	value, detail := drainPods(len(names))+" stop it if kept", names[0]
+	if len(names) == 1 {
+		value = "1 Pod stops it if kept"
+	} else {
 		detail = fmt.Sprintf("%s +%d", detail, len(names)-1)
 	}
-	return drainFact{value: "Stops drain if kept", detail: detail, tone: "error"}
+	return drainFact{value: value, detail: detail, tone: "error"}
 }
 
 // drainState says what a drain with the form's starting values would hit. A Pod's local data and a Pod without an owner stop such a drain until the form
@@ -126,6 +128,14 @@ func drainState(ctx context.Context, client *clients.ClientSet, input resource.A
 			}
 		}
 		stays = drainFact{value: drainPods(passed), detail: strings.Join(parts, " · ")}
+		// A DaemonSet's Pods stay only while they are ignored, which the read is not told: the words hold with that switch off too.
+		if daemons > 0 {
+			stays.value += " if ignored"
+			stays.detail = fmt.Sprintf("%d DaemonSet", daemons)
+			if other := passed - daemons; other > 0 {
+				stays.detail += fmt.Sprintf(" · %d other", other)
+			}
+		}
 	}
 	budgets, err := drainBudgets(ctx, client, going)
 	if err != nil {
@@ -185,7 +195,8 @@ func drainBudgets(ctx context.Context, client *clients.ClientSet, going []*corev
 		}
 	}
 	waiting := 0
-	var short, twice []string
+	// The budgets that keep a Pod, by name: the line has room for one.
+	var keeping []string
 	for i, budget := range list.Items {
 		alone, shared := 0, false
 		for _, pod := range covered[i] {
@@ -195,12 +206,10 @@ func drainBudgets(ctx context.Context, client *clients.ClientSet, going []*corev
 				shared = true
 			}
 		}
-		if shared {
-			twice = append(twice, budget.Name)
-		}
-		if allowed := int(budget.Status.DisruptionsAllowed); alone > allowed {
-			waiting += alone - allowed
-			short = append(short, fmt.Sprintf("%s allows %d", budget.Name, allowed))
+		over := alone - int(budget.Status.DisruptionsAllowed)
+		waiting += max(over, 0)
+		if shared || over > 0 {
+			keeping = append(keeping, budget.Name)
 		}
 	}
 	for _, budgets := range budgetsOf {
@@ -211,17 +220,14 @@ func drainBudgets(ctx context.Context, client *clients.ClientSet, going []*corev
 	if waiting == 0 {
 		return drainFact{value: "None"}, nil
 	}
-	value := drainPods(waiting) + " wait"
+	// Force deletes them at once, whatever a budget says: the line never reads as if they were safe under it.
+	value := drainPods(waiting) + " wait unless forced"
 	if waiting == 1 {
-		value = "1 Pod waits"
+		value = "1 Pod waits unless forced"
 	}
-	names, more := short, ""
-	if len(short) == 0 {
-		names, more = twice, ", two budgets"
+	detail := keeping[0]
+	if len(keeping) > 1 {
+		detail = fmt.Sprintf("%s +%d", detail, len(keeping)-1)
 	}
-	detail := names[0]
-	if len(names) > 1 {
-		detail = fmt.Sprintf("%s +%d", detail, len(names)-1)
-	}
-	return drainFact{value: value, detail: detail + more, tone: "error"}, nil
+	return drainFact{value: value, detail: detail, tone: "error"}, nil
 }
