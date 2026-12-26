@@ -9,6 +9,7 @@ import { reviewTarget } from '../fleet/links';
 import { lacking } from '../views/choice';
 import { sourceOf } from '../wizard';
 
+import { OF_PLUGIN } from '../operate';
 import { chartPages as pagesOf } from '.';
 
 const chartPages = pagesOf(() => undefined);
@@ -287,10 +288,10 @@ it('joins its results anew when the sources changed, and asks Artifact Hub nothi
 
 it('joins the results of one search for each pane with its own sources, once', async () => {
   answer({ 'helm.charts.hub': ({ held }) => ready([theirs(held ? 'joined' : 'asked')]) });
-  const question = { query: 'panes' }, one = renderHook(() => useHub('kubernetes', question, 'match', 'one'));
+  const of = { subject: OF_PLUGIN }, question = { query: 'panes' }, one = renderHook(() => useHub('kubernetes', of, question, 'match', 'one'));
   act(() => { one.result.current.send(question); });
   await settle();
-  const two = renderHook(() => useHub('kubernetes', question, 'match', 'two'));
+  const two = renderHook(() => useHub('kubernetes', of, question, 'match', 'two'));
   for (let turn = 0; turn < 10; turn++) await settle();
   expect(toHub().map(({ input }) => input.held ?? false)).toEqual([false, true]);
   expect([one, two].map(({ result }) => result.current.rows?.charts.map(({ name }) => name))).toEqual([['asked'], ['joined']]);

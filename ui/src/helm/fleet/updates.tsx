@@ -2,6 +2,7 @@ import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, Inspe
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { CHARTS_PAGE, chartTarget } from '../charts/model';
+import { Pressing } from '../charts/pressed';
 import { CHART_VISUAL } from '../look';
 import { UPDATES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
@@ -26,7 +27,7 @@ type UpdatesProps = { readonly plugin: string; readonly fleet: Fleet; readonly r
 /** The review of a release. There is none before it is known which source it is from. */
 function reviewOf(plugin: string, row: UpdateRow) {
   const chart = row.verdict !== 'Held' && !row.since && !noUpgradeNow(row) && row.from && isNewer(row.from) && row.chart ? refOf(row.chart, row.from) : undefined;
-  return chart && { version: chart.version, to: reviewIn(plugin, row.cluster, row, chart) };
+  return chart && { chart, version: chart.version, to: reviewIn(plugin, row.cluster, row, chart) };
 }
 const unclear = ({ verdict }: UpdateRow) => verdict === 'Several sources' || verdict === 'Source?';
 const roles: Partial<Record<Verdict, 'attention' | 'info'>> = { Major: 'attention', Minor: 'info', Patch: 'info', 'Several sources': 'attention', 'Source?': 'attention' };
@@ -68,7 +69,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
     { id: 'review', header: 'Review', fit: 'fixed', width: 132, hideHeader: true, required: true, cell: line => {
       if (unclear(line)) return <Button size="row" onClick={() => { choose(line.group?.rows ?? [line]); }}>Choose source</Button>;
       const review = line.group ? undefined : reviewOf(plugin, line);
-      return review && <Link to={review.to} label={`Review upgrade of ${line.name} in ${line.clusterLabel} to ${review.version}`}>Review upgrade…</Link>;
+      return review && <Pressing charts={[review.chart]}><Link to={review.to} label={`Review upgrade of ${line.name} in ${line.clusterLabel} to ${review.version}`}>Review upgrade…</Link></Pressing>;
     } },
   ];
 }
@@ -103,7 +104,7 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
       <ListRows label="Sources" rows={first.offers.map(line)} />
       <Stack direction="row" align="center" gap={8}>
         {rows.some(row => isByHand(choices.chosenFor(row))) && <Button size="compact" icon="undo" onClick={() => { use(undefined); }}>Forget choice</Button>}
-        {review && <Link to={review.to}>Review upgrade…</Link>}
+        {review && <Pressing charts={[review.chart]}><Link to={review.to}>Review upgrade…</Link></Pressing>}
         {chart && <Link to={chart}>Open chart</Link>}
       </Stack>
     </Stack>
@@ -119,7 +120,7 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
   const openAll = () => { for (const link of list.current?.querySelectorAll('a') ?? []) link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })); };
   return <InspectorPanel title="Reviews" icon="arrow-up" meta={plural(rows.length, 'release')} onClose={close}
     primary={{ label: `Open ${rows.length} in tabs`, onSelect: openAll, disabledReason: rows.length > TABS ? `${TABS} at most` : undefined }}>
-    <div ref={list}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: `${row.name} · ${row.clusterLabel}`, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></div>
+    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: `${row.name} · ${row.clusterLabel}`, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
   </InspectorPanel>;
 }
 

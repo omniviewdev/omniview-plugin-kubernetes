@@ -2,7 +2,7 @@ import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useEffect, useMemo, useState } from 'react';
 
 import { useServerVersion } from '../host';
-import { ALL_RELEASES_PAGE } from '../releases';
+import { ALL_RELEASES_PAGE, RELEASES_PAGE } from '../releases';
 import { useNow } from '../source';
 import { written } from '../useRelease';
 import { SOURCES_PAGE } from '../sources/facts';
@@ -23,7 +23,7 @@ const shows: Readonly<Record<Show, Pick<Query, 'installed' | 'updates' | 'deprec
 /** The charts of all sources. */
 export function Catalog({ context }: { readonly context: CustomPageContextV1 }) {
   const { plugin, route: { params }, setParams, openPage } = context;
-  const compared = useCompared(context), charts = useCharts(plugin, compared), now = useNow(), kube = useServerVersion(plugin, compared.id);
+  const compared = useCompared(context), { where } = compared, charts = useCharts(plugin, compared), now = useNow(), kube = useServerVersion(plugin, compared.id);
   const view = params.view === 'list' ? 'list' : 'cards', show = isShow(params.show) ? params.show : 'all', sort = isSort(params.sort) ? params.sort : 'match', text = params.q ?? '', source = params.source ?? '';
   const query = useMemo((): Query => ({ query: text.trim().slice(0, 100), sources: source ? [source] : [], sort, ...(kube ? { kubeVersion: kube } : {}), ...shows[show] }), [text, source, sort, kube, show]);
   // More of the same list, until it is another one.
@@ -32,10 +32,10 @@ export function Catalog({ context }: { readonly context: CustomPageContextV1 }) 
   // The hub is asked only for what was sent (`hub.ts`). A search was sent with the words that `hub` has: with another key it is another one.
   const shelf = shelfIn(params.cat), words = text.trim(), asks = catalog.page?.hub === true && show === 'all' && (source === '' || source === HUB);
   const question = useMemo((): HubQuestion | undefined => !asks ? undefined : shelf ? shelf.question : words && params.hub === words ? { query: words.slice(0, 100) } : undefined, [asks, shelf?.id, words, params.hub]);
-  const hub = useHub(plugin, question, params.sort === 'updated' ? 'updated' : shelf ? 'stars' : 'match', useMemo(() => catalog.page?.sources.map(({ id, state }) => `${id} ${state}`).join('\n'), [catalog.page]));
+  const hub = useHub(plugin, charts, question, params.sort === 'updated' ? 'updated' : shelf ? 'stars' : 'match', useMemo(() => catalog.page?.sources.map(({ id, state }) => `${id} ${state}`).join('\n'), [catalog.page]));
   // The indexes and the releases can change while a person is elsewhere, and both are on this computer.
   useEffect(() => { window.addEventListener('focus', again); return () => { window.removeEventListener('focus', again); }; }, [again]);
-  return <CatalogView catalog={catalog} hub={hub} shelf={shelf} view={view} show={show} sort={sort} text={text} source={source} now={now} cluster={params.cluster} compared={compared}
+  return <CatalogView catalog={catalog} hub={hub} shelf={shelf} view={view} show={show} sort={sort} text={text} source={source} now={now} compared={compared}
     change={(next: Params) => { setParams(written({ ...params, ...next })); }} showMore={() => { setMore({ key, steps: steps + 1 }); }}
-    open={ref => { openPage?.(chartTarget({ ...ref, cluster: params.cluster })); }} openSources={of => { openPage?.({ page: SOURCES_PAGE, params: written({ source: of }) }); }} openReleases={() => { openPage?.({ page: ALL_RELEASES_PAGE }); }} />;
+    open={ref => { openPage?.(chartTarget({ ...ref, ...where })); }} openSources={of => { openPage?.({ page: SOURCES_PAGE, params: written({ source: of }) }); }} openReleases={() => { openPage?.({ page: where.here ? RELEASES_PAGE : ALL_RELEASES_PAGE }); }} />;
 }

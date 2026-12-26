@@ -125,16 +125,15 @@ func TestOnlyASentSearchReachesArtifactHub(t *testing.T) {
 	require.NotContains(t, strings.Join(l.requests(), " "), "secret")
 }
 
-// A question to the hub is about no cluster, so no connection can come with it.
-func TestArtifactHubIsAskedWithNoConnection(t *testing.T) {
-	l := newHubLab(t)
-	for _, one := range descriptors(sdkaction.ScopeType) {
-		require.NotContains(t, []string{hubAction}, one.ID)
-	}
-	require.NoError(t, sdkaction.ValidateCatalog(l.module.PluginActions().Actions))
-	_, err := l.ask(hubAction, map[string]any{})
-	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
-	require.Empty(t, l.requests())
+// A question to the hub is about no cluster, so a page in one sends the very same as a page in none.
+func TestArtifactHubIsToldNothingOfACluster(t *testing.T) {
+	out, within, in := newHubLab(t), newHubLab(t), map[string]any{"query": "web", "sort": "stars"}
+	out.answer, within.answer = answering(0), answering(0)
+	require.NoError(t, sdkaction.ValidateCatalog(out.module.PluginActions().Actions))
+	out.find(in)
+	within.must(hubAction, in)
+	require.Len(t, out.requests(), 1)
+	require.Equal(t, out.requests(), within.requests())
 }
 
 func TestWhatArtifactHubAnswersIsAStrangersText(t *testing.T) {

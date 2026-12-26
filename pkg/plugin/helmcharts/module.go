@@ -82,7 +82,7 @@ func (m *Module) ListVersions(ctx context.Context, reference string) {
 
 // PluginActions are the same actions without a connection: which releases there are and which Kubernetes is unknown then.
 func (m *Module) PluginActions() *resource.PluginActionRegistration {
-	return &resource.PluginActionRegistration{Actions: slices.Concat(descriptors(sdkaction.ScopePlugin), hubDescriptors()), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {
+	return &resource.PluginActionRegistration{Actions: slices.Concat(descriptors(sdkaction.ScopePlugin), hubDescriptors(sdkaction.ScopePlugin)), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {
 		return m.answer(ctx, req, func() Installs { return Installs{} }, func() string { return "" })
 	}}
 }
@@ -90,12 +90,12 @@ func (m *Module) PluginActions() *resource.PluginActionRegistration {
 // Registration puts the actions of the module before those of former.
 func Registration[T any](former resource.Registration[T], m *Module, o Options[T]) resource.Registration[T] {
 	out := former
-	out.Actions = slices.Concat(former.Actions, descriptors(sdkaction.ScopeType))
+	out.Actions = slices.Concat(former.Actions, descriptors(sdkaction.ScopeType), hubDescriptors(sdkaction.ScopeType))
 	out.Action = func(ctx context.Context, client *T, req resource.ActionRequest) (resource.Value, error) {
 		if !IsAction(req.Action) {
 			return former.Action(ctx, client, req)
 		}
-		if req.TypeTarget == nil || req.Action == hubAction {
+		if req.TypeTarget == nil {
 			return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about the charts of all sources.")
 		}
 		return m.answer(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) }, func() string { return o.Cluster(ctx, client) })
@@ -199,14 +199,15 @@ func queryOf(in map[string]any) (query, error) {
 	return q, nil
 }
 
-// hubDescriptors are only of the plugin itself: a question to Artifact Hub is about no cluster and carries none.
-func hubDescriptors() []sdkaction.Descriptor {
+// hubDescriptors stand apart, so that no other action asks Artifact Hub. A page in a cluster may ask it too. The question is
+// about no cluster and carries none: hubQueryOf reads the input alone.
+func hubDescriptors(scope sdkaction.Scope) []sdkaction.Descriptor {
 	never := false
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
 	return []sdkaction.Descriptor{{
-		ID: hubAction, Group: "inspection", Order: 160, Label: "Search Artifact Hub", Description: "Send a search to Artifact Hub", Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectRead, Idempotent: true, OpenWorld: true, Hidden: true, DeadlineSeconds: 180,
+		ID: hubAction, Group: "inspection", Order: 160, Label: "Search Artifact Hub", Description: "Send a search to Artifact Hub", Scope: scope, Effect: sdkaction.EffectRead, Idempotent: true, OpenWorld: true, Hidden: true, DeadlineSeconds: 180,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 		ParamsSchema: sdkaction.Schema{AdditionalProperties: &never, Properties: map[string]sdkaction.SchemaProperty{
 			"query":    text("The words of the person."),

@@ -270,6 +270,10 @@
   }
 
   /* For a screen reader alone. */
+  .through {
+    display: contents;
+  }
+
   .unseen {
     position: absolute;
     inline-size: 1px;

@@ -64,6 +64,17 @@ export function useChartFile(plugin: string, target: HostRecord | undefined, ver
   return answer && (answer.refused ? { state: 'failed', reason: brief(answer.refused.message) } : answer.value === undefined ? { state: 'reading' } : { state: 'ready', text: answer.value });
 }
 
+/** Whether a chart that an address names is there, as the repositories and their indexes on this machine say. */
+export type Known = 'reading' | 'ready' | 'failed' | 'gone';
+export function knownIn({ source, version }: Pick<Choice, 'source' | 'version'>, { repositories, charts, versions, target }: Pick<Sources, 'repositories' | 'charts' | 'versions'> & { readonly target: HostRecord | undefined }): Known {
+  if (source !== 'repository') return 'ready';
+  if (repositories.state !== 'ready') return repositories.state;
+  if (charts?.state === 'reading' || (target && versions?.state === 'reading')) return 'reading';
+  // A list that was cut, or that could not be read, says nothing of what it lacks.
+  const lacksChart = charts?.state === 'ready' && !charts.cut && !target, lacksVersion = versions?.state === 'ready' && versions.items.length >= versions.total && !versions.items.some(item => item.version === version);
+  return lacksChart || lacksVersion ? 'gone' : 'ready';
+}
+
 /** The repositories of Helm, the charts of the one that is chosen, and the versions of the chart that is chosen. */
 export function useSources(plugin: string, connection: string | undefined, { repository, mark, chart }: Pick<Choice, 'repository' | 'mark' | 'chart'>): Sources & { /** The chosen chart, as the host names it. */ readonly target: HostRecord | undefined } {
   const { data, state } = useBinding(useMemo(() => connection ? source(plugin, connection, 'helm:repositories') : undefined, [plugin, connection]));

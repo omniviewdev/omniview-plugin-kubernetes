@@ -27,6 +27,9 @@ export type ObjectTasks = (props: ObjectTaskProps) => ReactNode;
 /** The keys of a Secret, which a press reveals or copies as on its own page. */
 export type SecretReader = (props: SecretKeysProps) => ReactNode;
 
+/** What a page is about, by these of its parameters. */
+const keyOf = ({ route: { params } }: CustomPageContextV1, ...names: readonly string[]) => JSON.stringify(names.map(name => params[name] ?? ''));
+
 /** The pages of the module by their ids. `objectTarget` and `objectVisual` are the plugin's one answer for where the page of an object is and how its kind looks. */
 export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual, PodEvidence: PodReader, ObjectTask: ObjectTasks, SecretKeys: SecretReader) {
   const releases: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Helm releases', icon: 'package', layout: 'pane', dimensions: ['namespace'], Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Releases context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
@@ -40,10 +43,10 @@ export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual
   const about = (kind: string, title: string, icon: 'undo' | 'arrow-up' | 'activity' | 'trash', Page: (props: ReleaseProps) => ReactNode): CustomPageV1 => ({
     kind: 'custom', scope: 'connection', title, icon, layout: 'frame',
     definition: { kind, tile: { icon, tone: 'blue' }, identity: { name: 'name', facets: ['namespace'] }, list: { page: RELEASES_PAGE, label: 'Helm releases' } },
-    Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Page key={`${context.route.params.namespace}/${context.route.params.name}/${context.route.params.to}`} context={context} objectTarget={objectTarget} objectVisual={objectVisual} />,
+    Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Page key={keyOf(context, 'namespace', 'name', 'to', 'source', 'mark', 'chart', 'version', 'digest')} context={context} objectTarget={objectTarget} objectVisual={objectVisual} />,
   });
-  // An install is about no release yet. What a person chose for it stays while the parameters change.
-  const install: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Install chart', icon: 'plus', layout: 'frame', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Install context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
+  // An install is about no release yet. What a person chose for it stays while the other parameters change. Another chart in the address is another install, so the title and the plan are always of the same one.
+  const install: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Install chart', icon: 'plus', layout: 'frame', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Install key={keyOf(context, 'reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest', 'again')} context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
   const sources: CustomPageV1 = { kind: 'custom', scope: 'plugin', title: 'Chart sources', icon: 'database', layout: 'pane', Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Sources context={context} /> };
   return { ...fleetPages, ...chartPages(objectVisual), [SOURCES_PAGE]: sources, [INSTALL_PAGE]: install, [RELEASES_PAGE]: releases, [RELEASE_PAGE]: release, [ROLLBACK_PAGE]: about('Rollback', 'Helm rollback', 'undo', RollbackReview), [UPGRADE_PAGE]: about('Upgrade', 'Helm upgrade', 'arrow-up', Upgrade), [UNINSTALL_PAGE]: about('Uninstall', 'Helm uninstall', 'trash', Uninstall), [RUN_PAGE]: about('Rollout', 'Helm rollout', 'activity', props => <Rollout {...props} PodEvidence={PodEvidence} />), [RECOVERY_PAGE]: about('Recovery', 'Helm recovery', 'undo', RecoveryReview) } as const;
 }

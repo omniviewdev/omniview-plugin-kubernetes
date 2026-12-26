@@ -28,12 +28,14 @@ afterEach(cleanup);
 
 it('has the releases of the open cluster, and the pages of all clusters also where none is open', () => {
   const all = nodes('pods', ['helm-cluster']), [cluster, ...others] = all;
-  expect(all[2]).toMatchObject({ label: 'Charts', children: [{ label: 'Catalog', page: 'helm-charts' }, { label: 'Sources', page: 'helm-sources' }] });
+  // The catalog of an open cluster is read in it, so that the tab, the tree and the install keep it.
+  expect(all[2]).toMatchObject({ label: 'Charts', children: [{ label: 'Catalog', page: 'helm-cluster-charts' }, { label: 'Sources', page: 'helm-sources' }] });
   expect(others.map(({ label, children }) => [label, children?.map(item => item.label)])).toEqual([['Across clusters', ['All releases', 'Chart versions', 'Updates']], ['Charts', ['Catalog', 'Sources']]]);
   expect(cluster).toMatchObject({ label: 'This cluster', expanded: true });
   expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 2], ['Running', 1]]);
   host.asked = [];
-  for (const page of ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates', 'helm-charts', 'helm-chart', 'helm-sources']) expect(tree(page, ['helm-cluster'])).toEqual({ state: 'ready', nodes: others });
+  const outside = [others[0], { ...others[1], children: others[1]!.children!.map(entry => entry.label === 'Catalog' ? { ...entry, page: 'helm-charts' } : entry) }];
+  for (const page of ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates', 'helm-charts', 'helm-chart', 'helm-sources']) expect(tree(page, ['helm-cluster'])).toEqual({ state: 'ready', nodes: outside });
   // The plugin's first connection is never taken for one that a person opened.
   expect(host.asked).toEqual([]);
 });
