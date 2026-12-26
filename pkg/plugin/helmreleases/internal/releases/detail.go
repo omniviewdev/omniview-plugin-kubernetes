@@ -110,6 +110,8 @@ type entry struct {
 	revision int
 	mark     mark
 	data     []byte
+	// by is the client that made the object.
+	by string
 }
 
 // walk visits every stored revision of one release, one bounded page in memory at a time.

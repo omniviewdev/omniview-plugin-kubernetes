@@ -4,11 +4,11 @@ import { useMemo } from 'react';
 import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { changeRows } from './differences';
-import { coverageLine, isUnanswered, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
+import { coverageLine, isUnanswered, managerLine, nameOf, toolOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
 import { isWorkload, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
-import { accessRequest, age, amount, clock, hookFace, rev, revRange, statusProps, when, writeRequest } from './words';
+import { accessRequest, age, amount, clock, hookFace, makerWord, rev, revRange, statusProps, when, writeRequest } from './words';
 
 /** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. `note`: what Helm itself says of the operation. */
 export function BlockedNotice({ facts, act, note }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly note?: string | undefined }) {
@@ -134,6 +134,7 @@ const RecordCard = ({ facts }: { readonly facts: ReleaseFacts }) => {
     ...(record.firstDeployed ? [{ label: 'First deployed', value: <When at={record.firstDeployed} now={now} /> }] : []),
     ...(head.note && !tellsNote(facts) ? [{ label: 'Message', value: head.note }] : []),
     ...(missing.length ? [{ label: 'Not stored', value: missing.join(', ') }] : []), ...(omitted ? [{ label: 'Not read', value: `${amount(omitted)} older` }] : []),
+    ...(toolOf(facts.manager) ? [{ label: 'Managed by', value: managerLine(facts.manager) }] : []), ...(head.by ? [{ label: 'Stored by', value: makerWord(head.by) }] : []),
   ];
   return rows.length ? <FactsCard title="Stored record" meta={record.storage}><KeyValue rows={rows} /></FactsCard> : null;
 };

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { liveOf } from './live';
-import { valueOf } from './views/facts';
+import { liveOf, managerIn } from './live';
+import { managerLine, valueOf } from './views/facts';
 
 // The answer of the followed read, as the backend writes it: what the workloads made, what is behind the Services, and which part gave no answer.
 
@@ -126,5 +126,23 @@ describe('what the answer says of its own edges', () => {
     const stored = { name: 'web', namespace: 'flux-system', installedIn: 'shop' };
     const live = liveOf({ revision: 3, at: '2026-12-23T19:10:00Z', health: known({ word: 'ready', failing: [] }), objects: [workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] }))] }, stored, false)!;
     expect(live.made[0]?.ref.namespace).toBeUndefined();
+  });
+});
+
+describe('who manages a release', () => {
+  const by = (...items: unknown[]) => managerIn({ state: 'known', manager: { items, more: 0 } });
+  const flux = { tool: 'flux', kind: 'HelmRelease', namespace: 'apps', name: 'checkout' };
+
+  it('is what its objects name, with how many name another one', () => {
+    expect(by(flux, { tool: 'argo', kind: 'Application', name: 'shop' })).toEqual({ state: 'known', value: { kind: 'flux', object: { kind: 'HelmRelease', namespace: 'apps', name: 'checkout' }, others: 1 } });
+    expect(managerLine(by(flux))).toBe('Flux apps/checkout');
+    expect(managerLine(by({ tool: 'argo', kind: 'Application', name: 'shop' }))).toBe('Argo CD shop');
+  });
+
+  it('is nobody only where somebody looked', () => {
+    expect(by()).toEqual({ state: 'known', value: { kind: 'none-found' } });
+    expect(managerIn({ state: 'known' }).state).toBe('unknown');
+    // A tool that this version does not know is not taken for one that it does.
+    expect(by({ ...flux, tool: 'other' })).toEqual({ state: 'known', value: { kind: 'none-found' } });
   });
 });

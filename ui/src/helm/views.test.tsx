@@ -120,6 +120,18 @@ describe('a release', () => {
     expect(shown({ ...way, upgrade })).toContain('Upgrade…');
   });
 
+  it('opens the review of the newer chart that it names, and leaves the upgrade of a managed release to the menu', () => {
+    const base = factsFrom(storefront), upgrade = vi.fn(), newer = { version: '9.9.9', name: 'store', source: 'repo:lab', mark: 'm' };
+    const facts = { ...base, deployed: base.head, newer, health: known({ word: 'Ready' as const, failing: [] }) } as ReleaseFacts;
+    const shown = (more: Partial<ReleaseFacts>) => show(<ReleaseFrame facts={{ ...facts, ...more }} act={{ ...way, upgrade }} params={{}} tab="overview">{null}</ReleaseFrame>);
+    shown({});
+    press('Upgrade to 9.9.9…');
+    expect(upgrade).toHaveBeenCalledWith(newer);
+    const page = shown({ manager: known({ kind: 'flux', object: { kind: 'HelmRelease', namespace: 'apps', name: 'checkout' }, others: 0 }) });
+    expect(page).toContain('Flux apps/checkout');
+    expect(page).not.toContain('Upgrade to');
+  });
+
   it('has the way back and then the upgrade of a failed release in sight, and an upgrade alone where nothing is to go back to', () => {
     const none = () => undefined, act: ReleaseAct = { ...way, upgrade: none, rollback: none, uninstall: none, recover: none };
     const shown = (facts: ReleaseFacts) => { show(<ReleaseFrame facts={facts} act={act} params={{}} tab="overview">{null}</ReleaseFrame>); return [...document.querySelectorAll('header button')].map(item => item.textContent).filter(label => /rollback|Upgrade|Uninstall/.test(label)); };

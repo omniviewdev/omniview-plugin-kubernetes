@@ -164,8 +164,8 @@ export type Revision = {
   readonly hooks?: readonly { readonly name: string; readonly events: string; readonly status: HookStatus }[] | undefined;
   /** Why it cannot be rolled back to, when that is known. */
   readonly unusable?: string | undefined;
-  /** Helm stores none, so this is known only for work of our own. */
-  readonly actor?: string | undefined;
+  /** The client that stored its record first, by the name that it gave itself. Helm stores no person. */
+  readonly by?: string | undefined;
 };
 
 export type Health = HealthFact & {
@@ -181,7 +181,8 @@ export type Health = HealthFact & {
 };
 /** The Pods of a release. `more` were found and are not listed, `gap` says why those of some workloads are not known at all. */
 export type PodsRead = { /** Pods that ended and that Kubernetes still keeps, such as evicted ones. They are not in `total`. */ readonly ended?: number | undefined; readonly total: number; readonly ready: number; readonly more: number; readonly gap?: Unanswered | undefined };
-export type Manager = { readonly kind: 'flux' } | { readonly kind: 'none-found' };
+/** Who the objects of a release say manages them, by the marks that tools write. Anybody can write one, so it is a claim and is never called verified. */
+export type Manager = { readonly kind: 'flux' | 'argo'; /** The object of the tool. */ readonly object: { readonly kind: string; readonly namespace?: string | undefined; readonly name: string }; /** Other objects name another one. */ readonly others: number } | { readonly kind: 'none-found' };
 /** One object of a stored manifest, by what the record calls it. */
 export type StoredObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly hook: boolean };
 /** The stored text of one object. `hidden` counts the places that are covered. `cut`: only its first part. */
@@ -202,6 +203,9 @@ export type ReleaseName = { readonly namespace: string; readonly name: string; r
 /** Where an object is whose manifest names no namespace. */
 export const homeOf = ({ namespace, installedIn }: ReleaseName) => installedIn ?? namespace;
 export const nameOf = ({ namespace, name }: ReleaseName) => `${namespace}/${name}`;
+
+/** One version of a chart in one source, as a review of an upgrade is opened with it. */
+export type Newer = { readonly version: string; readonly name: string; readonly source: string; readonly mark?: string | undefined; readonly digest?: string | undefined };
 
 export type ReleaseFacts = {
   readonly connection: Connection; readonly release: ReleaseName;
@@ -234,8 +238,8 @@ export type ReleaseFacts = {
   } | undefined;
   /** The revision to offer first in a rollback review. */
   readonly rollback?: { readonly to: number } | undefined;
-  /** A newer version of the same chart, from a source that is proven to be the chart's own. */
-  readonly newer?: { readonly version: string } | undefined;
+  /** A newer version of the same chart, from the source that is proven to be its own or that the person chose. */
+  readonly newer?: Newer | undefined;
   /** Of a first install that failed: what was observed, oldest first. */
   readonly steps?: readonly { readonly at: string; readonly face: Face }[] | undefined;
   readonly record: {
@@ -271,7 +275,8 @@ export type ReleaseAct = {
   readonly openObject?: ((member: Member) => void) | undefined;
   readonly openRun?: (() => void) | undefined;
   readonly compareLive?: (() => void) | undefined;
-  readonly upgrade?: (() => void) | undefined;
+  /** Opens the review of an upgrade, with this version filled in. */
+  readonly upgrade?: ((to?: Newer) => void) | undefined;
   readonly rollback?: ((to: number) => void) | undefined;
   /** Opens the review of the recovery of an operation that has no result. */
   readonly recover?: (() => void) | undefined;
@@ -303,6 +308,8 @@ export type ReleaseRow = ReleaseName & {
   readonly removed?: boolean | undefined;
   readonly health: Known<HealthFact & { readonly title?: string | undefined; readonly detail?: string | undefined; readonly gaps?: string | undefined; readonly since?: string | undefined }>;
   readonly manager: Known<Manager>;
+  /** As for the release itself. */
+  readonly newer?: Newer | undefined;
 };
 export type ReleaseListFacts = {
   readonly connection: Connection; readonly now: string; readonly storage: string;
@@ -352,6 +359,13 @@ export const healthFaceOf = (health: Known<HealthFact>): Face => match(health, {
 export const whyNot = (fact: Unanswered) => match(fact, { known: () => '', stale: () => '', denied: needs => `Needs ${needs}`, absent: ({ reason }) => reason ?? 'None', unknown: reason => reason });
 export const isUnanswered = (fact: Known<unknown>): fact is Unanswered => fact.state !== 'known' && fact.state !== 'stale';
 export const managerWord = (manager: Known<Manager>) => managers[valueOf(manager)?.kind ?? 'unread'];
+/** The tool that works on a release by itself, or nothing where none was found or nobody looked. */
+export const toolOf = (manager: Known<Manager>) => { const value = valueOf(manager); return value && value.kind !== 'none-found' ? value : undefined; };
+/** `Flux apps/checkout`. */
+export function managerLine(manager: Known<Manager>): string | undefined {
+  const tool = toolOf(manager);
+  return tool && `${managers[tool.kind]} ${[tool.object.namespace, tool.object.name].filter(Boolean).join('/')}${tool.others ? ` +${tool.others}` : ''}`;
+}
 /** The moment that the live state is from. */
 export const stateReadAt = ({ observedAt, reading }: ReleaseFacts) => observedAt ?? (reading.state === 'stale' ? reading.since : reading.at);
 export const noPods: PodsRead = { total: 0, ready: 0, more: 0 };

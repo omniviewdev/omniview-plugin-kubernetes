@@ -1,9 +1,9 @@
-import { Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
+import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { Collection, Totals, type Facet } from './collection';
 import { conditionOf } from './conditions';
-import { healthFaceOf, healthOf, isUnanswered, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
+import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
 import { releaseGlyph, releaseTile } from './objects';
 import { Age, Clock, Needs, Unknown, Word } from './parts';
@@ -14,7 +14,7 @@ import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRan
 /** The health of a row in words. While the list is old, nothing in it has the look of a verdict. */
 const healthIn = (row: ReleaseRow, stale: boolean) => { const shown = healthFaceOf(row.health); return stale && row.health.state === 'known' ? face('stopped', `Was ${shown.label}`) : shown; };
 /** What of a list was read at all. A column of one repeated "not read" says less than its absence and one sentence. */
-type Read = { readonly health: boolean; readonly manager: boolean };
+type Read = { readonly health: boolean; readonly manager: boolean; readonly newer: boolean };
 /** Where Helm keeps the release, and where its objects are when that is another place. */
 const placeIn = ({ namespace, installedIn }: ReleaseRow) => installedIn ? `${namespace} · runs in ${installedIn}` : namespace;
 const missing = (row: ReleaseRow, name: string) => <MissingValue name={name} reason={row.unread} />;
@@ -32,10 +32,11 @@ const releaseColumns = (connection: Connection, now: string, link: (row: Release
   { id: 'status', header: 'Helm status', fit: 'fixed', width: 148, required: true, sortKind: 'number', sortKey: row => helmRank(row.status), cell: row => <Word face={row.removed ? removedFace : faceOf(row, stale)} /> },
   { id: 'revision', header: 'Rev.', fit: 'fixed', width: 62, required: true, align: 'end', sortKind: 'number', sortKey: row => row.revision, cell: row => rev(row.revision) },
   { id: 'updated', header: 'Updated', fit: 'fixed', width: 86, sortKey: row => row.updated, cell: row => row.updated ? <Age at={row.updated} now={now} /> : missing(row, 'No update time') },
-  { id: 'chart', header: 'Chart', fit: 'flex', sortKey: row => row.chart && chartOf(row), text: chartOf, keepEnd: row => Math.min(chartOf(row).length, 20), cell: row => row.chart ? chartOf(row) : missing(row, 'No chart') },
+  { id: 'chart', header: 'Chart', fit: 'flex', trail: read.newer ? 24 : undefined, sortKey: row => row.chart && chartOf(row), text: chartOf, keepEnd: row => Math.min(chartOf(row).length, 20),
+    cell: row => !row.chart ? missing(row, 'No chart') : row.newer ? <span className={styles.mark}><MiddleEllipsis tail={Math.min(chartOf(row).length, 20)}>{chartOf(row)}</MiddleEllipsis><Badge icon="arrow-up" tone="info" label={`Newer: ${row.newer.version}`} /></span> : chartOf(row) },
   { id: 'app', header: 'App version', fit: 'fixed', width: 102, defaultHidden: true, sortKey: row => row.app, cell: row => row.app ?? missing(row, 'No app version in the chart') },
   { id: 'note', header: 'Last message', fit: 'flex', defaultHidden: true, sortKey: row => row.note, text: row => row.note ?? '', cell: row => row.note ?? missing(row, 'No message') },
-  ...(read.manager ? [{ id: 'manager', header: 'Managed by', fit: 'fixed', width: 100, sortKey: row => managerWord(row.manager), cell: row => { const manager = valueOf(row.manager); return manager?.kind === 'none-found' ? <MissingValue name="No manager found" /> : manager ? managerWord(row.manager) : <Unknown why={isUnanswered(row.manager) ? whyNot(row.manager) : undefined} />; } } satisfies DataTableColumn<ReleaseRow>] : []),
+  ...(read.manager ? [{ id: 'manager', header: 'Managed by', fit: 'flex', text: row => managerLine(row.manager) ?? managerWord(row.manager), sortKey: row => managerWord(row.manager), cell: row => { const manager = valueOf(row.manager); return manager?.kind === 'none-found' ? <MissingValue name="No manager found" /> : manager ? managerLine(row.manager) : <Unknown why={isUnanswered(row.manager) ? whyNot(row.manager) : undefined} />; } } satisfies DataTableColumn<ReleaseRow>] : []),
 ];
 const text = (row: ReleaseRow) => [row.name, row.namespace, row.installedIn, row.status, rev(row.revision), chartOf(row), row.app, row.note].join(' ');
 
@@ -48,7 +49,7 @@ const facetsOf = ({ rows, namespaces }: ReleaseListFacts, read: Read): readonly 
     disabledReason: access === 'by-name' ? 'Open Partial coverage to look one up' : `Needs ${needs}` })) },
   ...(read.health ? [{ id: 'health', label: 'Health', read: (row: ReleaseRow) => healthOf(row.health).word }] : []),
   { id: 'status', label: 'Helm status', aliases: ['State', 'Phase'], read: row => row.status, known: helmStatuses.filter(word => word === 'Failed' || word === 'Deployed' || rows.some(row => row.status === word)) },
-  ...(read.manager ? [{ id: 'manager', label: 'Managed by', read: (row: ReleaseRow) => managerWord(row.manager), aliases: ['Flux', 'owner'] }] : []),
+  ...(read.manager ? [{ id: 'manager', label: 'Managed by', read: (row: ReleaseRow) => managerWord(row.manager), aliases: ['Flux', 'Argo CD', 'owner'] }] : []),
   { id: 'attention', label: 'Attention', read: row => needsLook(row) ? NEEDS_LOOK : isGoing(row) ? GOING : 'No known issue' },
   { id: 'chart', label: 'Chart', aliases: ['Package'], read: stored(row => row.chart) },
   { id: 'version', label: 'Chart version', read: stored(row => row.version) },
@@ -105,7 +106,7 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
     ...(row.lastDeployed ? [{ label: 'Last deployed', value: rev(row.lastDeployed) }] : []),
     ...(row.unread ? [] : [{ label: 'Updated', value: row.updated && when(row.updated, now) }, { label: 'Chart', value: chartOf(row) }, { label: 'App version', value: row.app }]),
     ...(row.unread || (row.health.state !== 'absent' && isUnanswered(row.health)) ? [{ label: 'Unknown', value: row.unread ?? whyNot(row.health as Unanswered) }] : []),
-    ...(read.manager ? [{ label: 'Managed by', value: managerWord(row.manager) }] : []),
+    ...(read.manager ? [{ label: 'Managed by', value: managerLine(row.manager) ?? managerWord(row.manager) }] : []),
   ];
   return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={`${connection.label} / ${row.namespace}`} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} notice={notice} onClose={close}
     primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }} rows={rows} />;
@@ -125,9 +126,9 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   const [coverage, setCoverage] = useState(false);
   const { connection, now, state, storage, reading, namespaces, complete } = facts;
   const releases = useMemo(() => [...facts.rows].sort(byAttention), [facts.rows]);
-  const health = releases.some(row => row.health.state !== 'unknown'), manager = releases.some(row => row.manager.state !== 'unknown');
+  const health = releases.some(row => row.health.state !== 'unknown'), manager = releases.some(row => row.manager.state !== 'unknown'), newer = releases.some(row => row.newer);
   const stale = reading?.state === 'stale';
-  const read = useMemo((): Read => ({ health, manager }), [health, manager]);
+  const read = useMemo((): Read => ({ health, manager, newer }), [health, manager, newer]);
   const { link, open, setParams, where, refresh } = act;
   const menu = useMenu(key => {
     const row = releases.find(item => item.key === key);
@@ -139,7 +140,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
       { kind: 'action', id: 'preview', icon: 'panel-right-open', label: 'Preview', onSelect: () => { setPreview(row.key); } },
       ...(row.status === 'Unreadable' ? [] : [{ kind: 'action', id: 'history', label: 'View history', icon: 'history', onSelect: () => { open(row, 'history'); } } as const]),
       ...(run ? [{ kind: 'action', id: 'rollout', label: 'View rollout', icon: 'activity', onSelect: run } as const] : []),
-      ...(upgrade ? [{ kind: 'action', id: 'upgrade', label: 'Upgrade…', icon: 'arrow-up', disabled: row.removed ? 'Helm does not store it any more.' : noUpgradeNow(row), onSelect: () => { upgrade(row); } } as const] : []),
+      ...(upgrade ? [{ kind: 'action', id: 'upgrade', label: row.newer ? `Upgrade to ${row.newer.version}…` : 'Upgrade…', icon: 'arrow-up', disabled: row.removed ? 'Helm does not store it any more.' : noUpgradeNow(row), onSelect: () => { upgrade(row); } } as const] : []),
       ...(chart ? [{ kind: 'action', id: 'chart', icon: 'list-filter', label: `Filter by chart: ${chart}`, onSelect: () => { setParams({ chart: conditionOf(chart) }); } } as const] : []),
       ...(uninstall ? [{ kind: 'separator', id: 'end' } as const, { kind: 'action', id: 'uninstall', label: row.status === 'Uninstalled' ? 'Delete history…' : 'Uninstall…', icon: 'trash', destructive: true, disabled: row.removed ? 'Helm does not store it any more.' : isPending(row.status) && !row.stuck ? runningWord(row.status) : undefined, onSelect: () => { uninstall(row); } } as const] : []),
     ];

@@ -3,6 +3,7 @@ package releases
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"iter"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
@@ -82,7 +84,27 @@ func released(object *unstructured.Unstructured) string {
 
 func entryOf(object *metav1.ObjectMeta, data []byte) entry {
 	k, revision, at, _ := markOf(&metav1.PartialObjectMetadata{ObjectMeta: *object}, Scope{})
-	return entry{k, revision, at, data}
+	return entry{k, revision, at, data, madeBy(object.ManagedFields)}
+}
+
+// madeBy answers the name of the client that stored a revision. Every later write of the record, such as the one that
+// calls it superseded, has a manager too, and the last one says nothing of who made the revision. The label of the
+// number is written once and never changed, so it stays with the first.
+func madeBy(fields []metav1.ManagedFieldsEntry) string {
+	for _, field := range fields {
+		var owned struct {
+			Metadata struct {
+				Labels map[string]json.RawMessage `json:"f:labels"`
+			} `json:"f:metadata"`
+		}
+		if field.FieldsV1 == nil || field.Subresource != "" || json.Unmarshal(field.FieldsV1.Raw, &owned) != nil {
+			continue
+		}
+		if _, ok := owned.Metadata.Labels["f:version"]; ok {
+			return manifests.Clip(manifests.Plain(field.Manager), 128)
+		}
+	}
+	return ""
 }
 
 // of says that it is a revision of a release in a scope. An object that Helm did not write is none.
@@ -124,6 +146,7 @@ func metadataOf(object *unstructured.Unstructured) metav1.ObjectMeta {
 func (s *storage) read(object *unstructured.Unstructured) (entry, bool) {
 	data, ok := s.text(object)
 	metadata := metadataOf(object)
+	metadata.ManagedFields = object.GetManagedFields()
 	return entryOf(&metadata, data), ok
 }
 

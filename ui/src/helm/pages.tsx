@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 
 import { takenBy } from './change';
 import { CHARTS_PAGE } from './charts/model';
 import type { ObjectTarget, ObjectVisual } from './contribution';
+import { useNewer } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
 import { runOfRelease } from './operations';
@@ -14,7 +15,7 @@ import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
 import { askedText, pairOf } from './views/compared';
-import { homeOf, releaseTabs, valueOf, type Member, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
+import { homeOf, releaseTabs, valueOf, type Member, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
@@ -37,6 +38,9 @@ export function useLayout({ columns }: CustomPageContextV1, scope: string = RELE
   return { waiting, layout: columns && { value: snapshot?.layout, onChange: columns.writer(scope), fixed: snapshot?.writable ? undefined : unreadable ? 'Saved columns could not be read' : 'Loading saved columns' } };
 }
 
+/** The review of an upgrade, with the newer chart filled in where one is known. */
+const upgradeParams = (release: Readonly<Record<'namespace' | 'name', string>>, to: Newer | undefined) => written({ ...release, ...(to ? { source: to.source, chart: to.name, version: to.version, mark: to.mark, digest: to.digest } : {}) });
+
 export function Releases({ context }: PageProps) {
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage, scope: selection } = context;
@@ -51,7 +55,8 @@ export function Releases({ context }: PageProps) {
   const asking = useMemo(() => ({ fields: projection, instead: many ? chosen : undefined }), [chosen, many]);
   const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
   const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
-  const { complete, state } = snapshot, rows = useMemo(() => markStuck(snapshot.rows, now), [snapshot.rows, now]);
+  const { complete, state } = snapshot, newerOf = useNewer(plugin, id, snapshot.rows);
+  const rows = useMemo(() => markStuck(snapshot.rows, now).map(row => { const newer = newerOf(row); return newer ? { ...row, newer } : row; }), [snapshot.rows, now, newerOf]);
   useHolding(binding, state.kind === 'ready' ? answered : undefined);
   const { waiting, layout } = useLayout(context);
 
@@ -67,7 +72,7 @@ export function Releases({ context }: PageProps) {
       const { page, params: name } = releaseTarget(release);
       openPage?.({ page, params: written({ ...name, tab }) });
     },
-    upgrade: openPage && (({ namespace, name }) => { openPage({ page: UPGRADE_PAGE, params: { namespace, name } }); }),
+    upgrade: openPage && (({ namespace, name, newer }) => { openPage({ page: UPGRADE_PAGE, params: upgradeParams({ namespace, name }, newer) }); }),
     uninstall: openPage && (({ namespace, name }) => { openPage({ page: UNINSTALL_PAGE, params: { namespace, name } }); }),
     install: openPage && (() => { openPage({ page: INSTALL_PAGE }); }),
     where: conditions => ({ page: RELEASES_PAGE, params: written(conditions) }),
@@ -77,6 +82,7 @@ export function Releases({ context }: PageProps) {
   return <ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />;
 }
 
+const nothing: readonly never[] = [];
 export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
 export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   useRecordOpen(context);
@@ -85,7 +91,10 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
-  const facts = useMemo(() => read?.pending && working ? { ...read, pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : read, [read, working]);
+  // An upgrade starts from what is deployed, whatever a failed attempt after it had.
+  const base = read && (read.deployed ?? read.head), installed = useMemo(() => base?.chart && base.version ? [{ namespace, name, chart: base.chart, version: base.version, app: base.app }] : nothing, [namespace, name, base?.chart, base?.version, base?.app]);
+  const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
+  const facts = useMemo(() => read && { ...read, newer, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
@@ -130,7 +139,7 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   const act: ReleaseAct = {
     ...(openPage ? {
       rollback: to => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
-      upgrade: () => { openPage({ page: UPGRADE_PAGE, params: release }); },
+      upgrade: to => { openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
       uninstall: () => { openPage({ page: UNINSTALL_PAGE, params: release }); },
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
