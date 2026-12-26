@@ -1836,7 +1836,7 @@ describe('an upgrade and an install', () => {
       serve(fresh(installs.plan()));
       await show('helm-install');
       await choose('Repository', 'northstar');
-      expect(listed()).toEqual(['CHcheckoutTakes the orders of a shop2.10.0', 'OTotherDeprecated0.3.0']);
+      expect(listed()).toEqual(['checkoutTakes the orders of a shop2.10.0', 'otherDeprecated0.3.0']);
       expect(said()).toContain('Index 2 days old');
       expect(document.body.innerHTML).not.toContain('pictures.example.com');
       fireEvent.change(document.querySelector('input[aria-label="Find a chart"]')!, { target: { value: 'ord' } });

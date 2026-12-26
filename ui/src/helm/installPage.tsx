@@ -7,6 +7,7 @@ import { choiceIn, withPicked } from './charts/model';
 import { useCarried } from './connected';
 import { draftOf, keepDraft } from './drafts';
 import { namespacesOf, useNamespaceScope, useRecordOpen } from './host';
+import { useChartVisual } from './look';
 import { refusalOf, usePlan, type Subject } from './operate';
 import { installPlanOf, PLAN_INSTALL, runOfRelease } from './operations';
 import type { ReleaseProps } from './pages';
@@ -68,11 +69,13 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
   const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, follows: goesOn });
 
+  const chart = choice.source === 'oci' ? proposedName(choice) : choice.chart, found = sources.versions?.state === 'ready' && choice.source !== 'oci' ? sources.versions : undefined;
+  const visual = useChartVisual(chart ? { name: chart, icon: found?.icon, sources: found?.sources } : undefined);
   const [reading, read] = useState(false), readme = useChartFile(plugin, reading && step === 'chart' ? target : undefined, choice.version || (sources.versions?.state === 'ready' ? sources.versions.items[0]?.version ?? '' : ''), 'readme');
   const defaults = useChartFile(plugin, step === 'values' && chosen?.source === 'repository' ? target : undefined, chosen?.version ?? '', 'values');
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { setParams(written({ ...params, ...next })); };
-  const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection };
+  const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection, visual };
   const act = {
     ...own, start: () => { if (chosen) keepDraft(where, about, { choice: chosen, text: checked }); own.start(); }, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
     openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),

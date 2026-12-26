@@ -1,4 +1,5 @@
 import { count, each, instant, members, textOf, texts } from '../fields';
+import type { ChartLook } from '../look';
 import { INSTALL_PAGE } from '../releases';
 import { compareVersions } from '../fleet/semver';
 import type { Choice } from '../views/choice';
@@ -55,7 +56,7 @@ export const isFault = (state: SourceState) => state !== 'ready' && state !== 'r
 
 export type Installs = 'known' | 'partial' | 'unknown';
 export type CatalogSource = { readonly id: string; readonly label: string; readonly state: SourceState; readonly charts: number; readonly matched: number; readonly fetched?: string | undefined };
-export type CatalogChart = {
+export type CatalogChart = ChartLook & {
   readonly key: string; readonly source: string; readonly mark?: string | undefined; /** The source as a person knows it. */ readonly label: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
   readonly created?: string | undefined; readonly versions: number; readonly installed: number; readonly update: boolean;
 };
@@ -71,7 +72,7 @@ export function catalogOf(body: unknown): CatalogPage | undefined {
     charts: each(fields.charts, item => {
       const source = textOf(item.source), name = textOf(item.name), version = textOf(item.version);
       return source && name && version ? { key: `${source}/${name}`, source, mark: markOf(source, known.get(source)?.mark), label: known.get(source)?.label ?? sourceLabel(source), name, version, app: textOf(item.appVersion), about: textOf(item.description), library: item.type === 'library', deprecated: yes(item.deprecated),
-        created: instant(item.created), versions: count(item.versions), installed: count(item.installed), update: yes(item.update) } : undefined;
+        created: instant(item.created), versions: count(item.versions), installed: count(item.installed), update: yes(item.update), icon: textOf(item.icon), sources: texts(item.sources) } : undefined;
     }),
     sources: each(fields.sources, item => {
       const id = textOf(item.id), state = oneOf(item.state, ...states);
@@ -88,12 +89,12 @@ const fitsOf = (field: unknown): Fits => oneOf(field, 'yes', 'no', 'unstated') ?
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly fits: Fits; readonly created?: string | undefined; readonly deprecated: boolean; readonly installed: number };
 /** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
 export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined };
-export type ChartVersions = { readonly state: SourceState; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
+export type ChartVersions = { readonly state: SourceState; /** What the newest version says of itself. */ readonly icon?: string | undefined; readonly sources: readonly string[]; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
-    state, installs, address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), total: count(fields.total), partial: yes(fields.partial),
+    state, installs, address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
     releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion) } : undefined; }),
   };
@@ -115,7 +116,7 @@ export type FileKind = (typeof kinds)[number];
 export type PackageFile = { readonly path: string; readonly kind: FileKind; readonly size: number; readonly state: 'text' | 'binary' | 'large' };
 export type Contents = {
   readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
-  readonly kube?: string | undefined; readonly fits: Fits; readonly cluster?: string | undefined; readonly home?: string | undefined; readonly sources: readonly string[]; readonly maintainers: readonly { readonly name: string; readonly email?: string | undefined }[];
+  readonly kube?: string | undefined; readonly fits: Fits; readonly cluster?: string | undefined; readonly home?: string | undefined; readonly icon?: string | undefined; readonly sources: readonly string[]; readonly maintainers: readonly { readonly name: string; readonly email?: string | undefined }[];
   readonly licence?: string | undefined; readonly licenceFile?: string | undefined;
   readonly dependencies: readonly Dependency[]; readonly crds: readonly Definition[]; readonly images: readonly ChartImage[]; readonly fields: readonly ValueField[]; readonly remoteSchema: boolean; readonly files: readonly PackageFile[];
   /** How many of a list were left out, by its name. */
@@ -128,7 +129,7 @@ export function contentsOf(body: unknown): Contents | undefined {
   const licence = members(fields.licence), more = members(fields.more) ?? {};
   return {
     name, version, app: textOf(fields.appVersion), about: textOf(fields.description), library: fields.type === 'library', deprecated: yes(fields.deprecated), kube: textOf(fields.kubeVersion), fits: fitsOf(fields.fits), cluster: textOf(fields.cluster),
-    home: textOf(fields.home), sources: texts(fields.sources), maintainers: each(fields.maintainers, item => { const name = textOf(item.name); return name ? { name, email: textOf(item.email) } : undefined; }), licence: textOf(licence?.text), licenceFile: textOf(licence?.path),
+    home: textOf(fields.home), icon: textOf(fields.icon), sources: texts(fields.sources), maintainers: each(fields.maintainers, item => { const name = textOf(item.name); return name ? { name, email: textOf(item.email) } : undefined; }), licence: textOf(licence?.text), licenceFile: textOf(licence?.path),
     dependencies: each(fields.dependencies, item => { const name = textOf(item.name), alias = textOf(item.alias); return name ? { id: alias ?? name, name, alias, version: textOf(item.version), locked: textOf(item.locked), repository: textOf(item.repository), condition: textOf(item.condition), included: yes(item.included) } : undefined; }),
     crds: each(fields.crds, item => { const name = textOf(item.name), path = textOf(item.path); return name && path ? { id: `${path}/${name}`, name, kind: textOf(item.kind), versions: texts(item.versions), path } : undefined; }),
     images: each(fields.images, item => { const image = textOf(item.image), path = textOf(item.path); return image && path ? { image, path } : undefined; }),

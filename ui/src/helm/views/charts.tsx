@@ -1,5 +1,7 @@
-import { Avatar, Button, Chip, CodeEditor, EmptyState, IconButton, InspectorPanel, ListRows, LoadingBody, Notice, SearchField, SectionCard, Stack, Text } from '@omniviewdev/kit';
+import { Button, Chip, CodeEditor, EmptyState, IconButton, InspectorPanel, ListRows, LoadingBody, Notice, SearchField, SectionCard, Stack, Text } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
+
+import { ChartMark, type ChartLook } from '../look';
 
 import type { ReleaseAct } from './facts';
 import { brief } from './operations';
@@ -9,14 +11,11 @@ import { age, amount } from './words';
 
 // The charts of a repository, and what is inside one of them. Nothing here knows why a person looks at them.
 
-export type FoundChart = { readonly name: string; readonly version?: string | undefined; readonly description?: string | undefined; readonly deprecated: boolean };
+export type FoundChart = ChartLook & { readonly version?: string | undefined; readonly description?: string | undefined; readonly deprecated: boolean };
 /** The charts that match a search in the index on this machine. `none`: the index was never fetched. */
 export type Found = { readonly state: 'reading' | 'failed' | 'none' } | { readonly state: 'ready'; readonly items: readonly FoundChart[]; /** How many match, listed or not. */ readonly matched: number; /** When the index was fetched. */ readonly refreshed?: string | undefined };
 /** A text out of the package of a chart. */
 export type ChartFile = { readonly state: 'reading' } | { readonly state: 'failed'; readonly reason: string } | { readonly state: 'ready'; readonly text: string };
-
-/** An index can name a picture on any server, which would learn who looks. So a chart has the letters of its name, in a colour that is always the same. */
-export const ChartMark = ({ name }: { readonly name: string }) => <Avatar name={name.replaceAll(/[-_.]+/g, ' ')} size={20} shape="square" />;
 
 type ListProps = { readonly found: Found; readonly search: string; readonly searchFor: (text: string) => void; /** The newest version goes with it. */ readonly choose: (chart: string, version: string) => void; readonly now: string; readonly fetchAgain: () => void };
 export function ChartList({ found, search, searchFor, choose, now, fetchAgain }: ListProps) {
@@ -27,15 +26,15 @@ export function ChartList({ found, search, searchFor, choose, now, fetchAgain }:
       : found.state === 'none' ? <Stack pad={12}><EmptyState compact icon="archive" title="No index yet" action={{ label: 'Fetch index', onSelect: fetchAgain }} /></Stack>
       : found.state === 'failed' ? <Stack pad={12}><Notice tone="warning" title="Index not read" /></Stack>
       : !items.length ? <Stack pad={12}><EmptyState compact icon="search-x" title={search ? 'No matching chart' : 'No charts'} /></Stack>
-      : <div className={styles.listed}><ListRows label="Charts" rows={items.map(({ name, version, description, deprecated }) => ({
-        id: name, icon: <ChartMark name={name} />, title: name, detail: description, onActivate: () => { choose(name, version ?? ''); },
+      : <div className={styles.listed}><ListRows label="Charts" rows={items.map(({ name, icon, sources, version, description, deprecated }) => ({
+        id: name, icon: <ChartMark chart={{ name, icon, sources }} />, title: name, detail: description, onActivate: () => { choose(name, version ?? ''); },
         meta: <span className={styles.facts}>{deprecated && <Chip tone="warning">Deprecated</Chip>}{version}</span> }))} /></div>}
     {more > 0 && <div className={styles.inset}><Text tone="muted" variant="caption">{`+${amount(more)} more`}</Text></div>}
   </SectionCard>;
 }
 /** The chart that is chosen, and the way to another one. */
-export const ChosenChart = ({ name, change, children }: { readonly name: string; readonly change: () => void; /** What there is to read of it. */ readonly children?: ReactNode }) => <SectionCard title="Chart">
-  <ListRows label="Chosen chart" rows={[{ id: name, icon: <ChartMark name={name} />, title: name, aside: <>{children}<Button size="row" variant="ghost" onClick={change}>Change chart</Button></> }]} /></SectionCard>;
+export const ChosenChart = ({ chart, change, children }: { readonly chart: ChartLook; readonly change: () => void; /** What there is to read of it. */ readonly children?: ReactNode }) => <SectionCard title="Chart">
+  <ListRows label="Chosen chart" rows={[{ id: chart.name, icon: <ChartMark chart={chart} />, title: chart.name, aside: <>{children}<Button size="row" variant="ghost" onClick={change}>Change chart</Button></> }]} /></SectionCard>;
 
 /** The readme beside the choice of a version. */
 export const Readme = ({ title, file, copy, close }: { readonly title: string; readonly file: ChartFile; readonly copy: ReleaseAct['copy']; readonly close: () => void }) =>

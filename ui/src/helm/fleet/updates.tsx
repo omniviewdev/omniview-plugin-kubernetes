@@ -2,6 +2,7 @@ import { Badge, Button, Checkbox, Chip, ColumnChooser, IdentityCell, InspectorPa
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { CHARTS_PAGE, chartTarget } from '../charts/model';
+import { CHART_VISUAL } from '../look';
 import { UPDATES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
 import { Collection, Totals, type Facet } from '../views/collection';
@@ -55,7 +56,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
   return [
     { id: 'pick', header: 'Select', fit: 'fixed', width: 34, hideHeader: true, required: true, cell: pick },
     { id: 'name', header: 'Chart', fit: 'id', lead: 40, text: line => line.group ? line.chart ?? 'Unknown' : `${' '.repeat(5)}${line.name}`, cell: line => line.group
-      ? <span className={styles.folded}><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
+      ? <span className={styles.folded}><ResourceGlyph visual={line.visual} type={CHART_VISUAL} fallback="archive" size={16} tone="blue" /><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
     { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions line={line} /> : line.version },
     { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
@@ -94,7 +95,7 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
       aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ id }) => id === offer.source)); }}>{`Use ${offer.label}`}</Button>,
     };
   };
-  return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} icon="package" meta={one ? `${first.clusterLabel} / ${first.namespace}` : plural(rows.length, 'release')} onClose={close}
+  return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} visual={{ visual: first.visual, ...(one ? releaseVisual : { type: CHART_VISUAL, fallback: 'archive' }) }} meta={one ? `${first.clusterLabel} / ${first.namespace}` : plural(rows.length, 'release')} onClose={close}
     rows={[{ label: 'Chart', value: first.chart }, { label: 'Installed', value: first.version }, { label: 'App version', value: first.app }]}>
     <Stack gap={12}>
       {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
@@ -117,7 +118,7 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
   const openAll = () => { for (const link of list.current?.querySelectorAll('a') ?? []) link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })); };
   return <InspectorPanel title="Reviews" icon="arrow-up" meta={plural(rows.length, 'release')} onClose={close}
     primary={{ label: `Open ${rows.length} in tabs`, onSelect: openAll, disabledReason: rows.length > TABS ? `${TABS} at most` : undefined }}>
-    <div ref={list}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, title: `${row.name} · ${row.clusterLabel}`, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></div>
+    <div ref={list}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: `${row.name} · ${row.clusterLabel}`, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></div>
   </InspectorPanel>;
 }
 
