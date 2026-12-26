@@ -111,7 +111,7 @@ describe('a certificate request', () => {
     await settle();
 
     const section = page.result.current.sections[0]!;
-    expect(section.kind === 'kv' ? section.rows[0] : undefined).toMatchObject({ label: 'Warning', cell: { kind: 'none' } });
+    expect(section.kind === 'kv' ? section.rows[0] : undefined).toMatchObject({ label: 'Warning', cell: { kind: 'none', reason: 'No built-in powerful identity; role bindings are not checked' } });
   });
 
   it('does not ask to approve a request that cannot be read, and still asks to deny it', async () => {

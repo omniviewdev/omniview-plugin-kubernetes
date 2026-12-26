@@ -76,7 +76,7 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
     priority: 10,
     rows: [
       // No warning is no claim that there is nothing to fear (a group of the cluster's own may rule it): the empty mark, and nothing moves.
-      ...(warnings.length === 0 ? [{ id: WARNINGS[0], label: 'Warning', cell: { kind: 'none' as const } }] : warnings.map((words, at) => row(WARNINGS[at], 'Warning', words))),
+      ...(warnings.length === 0 ? [{ id: WARNINGS[0], label: 'Warning', cell: { kind: 'none' as const, reason: 'No built-in powerful identity; role bindings are not checked' } }] : warnings.map((words, at) => row(WARNINGS[at], 'Warning', words))),
       ...ROWS.map(([id, label]) => row(id, label, facts?.[id] ?? missing)),
     ],
   };
