@@ -68,22 +68,18 @@ func drainPods(n int) string {
 	return fmt.Sprintf("%d Pods", n)
 }
 
-// drainHeld is the line of the Pods that stop a drain before anything is changed: how many, what lifts it, and the first of them by name. The read is not told
-// what stands in the form, so the line says what lifts it and stays true once the switch is on.
-func drainHeld(names []string, unless string) drainFact {
+// drainHeld is the line of the Pods that stop a drain before anything is changed: how many, and the first of them by name. The read is not told what stands
+// in the form, so the words say when they stop it and stay true once the switch that lifts it is on.
+func drainHeld(names []string) drainFact {
 	if len(names) == 0 {
 		return drainFact{value: "None"}
 	}
 	slices.Sort(names)
-	detail := "unless " + unless + " · " + names[0]
+	detail := drainPods(len(names)) + " · " + names[0]
 	if len(names) > 1 {
 		detail = fmt.Sprintf("%s +%d", detail, len(names)-1)
 	}
-	value := drainPods(len(names)) + " stop it"
-	if len(names) == 1 {
-		value = "1 Pod stops it"
-	}
-	return drainFact{value: value, detail: detail, tone: "error"}
+	return drainFact{value: "Stops drain if kept", detail: detail, tone: "error"}
 }
 
 // drainState says what a drain with the form's starting values would hit. A Pod's local data and a Pod without an owner stop such a drain until the form
@@ -141,7 +137,7 @@ func drainState(ctx context.Context, client *clients.ClientSet, input resource.A
 	}
 	said := map[string]drainFact{
 		"evicted": evicted, "stays": stays, "budgets": budgets,
-		"localData": drainHeld(scratch, "deleted"), "unowned": drainHeld(unowned, "evicted"),
+		"localData": drainHeld(scratch), "unowned": drainHeld(unowned),
 	}
 	text := func(s string) resource.Value { return resource.Value{Kind: "string", String: s} }
 	answer := make(map[string]resource.Value, len(said))

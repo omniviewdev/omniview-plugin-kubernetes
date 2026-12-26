@@ -97,8 +97,8 @@ func TestDrainStateSaysWhatADrainHitsBeforeItIsPressed(t *testing.T) {
 		"evicted":   {value: "5 Pods", detail: "if nothing stops it"},
 		"stays":     {value: "3 Pods", detail: "1 DaemonSet · 1 static · 1 finished"},
 		"budgets":   {value: "2 Pods wait", detail: "cart-pdb allows 0", tone: "error"},
-		"localData": {value: "1 Pod stops it", detail: "unless deleted · cache-0", tone: "error"},
-		"unowned":   {value: "1 Pod stops it", detail: "unless evicted · debug-x", tone: "error"},
+		"localData": {value: "Stops drain if kept", detail: "1 Pod · cache-0", tone: "error"},
+		"unowned":   {value: "Stops drain if kept", detail: "1 Pod · debug-x", tone: "error"},
 	}, drainFacts(t, client))
 }
 
@@ -110,7 +110,7 @@ func TestDrainStateNamesOnePodAndCountsTheRestAndSaysNoneWhereThereIsNone(t *tes
 		"stays":     {value: "None"},
 		"budgets":   {value: "None"},
 		"localData": {value: "None"},
-		"unowned":   {value: "3 Pods stop it", detail: "unless evicted · lone-1 +2", tone: "error"},
+		"unowned":   {value: "Stops drain if kept", detail: "3 Pods · lone-1 +2", tone: "error"},
 	}, drainFacts(t, client))
 }
 
