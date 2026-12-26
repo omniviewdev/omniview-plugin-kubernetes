@@ -54,7 +54,16 @@ func execLogin(config *rest.Config) (*login, error) {
 	if err != nil {
 		return nil, err
 	}
-	one := programMu(program)
+	one := programOf(program)
+	var waits atomic.Int32 // The calls of this login that run the program, or wait until it does not run for another connection.
+	hold := func() func() {
+		waits.Add(1)
+		done := one.begin(provider, loginLongest)
+		return func() {
+			waits.Add(-1)
+			done()
+		}
+	}
 	// client-go signs a request that is not sent: that has the program run where no login lasts, and once more where the answer is a 401.
 	sign := func(anew bool) (header string, ran bool, err error) {
 		request, err := http.NewRequest(http.MethodGet, server.String(), nil)
@@ -77,13 +86,11 @@ func execLogin(config *rest.Config) (*login, error) {
 	}
 	return &login{
 		ready: func() (string, bool, error) {
-			one.Lock()
-			defer one.Unlock()
+			defer hold()()
 			return sign(false)
 		},
 		renew: func() (string, error) {
-			one.Lock()
-			defer one.Unlock()
+			defer hold()()
 			good, bad := programRuns.good.Load(), programRuns.bad.Load()
 			header, ran, err := sign(true)
 			if ran || err != nil {
@@ -94,6 +101,11 @@ func execLogin(config *rest.Config) (*login, error) {
 			}
 			header, _, err = sign(false)
 			return header, err
+		},
+		end: func() {
+			if run := one.run.Load(); run != nil && waits.Load() > 0 {
+				run.end(provider)
+			}
 		},
 		base:   base,
 		server: server,
@@ -120,12 +132,12 @@ func (r *runsOfPrograms) Increment(code int, _ string) {
 
 func init() { metrics.ExecPluginCalls = &programRuns }
 
-// programMus has one lock for each program that client-go has, which keeps them for good too.
-var programMus sync.Map
+// loginPrograms has one for each program that client-go has, which keeps them for good too.
+var loginPrograms sync.Map
 
-func programMu(program *exec.Authenticator) *sync.Mutex {
-	one, _ := programMus.LoadOrStore(program, new(sync.Mutex))
-	return one.(*sync.Mutex)
+func programOf(program *exec.Authenticator) *loginProgram {
+	one, _ := loginPrograms.LoadOrStore(program, new(loginProgram))
+	return one.(*loginProgram)
 }
 
 func reachOf(config *rest.Config) func(context.Context) bool {

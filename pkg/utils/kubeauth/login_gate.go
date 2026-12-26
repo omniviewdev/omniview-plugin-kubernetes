@@ -61,6 +61,8 @@ type login struct {
 	ready func() (header string, ran bool, err error)
 	// renew makes one, whether the one there is lasts or not. Nil with ready.
 	renew func() (header string, err error)
+	// end ends the program that runs. Nil: there is none that could be ended.
+	end func()
 	// base reaches the API server and makes no login by itself. It signs what ready answers no header for.
 	base http.RoundTripper
 	// server is the API server.
@@ -88,6 +90,9 @@ type loginGate struct {
 	// busy is closed when the login that is being made or looked at is settled. running says that nothing is sent before.
 	busy    chan struct{}
 	running bool
+	// by is the login that is being made, or asked about. ended says that a person ended its program.
+	by    *login
+	ended bool
 	// settled counts the changes of the login. A request that began before the last one says nothing of it.
 	settled uint64
 	// failed is why there is no login (loginFailed).
@@ -190,6 +195,19 @@ func (g *loginGate) start() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.onLocked(pressed, "")
+}
+
+// end ends the program that is running for the login.
+func (g *loginGate) end() {
+	g.mu.Lock()
+	by := g.by
+	if by == nil || by.end == nil {
+		g.mu.Unlock()
+		return
+	}
+	g.ended = true
+	g.mu.Unlock()
+	go by.end()
 }
 
 // onLocked takes in what happened. What was asked before a change of the login says nothing of it after.
@@ -304,7 +322,7 @@ func (g *loginGate) pass(ctx context.Context, l *login, fresh time.Duration, pat
 			}
 			continue
 		}
-		g.busy, g.running = make(chan struct{}), true
+		g.busy, g.running, g.by = make(chan struct{}), true, l
 		if b.cluster != clusterAway {
 			g.onLocked(loginBegun, "")
 		}
@@ -339,7 +357,7 @@ func (g *loginGate) tryLocked(l *login, path string, due bool) (string, error) {
 
 func (g *loginGate) endLocked() {
 	close(g.busy)
-	g.busy, g.running = nil, false
+	g.busy, g.running, g.by, g.ended = nil, false, nil, false
 }
 
 // look looks for the cluster without a login.
@@ -387,7 +405,9 @@ func (g *loginGate) login(l *login, by func() (string, bool, error)) error {
 
 // madeLocked takes in how a login ended. There is no error where one is owed to a person who started the connection meanwhile.
 func (g *loginGate) madeLocked(header string, err error, lost, quick bool) error {
-	g.ran = g.now()
+	if g.ran = g.now(); g.ended {
+		g.ran, quick = time.Time{}, false // The next start does not wait, and this one is not made once more by itself.
+	}
 	if err == nil {
 		g.onLocked(loginMade, "")
 		g.header, g.made = header, g.now()
@@ -450,7 +470,7 @@ func (g *loginGate) settle(ctx context.Context, l *login, settled uint64, reques
 			}
 			continue
 		}
-		g.busy = make(chan struct{})
+		g.busy, g.by = make(chan struct{}), l
 		g.mu.Unlock()
 		type answer struct {
 			verdict verdict
