@@ -182,9 +182,10 @@ const charted = (charts: readonly DetailSection[], without: ReadonlyArray<{ read
 function linesOf(workload: HostRecord, pods: readonly HostRecord[] | undefined | null, desired: number) {
   const running = pods !== undefined && pods !== null && pods.length > 0;
   const of = running ? pods : [{ ...workload, record: { ...workload.record, body: member(member(workload.record.body, 'spec'), 'template') } } as HostRecord];
-  const times = running ? 1 : Math.max(desired, 1);
+  const times = running ? 1 : desired;
   return (field: 'requests' | 'limits', resource: 'cpu' | 'memory'): number | undefined => {
-    const one = together(of, field, resource);
+    // Scaled to none there is no Pod to bound: a line of one would stand across the hour of those that were.
+    const one = times === 0 ? undefined : together(of, field, resource);
     return one === undefined ? undefined : one * times;
   };
 }

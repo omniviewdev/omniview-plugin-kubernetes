@@ -68,7 +68,7 @@ export function rolloutSection(kind: WorkloadKind, workload: HostRecord, pods: r
     priority: ROLLOUT_PRIORITY,
     ...(revision === undefined ? {} : { label: `Revision ${revision}` }),
     // With no part the host draws no card, and everything under it would move up once the Pods are read.
-    parts: pods === undefined || parts.length === 0 ? [{ label: pods === undefined ? 'Reading Pods' : 'No Pods', value: 0, tone: 'neutral' }] : parts,
+    parts: pods === undefined || parts.length === 0 ? [{ label: pods === undefined ? 'Reading Pods' : 'Pods', value: 0, tone: 'neutral' }] : parts,
     max: Math.max(desired, sides.length),
     legend: 'row',
   };

@@ -248,13 +248,24 @@ describe('CPU and memory on the page of a workload', () => {
     // The Rollout card stays when there is no Pod to count: a card that goes moves everything under it.
     cleanup();
     const rollout = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined })).result.current.sections.find(({ id }) => id === 'rollout');
-    expect(rollout).toMatchObject({ parts: [{ label: 'No Pods', value: 0 }] });
+    expect(rollout).toMatchObject({ parts: [{ label: 'Pods', value: 0 }] });
 
     cleanup();
     host.phase = 'reading';
     host.waiting = true;
     host.history.clear();
     expect(lines()).toEqual([['Request 300 mCPU', 'Limit 1.5 cores'], ['Request 192 MiB', 'Limit 384 MiB']]);
+  });
+
+  it('draws no line across the hour of a workload that is scaled to none: the hour it had was not of one Pod', () => {
+    const workload = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web') }, spec: { replicas: 0, template: { spec: { containers: [{ name: 'app', resources }] } } } }, undefined, 'k8s:apps/deployments');
+    host.pods = [];
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-20), 0.8], [t(10), 0.8]]));
+    }
+    const charts = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined })).result.current.sections.filter((each) => each.kind === 'chart');
+
+    expect(charts.map((each) => [each.id, each.thresholds])).toEqual([['history-cpu', []], ['history-memory', []]]);
   });
 
   it('says from when it knows, where the source knows less than the hour', () => {
