@@ -4,7 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
+	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -146,36 +150,86 @@ func TestRolloutPresentationZeroAndSurge(t *testing.T) {
 	require.Equal(t, "pods", surge.Progress.Unit)
 }
 
-func TestRolloutReportsUnknownAfterObservationFailure(t *testing.T) {
+// A refusal ends the following at once. The workload that is not there was deleted.
+func TestRolloutEndsWhenItMayNotBeRead(t *testing.T) {
+	apps := schema.GroupResource{Group: "apps"}
 	for _, tc := range restartStreamCases() {
-		for _, failure := range []string{"watch expired", "pods inaccessible", "refresh not found"} {
+		for _, failure := range []string{"pods refused", "refresh refused", "refresh not found"} {
 			runRestartCase(t, tc.name+"/"+failure, func(t *testing.T) {
 				client, _ := tc.cluster()
-				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-				defer cancel()
+				verb, kind, err := "get", tc.name, error(apierrors.NewForbidden(apps, "work", nil))
 				switch failure {
-				case "pods inaccessible":
-					client.PrependReactor("list", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
-						return true, nil, io.ErrUnexpectedEOF
-					})
+				case "pods refused":
+					verb, kind = "list", "pods"
 				case "refresh not found":
-					client.PrependReactor("get", tc.name, func(ktesting.Action) (bool, runtime.Object, error) {
-						return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: tc.name}, "work")
-					})
+					err = apierrors.NewNotFound(apps, "work")
 				}
-
-				watcher, events, done := tc.startRestart(t, ctx, client)
-				switch failure {
-				case "watch expired":
-					watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonExpired})
-				case "pods inaccessible":
-					watcher.Modify(tc.object.DeepCopyObject())
+				client.PrependReactor(verb, kind, func(ktesting.Action) (bool, runtime.Object, error) { return true, nil, err })
+				_, events, done := tc.startRestart(t, t.Context(), client)
+				if failure == "refresh not found" {
+					require.Equal(t, "NOT_FOUND", resource.ErrorCode(<-done))
+				} else {
+					require.NoError(t, <-done)
+					expectEvent(t, events, sdkaction.EventUnknown)
 				}
-				require.NoError(t, <-done)
-				expectEvent(t, events, sdkaction.EventUnknown)
-				require.Empty(t, events, "loss of observation must not emit completion")
+				require.Empty(t, events)
 				requireSingleRestartPatch(t, client, tc.name)
 			})
+		}
+	}
+}
+
+// Whatever cuts the contact for some minutes, the rollout is followed on. The second failed read is told, once.
+func TestRolloutIsFollowedThroughALossOfContact(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		for _, failure := range []string{"watch", "pods", "workload", "expired login"} {
+			for _, regained := range []bool{true, false} {
+				runRestartCase(t, fmt.Sprintf("%s/%s/regained %t", tc.name, failure, regained), func(t *testing.T) {
+					client, _ := tc.cluster()
+					began := time.Now()
+					var cut atomic.Bool
+					fails := func(err error) ktesting.ReactionFunc {
+						return func(ktesting.Action) (bool, runtime.Object, error) { return cut.Load(), nil, err }
+					}
+					switch failure {
+					case "pods":
+						client.PrependReactor("list", "pods", fails(io.ErrUnexpectedEOF))
+					case "expired login":
+						client.PrependReactor("get", tc.name, fails(apierrors.NewUnauthorized("expired")))
+					default:
+						client.PrependReactor("get", tc.name, fails(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}))
+					}
+					watcher, events, done := tc.startRestart(t, t.Context(), client)
+					watcher.Modify(tc.object.DeepCopyObject())
+					expectEvent(t, events, sdkaction.EventProgress)
+					cut.Store(true)
+					if failure == "pods" { // They are read after a change.
+						watcher.Modify(tc.changed())
+					}
+					if failure == "watch" {
+						watcher.Error(&metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonInternalError})
+					}
+					if !regained {
+						var unknown interface{ ActionOutcomeUnknown() bool }
+						if err := <-done; err != nil { // Of a kind that is followed no longer than that.
+							require.ErrorAs(t, err, &unknown)
+						}
+						require.GreaterOrEqual(t, time.Since(began), 4*time.Minute)
+						return
+					}
+					time.Sleep(3 * time.Minute)
+					synctest.Wait()
+					require.Len(t, events, 1)
+					require.Equal(t, "No contact", (<-events).Activity.Message)
+					cut.Store(false)
+					require.Empty(t, (<-events).Activity.Message)
+					require.NoError(t, client.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: tc.name}, tc.complete(), "default"))
+					watcher.Modify(tc.complete())
+					require.NoError(t, <-done)
+					expectEvent(t, events, sdkaction.EventProgress)
+					expectEvent(t, events, sdkaction.EventComplete)
+				})
+			}
 		}
 	}
 }
@@ -237,66 +291,158 @@ func TestRolloutReadyPodsCountsOnlyRequestedReadyPods(t *testing.T) {
 	}
 }
 
-func TestRolloutReportsUnknownWhenTargetChanges(t *testing.T) {
+func TestRolloutSaysWhatBecameOfItsTarget(t *testing.T) {
 	for _, tc := range restartStreamCases() {
-		for _, replacement := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/replacement=%t", tc.name, replacement), func(t *testing.T) {
+		for _, change := range []string{"newer rollout", "another object", "scaled"} {
+			runRestartCase(t, tc.name+"/"+change, func(t *testing.T) {
 				client, _ := tc.cluster()
-				ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				watcher, events, done := tc.startRestart(t, ctx, client)
 
 				changed := tc.object.DeepCopyObject()
-				meta := changed.(metav1.Object)
-				if replacement {
+				meta := changed.(rolloutWorkload)
+				switch change {
+				case "another object":
 					meta.SetUID("replacement")
-				} else {
+				case "newer rollout":
+					rolloutTemplate(meta).Annotations["kubectl.kubernetes.io/restartedAt"] = "later"
+					fallthrough
+				default:
 					meta.SetGeneration(meta.GetGeneration() + 1)
 				}
 				watcher.Modify(changed)
-				require.NoError(t, <-done)
-				expectEvent(t, events, sdkaction.EventUnknown)
-				require.Empty(t, events)
+				switch change {
+				case "another object":
+					require.Equal(t, "NOT_FOUND", resource.ErrorCode(<-done))
+				case "newer rollout":
+					require.NoError(t, <-done)
+					event := <-events
+					require.Equal(t, sdkaction.EventCancelled, event.Type)
+					require.Equal(t, "Restart "+tc.kind+" work", event.Activity.Title)
+					require.Equal(t, "Replaced by a newer rollout.", event.Activity.Message)
+					require.NoError(t, resource.ValidateActivityPresentation(*event.Activity))
+				default:
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					select {
+					case err := <-done:
+						t.Fatalf("it ended: %v", err)
+					default:
+					}
+				}
 				requireSingleRestartPatch(t, client, tc.name)
 			})
 		}
 	}
 }
 
-func TestRolloutRefreshesReadyPodsWithoutWorkloadWatchEvents(t *testing.T) {
-	objects := rolloutPodFixtures("DaemonSet")
-	pod := objects[len(objects)-1].(*corev1.Pod)
-	pod.Status.Conditions[0].Status = corev1.ConditionFalse
-	workload := &appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{
-		Name: "work", Namespace: "default", UID: "workload", Generation: 2,
-	}}
-	client := fake.NewSimpleClientset(append(objects, workload)...)
-	watcher := watch.NewRaceFreeFake()
-	defer watcher.Stop()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+// requestsOfRollouts is what n rollouts in which nothing changes ask of the API server in the time between two moments.
+func requestsOfRollouts(t *testing.T, n int, between ...time.Duration) map[string]int {
+	t.Helper()
+	tc := restartStreamCases()[0]
+	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	observations, stop := rolloutObservations(ctx, watcher, time.Millisecond, func(ctx context.Context) (*appsv1.DaemonSet, error) {
-		return client.AppsV1().DaemonSets("default").Get(ctx, "work", metav1.GetOptions{})
+	streams := make([]*fake.Clientset, n)
+	for i := range streams {
+		streams[i], _ = tc.cluster()
+		tc.startRestart(t, ctx, streams[i])
+	}
+	time.Sleep(between[0])
+	synctest.Wait()
+	for _, client := range streams {
+		client.ClearActions()
+	}
+	time.Sleep(between[1] - between[0])
+	synctest.Wait()
+	asked := make(map[string]int)
+	for _, client := range streams {
+		for _, action := range client.Actions() {
+			asked[action.GetVerb()+" "+action.GetResource().Resource]++
+		}
+	}
+	return asked
+}
+
+// While the watch lives and nothing changes, the workload is read once a minute, and nothing else.
+func TestRolloutIsHardlyReadWhileNothingChanges(t *testing.T) {
+	for _, n := range []int{1, 100} {
+		runRestartCase(t, fmt.Sprint(n), func(t *testing.T) {
+			asked := requestsOfRollouts(t, n, 10*time.Minute, 70*time.Minute)
+			t.Logf("%d followed: %v in an hour", n, asked)
+			require.Equal(t, map[string]int{"get deployments": 60 * n}, asked)
+		})
+	}
+}
+
+// The server ends each watch after a while. It is opened again from what was read, and tells the next change at once.
+func TestRolloutIsWatchedAgainWhenTheWatchEnds(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		runRestartCase(t, tc.name, func(t *testing.T) {
+			client, _ := tc.cluster()
+			first, events, done := tc.startRestart(t, t.Context(), client)
+			second := watch.NewRaceFreeFake()
+			var from []string
+			client.PrependWatchReactor("*", func(action ktesting.Action) (bool, watch.Interface, error) {
+				from = append(from, action.(ktesting.WatchAction).GetWatchRestrictions().ResourceVersion)
+				return true, second, nil
+			})
+			time.Sleep(2 * time.Minute)
+			first.Stop()
+			time.Sleep(2 * time.Second)
+			synctest.Wait()
+			require.Equal(t, []string{"42"}, from)
+			expectEvent(t, events, sdkaction.EventProgress)
+			began := time.Now()
+			second.Modify(tc.complete())
+			require.NoError(t, <-done)
+			require.Zero(t, time.Since(began))
+		})
+	}
+}
+
+// One that is ended at once each time is not asked in a loop.
+func TestRolloutAsksForAWatchThatNeverLastsWithPauses(t *testing.T) {
+	tc := restartStreamCases()[0]
+	runRestartCase(t, tc.name, func(t *testing.T) {
+		client, _ := tc.cluster()
+		watcher, _, _ := tc.startRestart(t, t.Context(), client)
+		client.ClearActions()
+		watcher.Stop() // Also what each later watch answers.
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		watches := 0
+		for _, action := range client.Actions() {
+			if action.GetVerb() == "watch" {
+				watches++
+			}
+		}
+		require.InDelta(t, 60, watches, 5)
 	})
-	defer stop()
-	for _, expected := range []int32{2, 3} {
-		select {
-		case observation, ok := <-observations:
-			require.True(t, ok)
-			require.NoError(t, observation.err)
-			require.Equal(t, watch.Modified, observation.event.Type)
-			ready, err := rolloutReadyPods(ctx, client, "DaemonSet", observation.event.Object.(metav1.Object), "requested")
+}
+
+// A Pod that is not ready for a moment changes nothing of its workload, so no watch event says that it is ready again.
+func TestRolloutEndsWhenTheLastPodIsReadyThoughItsWorkloadSaysNothing(t *testing.T) {
+	for _, tc := range restartStreamCases() {
+		runRestartCase(t, tc.name, func(t *testing.T) {
+			client, _ := tc.cluster()
+			pods, err := client.CoreV1().Pods("default").List(t.Context(), metav1.ListOptions{})
 			require.NoError(t, err)
-			require.Equal(t, expected, ready)
-		case <-ctx.Done():
-			t.Fatal("pod readiness did not refresh without a workload event")
-		}
-		if expected == 2 {
-			pod = pod.DeepCopy()
+			pod := pods.Items[0].DeepCopy()
+			pod.Status.Conditions[0].Status = corev1.ConditionFalse
+			_, err = client.CoreV1().Pods("default").UpdateStatus(t.Context(), pod, metav1.UpdateOptions{})
+			require.NoError(t, err)
+			require.NoError(t, client.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: tc.name}, tc.complete(), "default"))
+			watcher, events, done := tc.startRestart(t, t.Context(), client)
+			watcher.Modify(tc.complete())
+			require.Equal(t, "2", (<-events).Activity.Progress.Current)
 			pod.Status.Conditions[0].Status = corev1.ConditionTrue
-			_, err := client.CoreV1().Pods("default").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+			_, err = client.CoreV1().Pods("default").UpdateStatus(t.Context(), pod, metav1.UpdateOptions{})
 			require.NoError(t, err)
-		}
+			require.NoError(t, <-done)
+			expectEvent(t, events, sdkaction.EventProgress)
+			expectEvent(t, events, sdkaction.EventComplete)
+		})
 	}
 }
 
