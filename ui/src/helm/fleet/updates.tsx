@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, Chip, ColumnChooser, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { CHARTS_PAGE, chartTarget } from '../charts/model';
@@ -56,7 +56,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
   return [
     { id: 'pick', header: 'Select', fit: 'fixed', width: 34, hideHeader: true, required: true, cell: pick },
     { id: 'name', header: 'Chart', fit: 'id', lead: 40, text: line => line.group ? line.chart ?? 'Unknown' : `${' '.repeat(5)}${line.name}`, cell: line => line.group
-      ? <span className={styles.folded}><ResourceGlyph visual={line.visual} type={CHART_VISUAL} fallback="archive" size={16} tone="blue" /><Button variant="ghost" size="row" icon={line.group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}>{line.chart ?? 'Unknown'}</Button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
+      ? <span className={styles.folded}><button type="button" className={styles.fold} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}><Icon name={line.group.open ? 'chevron-down' : 'chevron-right'} /><ResourceGlyph visual={line.visual} type={CHART_VISUAL} fallback="archive" size={20} tone="blue" decorative /><span>{line.chart ?? 'Unknown'}</span></button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
     { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions line={line} /> : line.version },
     { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
