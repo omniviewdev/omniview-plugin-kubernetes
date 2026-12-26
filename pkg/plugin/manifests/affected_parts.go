@@ -359,28 +359,37 @@ func (w way) covers(host string) bool {
 	return wild && ok && label != "" && (w.deep || !strings.Contains(label, "."))
 }
 
-// How a way that is gone goes on for its Service.
+// How a way that is gone goes on for its Service, the worst last.
 type goesOn int
 
 const (
-	endsHere  goesOn = iota // the Service has the host no more
-	asBefore                // by the same path, port and class or Gateway
-	otherwise               // by another one
+	asBefore  goesOn = iota // by the same path, port and class or Gateway
 	notKnown                // that is up to the program that answers there
+	otherwise               // by another way that comes, or by another port
+	lessPaths               // the Service has the host by other paths, and it had them before
+	endsHere                // it has the host no more
 )
 
-// still says how a host leads to its Service after the change.
-func (c closing) still(others map[way]bool) goesOn {
+// still says how a host leads to its Service after the change. opened are the ways that come with it.
+func (c closing) still(others, opened map[way]bool) goesOn {
 	out := endsHere
 	for w := range others {
 		if w.service != c.service || !w.covers(c.host) {
 			continue
 		}
-		next := otherwise
-		if w.match == c.match && w.class == c.class && w.port == c.port {
-			if next = asBefore; w.as != c.as {
+		next := lessPaths
+		switch {
+		case w.class != c.class:
+			next = notKnown // Nobody here knows who serves that class.
+		case w.match == c.match || w.under(c.way, others):
+			switch next = asBefore; {
+			case w.port != c.port:
+				next = otherwise
+			case w.as != c.as:
 				next = notKnown // Another share of the requests, or another filter.
 			}
+		case opened[w]:
+			next = otherwise
 		}
 		if w.host != c.host { // A rule for the host itself goes before a wider one.
 			for o := range others {
@@ -394,14 +403,30 @@ func (c closing) still(others map[way]bool) goesOn {
 				next = notKnown // Whether what it does not have goes to the wider one differs.
 			}
 		}
-		switch {
-		case next == asBefore:
-			return asBefore
-		case next == otherwise, next == notKnown && out == endsHere:
-			out = next
-		}
+		out = min(out, next)
 	}
 	return out
+}
+
+// under says that the requests of a path which is gone go to this way now, as its path is a prefix of it, and nobody else
+// has a longer one.
+func (w way) under(gone way, others map[way]bool) bool {
+	if gone.deep || !w.leadsFor(gone) {
+		return false
+	}
+	for o := range others {
+		if o.service != w.service && o.host == w.host && o.class == w.class && o.leadsFor(gone) && len(o.match) >= len(w.match) {
+			return false
+		}
+	}
+	return true
+}
+
+func (w way) leadsFor(gone way) bool {
+	kind, path, _ := strings.Cut(w.match, " ")
+	_, at, _ := strings.Cut(gone.match, " ")
+	path = strings.TrimSuffix(path, "/")
+	return kind == "Prefix" && !w.deep && (at == path || strings.HasPrefix(at, path+"/")) || w.match == gone.match
 }
 
 // waysOf reads the ways of an Ingress or an HTTPRoute. numbers are the ports of the Services of the change by their name.
@@ -593,6 +618,12 @@ func plainCopy(value any) any {
 // reach follows each way that is gone to its end: the Service that nobody reaches any more by that host, somebody else
 // who still leads to it, or a Service that goes too. others are the ways of everybody after the change.
 func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
+	opened := make(map[way]bool)
+	for _, ways := range a.opened {
+		for _, w := range ways {
+			opened[w] = true
+		}
+	}
 	told := make(map[Key]int)
 	loose := make(map[string]bool)
 	for _, c := range a.closings {
@@ -604,7 +635,7 @@ func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
 			loose[c.by] = true // Nobody looked at the Service, or at who else leads to it.
 			continue
 		}
-		on := c.still(others)
+		on := c.still(others, opened)
 		if on == notKnown {
 			loose[c.by] = true
 		}
@@ -616,8 +647,11 @@ func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
 			if !slices.Contains(e.by, c.by) {
 				e.by = append(slices.Clip(e.by), c.by)
 			}
-			if e.kind == OtherEntry && on == endsHere {
-				e.kind, e.field = LosesHost, c.field
+			if rank := map[EffectKind]goesOn{OtherEntry: otherwise, LosesPath: lessPaths, LosesHost: endsHere, Unreached: endsHere}; on > rank[e.kind] {
+				e.kind, e.field = LosesPath, c.field
+				if on == endsHere {
+					e.kind = LosesHost
+				}
 			}
 			continue
 		}
@@ -625,17 +659,21 @@ func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
 		kind := Unreached
 		if on == otherwise {
 			kind = OtherEntry
+		} else if on == lessPaths {
+			kind = LosesPath
 		} else if slices.ContainsFunc(slices.Collect(maps.Keys(others)), func(w way) bool { return w.service == c.service }) || a.outside[c.service] {
 			kind = LosesHost
 		}
 		a.effects = append(a.effects, effect{kind: kind, object: object, by: []string{c.by}, count: 1, field: c.field})
 	}
 	for id, parts := range a.parts {
-		// A way that is new is followed where it is told as the other entry of its Service. Any other one takes requests from
-		// whoever had them, and nobody looked who that is.
+		// A way that is new is followed where the Service that had it is told, or where it is told as the other entry of its
+		// own Service. Any other one takes requests from whoever had them, and nobody looked who that is.
 		news := slices.ContainsFunc(a.opened[id], func(w way) bool {
-			at, ok := told[w.service]
-			return !ok || !slices.Contains(a.effects[at].by, id) || !slices.ContainsFunc(a.closings, func(c closing) bool { return c.by == id && c.host == w.host && c.service == w.service })
+			return !slices.ContainsFunc(a.closings, func(c closing) bool {
+				at, ok := told[c.service]
+				return ok && c.by == id && slices.Contains(a.effects[at].by, id) && c.host == w.host && (c.service == w.service || c.match == w.match && c.class == w.class)
+			})
 		})
 		if !loose[id] && !news {
 			a.open.settle(id, parts...)

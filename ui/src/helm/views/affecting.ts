@@ -16,6 +16,7 @@ const kinds = {
   target: { label: count => `${amount(count)} ${count === 1 ? 'loses its target' : 'lose their target'}`, tone: 'error' },
   spare: { label: count => `${amount(count)} without a spare Pod`, tone: 'warning' },
   host: { label: count => `${amount(count)} ${count === 1 ? 'loses' : 'lose'} a host`, tone: 'warning' },
+  path: { label: count => `${amount(count)} ${count === 1 ? 'loses' : 'lose'} a path`, tone: 'warning' },
   unscaled: { label: count => `${amount(count)} no longer ${count === 1 ? 'scales' : 'scale'}`, tone: 'warning' },
   idle: { label: count => `${amount(count)} no longer ${count === 1 ? 'runs' : 'run'}`, tone: 'warning' },
   leads: { label: count => `${amount(count)} ${count === 1 ? 'leads' : 'lead'} to other Pods`, tone: 'neutral' },
@@ -75,6 +76,7 @@ export function wordOf({ kind, count, replicas, range, field }: Effect): string 
     case 'target': return 'Loses its target';
     case 'unreached': return 'No longer reached';
     case 'host': return 'Loses a host';
+    case 'path': return 'Loses a path';
     case 'leads': return 'Leads to other Pods';
     case 'fewer': return 'Leads to fewer Pods';
     case 'entry': return 'Other entry';

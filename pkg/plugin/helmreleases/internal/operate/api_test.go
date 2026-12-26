@@ -92,14 +92,16 @@ type call struct {
 func (c call) String() string { return strings.TrimSpace(c.verb + " " + c.resource + " " + c.name) }
 
 var served = map[string][]string{ // group version: kind resource
-	"v1":                   {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts"},
+	"v1":                   {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
 	"apps/v1":              {"Deployment deployments", "ReplicaSet replicasets", "StatefulSet statefulsets", "DaemonSet daemonsets"},
-	"networking.k8s.io/v1": {"Ingress ingresses"},
+	"networking.k8s.io/v1": {": {", "Ingress ingresses"},
 	"autoscaling/v2":       {"HorizontalPodAutoscaler horizontalpodautoscalers"},
 	"batch/v1":             {"Job jobs", "CronJob cronjobs"},
 	"db.test/v1":           {"Database databases"},
 
 	"admissionregistration.k8s.io/v1": {"ValidatingWebhookConfiguration validatingwebhookconfigurations"},
+
+	"storage.k8s.io/v1": {"StorageClass storageclasses"},
 
 	"apiextensions.k8s.io/v1":      {"CustomResourceDefinition customresourcedefinitions"},
 	"rbac.authorization.k8s.io/v1": {"ClusterRole clusterroles", "ClusterRoleBinding clusterrolebindings", "Role roles", "RoleBinding rolebindings"},
@@ -128,7 +130,7 @@ func (a *api) kinds() map[string][]string {
 }
 
 func inNoNamespace(kind string) bool {
-	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || strings.HasSuffix(kind, "WebhookConfiguration")
+	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || kind == "Node" || kind == "StorageClass" || kind == "IngressClass" || strings.HasSuffix(kind, "WebhookConfiguration")
 }
 
 func newAPI(t *testing.T) *api {
@@ -269,6 +271,8 @@ func (a *api) discover(w http.ResponseWriter, path string) bool {
 type taped struct {
 	what   string
 	writes bool
+	accept string
+	body   []byte
 }
 
 // changes says that a real API server would keep what a request does. It shares no code with what sends them.
@@ -328,7 +332,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sent, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(sent))
 	a.mu.Lock()
-	a.tape = append(a.tape, taped{r.Method + " " + r.URL.RequestURI(), changes(r, sent)})
+	a.tape = append(a.tape, taped{r.Method + " " + r.URL.RequestURI(), changes(r, sent), r.Header.Get("Accept"), sent})
 	a.mu.Unlock()
 	if a.blind != "" && strings.HasPrefix(path, a.blind) {
 		answer(w, 500, problem(500, "InternalError", "PRIVATE"))

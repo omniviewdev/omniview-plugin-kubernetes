@@ -31,7 +31,7 @@ export function RollbackReview(props: ReleaseProps) {
   const options = optionsIn(params, 'rollback'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
   const input = useMemo(() => storage && to ? { to, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [to, wait, timeout, onFailure, storage]);
   const planning = usePlan(plugin, subject, PLAN_ROLLBACK, input, useCallback((answer: Value) => rollbackPlanOf(answer, release, to), [release, to]));
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, about: `${release.namespace}/${release.name}` });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, noted: params.note ?? '', about: `${release.namespace}/${release.name}` });
   const asked = textOf(planning.plan, params), chosen = useKept(asked?.chosen);
   const texts = { before: useStored(plugin, subject, release, asked?.before, chosen), after: useStored(plugin, subject, release, asked?.after, chosen) };
   const affected = useAffected(plugin, subject, planning.plan?.id);

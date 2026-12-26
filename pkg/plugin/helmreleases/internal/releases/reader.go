@@ -86,6 +86,8 @@ type Release struct {
 	Name, Namespace, Status, Chart, ChartVersion, AppVersion, Updated string
 	// Description is Helm's own sentence about this revision, without what others put into it.
 	Description string
+	// Note is what a person gave this revision in Omniview.
+	Note string
 	// InstalledIn is the namespace that the release was installed into, when it is not the one that holds its
 	// records: Flux keeps those beside its own object.
 	InstalledIn string
@@ -121,6 +123,9 @@ func (r Release) Object() map[string]any {
 		out["updated"], out["description"] = r.Updated, r.Description
 		if r.By != "" {
 			out["by"] = r.By
+		}
+		if r.Note != "" {
+			out["note"] = r.Note
 		}
 		if r.InstalledIn != "" {
 			out["installedIn"] = r.InstalledIn
@@ -193,6 +198,8 @@ type mark struct {
 	status string
 	// mislabeled is an object whose labels contradict its name, so its record is not trusted.
 	mislabeled bool
+	// note binds the text of the record to a person who wrote it here.
+	note string
 }
 
 // marks is what the metadata says is stored: every revision of every release in a scope.
@@ -416,7 +423,7 @@ func markOf(s *metav1.PartialObjectMetadata, scope Scope) (Key, int, mark, bool)
 	if status == "" {
 		status = statusUnknown
 	}
-	return k, revision, mark{s.UID, s.ResourceVersion, status, s.Labels["version"] != version}, true
+	return k, revision, mark{s.UID, s.ResourceVersion, status, s.Labels["version"] != version, manifests.Clip(s.Labels[NoteLabel], manifests.MaxText)}, true
 }
 
 func cutLast(text, separator string) (before, after string, ok bool) {
@@ -513,12 +520,13 @@ func (r *summary) elsewhere(storage string) string {
 	return r.Namespace
 }
 
-func (r *summary) release(storage string) Release {
+func (r *summary) release(storage, mark string) Release {
 	chart := r.Chart.Metadata
+	note, described := noteIn(r.Info.Description, mark, r.Name)
 	return Release{
 		Name: r.Name, Namespace: storage, InstalledIn: r.elsewhere(storage), Revision: r.Version, Status: manifests.Clip(r.Info.Status, manifests.MaxText), Payload: PayloadRead,
 		Chart: manifests.Clip(chart.Name, manifests.MaxText), ChartVersion: manifests.Clip(chart.Version, manifests.MaxText), AppVersion: manifests.Clip(chart.AppVersion, manifests.MaxText),
-		Updated: r.Info.LastDeployed.String(), Description: sentence(r.Info.Description, r.Name),
+		Updated: r.Info.LastDeployed.String(), Description: described, Note: note,
 	}
 }
 
@@ -548,7 +556,7 @@ func project(s entry, limit int) (Release, []byte) {
 	case record.Info.Status == "" || record.Chart.Metadata.Name == "":
 		return unreadable(s.key, s.revision, problemDamaged), body
 	}
-	out := record.release(s.key.Namespace)
+	out := record.release(s.key.Namespace, s.mark.note)
 	out.By = s.by
 	return out, body
 }

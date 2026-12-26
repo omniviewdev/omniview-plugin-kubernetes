@@ -67,7 +67,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const planning = unreached ? { ...made, making: false, refused: unreached } : made, { plan, refused, making } = planning;
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, input, about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, input, noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
 
   // Nothing here reads a chart of a registry, so it says nothing of its logo.
   const visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : undefined);

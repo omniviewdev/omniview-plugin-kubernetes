@@ -28,7 +28,8 @@ const (
 	LosesPods     EffectKind = "pods"      // a Service that leads to no Pod any more, or to none of a port
 	Unreached     EffectKind = "unreached" // the last way in by a host goes
 	LosesHost     EffectKind = "host"      // one way in goes, and another one stays
-	OtherEntry    EffectKind = "entry"     // a host leads to it by another path, port, class or Gateway
+	LosesPath     EffectKind = "path"      // a path of a host goes, and others stay
+	OtherEntry    EffectKind = "entry"     // a host leads to it by another path or port
 	LosesTarget   EffectKind = "target"    // what it names goes
 	Unscaled      EffectKind = "unscaled"  // its autoscaler goes
 	Idle          EffectKind = "idle"      // a CronJob that makes no Job any more
@@ -46,7 +47,7 @@ const (
 	VolumesRemain EffectKind = "kept"      // claims that nobody deletes
 )
 
-var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, LosesHost, Unscaled, Idle, Leads, Fewer, OtherEntry, OtherPort, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
+var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, LosesHost, LosesPath, Unscaled, Idle, Leads, Fewer, OtherEntry, OtherPort, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
 
 // Touched is one object of a change, before and after it. Before is nil for one that is not there, After for one that
 // goes.

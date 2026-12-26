@@ -527,6 +527,9 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		}
 		return `{"spec":{"rules":[{"host":"shop.test","http":{"paths":[` + strings.Join(list, ",") + `]}}]}}`
 	}
+	prefixed := func(body string) string { return strings.ReplaceAll(body, `{"path"`, `{"pathType":"Prefix","path"`) }
+	renamed := touch(t, "Ingress", "new", ``, paths("/=web", "/api=api"))
+	renamed.APIVersion = "networking.k8s.io/v1"
 	shares := func(all ...string) string {
 		list := make([]string, len(all))
 		for i, one := range all {
@@ -565,7 +568,7 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		"to another Pod of a set":           {[]Touched{one, touch(t, "Service", "web", onPod("web-0"), onPod("web-1"))}, map[string][]string{"Pod": set}, "leads Service/web", ""},
 		"to the Pods with another role":     {[]Touched{one, touch(t, "Service", "web", role("primary"), role("replica"))}, map[string][]string{"Pod": set}, "leads Service/web", ""},
 		"to one Pod of all":                 {[]Touched{one, touch(t, "Service", "web", service("web", p80), role("primary"))}, map[string][]string{"Pod": set}, "fewer Service/web", ""},
-		"an Ingress of another class stays": {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("internal", "80")[1:]}}, "entry Service/web", ""},
+		"an Ingress of another class stays": {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("internal", "80")[1:]}}, "", "Ingress/in rule"},
 		"an Ingress to another port stays":  {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("public", "81")[1:]}}, "entry Service/web", ""},
 		"an Ingress as good stays":          {[]Touched{web, front, ingress(classed("public", "80"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"b"},` + classed("public", "80")[1:]}}, "", ""},
 		"a Service with a door of its own":  {[]Touched{web, same("Service", "web", `{"spec":{"type":"LoadBalancer","selector":{"app":"web"},"ports":[`+p80+`]}}`), ingress(classed("public", "80"), ``)}, nil, "host Service/web", ""},
@@ -604,7 +607,10 @@ func TestAWayIsFollowedToItsEnd(t *testing.T) {
 		"one path of two has another name":    {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/v2=api"))}, nil, "entry Service/api", ""},
 		"one path more":                       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web", "/api=api", "/docs=web"))}, nil, "", "Ingress/in rule"},
 		"one path less":                       {[]Touched{front, back, ingress(paths("/=web", "/api=api"), paths("/=web"))}, nil, "unreached Service/api", ""},
-		"one path of two to the other":        {[]Touched{front, back, ingress(paths("/=web", "/x=web", "/api=api"), paths("/=web", "/x=api", "/api=api"))}, nil, "entry Service/web", "Ingress/in rule"},
+		"one path of two to the other":        {[]Touched{front, back, ingress(paths("/=web", "/x=web", "/api=api"), paths("/=web", "/x=api", "/api=api"))}, nil, "path Service/web", ""},
+		"one path of two of a Service":        {[]Touched{front, back, ingress(paths("/a=web", "/x=web", "/api=api"), paths("/a=web", "/api=api"))}, nil, "path Service/web", ""},
+		"a path that a wider one has too":     {[]Touched{front, back, ingress(prefixed(paths("/=web", "/x=web", "/api=api")), prefixed(paths("/=web", "/api=api")))}, nil, "", ""},
+		"an Ingress with another name":        {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``), renamed}, nil, "", "Ingress/new rule"},
 		"a twin with all paths stays":         {[]Touched{front, back, ingress(paths("/=web", "/api=api"), ``)}, map[string][]string{"Ingress": {`{"metadata":{"name":"twin"},` + paths("/=web", "/api=api")[1:]}}, "", ""},
 		"a route by another path":             {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=web:1", "/v2=api:1"))}, nil, "entry Service/api", ""},
 		"a route that changes its paths":      {[]Touched{front, back, gateway(shares("/=web:1", "/api=api:1"), shares("/=api:1", "/api=web:1"))}, nil, "entry Service/api,entry Service/web", ""},

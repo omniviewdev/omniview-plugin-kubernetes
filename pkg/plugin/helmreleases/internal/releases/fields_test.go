@@ -480,6 +480,25 @@ func TestHelmsOwnSentenceIsToldAndNothingElse(t *testing.T) {
 	}
 }
 
+func TestOnlyANoteThatWasWrittenHereIsTold(t *testing.T) {
+	for _, c := range []struct{ text, marked, note, said string }{
+		{"Fix the rounding", "Fix the rounding", "Fix the rounding", ""},
+		{"Rollback to 3: Fix the rounding", "Rollback to 3: Fix the rounding", "Fix the rounding", "Rollback to 3"},
+		{"Deployed with https://ci:hunter2@git.test/x", "", "", manifests.Withheld},
+		{"--set db.password=hunter2", "Fix the rounding", "", manifests.Withheld}, // Helm copied the label of the revision before.
+		{"Upgrade complete", "Fix the rounding", "", "Upgrade complete"},
+		{"superseded by new release", "", "", manifests.Withheld},
+	} {
+		mark := ""
+		if c.marked != "" {
+			mark = NoteMark(c.marked)
+		}
+		if note, said := noteIn(c.text, mark, "checkout"); note != c.note || said != c.said {
+			t.Errorf("%q: %q, %q", c.text, note, said)
+		}
+	}
+}
+
 func TestNotesTellOnlyTheTextOfTheChart(t *testing.T) {
 	template := "{{- if .Values.on }}\nThank you for installing {{ .Chart.Name }}.\n{{- end }}\n\n  Password: {{ .Values.password }}\nOpen http://{{ .Values.host }}/login now\nDone.\n{{ include \"more\" . }}\n"
 	body, err := json.Marshal(map[string]any{"chart": map[string]any{"templates": []any{

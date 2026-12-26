@@ -68,6 +68,9 @@ type Options struct {
 	// Accept are the yeses of the person, as the checks of a plan ask for them. Each names what it was for: the objects by
 	// their uids, and the data that goes. It holds for nothing else.
 	Accept []string
+	// Note is what the new revision says of itself once it is deployed, in place of Helm's own sentence. Everybody who
+	// can read the record can read it. It comes with the start, so no plan has one.
+	Note string
 	// Strategy is what an upgrade does with the values of the release.
 	Strategy string
 	// New is set for an install.
@@ -83,6 +86,9 @@ func (o Options) answer() map[string]any {
 	out := map[string]any{"wait": o.Wait, "timeoutSeconds": int64(o.Timeout / time.Second), "onFailure": o.OnFailure, "accept": manifests.List(o.Accept)}
 	if o.Strategy != "" {
 		out["strategy"] = o.Strategy
+	}
+	if o.Note != "" {
+		out["note"] = o.Note
 	}
 	if o.New != nil {
 		out["createNamespace"], out["skipCrds"] = o.New.CreateNamespace, o.New.SkipDefinitions
@@ -219,9 +225,16 @@ type check struct {
 	line   int
 	// until is when it passes by itself.
 	until time.Time
+	// live says that this is about what the cluster has at the moment, which moves all the time. It makes no other plan.
+	live bool
+	// missing are the ids of what is not in the cluster. grave says that Pods wait for it.
+	missing []string
+	grave   bool
 }
 
-func (c check) stops() bool { return c.blocks && (c.state == fail || c.insists) }
+// stops says that nothing can start. What the cluster has at the moment never stops a change, whatever the check says: only
+// the cluster knows all that can still come.
+func (c check) stops() bool { return c.blocks && !c.live && (c.state == fail || c.insists) }
 
 const (
 	pass = "pass"
@@ -238,6 +251,9 @@ func (c check) answer() map[string]any {
 	}
 	if len(c.anew) != 0 {
 		out["anew"] = manifests.List(c.anew)
+	}
+	if c.live {
+		out["missing"], out["grave"] = manifests.List(c.missing), c.grave && c.state == fail
 	}
 	if len(c.places) != 0 {
 		out["places"] = c.places
@@ -317,8 +333,12 @@ type work struct {
 	made  *Run
 	going string
 	reach *reach
-	sets  []set
-	stay  []string
+	// seen is what the nodes hold, which plans share for a short time.
+	seen *occupied
+	// roomFound is how much the nodes have, and how much this asks for.
+	roomFound map[string]any
+	sets      []set
+	stay      []string
 }
 
 // within runs f with what a plan may use of the connection, until f returns or ctx ends.
@@ -375,7 +395,7 @@ func (o *Operations) Plan(ctx context.Context, from host.Connection, key Key, op
 
 func (o *Operations) plan(ctx context.Context, from host.Connection, w *work) (answer map[string]any, err error) {
 	err = within(ctx, from, func(ctx context.Context, access way.Looking) error {
-		w.ctx, w.from = ctx, access
+		w.ctx, w.from, w.seen = ctx, access, &o.occupied
 		if err := w.do(o.running(w.key)); err != nil {
 			return err
 		}
@@ -522,6 +542,13 @@ func (w *work) look(running bool) error {
 		return err
 	}
 	w.judge()
+	var asked *starting
+	if w.op == upgrades {
+		if asked, err = w.asksWhatPodsNeed(); err != nil {
+			return err
+		}
+		defer asked.leaves()
+	}
 	if err := w.plannedHooks(); err != nil {
 		return err
 	}
@@ -540,7 +567,10 @@ func (w *work) look(running bool) error {
 	w.warn()
 	w.warnOfReach()
 	if w.op == upgrades {
-		return w.beside()
+		if err := w.beside(); err != nil {
+			return err
+		}
+		asked.tells(w)
 	}
 	return nil
 }
@@ -1485,6 +1515,12 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 			w.reach = &reach{}
 		}
 		answer["reach"] = w.reach.answer()
+	}
+	if w.op == installs || w.op == upgrades {
+		answer["room"] = nil
+		if w.roomFound != nil {
+			answer["room"] = w.roomFound
+		}
 	}
 	switch w.op {
 	case installs:

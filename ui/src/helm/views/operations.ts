@@ -23,7 +23,11 @@ export type Options = {
   readonly keepHistory?: boolean | undefined; readonly skipHooks?: boolean | undefined;
   /** The checks that a person accepted, for that one plan. */
   readonly accept?: readonly string[] | undefined;
+  /** What the new revision says of itself. It is stored in the release. */
+  readonly note?: string | undefined;
 };
+/** The most characters that Helm stores as a note. */
+export const NOTE_LIMIT = 256;
 export const usual: Options = { wait: 'workloads', timeout: 300, onFailure: 'leave' };
 /** `unknown` can block too: `blocks` says whether it is in the way. */
 export type Check = {
@@ -38,6 +42,12 @@ export type Check = {
   readonly needs: readonly string[];
   /** What it is about. */
   readonly objects: readonly ObjectId[];
+  /** What the cluster does not have. */
+  readonly missing?: readonly ObjectId[] | undefined;
+  /** It is about what the cluster has at the moment, which moves all the time: no two plans are compared by it. */
+  readonly live?: boolean | undefined;
+  /** Pods wait for it, as far as anybody can know. It stops nobody. */
+  readonly grave?: boolean | undefined;
   /** The values that the schema of a chart refuses, and why. */
   readonly places?: readonly { readonly path: string; readonly text: string }[] | undefined;
   /** Where the text of the values is no YAML, counted from 1. */
@@ -122,6 +132,9 @@ export type Reached = {
   readonly rights: readonly Right[]; readonly unknown: readonly Unjudged[];
 };
 type Reaching = { readonly reach?: Reached | undefined };
+/** What the nodes have of one thing, and what a change asks for: thousandths of a core, or bytes. */
+export type RoomOf = { readonly allocatable: number; /** Undefined where nobody could read the Pods. */ readonly requested?: number | undefined; /** The most that one node has free. */ readonly largest?: number | undefined; /** Below zero when it gives some back. */ readonly asks: number; /** Whether any Pod says how much it needs. */ readonly set: boolean };
+export type Room = { readonly nodes: number; /** When the cluster was read: plans share that for half a minute. */ readonly read?: string | undefined; readonly cpu: RoomOf; readonly memory: RoomOf; /** Of the volumes that are made, in bytes. */ readonly storage: number };
 export type RollbackPlan = Revising & Reaching & {
   readonly operation: 'rollback'; readonly target: Mark; readonly left: readonly Left[];
   /** How many more things stay than `left` names. */
@@ -165,13 +178,14 @@ export type Definition = {
 export type Fallback = { readonly hooks: readonly PlannedHook[]; readonly deletesData: readonly ObjectId[]; /** What nobody can tell whether it takes data with it. */ readonly open: readonly string[]; /** What it leaves. */ readonly stays: readonly string[] };
 /** What a plan says of a chart. */
 export type Charted = { readonly chart?: PlannedChart | undefined; readonly values?: PlannedValues | undefined; readonly crds: readonly Definition[]; readonly fallback?: Fallback | undefined };
-export type UpgradePlan = Revising & Charted & Reaching & { readonly operation: 'upgrade' };
+export type UpgradePlan = Revising & Charted & Reaching & { readonly operation: 'upgrade'; readonly room?: Room | undefined };
 
 export type InstallPlan = Changing & Charted & Reaching & {
   readonly operation: 'install'; readonly head?: undefined; readonly from?: undefined; readonly release: ReleaseName;
   /** The newest record of a release that has the name already. */
   readonly taken?: { readonly revision: number; readonly status: HelmStatus } | undefined;
   readonly space: 'exists' | 'missing' | 'terminating' | 'unknown';
+  readonly room?: Room | undefined;
 };
 /** `result` is the newest revision: an uninstall makes none. */
 export type UninstallPlan = Changing & {
@@ -419,8 +433,8 @@ const actionWords: Record<PlannedAction, string> = { create: 'Created', change: 
 export const actionWord = (action: PlannedAction) => actionWords[action];
 export const plannedWord = (planned: string) => Object.hasOwn(actionWords, planned) ? actionWords[planned as PlannedAction] : planned === 'run' ? 'Runs' : planned === 'leave' ? 'Kept' : planned === 'skip' ? 'Skipped' : planned;
 
-export function checkFace({ state, blocks }: Check): Face {
-  return state === 'pass' ? face('healthy', 'Passed') : blocks ? face('error', 'Blocks') : state === 'unknown' ? face('stopped', 'Unknown') : face('attention', 'Warning');
+export function checkFace({ state, blocks, grave }: Check): Face {
+  return state === 'pass' ? face('healthy', 'Passed') : blocks ? face('error', 'Blocks') : grave ? face('error', 'Warning') : state === 'unknown' ? face('stopped', 'Unknown') : face('attention', 'Warning');
 }
 const roles: readonly StatusRole[] = ['error', 'attention', 'stopped', 'healthy'];
 /** What blocks first, then what a person decides, then what nobody knows. */
@@ -449,8 +463,9 @@ export function leftIn(plan: RollbackPlan): readonly { readonly title: string; r
 /** The checks that a person accepted in this plan. */
 export const acceptedIn = ({ checks, options }: Pick<Planned, 'checks'> & { readonly options: Options }) => checks.filter(({ accept }) => accept !== undefined && options.accept?.includes(accept));
 /** What a check is about, beside its title: its objects, its place, or the template that failed. */
-export function aboutOf({ id, objects, line, places = [], text, until }: Check): string | undefined {
+export function aboutOf({ id, objects, missing = [], line, places = [], text, until }: Check): string | undefined {
   if (until) return `until ${clock(until)}`;
+  if (missing.length) return some(missing.map(titleIn), 2);
   if (objects.length) return some(objects.map(titleIn), 2);
   if (id === 'values') return line ? `line ${line}` : places.length ? plural(places.length, 'problem') : undefined;
   return id === 'render' ? /[\w./-]+\.(?:ya?ml|tpl|txt)(?:(?:, line |:)\d+)?/.exec(text)?.[0] : id === 'kubeVersion' ? /[<>=~^]+ ?v?[\d.]+\S*/.exec(text)?.[0].replace(/,$/, '') : undefined;
@@ -507,7 +522,7 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
     ...(old.operation === 'install' && now.operation === 'install' ? [old.space !== now.space && 'namespace'] : []),
     ...(old.operation !== 'uninstall' && now.operation !== 'uninstall' ? [!same(old.reach, now.reach) && 'rights'] : []),
     ...(old.operation === 'uninstall' && now.operation === 'uninstall' ? [old.revisions !== now.revisions && 'revisions'] : []),
-    ...now.checks.filter(check => other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
+    ...now.checks.filter(check => !check.live && (other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept)))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
   ].filter(text => typeof text === 'string');
   return said.length ? said : ['a hidden value'];
 }

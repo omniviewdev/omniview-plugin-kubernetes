@@ -145,6 +145,11 @@ func (w *work) lookNew(running bool) error {
 	if err := w.compareNew(infos, waiting); err != nil {
 		return err
 	}
+	asked, err := w.asksWhatPodsNeed()
+	if err != nil {
+		return err
+	}
+	defer asked.leaves()
 	if err := w.newHooks(); err != nil {
 		return err
 	}
@@ -166,6 +171,7 @@ func (w *work) lookNew(running bool) error {
 	w.reaches()
 	w.warn()
 	w.besideNew()
+	asked.tells(w)
 	return nil
 }
 

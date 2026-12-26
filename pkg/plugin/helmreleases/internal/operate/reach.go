@@ -372,14 +372,20 @@ func rulesOf(role map[string]any) [sha256.Size]byte {
 
 // podIn answers the specification of the Pods that an object is or makes.
 func podIn(e manifests.Entry) map[string]any {
-	path := []string{"spec", "template", "spec"}
+	out, _ := templateIn(e)["spec"].(map[string]any)
+	return out
+}
+
+// templateIn is what an object makes Pods of. A Pod is that itself.
+func templateIn(e manifests.Entry) map[string]any {
+	path := []string{"spec", "template"}
 	switch group(e) + "/" + e.Kind {
 	case "/Pod":
-		path = []string{"spec"}
+		path = nil
 	case "/PodTemplate":
-		path = []string{"template", "spec"}
+		path = []string{"template"}
 	case "batch/CronJob":
-		path = []string{"spec", "jobTemplate", "spec", "template", "spec"}
+		path = []string{"spec", "jobTemplate", "spec", "template"}
 	case "/ReplicationController", "apps/Deployment", "apps/DaemonSet", "apps/StatefulSet", "apps/ReplicaSet", "batch/Job",
 		"extensions/Deployment", "extensions/DaemonSet", "extensions/ReplicaSet":
 	default:
