@@ -211,6 +211,9 @@ type cluster struct {
 	reads   int
 	// selector is the one that the service has now.
 	selector map[string]string
+	// login is the login command of the kubeconfig, in the place of a token, and token the only one that is taken then.
+	login *clientcmdapi.ExecConfig
+	token string
 }
 
 func newCluster(t *testing.T, names ...string) *cluster {
@@ -263,6 +266,13 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	c.mu.Lock()
+	refused := c.login != nil && r.Header.Get("Authorization") != "Bearer "+c.token
+	c.mu.Unlock()
+	if refused {
+		refuse(w, apierrors.NewUnauthorized("expired"))
+		return
+	}
 	if r.URL.Query().Get("watch") != "" {
 		name = strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name=")
 		stream := make(chan watch.Event, 1)
@@ -324,6 +334,9 @@ func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker
 	config := clientcmdapi.NewConfig()
 	config.Clusters["c"] = &clientcmdapi.Cluster{Server: c.URL, CertificateAuthorityData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate().Raw})}
 	config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Token: "t"}
+	if c.login != nil {
+		config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Exec: c.login}
+	}
 	config.Contexts["x"] = &clientcmdapi.Context{Cluster: "c", AuthInfo: "u"}
 	config.CurrentContext = "x"
 	path := filepath.Join(t.TempDir(), "config")

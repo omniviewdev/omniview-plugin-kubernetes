@@ -59,6 +59,9 @@ func extractPodSelector(resourceKey string, resourceData *resourcev2.Value) (str
 // errNoRunningPod is a workload that has no pod to forward to now.
 var errNoRunningPod = errors.New("no running pod")
 
+// errPodStarting is an errNoRunningPod where a pod is there and does not run yet.
+var errPodStarting = errors.New("a pod is starting")
+
 // resolveBackingPod lists pods matching the label selector and returns the name
 // of the first Running pod. Pods are sorted by readiness (ready first), then by
 // creation time (newest first) to prefer fresh pods during rollouts.
@@ -77,7 +80,11 @@ func resolveBackingPod(ctx context.Context, clientset kubernetes.Interface, name
 	}
 
 	var candidates []candidate
+	none := errNoRunningPod
 	for _, p := range pods.Items {
+		if p.Status.Phase == corev1.PodPending {
+			none = fmt.Errorf("%w: %w", errNoRunningPod, errPodStarting)
+		}
 		if p.Status.Phase != "Running" {
 			continue // expected: only Running pods can back a tunnel
 		}
@@ -99,7 +106,7 @@ func resolveBackingPod(ctx context.Context, clientset kubernetes.Interface, name
 		trace.SpanFromContext(ctx).AddEvent("backing_pod_none_running", trace.WithAttributes(
 			attribute.Int("pods_listed", len(pods.Items)),
 		))
-		return "", fmt.Errorf("%w: %w", resourcev2.NewError("UNAVAILABLE", fmt.Sprintf("no running pods found matching selector %q", labelSelector)), errNoRunningPod)
+		return "", fmt.Errorf("%w: %w", resourcev2.NewError("UNAVAILABLE", fmt.Sprintf("no running pods found matching selector %q", labelSelector)), none)
 	}
 
 	slices.SortFunc(candidates, func(a, b candidate) int {
@@ -129,29 +136,51 @@ type containerPort struct {
 	name   string
 }
 
+// targetOf is where a forward of the workload in data goes on a pod: for a Service what spec.ports says of the port, and the port itself for all others.
+func targetOf(resourceKey string, data *resourcev2.Value, remotePort int32) containerPort {
+	ports, ok := utils.TaggedField(data, "spec", "ports")
+	if resourceKey != "k8s:/services" || !ok || ports.Kind != "list" {
+		return containerPort{number: remotePort}
+	}
+	return resolveServiceTargetPort(ports.List, remotePort)
+}
+
 // resolveServiceTargetPort maps a service port to the container port it
 // reaches using the service's spec.ports array. A named targetPort is returned
 // by name, as kubectl looks it up in the pod. If no matching port is found or
 // targetPort is absent, the service port is the container port, as kubectl does.
 func resolveServiceTargetPort(servicePorts []resourcev2.Value, remotePort int32) containerPort {
-	for _, entry := range servicePorts {
+	if target, _, ok := servicePort(servicePorts, "", remotePort); ok {
+		return target
+	}
+	return containerPort{number: remotePort}
+}
+
+// servicePort finds the port called name in a Service, or else the one of that number, and says where it leads and what it is called now.
+func servicePort(ports []resourcev2.Value, name string, number int32) (target containerPort, called string, ok bool) {
+	for _, entry := range ports {
 		if entry.Kind != "map" {
 			continue
 		}
-		port, ok := nativePort(entry.Map["port"])
-		if !ok || port != remotePort {
+		port, isPort := nativePort(entry.Map["port"])
+		if !isPort {
 			continue
 		}
-		target := entry.Map["targetPort"]
-		if target.Kind == "string" && target.String != "" {
-			return containerPort{name: target.String}
+		named := name != "" && entry.Map["name"].String == name
+		if !named && (ok || port != number) {
+			continue
 		}
-		if number, ok := nativePort(target); ok {
-			return containerPort{number: number}
+		called, ok, target = entry.Map["name"].String, true, containerPort{number: port}
+		if to := entry.Map["targetPort"]; to.Kind == "string" && to.String != "" {
+			target = containerPort{name: to.String}
+		} else if to, isNumber := nativePort(to); isNumber {
+			target = containerPort{number: to}
 		}
-		return containerPort{number: remotePort}
+		if named {
+			break
+		}
 	}
-	return containerPort{number: remotePort}
+	return target, called, ok
 }
 
 // portOnPod returns the number of the container port on pod. A numbered port is its own number; a named one is the TCP containerPort of
