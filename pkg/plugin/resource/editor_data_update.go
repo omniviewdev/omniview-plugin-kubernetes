@@ -29,8 +29,9 @@ import (
 //
 //   - `kubernetes.data-update.v1` takes `{ resourceVersion, changes }`: the version of the object the person edited from, and the keys to set (text, or the bytes as base64) or remove. A change may carry `base`, the value the
 //     person saw for the key (or that there was none): the key is changed only while the cluster still holds that value, so an object that changed in the keys the person did not touch is merged, and one that changed in a key the
-//     person did touch is reported and not overwritten. A change with no `base` (a value typed over one the person never saw) is made only against the version the person edited from. `force` on a change gives up the check for
-//     that key: the person saw the difference and chose theirs. The answer is `{ status: "saved", resourceVersion }`, or `{ status: "conflict", resourceVersion, keys }` with the names of the keys that differ and nothing written.
+//     person did touch is reported and not overwritten. A change with no `base` (a value typed over one the person never saw) is made only against the version the person edited from. So is a change with `force`, whatever its
+//     `base`: the person was shown that the key differs and chose theirs, over what that version held and over nothing written since. The answer is `{ status: "saved", resourceVersion }`, or
+//     `{ status: "conflict", resourceVersion, keys }` with the names of the keys that differ and nothing written.
 //   - `kubernetes.data-access.v1` asks whether the person may update the object (a SelfSubjectAccessReview): the page is read-only with that reason, and the cluster stays the judge of the write.
 //
 // What both hold to, as the reveal does (`editor_secret_value.go`): the incarnation of the object the person was shown is required; an error has the fixed text of its class, so that what the API server said (which may carry
@@ -93,7 +94,7 @@ func dataUpdateDescriptor() sdkaction.Descriptor {
 								},
 								AdditionalProperties: ptr.To(false),
 							},
-							"force": {Type: sdkaction.SchemaBoolean, Description: "Change the key whatever the cluster holds."},
+							"force": {Type: sdkaction.SchemaBoolean, Description: "Change the key over the value it holds at resourceVersion, the one the person was shown."},
 						},
 						Required:             []string{"key", "op"},
 						AdditionalProperties: ptr.To(false),
@@ -154,12 +155,12 @@ type dataBase struct {
 
 // dataChange is one key of a save. `value` and `encoding` belong to a set; `base` and `force` say what the key is checked against.
 type dataChange struct {
-	key      string
-	set      bool
-	binary   bool
-	value    []byte
-	base     *dataBase
-	checking bool
+	key    string
+	set    bool
+	binary bool
+	value  []byte
+	base   *dataBase
+	forced bool
 }
 
 var dataInvalid = resourcev2.NewError("INVALID_REQUEST", "Updating data takes the version it was edited from and the keys to set or remove")
@@ -260,9 +261,7 @@ func dataChangeOf(item resourcev2.Value) (dataChange, error) {
 		if force.Kind != "bool" {
 			return change, dataInvalid
 		}
-		change.checking = !force.Bool
-	} else {
-		change.checking = true
+		change.forced = force.Bool
 	}
 	if base, given := item.Map["base"]; given {
 		parsed, err := dataBaseOf(base)
@@ -376,16 +375,13 @@ func loadDataStore(ctx context.Context, client *clients.ClientSet, binding nativ
 }
 
 // dataDiffering is the keys whose value in the object is not the one the person made the change from. A key that is checked against what the person saw differs when it holds another value (or any, if the person saw none, or none if
-// they saw one). A key with nothing to be checked against is held to the version: the object must be the very one the person edited from. A key that was forced is never in the list.
+// they saw one). A key with nothing to be checked against, and a key that was forced, is held to the version: the object must be the very one the request names.
 func dataDiffering(store *dataStore, changes []dataChange, edited string) []string {
 	var keys []string
 	for _, change := range changes {
-		if !change.checking {
-			continue
-		}
 		have, present := store.entries[change.key]
 		switch {
-		case change.base == nil:
+		case change.forced || change.base == nil:
 			if store.version != edited {
 				keys = append(keys, change.key)
 			}
