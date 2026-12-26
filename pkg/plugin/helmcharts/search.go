@@ -14,6 +14,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
 const (
@@ -266,6 +267,7 @@ func (m match) answer() map[string]any {
 	return map[string]any{
 		"source": m.source.id, "name": c.name, "version": v.text, "appVersion": v.app, "description": shortened(c.description), "type": kind,
 		"deprecated": v.deprecated, "created": instant(v.created), "versions": int64(len(c.versions)), "installed": int64(m.installed), "update": m.update,
+		"icon": c.icon, "sources": manifests.List(c.sources),
 	}
 }
 
@@ -309,6 +311,8 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 	}
 	var list []version
 	state, partial := ready, false
+	var icon string
+	var sources []string
 	known := !s.registry()
 	if known {
 		var x *index
@@ -317,7 +321,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 		}
 		if state == ready {
 			if c := x.find(name); c != nil {
-				list = c.versions
+				list, icon, sources = c.versions, c.icon, c.sources
 			} else {
 				state = notFound
 			}
@@ -351,7 +355,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 		}
 		told = append(told, one)
 	}
-	return map[string]any{"address": s.address, "mark": s.mark, "label": s.label, "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+	return map[string]any{"address": s.address, "mark": s.mark, "label": s.label, "icon": icon, "sources": manifests.List(sources), "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.

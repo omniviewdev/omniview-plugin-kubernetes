@@ -10,10 +10,13 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.uber.org/zap"
+	"helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/repo"
 )
 
@@ -307,12 +310,18 @@ func (r *ChartResourcerWithActions) executeGetVersions(ctx context.Context, repo
 		}
 		allVersions = append(allVersions, entry)
 	}
+	newest := new(chart.Metadata)
+	if total > 0 {
+		newest = versions[0].Metadata
+	}
 
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
 		"data": map[string]interface{}{
 			"versions": allVersions,
 			"total":    total,
+			"icon":     facts.IconAddress(newest.Icon),
+			"sources":  manifests.List(facts.SourceLocations(newest.Sources)),
 		},
 	})
 }

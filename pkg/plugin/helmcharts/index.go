@@ -16,6 +16,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 )
 
 const (
@@ -31,6 +32,9 @@ type chart struct {
 	keywords, about string
 	description     string
 	library         bool
+	// icon and sources are what the newest version says of itself (facts.IconAddress, facts.SourceLocations).
+	icon    string
+	sources []string
 	// newest is the place of the newest version that is no pre-release. Without one it is 0, and stable is false.
 	newest   int
 	stable   bool
@@ -200,9 +204,9 @@ func hexSize(size int64) string {
 // written is what is held of an index, by the names that Helm writes.
 type written struct {
 	Entries map[string][]struct {
-		Name, Version, Description, Type, Created, Digest, AppVersion, KubeVersion string
-		Keywords, URLs                                                             []string
-		Deprecated                                                                 bool
+		Name, Version, Description, Type, Created, Digest, AppVersion, KubeVersion, Icon string
+		Keywords, URLs, Sources                                                          []string
+		Deprecated                                                                       bool
 	}
 }
 
@@ -271,6 +275,7 @@ func parse(ctx context.Context, path string) (*index, error) {
 		}
 		newest := entries[read[c.newest].entry]
 		c.description, c.library = plain(newest.Description, 4*maxDescription), newest.Type == "library"
+		c.icon, c.sources = facts.IconAddress(newest.Icon), facts.SourceLocations(newest.Sources)
 		c.about, c.keywords = strings.ToLower(c.description), strings.ToLower(plain(strings.Join(newest.Keywords, "\n"), maxMatched))
 		out.charts = append(out.charts, c)
 	}

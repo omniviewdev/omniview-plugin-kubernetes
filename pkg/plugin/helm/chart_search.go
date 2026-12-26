@@ -3,7 +3,6 @@ package helm
 import (
 	"cmp"
 	"context"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,13 +17,13 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 )
 
 const (
-	maxSearch       = 100
-	defaultListed   = 100
-	maxToldOfChart  = 300 // characters of a description
-	maxAddressBytes = 2048
+	maxSearch      = 100
+	defaultListed  = 100
+	maxToldOfChart = 300 // characters of a description
 )
 
 // executeListCharts answers the charts of a repository that match a search. It reads the index that is on this machine
@@ -62,7 +61,7 @@ func (r *RepoResourcerWithActions) executeListCharts(ctx context.Context, input 
 		charts = append(charts, map[string]interface{}{
 			"id": name + "/" + version.Name, "name": manifests.Clip(manifests.Plain(version.Name), manifests.MaxText), "repository": name,
 			"version": manifests.Clip(manifests.Plain(version.Version), manifests.MaxText), "appVersion": manifests.Clip(manifests.Plain(version.AppVersion), manifests.MaxText),
-			"description": shortened(version.Description, maxToldOfChart), "deprecated": version.Deprecated, "icon": iconAddress(version.Icon),
+			"description": shortened(version.Description, maxToldOfChart), "deprecated": version.Deprecated, "icon": facts.IconAddress(version.Icon), "sources": manifests.List(facts.SourceLocations(version.Sources)),
 		})
 	}
 	refreshed := ""
@@ -137,13 +136,4 @@ func shortened(text string, limit int) string {
 		return text
 	}
 	return string([]rune(text)[:limit-1]) + "…"
-}
-
-// iconAddress answers an address that a page can offer to load. Nothing here loads it.
-func iconAddress(text string) string {
-	address, err := url.Parse(text)
-	if err != nil || address.Scheme != "https" || address.Host == "" || address.User != nil || len(text) > maxAddressBytes {
-		return ""
-	}
-	return text
 }
