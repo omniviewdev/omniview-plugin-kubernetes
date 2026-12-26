@@ -405,6 +405,56 @@ func TestARightThatCameBackIsSeenWhenThePageIsOpened(t *testing.T) {
 	})
 }
 
+// A refusal can stand in any part of an answer. Wherever it does, the answer has to say when it was refused, because that has a page ask again when it opens.
+func TestARefusalAnywhereIsToldAndAskedForAgain(t *testing.T) {
+	const claims = "persistentvolumeclaims"
+	for _, resource := range []string{"pods", "services", "deployments", "replicasets", "statefulsets", "endpointslices", "ingresses", "poddisruptionbudgets", "horizontalpodautoscalers", "configmaps", claims} {
+		t.Run(resource, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				p := newPath(t, "")
+				p.server.Serve("v1", "PersistentVolumeClaim", claims, true)
+				var allowed atomic.Bool
+				p.server.Deny = func(request string) bool { return !allowed.Load() && strings.Contains(request, resource) }
+				keeps := deployment("db", container())
+				keeps["spec"].(fields)["template"].(fields)["spec"].(fields)["volumes"] = []any{fields{"name": "data", "persistentVolumeClaim": fields{"claimName": "data"}}}
+				p.put("Deployment", "web", "", deployment("web", container()))
+				p.put("StatefulSet", "db", "", keeps)
+				p.put("Service", "web", "", service("web"))
+				p.put("ConfigMap", "settings", "", fields{})
+				p.open(t.Context())
+				defer p.session.Close()
+				p.says(t, `"state":"denied"`)
+				var told struct {
+					RefusedAt string
+					Objects   []struct{ State, At string }
+				}
+				if err := json.Unmarshal(p.read(t.Context()), &told); err != nil {
+					t.Fatal(err)
+				}
+				for _, object := range told.Objects {
+					if object.State == "denied" {
+						told.RefusedAt = object.At
+					}
+				}
+				if told.RefusedAt == "" {
+					t.Error("nothing says when it was refused")
+				}
+				allowed.Store(true)
+				time.Sleep(2 * time.Second)
+				p.session.Recheck(manifests.Opened)
+				for range 5 { // One table can lead to the next.
+					p.read(t.Context())
+					time.Sleep(time.Second)
+					synctest.Wait()
+				}
+				if got := string(p.read(t.Context())); strings.Contains(got, `"state":"denied"`) || strings.Contains(got, "refusedAt") {
+					t.Errorf("still refused: %s", got)
+				}
+			})
+		})
+	}
+}
+
 // A right that did not come back costs one question for each thing, at each opening and not more often than every second.
 func TestWhatStaysRefusedIsAskedForOnceAtEachOpening(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

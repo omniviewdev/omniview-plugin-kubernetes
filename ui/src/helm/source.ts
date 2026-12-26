@@ -222,7 +222,7 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
 
 /** Has a health that was refused asked for again: when the list is opened, and at a press. The backend knows by a read of one such release that somebody looks. Undefined: nothing is refused. */
 export function useRefused(binding: ReleaseBinding | undefined, rows: readonly ReleaseRow[]): (() => void) | undefined {
-  const refused = rows.find(({ health }) => health.state === 'denied'), key = JSON.stringify(binding) ?? '';
+  const refused = rows.find(row => row.refused || row.health.state === 'denied'), key = JSON.stringify(binding) ?? '';
   const [asked, ask] = useState<{ readonly key: string; readonly of: ReleaseBinding }>();
   if (binding && refused && asked?.key !== key) ask({ key, of: once(oneIn(binding, refused)) });
   const { refresh } = useBinding(asked?.key === key ? asked.of : undefined);

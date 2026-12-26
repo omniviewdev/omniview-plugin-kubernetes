@@ -172,6 +172,8 @@ type State struct {
 	Unmarked int
 	// Around is what else serves the objects. It is nil when this read does not follow it.
 	Around *Around
+	// refused is when a kind that is followed for this was refused, and zero where none was. The refusal can stand inside an object that is read.
+	refused time.Time
 }
 
 func at(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -186,6 +188,9 @@ func (l State) Fields() map[string]any {
 	out["health"] = l.HealthFields()
 	out["at"], out["objects"], out["notJudged"], out["needsSharedReads"] = at(l.At), objects, List(l.NotJudged), List(needsSharedReads)
 	out["moreObjects"], out["skipped"], out["manifestCut"] = l.Set.More, l.Set.Skipped, l.Set.Cut
+	if !l.refused.IsZero() {
+		out["refusedAt"] = at(l.refused)
+	}
 	l.Around.write(out)
 	return out
 }

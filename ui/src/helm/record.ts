@@ -48,7 +48,7 @@ export function rowOf(body: unknown, { key, visual }: { readonly key: string; re
   const stored = fields && storedOf(fields);
   if (!name || !namespace || !stored) return undefined;
   const { number, status, at, chart, version, app, note, comment, unread, origin } = stored;
-  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), origin, chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health) };
+  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), origin, chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health), refused: members(fields.health)?.refused === true || undefined };
 }
 
 function refOf(item: Fields): ObjectRef | undefined {

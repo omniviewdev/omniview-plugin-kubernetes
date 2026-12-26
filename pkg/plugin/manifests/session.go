@@ -250,6 +250,7 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 		s.suspect(before, out.Objects)
 	}
 	out.judge()
+	out.refused = s.board.refusedAt()
 	return out, nil
 }
 
