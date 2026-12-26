@@ -2,7 +2,7 @@ import { Badge, Chip, DataTable, Disclosure, IconButton, ListRows, SectionCard, 
 import { useMemo, type ReactNode } from 'react';
 
 import { fieldColumn, sideColumn, word, type Side } from './contents';
-import { isCompared, some, type ChangePlan, type Charted, type Definition, type UpgradePlan } from './operations';
+import { isCompared, some, signatureWords, type ChangePlan, type Charted, type Definition, type UpgradePlan } from './operations';
 import { Unknown } from './parts';
 import { ChangeReview, type ReviewAct, type ReviewProps } from './review';
 import styles from './views.module.css';
@@ -16,7 +16,7 @@ function Package({ plan: { chart, checks }, copy }: { readonly plan: ChartedPlan
   return <>
     <Chip tone={state === 'pass' ? 'success' : state === 'fail' ? 'error' : 'muted'} tip={digest}>{state === 'pass' ? 'Digest matches' : state === 'fail' ? 'Digest differs' : 'No digest in source'}</Chip>
     {digest && <IconButton icon="copy" size="row" label="Copy digest" onClick={() => { void copy(digest); }} />}
-    <Chip tone={signature === 'notVerified' ? 'warning' : 'muted'}>{signature === 'unsigned' ? 'Unsigned' : signature === 'notVerified' ? 'Signature not verified' : 'Signature not checked'}</Chip>
+    <Chip tone={signature === 'notVerified' ? 'warning' : 'muted'}>{signatureWords[signature]}</Chip>
   </>;
 }
 const step = (from: string | undefined, to: string) => from === undefined || from === to ? to : `${from} → ${to}`;

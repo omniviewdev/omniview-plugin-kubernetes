@@ -182,7 +182,7 @@ func (w *work) fetch() ([]byte, bool, error) {
 	case notVerified:
 		signed.text = "The source has a provenance file for this package, and Omniview did not verify its signature."
 	default:
-		facts.signature, signed.text = notChecked, "Nobody could look for a signature of this package."
+		facts.signature, signed.text = notChecked, "Omniview did not check whether this package is signed."
 	}
 	w.say(signed)
 	return found.Data, true, nil

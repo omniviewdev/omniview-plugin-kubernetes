@@ -1,9 +1,12 @@
 package helm
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net"
@@ -186,15 +189,25 @@ func fetchPackage(ctx context.Context, entry *repo.Entry, address string) (host.
 	out := host.Package{Data: data, Address: publicURL(address), Signature: "notChecked"}
 	signature := *target
 	signature.Path += ".prov"
-	signature.RawPath = ""
-	switch _, code, err := get(signature.String(), maxProvBytes); {
+	signature.RawPath = target.EscapedPath() + ".prov"
+	switch body, code, err := get(signature.String(), maxProvBytes); {
 	case err != nil:
-	case code == http.StatusOK:
+	case code == http.StatusOK && isProvenance(body, data):
 		out.Signature = "notVerified"
-	case code == http.StatusNotFound:
+	case code == http.StatusNotFound && target.RawQuery == "": // A query can name the file, and then nobody knows where its signature is.
 		out.Signature = "unsigned"
 	}
 	return out, nil
+}
+
+// isProvenance says that a file has the form of a provenance file of Helm for this package: a signed text that names its
+// digest. A server can answer any address with a page. The signature itself is not verified.
+func isProvenance(file, data []byte) bool {
+	text, signature, signed := bytes.Cut(bytes.TrimSpace(file), []byte("-----BEGIN PGP SIGNATURE-----"))
+	sum := sha256.Sum256(data)
+	return signed && bytes.HasPrefix(text, []byte("-----BEGIN PGP SIGNED MESSAGE-----")) &&
+		bytes.HasSuffix(signature, []byte("-----END PGP SIGNATURE-----")) &&
+		bytes.Contains(text, []byte("sha256:"+hex.EncodeToString(sum[:])))
 }
 
 func sameOrigin(a, b *neturl.URL) bool {
@@ -510,8 +523,10 @@ func fetchFromRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, 
 		}
 		return host.Package{}, fetchFailure(ctx, err, int(way.bounded.code.Load()))
 	}
-	out := host.Package{Data: found.Chart.Data, Origin: origin, Address: publicURL(target.String()) + ":" + version, Digest: found.Chart.Digest, ManifestDigest: found.Manifest.Digest, Signature: "unsigned"}
-	if len(found.Prov.Data) != 0 {
+	out := host.Package{Data: found.Chart.Data, Origin: origin, Address: publicURL(target.String()) + ":" + version, Digest: found.Chart.Digest, ManifestDigest: found.Manifest.Digest}
+	// Without a provenance file there can still be a signature of Cosign or Notation beside the chart. Nobody looks for one.
+	out.Signature = "notChecked"
+	if isProvenance(found.Prov.Data, found.Chart.Data) {
 		out.Signature = "notVerified"
 	}
 	return out, nil

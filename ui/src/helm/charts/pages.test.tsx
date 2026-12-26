@@ -199,6 +199,12 @@ it('draws a readme without its HTML and pictures, and what is known of the packa
   expect(page.opened).toEqual([inCluster('work', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` })]);
 });
 
+it.each([['unsigned', 'Not signed'], ['notVerified', 'Signed, not verified'], ['notChecked', 'Signature not checked'], ['later', 'Signature not checked']])('says of a signature only what somebody looked at: %s', async (provenance, word) => {
+  answer({ ...chartAnswers, 'helm.charts.read': contents({ trust: { digest: `sha256:${'a'.repeat(64)}`, stated: 'matches', manifestDigest: '', provenance } }) });
+  await show('helm-chart', web);
+  expect(['Not signed', 'Signed, not verified', 'Signature not checked'].filter(text => said().includes(text))).toEqual([word]);
+});
+
 it('shows where a link of a readme leads, whatever its author says, and copies that', async () => {
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: '[https://good.test](https://bad.test/x "https://good.test")' } });
   const written = vi.fn(async (_text: string) => undefined);

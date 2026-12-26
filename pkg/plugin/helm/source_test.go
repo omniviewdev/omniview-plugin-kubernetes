@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +64,7 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 		asked = append(asked, r.URL.Path+" "+user+":"+password)
 		if strings.HasSuffix(r.URL.Path, ".prov") {
 			w.WriteHeader(prov)
+			_, _ = w.Write(signedBy(digestOf([]byte("package"))))
 			return
 		}
 		w.WriteHeader(code)
@@ -90,6 +92,51 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 	for name, ref := range map[string]host.ChartRef{"version": {Repository: "lab", Chart: "web", Version: "9.0.0"}, "chart": {Repository: "lab", Chart: "x", Version: "1.0.0"}, "repository": {Repository: "x", Chart: "web", Version: "1.0.0"}} {
 		_, err := FetchChart(t.Context(), ref)
 		require.Equal(t, "NOT_FOUND", resource.ErrorCode(err), name)
+	}
+}
+
+// signedBy has the form of a provenance file of Helm.
+func signedBy(digest string) []byte {
+	return []byte("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nname: web\nversion: 1.0.0\n\n...\nfiles:\n  web-1.0.0.tgz: " + digest + "\n-----BEGIN PGP SIGNATURE-----\n\nwsBcBAEBCgAQ\n-----END PGP SIGNATURE-----\n")
+}
+
+func TestASignatureIsOnlySaidWhereItWasSeen(t *testing.T) {
+	good := signedBy(digestOf([]byte("package")))
+	page := []byte("<html>Sign in</html>")
+	for name, c := range map[string]struct {
+		address, at string
+		answer      []byte
+		want        string
+	}{
+		"plain":              {"/web.tgz", "/web.tgz.prov", good, "notVerified"},
+		"build data":         {"/web-1.0.0%2Bb1.tgz", "/web-1.0.0%2Bb1.tgz.prov", good, "notVerified"},
+		"escaped slash":      {"/a%2Fb/web.tgz", "/a%2Fb/web.tgz.prov", good, "notVerified"},
+		"query":              {"/web.tgz?token=t", "/web.tgz.prov?token=t", good, "notVerified"},
+		"none":               {"/web.tgz", "", nil, "unsigned"},
+		"none, build data":   {"/web-1.0.0%2Bb1.tgz", "", nil, "unsigned"},
+		"name in a query":    {"/get?file=web.tgz", "/get?file=web.tgz.prov", good, "notChecked"},
+		"a page":             {"/web.tgz", "/web.tgz.prov", page, "notChecked"},
+		"nothing":            {"/web.tgz", "/web.tgz.prov", nil, "notChecked"},
+		"of another package": {"/web.tgz", "/web.tgz.prov", signedBy(digestOf([]byte("other"))), "notChecked"},
+		"a key":              {"/web.tgz", "/web.tgz.prov", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n" + digestOf([]byte("package"))), "notChecked"},
+		"too large":          {"/web.tgz", "/web.tgz.prov", append(slices.Clone(good), make([]byte, maxProvBytes)...), "notChecked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.RequestURI {
+				case c.address:
+					_, _ = w.Write([]byte("package"))
+				case c.at:
+					_, _ = w.Write(c.answer)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			found, err := fetchPackage(t.Context(), &repo.Entry{Name: "lab", URL: server.URL}, server.URL+c.address)
+			require.NoError(t, err)
+			require.Equal(t, c.want, found.Signature)
+		})
 	}
 }
 
@@ -196,10 +243,11 @@ func TestAChartOfARegistry(t *testing.T) {
 	server := registryServer(t, []byte("package"), false)
 	place := strings.Replace(server.URL, "http://", "oci://", 1) + "/team"
 	configured(t, &repo.Entry{Name: "lab", URL: place, Username: "bob", Password: "hunter2"}, &repo.ChartVersion{})
+	// A signature of Cosign or Notation is beside the chart, and nobody looks there.
 	for _, ref := range []host.ChartRef{{Reference: place + "/web", Version: "1.0.0"}, web} {
 		found, err := FetchChart(t.Context(), ref)
 		require.NoError(t, err)
-		require.Equal(t, []string{"package", place + "/web:1.0.0", digestOf([]byte("package")), "unsigned"}, []string{string(found.Data), found.Address, found.Digest, found.Signature})
+		require.Equal(t, []string{"package", place + "/web:1.0.0", digestOf([]byte("package")), "notChecked"}, []string{string(found.Data), found.Address, found.Digest, found.Signature})
 		require.NotEmpty(t, found.ManifestDigest)
 	}
 	_, err := FetchChart(t.Context(), host.ChartRef{Reference: place + "/web", Version: "2.0.0"})

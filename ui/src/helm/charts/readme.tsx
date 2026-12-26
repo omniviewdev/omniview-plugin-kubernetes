@@ -5,6 +5,7 @@ import { ALL_RELEASES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
 import { copy } from '../useRelease';
 import { conditionOf } from '../views/conditions';
+import { signatureWords } from '../views/operations';
 import { FactsCard, Unread, When } from '../views/parts';
 import { ReadmeText } from '../views/readme';
 
@@ -15,7 +16,6 @@ import { byName, chartTarget, isOlder, type ChartVersions, type Contents, type I
 import { Copied, Fault } from './parts';
 
 const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
-const provenance = { unsigned: 'Not signed', notVerified: 'Signed, not verified', notChecked: 'Unknown' } as const;
 
 function About({ asking: { chart, version }, contents, published, now }: { readonly asking: Asking; readonly contents: Contents; readonly published?: string | undefined; readonly now: string }) {
   const { home, sources, maintainers, licence, licenceFile, kube } = contents, places = [...new Set([...(home ? [home] : []), ...sources])];
@@ -28,12 +28,12 @@ function About({ asking: { chart, version }, contents, published, now }: { reado
   ]} /></FactsCard>;
 }
 /** What is known of the package itself. Nobody verified a signature, so nothing here is a verdict about who made it. */
-const Package = ({ contents: { digest, stated, manifestDigest, provenance: signed }, source, label }: { readonly contents: Contents; readonly source: string; readonly label: string }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
+const Package = ({ contents: { digest, stated, manifestDigest, provenance }, source, label }: { readonly contents: Contents; readonly source: string; readonly label: string }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
   { label: 'From', value: <Link to={{ page: SOURCES_PAGE, params: { source } }}>{label}</Link> },
   { label: 'Digest', value: stated ? <Status role="healthy">Matches source</Status> : <Status role="stopped">Not stated</Status> },
   { label: 'SHA-256', value: <Copied text={digest} label="digest"><code className={styles.mono}>{digest.replace('sha256:', '').slice(0, 16)}…</code></Copied> },
   ...(manifestDigest ? [{ label: 'Manifest', value: <Copied text={manifestDigest} label="manifest digest"><code className={styles.mono}>{manifestDigest.replace('sha256:', '').slice(0, 16)}…</code></Copied> }] : []),
-  { label: 'Provenance', value: <Status role="stopped">{provenance[signed]}</Status> },
+  { label: 'Signature', value: <Status role="stopped">{signatureWords[provenance]}</Status> },
 ]} /></FactsCard>;
 
 const SHOWN = 5;

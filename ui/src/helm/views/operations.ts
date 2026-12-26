@@ -141,11 +141,14 @@ export type PlannedValues = {
   readonly partial: boolean;
 };
 export type Source = 'release' | 'repository' | 'oci';
+/** What is known of the signature of a package. None is verified. `unsigned`: a repository over HTTP has no provenance file of Helm. */
+export type Signature = 'unsigned' | 'notVerified' | 'notChecked';
+export const signatureWords: Readonly<Record<Signature, string>> = { unsigned: 'Not signed', notVerified: 'Signed, not verified', notChecked: 'Signature not checked' };
 export type PlannedChart = {
   readonly source: Source; readonly origin?: string | undefined; readonly address?: string | undefined; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly deprecated: boolean;
   /** Of the package that was read, and of its manifest in a registry. A release holds the content and no package. */
   readonly digest?: string | undefined; readonly manifestDigest?: string | undefined;
-  readonly signature: 'unsigned' | 'notVerified' | 'notChecked';
+  readonly signature: Signature;
   readonly from?: { readonly name: string; readonly version: string; readonly app?: string | undefined } | undefined;
   readonly dependencies: readonly { readonly name: string; readonly version?: string | undefined; readonly enabled: boolean; readonly included: boolean }[];
 };
