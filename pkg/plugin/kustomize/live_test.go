@@ -511,7 +511,7 @@ spec:
 	if got := text("Deployment", "apps/v1", "web"); got != want {
 		t.Error(got)
 	}
-	if got := text("Pod", "v1", "one"); strings.Contains(got, "kube-api-access") || strings.Contains(got, "volume") || strings.Contains(got, "protocol") {
+	if got := text("Pod", "v1", "one"); !strings.Contains(got, "kube-api-access") || strings.Contains(got, "protocol") {
 		t.Error(got)
 	}
 }

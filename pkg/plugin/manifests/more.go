@@ -43,7 +43,8 @@ func (m Masker) walkOf(out *ThreeList, object Object, stated, is map[string]any,
 	return w
 }
 
-// WithoutDefaults is a live object without the places that CompareMore passes over because the server fills them, and how many those are.
+// WithoutDefaults is a live object without the defaults that CompareMore passes over, and how many those are. What the server or a tool
+// picked, which CompareMore passes over too, stays to be read.
 func WithoutDefaults(object Object, stated, is map[string]any, defaults Defaults) (map[string]any, int) {
 	left, drops := 0, []func(){}
 	is = copied(is).(map[string]any)
@@ -91,9 +92,8 @@ type moreWalk struct {
 	words []string
 	// place is the same with [] for each item.
 	place []string
-	// drops take the places out that are passed over, and set puts another list in the place of the one of the walk. Only WithoutDefaults has them.
+	// drops take the defaults out. Only WithoutDefaults has them.
 	drops *[]func()
-	set   func([]any)
 }
 
 func (w moreWalk) into(name string) moreWalk {
@@ -115,19 +115,15 @@ func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []aut
 				next.anchor = at // A field of a whole object is told by its name.
 			}
 		}
-		if next.drops != nil {
-			next.set = func(items []any) {
-				if is[name] = items; len(items) == 0 {
-					delete(is, name)
-				}
-			}
-		}
 		value, known := stated[name]
 		if !known || value == nil {
-			if fills := next.written(is[name], is) || nothing(is[name]); !fills {
+			switch next.written(is[name], is) {
+			case somebody:
 				next.add(at, below, is[name], w.member(by, name), depth+1)
-			} else if w.drops != nil {
-				*w.drops = append(*w.drops, func() { delete(is, name) })
+			case standard:
+				if w.drops != nil {
+					*w.drops = append(*w.drops, func() { delete(is, name) })
+				}
 			}
 			continue
 		}
@@ -185,9 +181,6 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 			*w.drops = append(*w.drops, func() { delete(port, protocolKey) })
 		}
 	}
-	if set := w.set; w.drops != nil && slices.ContainsFunc(is, token) {
-		*w.drops = append(*w.drops, func() { set(slices.DeleteFunc(slices.Clone(is), token)) })
-	}
 	for _, key := range orderOf(is, keys) {
 		w.applied = member(before, key)
 		label, item := strings.TrimSuffix(key, "/"), have[key]
@@ -205,12 +198,9 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 
 // add tells one place. Of a group whose names somebody chose, such as labels, each name is one, and of a list each named item.
 func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int) {
-	if nothing(value) {
-		return
-	}
 	switch v := value.(type) {
 	case map[string]any:
-		if r != nil && r.free || slices.Contains([]string{"labels", "annotations", "matchLabels", "nodeSelector"}, w.words[len(w.words)-1]) {
+		if len(v) != 0 && (r != nil && r.free || slices.Contains([]string{"labels", "annotations", "matchLabels", "nodeSelector"}, w.words[len(w.words)-1])) {
 			w.maps(path, r, nil, v, by, depth)
 			return
 		}
@@ -219,7 +209,7 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 		if r != nil && len(r.keys) != 0 {
 			keys = r.keys
 		}
-		if _, ok := keyed(v, keys); ok {
+		if _, ok := keyed(v, keys); ok && len(v) != 0 {
 			w.items(path, r, nil, v, by, depth)
 			return
 		}
