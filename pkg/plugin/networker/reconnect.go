@@ -70,6 +70,10 @@ type reconnectLoop struct {
 	// that single call because a forwarder closes it on every successful tunnel.
 	forward func(ctx context.Context, podName string, ready chan struct{}) error
 
+	// say tells the host how the tunnel stands, when that changes. Nil: nobody hears it.
+	say  func(networker.ForwarderUpdate)
+	said networker.ForwarderUpdate
+
 	// ready is the session-level readiness channel handed to the caller. It is
 	// closed once, when the first tunnel becomes ready.
 	ready     chan struct{}
@@ -86,7 +90,20 @@ func newReconnectLoop(log logging.Logger, resourceKey, namespace string) *reconn
 	}
 }
 
+// stands says how the tunnel stands. The loop and the one goroutine that waits for its tunnel take turns, so said needs no lock.
+func (l *reconnectLoop) stands(update networker.ForwarderUpdate) {
+	if l.say != nil && update != l.said {
+		l.said = update
+		l.say(update)
+	}
+}
+
+func (l *reconnectLoop) looksFor(reason networker.Reason) {
+	l.stands(networker.ForwarderUpdate{Reconnecting: true, Reason: reason})
+}
+
 func (l *reconnectLoop) signalReady() {
+	l.stands(networker.ForwarderUpdate{})
 	l.readyOnce.Do(func() { close(l.ready) })
 }
 
@@ -94,15 +111,25 @@ func (l *reconnectLoop) signalReady() {
 // forwarder result. A panic inside the loop is reported through ErrCh.
 func (l *reconnectLoop) start(ctx context.Context, initialPod string) *networker.ForwarderResult {
 	errCh := make(chan error, 1)
+	updates := make(chan networker.ForwarderUpdate)
+	l.say = func(update networker.ForwarderUpdate) {
+		select {
+		case updates <- update:
+		case <-ctx.Done():
+		}
+	}
 	go func() {
 		defer close(errCh)
 		if err := safeCall(ctx, l.log, "workload port-forward", func() error {
 			return l.run(ctx, initialPod)
 		}); err != nil {
+			if !errors.As(err, new(*networker.EndError)) {
+				err = ended(err, err)
+			}
 			errCh <- err
 		}
 	}()
-	return &networker.ForwarderResult{LocalHost: localListenAddress, Ready: l.ready, ErrCh: errCh}
+	return &networker.ForwarderResult{LocalHost: localListenAddress, Ready: l.ready, ErrCh: errCh, Updates: updates}
 }
 
 // run blocks until the session ends. It returns nil on a clean shutdown or
@@ -117,6 +144,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 	// Whether it was scaled to 0 at the last look, and the pauses since the first look of those that said so.
 	var noneWanted bool
 	var atZeroFor time.Duration
+	last := portforward.ErrLostConnectionToPod
 
 	for attempt := 0; attempt < maxReconnectAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -164,6 +192,19 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 				log.Infow(ctx, "workload port-forward: no pod is looked for any more", "reason", errScaledToZero.Error())
 				return errScaledToZero
 			}
+			if err != nil {
+				last = err
+			}
+			switch {
+			case errors.Is(err, errNoneWanted):
+				l.looksFor(reasonOf(errScaledToZero))
+			case errors.Is(err, errPodStarting):
+				l.looksFor(networker.Reason{Code: networker.ReasonTargetNotRunning, Text: "Pod starting"})
+			case errors.Is(err, errNoRunningPod):
+				l.looksFor(reasonOf(errNoPodForLong))
+			case err != nil:
+				l.looksFor(networker.Reason{})
+			}
 			if errors.Is(err, errNoRunningPod) {
 				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.
 				attempt = min(attempt, longestBackoffAttempt-1)
@@ -202,6 +243,8 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 				logging.String("namespace", l.namespace),
 			)
 			log.Warn(ctx, "workload port-forward: lost connection to pod, will reconnect")
+			last = fwErr
+			l.looksFor(networker.Reason{})
 			if l.clock.Now().Sub(tunnelStarted) >= healthyTunnelThreshold {
 				// The tunnel was healthy for a while: this drop is a new incident, not
 				// a continuation of the previous one. The loop increment makes the
@@ -215,7 +258,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 		log.Errorw(ctx, "workload port-forward: unrecoverable error",
 			append([]any{"duration_ms", time.Since(sessionStarted).Milliseconds()},
 				diag.ClassifyError(fwErr, false).LogFields()...)...)
-		return remoteerr.Sanitize("port-forward tunnel", fwErr)
+		return ended(remoteerr.Sanitize("port-forward tunnel", fwErr), fwErr)
 	}
 
 	log.Debug(ctx, "workload port-forward: exceeded max reconnect attempts",
@@ -224,7 +267,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 	log.Error(ctx, "workload port-forward: exceeded max reconnect attempts",
 		logging.Int("max_attempts", maxReconnectAttempts),
 	)
-	return fmt.Errorf("exceeded %d reconnect attempts for %s", maxReconnectAttempts, l.resourceKey)
+	return ended(fmt.Errorf("exceeded %d reconnect attempts for %s", maxReconnectAttempts, l.resourceKey), last)
 }
 
 // answers blocks until the cluster answers, and gives up after the last of reachPauses. It answers nil too when ctx ends.
@@ -239,6 +282,7 @@ func (l *reconnectLoop) answers(ctx context.Context) error {
 		if tries == len(reachPauses) {
 			return errUnreachable
 		}
+		l.looksFor(reasonOf(errUnreachable))
 		select {
 		case <-ctx.Done():
 			return nil

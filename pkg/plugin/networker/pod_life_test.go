@@ -357,7 +357,7 @@ func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker
 		Options:  networker.PortForwardSessionOptions{LocalPort: int32(port), RemotePort: 8080},
 	})
 	require.NoError(t, err)
-	return result, address
+	return heard(t, result), address
 }
 
 func next(t *testing.T, from <-chan string) string {

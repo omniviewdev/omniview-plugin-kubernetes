@@ -198,10 +198,11 @@ func (f *PodResourceForwarder) ForwardResource(
 			diag.PortForward("failed")
 			log.Debugw(ctx, "pod port-forward: ForwardPorts returned error", "resource_id", name, "resource_namespace", namespace)
 			log.Errorw(ctx, "pod port-forward: ForwardPorts returned error", fields...)
+			raw := err
 			if !errors.As(err, new(*podGoneError)) {
 				err = remoteerr.Sanitize("port-forward tunnel", err)
 			}
-			errCh <- err
+			errCh <- ended(err, raw)
 		} else {
 			diag.PortForward("ended")
 			log.Infow(ctx, "pod port-forward: ForwardPorts exited cleanly", append(fields, "resource_id", name, "resource_namespace", namespace)...)
