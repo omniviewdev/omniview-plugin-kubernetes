@@ -1,3 +1,4 @@
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
 import { useWorkloadUsage } from '../../metrics/workload';
@@ -17,6 +18,12 @@ function lives(body: unknown): boolean {
 /** A Pod that uses something: one at work that has a node. */
 const runs = (body: unknown): boolean => lives(body) && text(member(member(body, 'spec'), 'nodeName')) !== undefined;
 
+/** The newest making, or asked ending, that can be seen of some objects. */
+function newest(records: readonly HostRecord[]): number | undefined {
+  const times = records.flatMap((record) => ['creationTimestamp', 'deletionTimestamp'].map((name) => Date.parse(text(member(member(record.record.body, 'metadata'), name)) ?? ''))).filter(Number.isFinite);
+  return times.length === 0 ? undefined : Math.max(...times);
+}
+
 export function useWorkloadSections(kind: WorkloadKind, { pluginID, shown, resolve }: KindSectionsInput): KindSections {
   const namespace = text(member(member(shown?.record.body, 'metadata'), 'namespace'));
   const read = useWorkloadObjects(pluginID, shown?.route.connection, namespace, kind === 'Deployment');
@@ -34,10 +41,10 @@ export function useWorkloadSections(kind: WorkloadKind, { pluginID, shown, resol
     });
     const pods = all.filter((pod) => lives(pod.record.body));
     // A finished Pod is still one that a source counts.
-    return { sets, pods, running: pods.filter((pod) => runs(pod.record.body)), has: all.length };
+    return { sets, pods, running: pods.filter((pod) => runs(pod.record.body)), listed: { has: all.length, changed: newest([...all, ...sets]) } };
   }, [kind, read.phase, read.pods, read.sets, uid]);
   const untold = read.untold === undefined ? undefined : read.phase === 'denied' ? `You may not list the ${read.untold}.` : `The ${read.untold} could not be read.`;
-  const usage = useWorkloadUsage(pluginID, kind, shown, untold === undefined ? owned?.running : null, untold, owned?.has);
+  const usage = useWorkloadUsage(pluginID, kind, shown, untold === undefined ? owned?.running : null, untold, owned?.listed);
   const [all, setAll] = useState(false);
   if (shown === undefined) {
     return { sections: [] };

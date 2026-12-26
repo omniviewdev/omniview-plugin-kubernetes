@@ -205,25 +205,79 @@ describe('CPU and memory on the page of a workload', () => {
     expect((host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined).every((options) => options.subjects.length <= 1)).toBe(true);
   });
 
-  it('shows no sum that holds more Pods than the cluster has: another cluster may be in it', () => {
+  const MORE = /another cluster may be in it$/;
+  const titled = (found: readonly DetailSection[]) => found.filter((each) => each.kind === 'chart').map(({ title }) => title);
+  /** The count the source gives, at moments this long before and after now. */
+  const counted = (...points: ReadonlyArray<readonly [number, number]>) => hour('web', 'pods.deployment_count', series(points.map(([ms, value]) => [NOW + ms, value])));
+  const many = (count: number) => Array.from({ length: count }, (_, index) => pod(`p${index}`, 'web-new'));
+  const page = () => renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: DEPLOYMENT, record: DEPLOYMENT, target: undefined }));
+
+  it.each([
+    ['a scale-down', 10, 2],
+    ['a surge that is over', 4, 3],
+    ['an autoscaler that takes Pods away', 8, 3],
+  ])('says nothing of another cluster after %s: only what was counted 90 s after the change tells', (_, before, after) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
     for (const signal of WHOLE) {
-      hour('web', signal, series([[t(-50), 1.6], [t(9), 1.6], [t(10), 1.6]]));
+      hour('web', signal, series([[t(-50), 1], [t(10), 1]]));
     }
-    // Five Pods are the Deployment's here, the finished one among them: the source counts as many.
-    hour('web', 'pods.deployment_count', series([[t(-50), 4], [t(9), 4], [t(10), 4]]));
-    expect(section(sections().get(), 'history-cpu')).toBeDefined();
-    cleanup();
+    counted([-60_000, before], [0, before]);
+    host.pods = many(before);
+    const { result, rerender } = page();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
 
-    // Twice as many at the last two moments: not all of them are this cluster's.
-    hour('web', 'pods.deployment_count', series([[t(-50), 8], [t(9), 8], [t(10), 8]]));
-    const found = sections().get();
-    expect(section(found, 'history-cpu')).toBeUndefined();
-    expect(section(found, 'history')).toMatchObject({ rows: [{ cell: { text: 'More Pods than this cluster has: another cluster may be in it.' } }] });
-    cleanup();
+    // The Pods are gone from the cluster now; the source's last moments are older than the change, or barely newer.
+    host.pods = many(after);
+    rerender();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.setSystemTime(NOW + 80_000);
+    counted([0, before], [60_000, before]);
+    rerender();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.useRealTimers();
+  });
 
-    // One moment behind a scale-down is not two clusters.
-    hour('web', 'pods.deployment_count', series([[t(-50), 8], [t(9), 8], [t(10), 4]]));
-    expect(section(sections().get(), 'history-cpu')).toBeDefined();
+  it('tells it where the source keeps counting more, in the place of the charts and at their height', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-50), 1.6], [t(10), 1.6]]));
+    }
+    counted([-60_000, 8], [0, 8]);
+    host.pods = many(4);
+    const { result, rerender } = page();
+    const found = () => result.current.sections.filter((each) => each.kind === 'chart');
+
+    // The Pods on screen were made long ago: told as the page opens.
+    expect(found().map(({ id, title }) => [id, title])).toEqual([
+      ['history-cpu', 'CPU: more Pods than this cluster has, another cluster may be in it'],
+      ['history-memory', 'Memory: more Pods than this cluster has, another cluster may be in it'],
+    ]);
+    // The charts stay, empty: nothing under them moves.
+    expect(found().map((each) => each.kind === 'chart' && [each.series[0]!.points.length, each.thresholds?.length])).toEqual([[0, 2], [0, 2]]);
+
+    // A change on the page is waited out, and then it is told again.
+    host.pods = many(3);
+    rerender();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.setSystemTime(NOW + 180_000);
+    counted([100_000, 8], [160_000, 8]);
+    rerender();
+    expect(titled(result.current.sections).every((title) => MORE.test(title))).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('waits where the page opens on Pods that have only just been made', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-50), 1], [t(10), 1]]));
+    }
+    counted([-60_000, 8], [0, 8]);
+    host.pods = [pod('a', 'web-new', { created: NOW - 30_000 })];
+    expect(titled(page().result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.useRealTimers();
   });
 
   it('says where to name the cluster where the source gives nothing at all', () => {

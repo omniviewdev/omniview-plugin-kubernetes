@@ -12,6 +12,9 @@ export const RESOURCES = [
 
 export const SIGNALS: readonly string[] = RESOURCES.map(({ signal }) => signal);
 
+/** The time now, for a moment that is noted as something is seen to change. */
+export const clockNow = (): number => Date.now();
+
 /** A current value is asked for again this often: a metrics server renews its samples every 15 seconds, and a faster read answers the same. */
 export const NOW_INTERVAL_MS = 15_000;
 

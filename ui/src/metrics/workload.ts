@@ -8,7 +8,7 @@ import { member, text } from '../kinds/object';
 
 import { podAmount, podUnbounded } from './bounds';
 import { HISTORY_NONE, HISTORY_PRIORITY, HISTORY_WORDS, historyChart, historyRows, HOUR, OF_THE_SOURCE, USAGE_PRIORITY, type ChartBeingRead, type ChartNeedingSource } from './usage';
-import { amount, CURRENT_WORDS, currentRead, NOW_INTERVAL_MS, OFF, RESOURCES, SIGNALS, UNREAD } from './words';
+import { amount, clockNow, CURRENT_WORDS, currentRead, NOW_INTERVAL_MS, OFF, RESOURCES, SIGNALS, UNREAD } from './words';
 
 // The CPU and memory of a workload. Now: what its running Pods use between them, against what the same Pods ask for, with how many of them answered; a Pod that did not answer is in neither side. The last hour: what a source summed for the workload
 // itself, over the Pods it had at each moment. A source that does not know who owned a Pod (no kube-state-metrics) knows nothing of the workload: then the Pods of now are asked, and the chart says that it is of them.
@@ -257,13 +257,40 @@ const WHOLE_SIGNALS: Readonly<Record<WorkloadKind, readonly string[]>> = {
   DaemonSet: ['cpu.daemonset_usage', 'memory.daemonset_working_set', 'pods.daemonset_count'],
 };
 
+/** How long after the number of Pods changed a source may still count as it was before: a scrape, and a step of the range. */
+const SETTLED_MS = 90_000;
+
 /**
- * Whether the source sums more Pods than the cluster has of the workload: another cluster, told apart by a label the sum does not ask for, is in it. Said of the last two moments, so that a scale-down the source has not yet heard of is not taken for it.
+ * Whether the source sums more Pods than the cluster has of the workload: another cluster, told apart by a label the sum does not ask for, is in it. Said of the last two moments that are well past the last change of the Pods here, so that a
+ * scale-down or a surge that is over is not taken for it.
  */
-function foreign(count: SignalResult | undefined, has: number | undefined): boolean {
-  const last = [...(hourOf(count)?.values() ?? [])].slice(-2);
-  return has !== undefined && last.length > 0 && last.every((value) => value !== null && value > has);
+function foreign(count: SignalResult | undefined, has: number | undefined, changedAt: number): boolean {
+  const last = [...(hourOf(count) ?? [])].filter(([time]) => time >= changedAt + SETTLED_MS).slice(-2);
+  return has !== undefined && last.length === 2 && last.every(([, value]) => value !== null && value > has);
 }
+
+/** The Pods of the workload that the cluster lists, the finished among them, and the newest making or ending that can be seen of them. */
+export type Listed = { readonly has: number; readonly changed: number | undefined };
+
+/** When the Pods of the workload last changed, as far as this page knows: what it saw change, else the newest it can see of what is there, else when it opened. */
+function useChangedAt(of: string, listed: Listed | undefined): number {
+  const has = listed?.has;
+  const [held, setHeld] = useState<{ readonly of: string; readonly has: number; readonly at: number }>();
+  let now = held?.of === of ? held : undefined;
+  if (has !== undefined && now?.has !== has) {
+    now = { of, has, at: now === undefined ? listed?.changed ?? clockNow() : clockNow() };
+    setHeld(now);
+  }
+
+  return Math.max(now?.at ?? Number.POSITIVE_INFINITY, listed?.changed ?? 0);
+}
+
+/** The charts where the sum holds more than this cluster: they stay, empty, so that nothing under them moves, and their headings say why. */
+const overfull = (pods: readonly HostRecord[]): readonly DetailSection[] =>
+  RESOURCES.map((resource) => ({
+    ...historyChart(resource, [], together(pods, 'requests', resource.id), together(pods, 'limits', resource.id), ''),
+    title: `${resource.label}: more Pods than this cluster has, another cluster may be in it`,
+  }));
 
 const subjectOf = (pluginID: string, record: HostRecord): SignalSubjectRequest => ({ pluginId: pluginID, route: record.route, reference: record.record.reference });
 const NONE: readonly SignalSubjectRequest[] = [];
@@ -286,7 +313,7 @@ const sameSections = (a: readonly DetailSection[], b: readonly DetailSection[]):
 /**
  * What a workload's Pods use, now and over the last hour. `pods` are its running ones: nothing while they are read, null where they cannot be told, and then `untold` says why.
  */
-export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload: HostRecord | undefined, pods: readonly HostRecord[] | undefined | null, untold = '', has?: number): readonly DetailSection[] {
+export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload: HostRecord | undefined, pods: readonly HostRecord[] | undefined | null, untold = '', listed?: Listed): readonly DetailSection[] {
   const tooMany = pods !== undefined && pods !== null && pods.length > MAX_PODS;
   const ofPods = useMemo(() => (pods === undefined || pods === null || tooMany ? NONE : pods.map((pod) => subjectOf(pluginID, pod))), [pluginID, pods, tooMany]);
   const itself = useMemo(() => (workload === undefined ? NONE : [subjectOf(pluginID, workload)]), [pluginID, workload]);
@@ -308,8 +335,9 @@ export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload:
     : usageNow(pods, current);
   const shown = useHeld<DetailSection | undefined>(of, now, now === undefined || !waitingOnly(now), (a, b) => sameSections(a === undefined ? [] : [a], b === undefined ? [] : [b]));
   const off = range.off || current.off;
-  const tooFull = whole === 'summed' && foreign(answers[RESOURCES.length], has);
-  const hour = workload === undefined ? [] : tooFull ? said('More Pods than this cluster has: another cluster may be in it.') : history(whole, ofWorkload, pods, alone, off);
+  const changedAt = useChangedAt(of, listed);
+  const tooFull = whole === 'summed' && foreign(answers[RESOURCES.length], listed?.has, changedAt);
+  const hour = workload === undefined ? [] : tooFull ? overfull(pods ?? []) : history(whole, ofWorkload, pods, alone, off);
   // Switched off, or while the Pods of now are asked again, the page keeps the hour it drew.
   const drawn = hour.some((section) => section.kind === 'chart' && section.series.some(({ points }) => points.length > 0));
   // A sum that cannot be trusted takes the place of the hour that was drawn.
