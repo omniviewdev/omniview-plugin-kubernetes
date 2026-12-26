@@ -99,6 +99,40 @@ it('says of a value that was left empty that it is none, and never calls it the 
   expect([...document.querySelectorAll('button')].map(item => item.textContent)).not.toContain('Leave out');
 });
 
+it('finds a typed name that has dots, and claims nothing of a text that borrows', async () => {
+  openCopy({ 'helm.release.copy.plan': () => ({ ...table, left: [{ path: 'cfg.log.level', why: 'unknown', decided: '', entries: 0 }] }) });
+  await settle();
+  const write = async (value: string) => { fireEvent.change(document.querySelector('textarea')!, { target: { value } }); await settle(); };
+  await write('cfg: {log.level: debug}\n');
+  expect(said()).toMatch(/cfg\.log\.level\s*Not known\s*Your value/);
+  for (const text of ['a: &a {}\ncfg: *a\n', 'a: &a {}\ncfg: {<<: *a}\n']) {
+    await write(text);
+    expect(said()).toMatch(/cfg\.log\.level\s*Not known\s*Open/);
+  }
+});
+
+it('tells what was typed before it is checked, and takes it to the review', async () => {
+  const page = openCopy({ 'helm.release.copy.plan': ({ values }) => values ? { ...table, copied: [{ ...table.copied[0], decided: 'empty' }], left: [{ ...table.left[0], decided: 'empty' }, { ...table.left[1], decided: 'typed' }, table.left[2]], open: 2 } : table });
+  await settle();
+  const write = async (value: string) => { fireEvent.change(document.querySelector('textarea')!, { target: { value } }); await settle(); };
+  await write('db:\n  password:\nreplicas:\ningress: {host: a.test}\n');
+  expect(said()).toMatch(/db\.password\s*Secret\s*Empty · no value\s*ingress\.host\s*Not known\s*Your value/);
+  expect(said()).toMatch(/replicas\s*Empty · no value/);
+  expect(said()).toContain('2 values open');
+  await write('');
+  await press('All to chart default');
+  await write('db:\n  password:\n');
+  expect(said()).toMatch(/db\.password\s*Secret\s*Empty · no value/);
+  // A line that is not finished says nothing about the others.
+  await write('db: {');
+  expect(said()).toMatch(/db\.password\s*Secret\s*Chart default/);
+  await write('db:\n');
+  expect(said()).toMatch(/db\.password\s*Secret\s*Empty · no value/);
+  await press('Review');
+  expect(page.step()).toBe('review');
+  expect(page.of('helm.release.install.plan').at(-1)).toMatchObject({ input: { values: 'db:\n' } });
+});
+
 it('asks for no plan while a value waits, and then tells the plugin what a person decided', async () => {
   const page = openCopy();
   await settle();

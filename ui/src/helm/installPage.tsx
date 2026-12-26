@@ -57,7 +57,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, given: named, known: knownIn(choice, sources) });
 
   // Each value that is left out waits for a decision, and there is no plan and no review before that.
-  const source = useSource(context.connections, from), copying = useCopying(plugin, from, id, chosen, checked, draft?.copy, source?.away === true), lacksValues = copying?.holds, step = wanted === 'review' && copying && !copying.input && !copying.reading ? 'values' : wanted;
+  const source = useSource(context.connections, from), copying = useCopying(plugin, from, id, chosen, checked, text, draft?.copy, source?.away === true), lacksValues = copying?.holds, step = wanted === 'review' && copying && !copying.input && !copying.reading ? 'values' : wanted;
   const open = (next: typeof wanted) => { if (next !== 'review' || !lacksValues) goTo(next); };
 
   // A name is asked about once a person stops typing it.

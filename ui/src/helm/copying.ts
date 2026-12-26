@@ -1,6 +1,6 @@
 import type { ConnectionsHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { useTypeIn } from './connected';
 import { count, each, members, textOf } from './fields';
@@ -12,6 +12,7 @@ import type { Choice } from './views/choice';
 import type { CopyTable, CopyWhy } from './views/copying';
 import type { Params } from './views/facts';
 import type { Refusal } from './views/operations';
+import { writtenIn } from './views/place';
 import { helmStatusOf } from './views/words';
 import { sourceOf } from './wizard';
 
@@ -29,6 +30,13 @@ export type CopyDraft = { readonly from: Place; readonly leave: readonly string[
 
 /** An empty value takes the default of the chart away, so it is decided, and no value of the person. */
 const wroteAt = (decided: unknown) => ({ typed: decided === 'typed' || decided === 'empty', empty: decided === 'empty' });
+/** The table as it is with a text that nobody checked yet. */
+function withText(table: CopyTable, text: string): CopyTable {
+  const at = writtenIn(text);
+  if (!at) return table;
+  const wrote = (path: string) => wroteAt(at(path));
+  return { ...table, left: table.left.map(row => ({ ...row, ...wrote(row.path) })), copied: table.copied.map(row => ({ ...row, ...wrote(row.path) })) };
+}
 const reasons: readonly CopyWhy[] = ['secret', 'address', 'place', 'unknown'];
 export function copyTableOf(answer: Value, of: Place): Startable<CopyTable> | undefined {
   const fields = members(valueToJSON(answer)), from = members(fields?.from), name = textOf(from?.name), namespace = textOf(from?.namespace), revision = count(from?.revision), uid = textOf(from?.uid);
@@ -79,7 +87,7 @@ function useTicket(plugin: string, from: Place | undefined, to: string | undefin
 }
 
 /** What goes from one release into a new one. `input` goes with the question for its plan, and is there once nothing waits for the person. */
-export function useCopying(plugin: string, from: Place | undefined, to: string | undefined, chosen: Choice | undefined, text: string, draft: CopyDraft | undefined, away: boolean) {
+export function useCopying(plugin: string, from: Place | undefined, to: string | undefined, chosen: Choice | undefined, text: string, /** The text as it stands in the editor, which may not be checked yet. */ written: string, draft: CopyDraft | undefined, away: boolean) {
   // What was decided for another release holds for that one alone.
   const [begun] = useState(() => draft && from && draft.from.cluster === from.cluster && draft.from.namespace === from.namespace && draft.from.name === from.name ? draft : undefined);
   const [leave, setLeave] = useState<readonly string[]>(begun?.leave ?? []), [unnamed, leaveUnnamed] = useState(begun?.unnamed ?? false);
@@ -88,7 +96,8 @@ export function useCopying(plugin: string, from: Place | undefined, to: string |
   const { subject, refused: unreached } = useTypeIn(plugin, from && chosen ? to : undefined, 'default');
   const planning = usePlan(plugin, subject, PLAN_COPY, useMemo(() => ticket && chosen ? { copy: ticket, ...sourceOf(chosen), values: text } : undefined, [ticket, chosen, text]),
     useCallback((answer: Value) => from && copyTableOf(answer, from), [from?.cluster, from?.namespace, from?.name])); // eslint-disable-line react-hooks/exhaustive-deps
-  const { plan: table, making } = planning, [decidedFor, setDecidedFor] = useState(begun?.record), record = table && `${table.from.uid} ${table.from.revision}`;
+  // It is read again after the letter is drawn, as a text can be long.
+  const seen = useDeferredValue(written), { plan: checked, making } = planning, table = useMemo(() => checked && seen !== text ? withText(checked, seen) : checked, [checked, seen, text]), [decidedFor, setDecidedFor] = useState(begun?.record), record = table && `${table.from.uid} ${table.from.revision}`;
   // Another revision can have other values, so nothing that was decided for the former one holds.
   if (record !== undefined && record !== decidedFor) {
     if (decidedFor !== undefined) { setLeave([]); leaveUnnamed(false); }
@@ -96,8 +105,8 @@ export function useCopying(plugin: string, from: Place | undefined, to: string |
   }
   const refused = notLent ?? unreached ?? planning.refused, reading = !refused && !away && (making || !table || !ticket);
   const isOpen = (path: string, typed: boolean) => !typed && !leave.includes(path);
-  const open = table ? table.left.filter(({ path, typed }) => isOpen(path, typed)).length + (table.unnamed > 0 && !unnamed ? 1 : 0) : 0;
-  const input = useMemo(() => ticket && !away && !reading && !refused && open === 0 ? { copy: ticket, leave, leaveUnnamed: unnamed } : undefined, [ticket, away, reading, refused, open, leave, unnamed]);
+  const openIn = (of: CopyTable | undefined) => of ? of.left.filter(({ path, typed }) => isOpen(path, typed)).length + (of.unnamed > 0 && !unnamed ? 1 : 0) : 0, open = openIn(table), waiting = openIn(checked);
+  const input = useMemo(() => ticket && !away && !reading && !refused && waiting === 0 ? { copy: ticket, leave, leaveUnnamed: unnamed } : undefined, [ticket, away, reading, refused, waiting, leave, unnamed]);
   if (!from) return undefined;
   return {
     table, reading, refused, leave, unnamed, open, input, isOld,
