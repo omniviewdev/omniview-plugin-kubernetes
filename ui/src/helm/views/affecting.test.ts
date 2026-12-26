@@ -53,6 +53,6 @@ describe('what a plan touches', () => {
     const text = (value: string) => ({ masked: false, text: value }), field = (path: string, live: unknown, after: unknown) => ({ path, change: 'changes', live, after });
     const fields = [field('spec.template.spec.containers[web].image', text('shop/web:1'), text('shop/web:2')), field('data.password', { masked: true }, { masked: true }), field('spec.replicas', undefined, text('2')), { ...field('x', undefined, undefined), change: 'drift' }];
     const changed = { ...plan, objects: plan.objects.map(item => item.id === 'web' ? { ...item, fields, more: 3 } : item) } as unknown as ChangePlan;
-    expect(mapOf(answer(), changed, 'shop/web').nodes.get('change:web')?.lines).toEqual(['image 1 → 2', 'password hidden', '+4 fields']);
+    expect(mapOf(answer(), changed, 'shop/web').nodes.get('change:web')?.lines).toEqual(['image 1 → 2', { text: 'password', hidden: true }, '+4 fields']);
   });
 });

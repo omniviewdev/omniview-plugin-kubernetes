@@ -1400,6 +1400,8 @@ describe('an upgrade and an install', () => {
       expect(document.querySelector('[aria-label^="For the last checked values"]')).not.toBeNull();
       await press('Review');
       expect(planned().map(({ values }) => values)).toEqual(['', TYPED]);
+      // The version that comes stands beside the revision.
+      expect(document.querySelector('header')?.textContent).toMatch(/\d+\.\d+\.\d+ → \d+\.\d+\.\d+.*r\d+ → r\d+/);
       expect(params()).toMatchObject({ step: 'review' });
     });
 

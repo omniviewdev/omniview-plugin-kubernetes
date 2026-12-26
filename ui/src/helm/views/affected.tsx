@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { laneNames, mapOf, objectIn, totalsOf, wordOf, type Affected as Answer, type AffectedLane, type AffectedNode, type Effect, type EffectKind } from './affecting';
 import { Mark } from './changing';
 import { nameOf, valueOf, whyNot, type ChangeFacts, type Known } from './facts';
-import { LayerCard } from './layerCard';
+import { LayerCard, saidOf } from './layerCard';
 import { Layers, reachOf, type Lane } from './layers';
 import { glyphOf, titleOf } from './objects';
 import { titleIn, type ChangePlan } from './operations';
@@ -22,7 +22,7 @@ export function Affected({ plan, facts, answer }: AffectedProps) {
   return <Found key={plan.id} plan={plan} facts={facts} found={found} />;
 }
 
-const spoken = ({ ref, title, of, change, lines }: AffectedNode) => [ref.kind, title, of && `of ${of}`, change && { create: 'created', change: 'changed', delete: 'deleted' }[change.action as 'create' | 'change' | 'delete'], ...lines].filter(Boolean).join(', ');
+const spoken = ({ ref, title, of, change, lines }: AffectedNode) => [ref.kind, title, of && `of ${of}`, change && { create: 'created', change: 'changed', delete: 'deleted' }[change.action as 'create' | 'change' | 'delete'], ...lines.map(saidOf)].filter(Boolean).join(', ');
 function Found({ plan, facts: { connection, release }, found }: { readonly plan: ChangePlan; readonly facts: ChangeFacts; readonly found: Answer }) {
   const { effects, followers, unread, unreadObjects, more } = found;
   const [only, setOnly] = useState<EffectKind>(), [selected, select] = useState<string>(), [asList, setAsList] = useState<boolean>();

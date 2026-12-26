@@ -1,7 +1,7 @@
 import type { ChipTone } from '@omniviewdev/kit';
 
 import type { ObjectId, ObjectRef, Unanswered } from './facts';
-import type { Tone } from './layerCard';
+import { saidOf, type CardLine, type Tone } from './layerCard';
 import type { LayerLine, Strand } from './layers';
 import { shownText } from './objects';
 import type { ChangePlan, PlannedField, PlannedObject } from './operations';
@@ -69,7 +69,7 @@ const cardOf = (lane: AffectedLane, id: string) => `${lane}:${id}`;
 export const objectIn = (card: string) => card.replace(/^(?:change|pods|on):/, '');
 
 export type AffectedNode = {
-  readonly id: string; readonly lane: AffectedLane; readonly ref: ObjectRef; readonly title: string; readonly lines: readonly string[]; readonly tone?: Tone | undefined; readonly state?: Face | undefined;
+  readonly id: string; readonly lane: AffectedLane; readonly ref: ObjectRef; readonly title: string; readonly lines: readonly CardLine[]; readonly tone?: Tone | undefined; readonly state?: Face | undefined;
   readonly of?: string | undefined; /** Of an object that changes. */ readonly change?: PlannedObject | undefined; readonly effects: readonly EffectKind[];
 };
 export type AffectedMap = { readonly nodes: ReadonlyMap<string, AffectedNode>; readonly lines: readonly LayerLine[]; readonly strands: readonly Strand[]; /** Changed objects that nothing else feels. */ readonly quiet: number };
@@ -77,15 +77,16 @@ export type AffectedMap = { readonly nodes: ReadonlyMap<string, AffectedNode>; r
 const isMarked = ({ action }: PlannedObject) => action === 'create' || action === 'change' || action === 'delete';
 const tail = (path: string) => path.replace(/\[[^\]]*\]$/, '').split('.').at(-1) ?? path;
 /** `image 2.8.1 → 2.9.0`: the name of an image stands on both sides, and says nothing here. */
-function stepOf({ path, stored, live, after }: PlannedField): string {
-  const [from, to] = [live ?? stored, after].map(value => value && shownText(value, 'hidden')), at = (from?.lastIndexOf(':') ?? -1) + 1;
+function stepOf({ path, stored, live, after }: PlannedField): CardLine {
+  if ((live ?? stored)?.masked || after?.masked) return { text: tail(path), hidden: true };
+  const [from, to] = [live ?? stored, after].map(value => value && shownText(value)), at = (from?.lastIndexOf(':') ?? -1) + 1;
   const short = at > 0 && to?.startsWith(from!.slice(0, at)) ? [from!.slice(at), to.slice(at)] : [from, to];
   return `${tail(path)} ${from === to ? to ?? '' : short.map(value => value ?? 'not set').join(' → ')}`.trim();
 }
 const STEPS = 2;
-function stepsOf({ fields, more }: PlannedObject): readonly string[] {
+function stepsOf({ fields, more }: PlannedObject): readonly CardLine[] {
   const own = fields.filter(({ change }) => change === 'changes'), left = own.length - STEPS + more;
-  return [...new Set(own.slice(0, STEPS).map(stepOf)), ...(left > 0 ? [`+${plural(left, 'field')}`] : [])];
+  return [...new Map(own.slice(0, STEPS).map(stepOf).map(line => [saidOf(line), line])).values(), ...(left > 0 ? [`+${plural(left, 'field')}`] : [])];
 }
 
 /** What changes, the Pods that feel it, and what stands on them. Of the cards that belong together the worst come first. */
