@@ -201,11 +201,11 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			case errors.Is(err, errNoneWanted):
 				l.looksFor(reasonOf(errScaledToZero))
 			case errors.Is(err, errPodStarting):
-				l.looksFor(networker.Reason{Code: networker.ReasonTargetNotRunning, Text: "Pod starting"})
+				l.looksFor(networker.ReasonTargetStarting)
 			case errors.Is(err, errNoRunningPod):
 				l.looksFor(reasonOf(errNoPodForLong))
 			case err != nil:
-				l.looksFor(networker.Reason{})
+				l.looksFor(networker.ReasonUnspecified)
 			}
 			if errors.Is(err, errNoRunningPod) {
 				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.
@@ -227,7 +227,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			}
 			podName, withoutPod, notRunning = resolved, 0, 0
 			// The login is done and a pod is there: what was waited for is over.
-			l.looksFor(networker.Reason{})
+			l.looksFor(networker.ReasonUnspecified)
 			log.Info(ctx, "workload port-forward: re-resolved backing pod",
 				logging.String("pod", podName),
 			)
@@ -252,7 +252,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 				// One pod is gone, and not the workload.
 				last = portforward.ErrLostConnectionToPod
 			}
-			l.looksFor(networker.Reason{})
+			l.looksFor(networker.ReasonUnspecified)
 			if l.clock.Now().Sub(tunnelStarted) >= healthyTunnelThreshold {
 				// The tunnel was healthy for a while: this drop is a new incident, not
 				// a continuation of the previous one. The loop increment makes the
@@ -300,10 +300,10 @@ func (l *reconnectLoop) answers(ctx context.Context) error {
 	}
 	// The login is asked for next. A reason that is known already is not hidden by it on each look.
 	switch {
-	case l.signsIn && (tries > 0 || l.said.Reason == (networker.Reason{})):
-		l.looksFor(networker.Reason{Code: networker.ReasonLoginPending, Text: "Logging in"})
+	case l.signsIn && (tries > 0 || l.said.Reason == networker.ReasonUnspecified):
+		l.looksFor(networker.ReasonLoginPending)
 	case tries > 0:
-		l.looksFor(networker.Reason{})
+		l.looksFor(networker.ReasonUnspecified)
 	}
 	return nil
 }
