@@ -64,14 +64,17 @@ type shellTerminal struct {
 	close context.CancelFunc // the tab closes
 }
 
-// end waits for the session's end and returns what the terminal was shown after the lines already read.
+// end waits for the session's end and returns what the terminal was shown after the lines already read. The two lines of the wait go with the answer, so what comes
+// after them begins with the clearing of the screen.
 func (s *shellTerminal) end(t *testing.T) string {
 	t.Helper()
 	require.NoError(t, <-s.stop)
 	require.NoError(t, s.write.Close())
 	rest, err := io.ReadAll(s.out)
 	require.NoError(t, err)
-	return string(rest)
+	said, cleared := strings.CutPrefix(string(rest), clearScreen)
+	require.True(t, cleared, "the wait is still on screen above %q", rest)
+	return said
 }
 
 func openNodeShell(t *testing.T, kube *fake.Clientset, config settings.Provider, opts exec.SessionOptions) (*shellTerminal, error) {
@@ -363,6 +366,6 @@ func TestADisconnectWhileAskedSaysThatNothingWasStarted(t *testing.T) {
 	require.NoError(t, shell.write.Close())
 	rest, err := io.ReadAll(shell.out)
 	require.NoError(t, err)
-	assert.Equal(t, "The connection ended. No Node shell was started.\r\n", string(rest))
+	assert.Equal(t, clearScreen+"The connection ended. No Node shell was started.\r\n", string(rest))
 	assert.Empty(t, changes(kube))
 }

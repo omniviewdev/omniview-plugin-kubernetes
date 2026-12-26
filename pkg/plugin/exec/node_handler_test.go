@@ -462,9 +462,17 @@ func told(t *testing.T, native *clients.ClientSet, set map[string]any, closed bo
 		lines = strings.Split(strings.TrimSuffix(string(shown), "\r\n"), "\r\n")
 		require.Equal(t, []string{"Waiting for your answer to Omniview's question · worker-1", "This terminal takes no input until the shell is open."}, lines[:2])
 		lines = lines[2:]
+		// The two lines of the wait go with the answer: the screen is cleared before anything else is said.
+		if len(lines) > 0 {
+			require.True(t, strings.HasPrefix(lines[0], clearScreen), "the wait is still on screen above %q", lines[0])
+			lines[0] = strings.TrimPrefix(lines[0], clearScreen)
+		}
 	}
 	return lines, result
 }
+
+// clearScreen homes the cursor and erases the screen.
+const clearScreen = "\x1b[H\x1b[2J"
 
 var customShell = map[string]any{nodeShellImageID: "alpine:3.22", nodeShellNamespaceID: "omniview-shell"}
 

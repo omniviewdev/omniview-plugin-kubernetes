@@ -155,6 +155,8 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	case <-time.After(debugAddLimit): // the host's question has ended by now
 	case <-leased.Done():
 	}
+	// The question is over, so what said that it was open goes. It is all the terminal holds, and a line that wrapped is more than one row: the screen is cleared.
+	_, _ = tty.WriteString("\x1b[H\x1b[2J")
 	// The connection, the plugin or the tab ended, whatever was answered. The tab's own end reaches the lease a moment later.
 	over := func() error { return cmp.Or(ctx.Context.Err(), leased.Err()) }
 	if over() != nil {
