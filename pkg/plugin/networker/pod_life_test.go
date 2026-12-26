@@ -221,6 +221,8 @@ type cluster struct {
 	token string
 	// kubeconfig is that of the connection, which all of its forwards share.
 	kubeconfig string
+	// path is what the server of the kubeconfig has behind its host, as behind a gateway.
+	path string
 }
 
 func newCluster(t *testing.T, names ...string) *cluster {
@@ -350,7 +352,10 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker.ResourceForwarder, key, name string, data map[string]any) (*networker.ForwarderResult, string) {
 	t.Helper()
 	config := clientcmdapi.NewConfig()
-	config.Clusters["c"] = &clientcmdapi.Cluster{Server: c.URL, CertificateAuthorityData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate().Raw})}
+	config.Clusters["c"] = &clientcmdapi.Cluster{Server: c.URL + c.path}
+	if certificate := c.Certificate(); certificate != nil {
+		config.Clusters["c"].CertificateAuthorityData = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})
+	}
 	config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Token: "t"}
 	if c.login != nil {
 		config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Exec: c.login}
@@ -409,6 +414,32 @@ func TestAnIdleForwardOfAPodEndsWithIt(t *testing.T) {
 	require.EqualError(t, drain(t, result.ErrCh), "Pod deleted")
 	require.False(t, listens(address), "nothing listens on its port")
 	require.Equal(t, "web", next(t, c.left), "and nothing is watched")
+}
+
+func TestAForwardGoesToTheServerOfTheKubeconfig(t *testing.T) {
+	service := map[string]any{"spec": map[string]any{"selector": map[string]any{"app": "web"}}}
+	for name, target := range map[string]struct {
+		forwarder networker.ResourceForwarder
+		key       string
+		data      map[string]any
+	}{
+		"a pod":     {&PodResourceForwarder{}, "k8s:/pods", map[string]any{}},
+		"a service": {&WorkloadResourceForwarder{}, "k8s:/services", service},
+	} {
+		t.Run(name+" over http", func(t *testing.T) {
+			c := newCluster(t, "web")
+			c.Close()
+			c.Server = httptest.NewServer(c)
+			c.forward(t, t.Context(), target.forwarder, target.key, "web", target.data)
+			require.Equal(t, "web", next(t, c.tunnels))
+		})
+		t.Run(name+" behind a path", func(t *testing.T) {
+			c := newCluster(t, "web")
+			c.path = "/k8s/clusters/one"
+			c.forward(t, t.Context(), target.forwarder, target.key, "web", target.data)
+			require.Equal(t, "web", next(t, c.tunnels))
+		})
+	}
 }
 
 func TestAnIdleForwardOfAServiceGoesOnToTheNextPod(t *testing.T) {

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -135,13 +134,10 @@ func (f *PodResourceForwarder) ForwardResource(
 		logging.String("namespace", namespace),
 	)
 
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", namespace, name)
-	regexURLScheme := regexp.MustCompile(`(?i)^https?://`)
-	hostIP := regexURLScheme.ReplaceAllString(clients.RestConfig.Host, "")
-
+	target := tunnelURL(clients.Clientset, namespace, name)
 	log.Debug(ctx, "pod port-forward: dialing API server",
-		logging.String("host", hostIP),
-		logging.String("path", path),
+		logging.String("host", target.Host),
+		logging.String("path", target.Path),
 	)
 
 	// The forward runs as the identity of the kubeconfig file, so it ends, and stops listening, when the connection stops signing in as that identity.
@@ -160,7 +156,7 @@ func (f *PodResourceForwarder) ForwardResource(
 	fw, err := utils.NewPortForwarder(
 		ctx,
 		clients.RestConfig,
-		&url.URL{Scheme: "https", Path: path, Host: hostIP},
+		target,
 		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", opts.Options.LocalPort, opts.Options.RemotePort)},
 		stopCh,
@@ -337,6 +333,11 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	return loop.start(ctx, podName), nil
 }
 
+// tunnelURL is where the API server opens the tunnels of a pod. The client builds it: the server of a kubeconfig can be on http, or behind a path.
+func tunnelURL(clientset kubernetes.Interface, namespace, pod string) *url.URL {
+	return clientset.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("portforward").URL()
+}
+
 // reconnectPort is resolvePodPort for a tunnel the reconnect loop opens: the loop found podName a moment ago, so any failed read of
 // that pod (gone by now, a timeout, a throttled call) is a lost connection to try again, and not an end to the forward. So is a pod
 // without the named port: in the middle of a rollout the next one may have it.
@@ -405,13 +406,10 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	localPort, remotePort int32,
 	readyCh chan struct{},
 ) error {
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", namespace, podName)
-	regexURLScheme := regexp.MustCompile(`(?i)^https?://`)
-	hostIP := regexURLScheme.ReplaceAllString(clients.RestConfig.Host, "")
-
+	target := tunnelURL(clients.Clientset, namespace, podName)
 	log.Debug(ctx, "forwardToPod: dialing API server",
-		logging.String("host", hostIP),
-		logging.String("path", path),
+		logging.String("host", target.Host),
+		logging.String("path", target.Path),
 		logging.String("pod", podName),
 	)
 
@@ -421,7 +419,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	fw, err := utils.NewPortForwarder(
 		ctx,
 		clients.RestConfig,
-		&url.URL{Scheme: "https", Path: path, Host: hostIP},
+		target,
 		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", localPort, remotePort)},
 		stopCh,
