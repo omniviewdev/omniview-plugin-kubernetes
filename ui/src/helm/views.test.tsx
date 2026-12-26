@@ -30,7 +30,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
+const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', why: undefined as string | undefined, started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -47,7 +47,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
   // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
   callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); if (host.refused === request.action) return Promise.reject(new Error('refused')); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
-  useConnectionReadiness: () => ({ phase: host.connection, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
+  useConnectionReadiness: () => ({ phase: host.connection, message: host.why, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
 // The plugin's own answers to which connection a page reads. The rest of the plugin is not needed for it.
@@ -71,7 +71,7 @@ beforeAll(() => {
   // The table draws the rows that fit, and in a document without a layout none would.
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
-beforeEach(() => { box = document.body.appendChild(document.createElement('div')); root = createRoot(box); host.asked = []; host.refreshed = []; host.connection = 'connected'; host.started = 0; });
+beforeEach(() => { box = document.body.appendChild(document.createElement('div')); root = createRoot(box); host.asked = []; host.refreshed = []; host.connection = 'connected'; host.why = undefined; host.started = 0; });
 afterEach(() => { act(() => { root.unmount(); }); document.body.replaceChildren(); });
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined, resources: { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined } };
 function show(view: ReactNode): string {
@@ -539,6 +539,14 @@ describe('the list', () => {
     expect(host.started).toBe(1);
     // A login that is gone is gone for a narrower read too.
     expect(host.asked.filter(item => (item as ReleaseBinding).updates === 'none')).toEqual([]);
+  });
+
+  it('says why a connection did not start again', () => {
+    host.connection = 'error';
+    host.why = 'The kubeconfig has another login now. Disconnect, then connect.';
+    host.answer = () => ({ state: { phase: 'idle' }, data: [] });
+    expect(pageOf(releases, {})).toContain('The kubeconfig has another login now. Disconnect, then connect');
+    expect(pageOf(release, { namespace: 'shop', name: 'storefront' })).toContain('The kubeconfig has another login now. Disconnect, then connect');
   });
 
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {

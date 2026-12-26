@@ -195,7 +195,7 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';
   else if (reach === 'away' && phase === 'disconnected') problem = 'Disconnected';
   else if (expired) problem = LOGIN_EXPIRED;
-  else if (reach !== 'there') problem = 'Connection unavailable';
+  else if (reach !== 'there') problem = readiness.message || 'Connection unavailable';
   else if (failed) problem = 'Refresh failed';
 
   const needs = `list secrets in ${placesOf(wide)}`;
