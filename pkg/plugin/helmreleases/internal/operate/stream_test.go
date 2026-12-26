@@ -23,6 +23,7 @@ import (
 	"google.golang.org/grpc/test/bufconn"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 // The changes of these tests go through the stream, as those of the host do. They answer when the run ended, with the
@@ -564,4 +565,44 @@ func TestAnInstallSaysWhatToOpen(t *testing.T) {
 	for e := range out {
 		expect(t, opened(e), "") // The host has the release of these already.
 	}
+}
+
+// The run of an action knows of Helm's writes, though Helm hands its requests out without the context of the run.
+func TestTheActionKnowsWhatItsRunSent(t *testing.T) {
+	stream := func(ctx context.Context, l lab, given map[string]any) (*writeoutcome.Sent, error) {
+		ctx, sent := writeoutcome.Watch(ctx)
+		out := make(chan Event, 1000)
+		return sent, l.Stream(ctx, l.api, shop, given, RollbackAction, placeAt, out)
+	}
+	t.Run("nothing, for the check refused it", func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.put(objectsAt+"a", func(o map[string]any) { o["data"] = map[string]any{"color": "other"} })
+		l.reset()
+		sent, err := stream(t.Context(), l, given)
+		expect(t, []any{l.wrote(), sdk.ErrorCode(err), sdk.IsWriteRefused(sent.Prove(err, false))}, []any{[]string(nil), "CONFLICT", true})
+	})
+	t.Run("a write that was refused", func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.on = refuse("patch configmaps a", 403, problem(403, "Forbidden", "PRIVATE"))
+		sent, err := stream(t.Context(), l, given)
+		expect(t, []any{err != nil, sdk.IsWriteRefused(sent.Prove(err, false))}, []any{true, false})
+	})
+	t.Run("nothing yet, and it goes on without its caller", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			hold := make(chan struct{})
+			l.at("get configmaps new", func() { <-hold })
+			ctx, leave := context.WithCancel(t.Context())
+			time.AfterFunc(time.Second, leave)
+			sent, err := stream(ctx, l, given)
+			err = sent.Prove(err, false)
+			expect(t, []any{err != nil, sdk.IsWriteRefused(err)}, []any{true, false})
+			close(hold)
+			<-l.Run(shop).done
+			expect(t, l.seen()["state"], succeeded)
+		})
+	})
 }

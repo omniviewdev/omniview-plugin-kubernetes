@@ -63,7 +63,11 @@ func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clien
 	runs := helmreleases.RunRegistration(p.helmClient)
 	runs.Source = labelSource(untilInformersStop(runs.Source))
 	runs.Action = observedHelmAction(helmreleases.RunType, func(string) bool { return true }, runs.Action)
-	return append(registrations, runs)
+	registrations = append(registrations, runs)
+	for i := range registrations {
+		registrations[i] = proven(registrations[i])
+	}
+	return registrations
 }
 
 func (p *kubernetesProvider) helmActions(token string) []sdkaction.Descriptor {

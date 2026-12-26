@@ -86,6 +86,7 @@ func TestADrainWhoseCordonAnswerIsLostIsUnknown(t *testing.T) {
 			err := newTestNodeResourcer().StreamAction(t.Context(), cs, workloadActionRequest("drain", "worker", "", map[string]interface{}{}), stream)
 			require.Error(t, err)
 			assert.Equal(t, test.unknown, drainUnknown(err), "%v", err)
+			assert.Equal(t, !test.unknown, resource.IsWriteRefused(err), "the refusal of the cordon is the refusal of the first write: %v", err)
 			if name == "lost" {
 				// The run ends as unknown, with what the plugin knows of the node.
 				events := readBufferedDrain(stream)
@@ -140,4 +141,22 @@ func TestADrainStoppedAfterTheCordonSaysSo(t *testing.T) {
 	assert.Equal(t, sdkaction.EventCancelled, last.Type)
 	require.NotNil(t, last.Activity)
 	assert.Equal(t, "Stopped. Node worker stays cordoned.", last.Activity.Message)
+}
+
+// Only a write that was refused, or never sent, carries the proof.
+func TestOnlyARefusedKubeWriteCarriesTheProof(t *testing.T) {
+	refused := apierrors.NewTooManyRequests("slow down", 1)
+	assert.True(t, resource.IsWriteRefused(classifyKubeWriteError(nil, refused, "unconfirmed")))
+	assert.False(t, resource.IsWriteRefused(classifyKubeWriteError(nil, apierrors.NewInternalError(errors.New("etcd")), "unconfirmed")))
+}
+
+// A cluster that refuses a debug container has added none.
+func TestARefusedDebugContainerCarriesTheProof(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	client.PrependReactor("update", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewTooManyRequests("slow down", 1)
+	})
+	_, err := startDebug(t, client, "original-uid", startParams())
+	require.Error(t, err)
+	assert.True(t, resource.IsWriteRefused(err), "%v", err)
 }

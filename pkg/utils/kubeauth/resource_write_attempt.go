@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 )
 
@@ -46,13 +47,37 @@ func (a *ResourceWriteAttempt) NotSent() bool {
 
 func (t *resourceResponseTransport) roundTripWriteObserved(req *http.Request) (*http.Response, error) {
 	base := t.WrappedRoundTripper()
-	switch req.Method {
-	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
-	default:
-		return checktrace.RoundTrip(base, req)
-	}
 	attempt, _ := req.Context().Value(resourceWriteAttemptKey{}).(*ResourceWriteAttempt)
-	if attempt == nil || attempt.transport != t {
+	if attempt != nil && attempt.transport != t {
+		attempt = nil
+	}
+	return roundTripSeen(base, req, attempt, t.isReviewCreate(req))
+}
+
+// seenTransport has the run of an action know of the writes that go out through a client without the budgets of
+// resourceResponseTransport.
+type seenTransport struct{ base http.RoundTripper }
+
+func (t *seenTransport) WrappedRoundTripper() http.RoundTripper { return t.base }
+
+func (t *seenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return roundTripSeen(t.base, req, nil, false)
+}
+
+// roundTripSeen sends a request. A write is told to the run of its context before it is handed out, and taken back only
+// where nothing left. attempt is told the same, if somebody tracks this one request.
+func roundTripSeen(base http.RoundTripper, req *http.Request, attempt *ResourceWriteAttempt, review bool) (*http.Response, error) {
+	harmless, err := review, error(nil)
+	if !harmless {
+		if harmless, err = writeoutcome.Harmless(req); err != nil {
+			return nil, tie.RefuseRequest(req, err)
+		}
+	}
+	reads := req.Method == http.MethodGet || req.Method == http.MethodHead
+	if harmless && (reads || attempt == nil) {
+		if reads {
+			return checktrace.RoundTrip(base, req)
+		}
 		return base.RoundTrip(req)
 	}
 	if err := req.Context().Err(); err != nil {
@@ -60,6 +85,12 @@ func (t *resourceResponseTransport) roundTripWriteObserved(req *http.Request) (*
 			_ = req.Body.Close()
 		}
 		return nil, err
+	}
+	back := func() {}
+	if !harmless {
+		if back, err = writeoutcome.Sending(req.Context()); err != nil {
+			return nil, tie.RefuseRequest(req, err)
+		}
 	}
 	observation := &writeConnectionObservation{}
 	trace := &httptrace.ClientTrace{
@@ -71,7 +102,9 @@ func (t *resourceResponseTransport) roundTripWriteObserved(req *http.Request) (*
 		TLSHandshakeDone: func(_ tls.ConnectionState, err error) { observation.noteFailure(err) },
 	}
 	response, err := base.RoundTrip(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
-	if response != nil || (!tie.RequestRefused(err) && !observation.failedBeforeConnection(err)) {
+	if response == nil && (tie.RequestRefused(err) || observation.failedBeforeConnection(err)) {
+		back()
+	} else if attempt != nil {
 		attempt.possiblySent = true
 	}
 	return response, err

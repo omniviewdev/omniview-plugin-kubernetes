@@ -51,7 +51,7 @@ func classifyKubeWriteError(attempt *kubeauth.ResourceWriteAttempt, err error, m
 		}
 	}
 	if writeoutcome.Refused(err) {
-		return err
+		return writeoutcome.Mark(err, err)
 	}
 	return unknownNativeWriteOutcome(err, message)
 }

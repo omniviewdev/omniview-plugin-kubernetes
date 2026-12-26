@@ -527,7 +527,7 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR, resourcers.WithFacts(binding.Facts))
 		registration.Source = labelSource(watcher.Source)
 	}
-	return registration
+	return proven(registration)
 }
 
 // checkRevisionIsHeld refuses a run that brings a revision to an action that declares no preview. A registration pins
