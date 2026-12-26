@@ -146,6 +146,13 @@ function useLost(broken: boolean, answered: boolean, key: string): string | unde
   return lost?.key === key && !sound ? lost.since : undefined;
 }
 
+/** When the host stopped following what it followed until then. Undefined while it does, and where it never did. */
+function useLeft(live: boolean, key: string): string | undefined {
+  const [seen, see] = useState<{ readonly key: string; readonly until?: string }>(), own = seen?.key === key ? seen : undefined;
+  if (live ? !own || own.until !== undefined : own && own.until === undefined) see(live ? { key } : { key, until: moment() });
+  return live ? undefined : own?.until;
+}
+
 /** The connection that a page reads: its key, and its name for a person. `home`: the namespace of its context. */
 export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean; /** What to say where the list has no connection for this page. */ readonly unchosen?: string | undefined };
 type Asking = {
@@ -192,8 +199,10 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   const now = useNow(newest);
   // The clock of the page can be behind the answer that just came, and behind the moment that the source was lost.
   const latest = [now, lost ?? '', state.asOf ? new Date(state.asOf).toISOString() : ''].sort().at(-1)!;
-  const at = state.asOf ? new Date(state.asOf).toISOString() : latest;
   const live = state.phase === 'ready' && state.freshness === 'live' && !!binding && follows(binding);
+  // What was followed until a moment ago is known up to then, and not only up to the read that began it.
+  const left = useLeft(live, JSON.stringify(binding) ?? '');
+  const at = state.asOf ? [new Date(state.asOf).toISOString(), left ?? ''].sort().at(-1)! : latest;
   const watch = binding && wide && follows(wide) && !follows(binding) ? `watch secrets in ${placesOf(binding)}` : undefined;
   const reading = useMemo(() => readingOf(snapshot, { now: latest, at, lost, live, needs: watch }), [snapshot, latest, at, lost, live, watch]);
   const id = connection ?? '';
@@ -282,13 +291,13 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
 /** One question that a person asked. `read` finds the answer, and says when it is about something else. */
 export const useAsked = <T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): Asked<T> => useAskedAgain(binding, needs, read).answer;
 /** The same, for an answer that can be another one a moment later. */
-export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): { readonly answer: Asked<T>; readonly again: () => void } {
+export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown, at?: string) => Known<T> | undefined): { readonly answer: Asked<T>; readonly again: () => void } {
   const { data, state, refresh } = useBinding(binding);
   const again = useCallback(() => { void refresh().catch(() => undefined); }, [refresh]);
   const answer = useMemo((): Asked<T> => {
     switch (state.phase) {
       case 'idle': case 'loading': return { state: 'reading' };
-      case 'ready': return data === undefined ? { state: 'reading' } : read(valueToJSON(data)) ?? unknown('The answer could not be verified');
+      case 'ready': return data === undefined ? { state: 'reading' } : read(valueToJSON(data), state.asOf ? new Date(state.asOf).toISOString() : undefined) ?? unknown('The answer could not be verified');
       case 'denied': return denied(needs);
       case 'not-found': return { state: 'absent', reason: 'Helm no longer stores it' };
       default: {
