@@ -1,15 +1,18 @@
-import { Badge, Button, ConfirmDialog, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, Select, Sheet, Stack, Text, ViewFrame, type SelectOption } from '@omniviewdev/kit';
+import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, Select, Sheet, Stack, Text, ViewFrame, type SelectOption } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
+import { useBegun } from '../press';
 import { Changes } from './changing';
 import type { AskedText } from './compared';
 import type { ChangeFacts } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
-import { aboutOf, acceptedIn, blockers, capital, isActive, isUsed, leftIn, LOSS, lossIn, movedBetween, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Check, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
-import { ChangeHeader, ChecksCard, PlanNotices, type ChangeAct } from './planned';
+import { acceptedIn, blockers, capital, isActive, leftIn, LOSS, lossIn, newIn, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
+import { ChangeHeader, ChecksCard, PlanNotices, startOn, type ChangeAct } from './planned';
 import { Reach, reachIndex } from './reach';
 import { chartLine } from './standing';
+import { isTick, Ticks, type TickAct } from './ticks';
+import { useTypedName } from './typed';
 import styles from './views.module.css';
 import { rev } from './words';
 
@@ -52,13 +55,7 @@ function OptionsCard({ options, failures, change, children }: { readonly options
 
 // ---- The page ----
 
-export type ReviewAct = ChangeAct & {
-  /** A person accepts this loss of data. It makes another plan, and holds for that one alone. */
-  readonly accept: (loss: Loss) => void;
-  /** The same for a check that names its own risk. */
-  readonly lift: (check: Check) => void;
-  /** Takes one yes back, and leaves the others. Without a check it is the one to the loss of data. */
-  readonly withdraw: (check?: Check) => void;
+export type ReviewAct = ChangeAct & TickAct & {
   readonly change: (next: Partial<Options>) => void;
   /** Shows the stored text of an object in the newest and in the target revision, or that of a hook. */
   readonly openText: (id: string, hook?: boolean) => void;
@@ -86,61 +83,49 @@ type FrameProps = ReviewProps<ChangePlan> & {
   /** What a person can choose besides. */
   readonly more?: ReactNode;
 };
-/** What follows from a yes to a check. */
-const consequences: Readonly<Record<string, string>> = {
-  hookObjects: 'Helm deletes them before the hook runs', otherStore: 'The other store can hold a release of this name', manager: 'Flux or Argo CD can undo this change',
-  unmarked: 'Change objects that are not marked as part of this release',
-};
 /** Warnings that the page draws elsewhere: in the changes, at the chart, among the hooks and definitions, in the options, or as the loss that a person accepts. */
 const drawn = new Set(['crds', 'definitions', 'definitionsSkipped', 'definitionsDiffer', 'clusterWide', 'wideRights', 'otherNamespaces', 'notJudged', 'notOurs', 'stays', 'hooksSkipped', 'hookObjects', 'hooks', 'noWait', LOSS, 'rollbackDeletesData', 'uninstallDeletesData', 'renders', 'deprecated', 'downgrade', 'otherChart']);
 /** The review of a change that makes a new revision: what stops it, what it does, what happens if it fails, and one way to start it. */
 export function ChangeReview({ facts, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more }: FrameProps) {
-  const { plan, run, before, making, sent } = standing;
+  const { plan, run, news, making } = standing;
   const { noun, title } = words;
   const { release } = facts;
-  const [asking, ask] = useState<string>();
-  // Accepting helps only when nothing else is in the way.
-  const loss = useMemo(() => plan && lossIn(plan), [plan]), lost = loss?.objects.map(titleIn) ?? [], later = [...new Set([...loss?.later.map(titleIn) ?? [], ...(plan && 'fallback' in plan && loss && !loss.sure ? plan.fallback?.open.map(name => name.replace('/', ' ')) ?? [] : [])])].filter(name => !lost.includes(name)), [first] = plan ? blockers(plan.checks) : [], unaccepted = first?.id === LOSS && !making;
-  const settled = !making && !standing.moved && !isUsed(sent), accepted = plan?.options.deletesData && loss && settled;
-  const lifted = plan ? acceptedIn(plan) : [], risk = first?.accept && !making ? first : undefined;
+  const loss = useMemo(() => plan && lossIn(plan), [plan]), lost = loss?.objects.map(titleIn) ?? [], later = [...new Set([...loss?.later.map(titleIn) ?? [], ...(plan && 'fallback' in plan && loss && !loss.sure ? plan.fallback?.open.map(name => name.replace('/', ' ')) ?? [] : [])])].filter(name => !lost.includes(name)), [first] = plan ? blockers(plan.checks) : [];
+  const fresh = useMemo(() => new Set(news && plan ? newIn(news.from, plan).map(({ id }) => id) : []), [news, plan]);
+  const lifted = plan ? acceptedIn(plan) : [];
   const named = [...lost, ...later], undo = undoOf(noun), what = capital(later.length ? lost.length && noun !== undo ? `${noun} or ${undo}` : undo : noun);
   const losing = loss && `${what} ${loss.sure ? 'deletes' : 'may delete'} ${some(named, 1) || 'data'}`;
   const policy = plan && !making ? plan.options : options;
   const stop = stopOf(standing), mine = run?.source === 'live' && plan !== undefined && run.plan === plan.id;
   const other = !mine && isActive(run);
   const pending = plan?.checks.some(({ id, state }) => id === 'pending' && state === 'fail');
-  const start = { id: 'start', label: words.start, icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason, onSelect: act.start } as const;
+  const { holds, field, later: afterwards } = useTypedName(standing, act);
+  const begin = useBegun(plan?.id, act.start);
+  const start = { id: 'start', label: startOn(words.start, facts), icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason ?? holds, onSelect: begin } as const;
   const openRun = <Button size="compact" icon="activity" onClick={act.openRun}>Open run</Button>;
   return <>
     <ViewFrame label={title} header={<><ChangeHeader title={title} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
-      state={mine ? { role: 'info', label: 'Started' } : other ? { role: 'attention', label: 'Blocked' } : stop?.face ?? { role: 'info', label: 'Ready' }}
+      state={mine ? { role: 'info', label: 'Started' } : other ? { role: 'attention', label: 'Blocked' } : stop ? stop.face : { role: 'info', label: 'Ready' }}
       lines={[...(charts ? [{ text: charts }] : []), ...(plan ? [{ text: revStep(plan.from?.revision, plan.result) }] : facts.head ? [{ text: rev(facts.head.number) }] : [])]} />{steps}</>}>
       <div className={styles.change}><Stack gap={16}>
         {mine ? <Notice tone="info" live="status" title={run.state === 'unknown' ? 'Result unknown' : isActive(run) ? 'Run in progress' : 'Run ended'} actions={openRun} />
           : other ? <Notice tone="warning" live="status" title="Another run in progress" actions={openRun} />
-          : <PlanNotices noun={noun} facts={facts} act={act} standing={standing} moved={before && plan && movedBetween(before, plan)} instead={instead} loss={losing} about={about}>
-            {pending && act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : unaccepted ? <Button size="compact" tone="danger" onClick={() => { ask(plan?.id); }}>Accept data loss…</Button> : risk ? <Button size="compact" tone="danger" onClick={() => { ask(plan?.id); }}>Accept risk…</Button> : first && fix?.(first.id)}</PlanNotices>}
-        {accepted && !mine && !other && <Notice tone="warning" live="status" title={`Data loss accepted${named.length ? `: ${some(named, 2)}` : ''}`} actions={<Button size="compact" onClick={() => { act.withdraw(); }}>Undo</Button>} />}
-        {settled && !mine && !other && lifted.map(check => <Notice key={check.id} tone="warning" live="status" title={`${check.title} accepted${check.objects.length ? `: ${aboutOf(check)!}` : ''}`} description={check.text} actions={<Button size="compact" onClick={() => { act.withdraw(check); }}>Undo</Button>} />)}
+          : <PlanNotices noun={noun} facts={facts} act={act} standing={standing} instead={instead} told={plan?.checks.filter(isTick).map(({ id }) => id)} loss={losing} about={about}>
+            {pending && act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : first && fix?.(first.anew ? 'values' : first.id)}</PlanNotices>}
+        {!mine && !other && <Ticks standing={standing} act={act} field={field} />}
+        {!mine && !other && afterwards}
         <div className={styles.review} aria-busy={making || undefined}>
           <div className={styles.column}>
-            {plan ? <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} openText={act.openText} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
+            {plan ? <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
             {!bare && <OptionsCard key={policy.timeout} options={policy} failures={failures} change={act.change}>{more}</OptionsCard>}
             {/* The signature is a mark of the chart, and what the notice says is not said twice. */}
-            {plan && <ChecksCard checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
+            {plan && <ChecksCard checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
           </div>
         </div>
       </Stack></div>
     </ViewFrame>
-    {/* The yes is for the plan on screen. When another one takes its place, the question goes away with it. */}
-    {asking !== undefined && asking === plan?.id && unaccepted && loss && <ConfirmDialog title="Accept data loss" icon="trash" tone="danger" confirmLabel="Accept" subject={{ name: release.name, kind: 'Helm release', meta: `${facts.connection.label} / ${release.namespace}` }}
-      message={loss.sure ? 'Deleted data cannot be restored' : 'May delete more than is listed, and data cannot be restored'} onCancel={() => { ask(undefined); }} onConfirm={() => { ask(undefined); act.accept(loss); }}
-      details={<ListRows label="Data that is lost" rows={[...lost.map(name => ({ id: name, title: name, icon: <Icon name="trash" /> })), ...later.map(name => ({ id: `later:${name}`, title: name, meta: `On ${undo}`, icon: <Icon name="trash" /> }))]} />} />}
-    {asking !== undefined && asking === plan?.id && risk && <ConfirmDialog title="Accept risk" icon="shield" tone="danger" confirmLabel="Accept" subject={{ name: release.name, kind: 'Helm release', meta: `${facts.connection.label} / ${release.namespace}` }}
-      message={consequences[risk.id] ?? risk.title} onCancel={() => { ask(undefined); }} onConfirm={() => { ask(undefined); act.lift(risk); }}
-      details={risk.objects.length > 0 && <ListRows label={risk.title} rows={risk.objects.map(id => ({ id, title: titleIn(id) }))} />} />}
     {asked && <Sheet title={asked.planned ? 'Planned manifest' : 'Stored manifest'} meta={`${release.namespace} / ${release.name} · ${[asked.before, asked.after].filter(side => side !== undefined).map(rev).join(' → ')}`} onClose={() => { act.setParams({ sheet: undefined, object: undefined, hook: undefined }); }}>
       <ManifestSheet asked={asked} texts={texts} act={act} />
     </Sheet>}
@@ -151,7 +136,7 @@ export function Review({ to, ...given }: ReviewProps<RollbackPlan> & { readonly 
   const { facts: { release }, standing: { plan } } = given;
   const [older, newer] = plan ? [plan.head, plan.target].map(mark => chartLine({ ...mark, number: mark.revision, change: { state: 'absent' } })) : [];
   const stays = plan ? leftIn(plan) : [];
-  return <ChangeReview {...given} charts={older && newer && older !== newer ? `${older} → ${newer}` : older} words={{ noun: 'rollback', title: `Roll back ${release.name} to ${rev(to)}`, crumb: 'Rollback', icon: 'undo', start: 'Roll back…' }}
+  return <ChangeReview {...given} charts={older && newer && older !== newer ? `${older} → ${newer}` : older} words={{ noun: 'rollback', title: `Roll back ${release.name} to ${rev(to)}`, crumb: 'Rollback', icon: 'undo', start: 'Roll back' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'removeCreated', label: 'Delete created objects' }]}>
     {plan && stays.length > 0 && <SectionCard title="Not rolled back" count={stays.length + plan.moreLeft}><ListRows label="Not rolled back" rows={[...stays.map((item, index) => ({ id: `${index}`, ...item })), ...(plan.moreLeft ? [{ id: 'more', title: <Text tone="muted">{`+${plan.moreLeft} more`}</Text> }] : [])]} /></SectionCard>}
   </ChangeReview>;

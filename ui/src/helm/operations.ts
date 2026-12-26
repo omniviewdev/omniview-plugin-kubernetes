@@ -32,7 +32,7 @@ function optionsOf(value: unknown): Options {
 function checkOf(fields: Fields): Check | undefined {
   const id = textOf(fields.id), text = textOf(fields.text);
   return id && text ? { id, title: textOf(fields.title) ?? brief(text), text, state: oneOf(fields.state, 'pass', 'fail') ?? 'unknown', blocks: fields.blocks === true, needs: texts(fields.needs), objects: texts(fields.objects),
-    places: each(fields.places, place => { const why = textOf(place.text); return why ? { path: textOf(place.path) ?? '', text: why } : undefined; }), line: amountOf(fields.line), accept: textOf(fields.accept), until: instant(fields.until) } : undefined;
+    places: each(fields.places, place => { const why = textOf(place.text); return why ? { path: textOf(place.path) ?? '', text: why } : undefined; }), line: amountOf(fields.line), accept: textOf(fields.accept), ...(texts(fields.anew).length ? { anew: texts(fields.anew) } : {}), until: instant(fields.until) } : undefined;
 }
 function warningOf(fields: Fields): Warning | undefined {
   const id = textOf(fields.id), text = textOf(fields.text);
@@ -54,7 +54,7 @@ function fieldOf(fields: Fields): PlannedField | undefined {
 }
 function objectOf(fields: Fields): PlannedObject | undefined {
   const named = refOf(fields);
-  return named && { ...named, action: oneOf<PlannedAction>(fields.action, 'create', 'change', 'same', 'delete', 'keep', 'gone', 'exists', 'notOurs') ?? 'unknown', tried: fields.after === 'dryRun', fields: each(fields.fields, fieldOf), more: count(fields.moreFields), reason: textOf(fields.reason), unsteady: fields.renders === 'once', text: textOf(fields.text), revision: amountOf(fields.revision) };
+  return named && { ...named, action: oneOf<PlannedAction>(fields.action, 'create', 'change', 'same', 'delete', 'keep', 'gone', 'exists', 'notOurs') ?? 'unknown', tried: fields.after === 'dryRun', fields: each(fields.fields, fieldOf), more: count(fields.moreFields), reason: textOf(fields.reason), defines: textOf(fields.defines), unsteady: fields.renders === 'once', text: textOf(fields.text), revision: amountOf(fields.revision) };
 }
 function hookOf(fields: Fields): PlannedHook | undefined {
   const named = refOf(fields), event = textOf(fields.event);

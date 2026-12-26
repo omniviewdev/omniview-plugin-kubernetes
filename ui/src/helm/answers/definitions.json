@@ -1,0 +1,2389 @@
+{
+ "rollback": {
+  "apply": "client",
+  "basis": "basis-1",
+  "checks": [
+   {
+    "blocks": false,
+    "id": "record",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 3 is the newest one.",
+    "title": "Stored record"
+   },
+   {
+    "blocks": false,
+    "id": "pending",
+    "objects": [],
+    "state": "pass",
+    "text": "No Helm operation is without a result.",
+    "title": "Pending operation"
+   },
+   {
+    "blocks": false,
+    "id": "otherStore",
+    "objects": [],
+    "state": "pass",
+    "text": "No other store has a release of this name.",
+    "title": "Other release store"
+   },
+   {
+    "blocks": false,
+    "id": "target",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 1 is stored, and it was deployed.",
+    "title": "Target revision"
+   },
+   {
+    "blocks": false,
+    "id": "served",
+    "objects": [],
+    "state": "pass",
+    "text": "The cluster serves every API version of both revisions.",
+    "title": "Served kinds"
+   },
+   {
+    "blocks": false,
+    "id": "read",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object can be read.",
+    "title": "Cluster objects"
+   },
+   {
+    "blocks": false,
+    "id": "ownership",
+    "objects": [],
+    "state": "pass",
+    "text": "No object belongs to another release.",
+    "title": "Object owner"
+   },
+   {
+    "blocks": false,
+    "id": "unmarked",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object that changes has the marks of this release.",
+    "title": "Unmarked objects"
+   },
+   {
+    "blocks": false,
+    "id": "manager",
+    "objects": [],
+    "state": "pass",
+    "text": "No marks of Flux or Argo CD were found.",
+    "title": "Field owner"
+   },
+   {
+    "blocks": false,
+    "id": "dryRun",
+    "objects": [],
+    "state": "pass",
+    "text": "The API server accepted a dry run of every change.",
+    "title": "Dry run"
+   },
+   {
+    "blocks": false,
+    "id": "immutable",
+    "objects": [],
+    "state": "pass",
+    "text": "No field that cannot change would change.",
+    "title": "Fixed fields"
+   },
+   {
+    "blocks": false,
+    "id": "hooks",
+    "objects": [],
+    "state": "pass",
+    "text": "No hooks run.",
+    "title": "Hooks"
+   },
+   {
+    "blocks": false,
+    "id": "shape",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object is shown.",
+    "title": "Object shapes"
+   },
+   {
+    "blocks": false,
+    "id": "hookObjects",
+    "objects": [],
+    "state": "pass",
+    "text": "No hook replaces an object that it did not make.",
+    "title": "Hook objects"
+   },
+   {
+    "blocks": false,
+    "id": "access",
+    "objects": [],
+    "state": "pass",
+    "text": "This login has every permission that the rollback needs.",
+    "title": "Permissions"
+   },
+   {
+    "blocks": false,
+    "id": "storage",
+    "objects": [],
+    "state": "pass",
+    "text": "The new record can be stored in a Secret.",
+    "title": "Record access"
+   },
+   {
+    "accept": "deletesData@1",
+    "blocks": true,
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "state": "fail",
+    "text": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. This needs a yes of its own.",
+    "title": "Deletes data"
+   }
+  ],
+  "counts": {
+   "change": 1,
+   "create": 1,
+   "delete": 2,
+   "gone": 0,
+   "keep": 0,
+   "notOurs": 0,
+   "same": 1,
+   "unknown": 0
+  },
+  "deployed": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "digest": "DIGEST-1",
+  "expires": "2026-12-24T17:15:00Z",
+  "head": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "hooks": [],
+  "limits": [
+   {
+    "id": "others",
+    "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."
+   },
+   {
+    "id": "release",
+    "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."
+   },
+   {
+    "id": "closing",
+    "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."
+   }
+  ],
+  "made": "2026-12-24T17:00:00Z",
+  "notUndone": [],
+  "notUndoneMore": 0,
+  "objects": [
+   {
+    "action": "change",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.color"
+     }
+    ],
+    "id": "/ConfigMap//a",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "a",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "same",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//b",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "b",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "create",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//old",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "old",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//new",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "new",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Widget",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "widgets.x.test",
+    "namespace": "",
+    "reason": ""
+   }
+  ],
+  "operation": "rollback",
+  "options": {
+   "accept": [],
+   "deletesData": false,
+   "onFailure": "leave",
+   "timeoutSeconds": 5,
+   "wait": "hooks"
+  },
+  "plan": "PLAN-1",
+  "reach": {
+   "cluster": [],
+   "otherNamespaces": [],
+   "rights": [],
+   "unknown": []
+  },
+  "ready": false,
+  "release": {
+   "name": "web",
+   "namespace": "shop"
+  },
+  "result": 4,
+  "storage": "secret",
+  "summary": "Rolls back to r1 (r3 -\u003e r4). Changes 1, creates 1, deletes 2.",
+  "target": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.1",
+   "revision": 1,
+   "status": "superseded",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "warnings": [
+   {
+    "detail": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. The volumes are deleted with their claims, and no rollback brings data back.",
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "text": "Deletes CustomResourceDefinition/widgets.x.test",
+    "title": "Deletes data"
+   },
+   {
+    "detail": "The rollback can end as deployed while new Pods fail.",
+    "id": "noWait",
+    "objects": [],
+    "text": "Does not wait for Pods to become ready",
+    "title": "Does not wait"
+   }
+  ]
+ },
+ "rollbackAccepted": {
+  "apply": "client",
+  "basis": "basis-1",
+  "checks": [
+   {
+    "blocks": false,
+    "id": "record",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 3 is the newest one.",
+    "title": "Stored record"
+   },
+   {
+    "blocks": false,
+    "id": "pending",
+    "objects": [],
+    "state": "pass",
+    "text": "No Helm operation is without a result.",
+    "title": "Pending operation"
+   },
+   {
+    "blocks": false,
+    "id": "otherStore",
+    "objects": [],
+    "state": "pass",
+    "text": "No other store has a release of this name.",
+    "title": "Other release store"
+   },
+   {
+    "blocks": false,
+    "id": "target",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 1 is stored, and it was deployed.",
+    "title": "Target revision"
+   },
+   {
+    "blocks": false,
+    "id": "served",
+    "objects": [],
+    "state": "pass",
+    "text": "The cluster serves every API version of both revisions.",
+    "title": "Served kinds"
+   },
+   {
+    "blocks": false,
+    "id": "read",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object can be read.",
+    "title": "Cluster objects"
+   },
+   {
+    "blocks": false,
+    "id": "ownership",
+    "objects": [],
+    "state": "pass",
+    "text": "No object belongs to another release.",
+    "title": "Object owner"
+   },
+   {
+    "blocks": false,
+    "id": "unmarked",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object that changes has the marks of this release.",
+    "title": "Unmarked objects"
+   },
+   {
+    "blocks": false,
+    "id": "manager",
+    "objects": [],
+    "state": "pass",
+    "text": "No marks of Flux or Argo CD were found.",
+    "title": "Field owner"
+   },
+   {
+    "blocks": false,
+    "id": "dryRun",
+    "objects": [],
+    "state": "pass",
+    "text": "The API server accepted a dry run of every change.",
+    "title": "Dry run"
+   },
+   {
+    "blocks": false,
+    "id": "immutable",
+    "objects": [],
+    "state": "pass",
+    "text": "No field that cannot change would change.",
+    "title": "Fixed fields"
+   },
+   {
+    "blocks": false,
+    "id": "hooks",
+    "objects": [],
+    "state": "pass",
+    "text": "No hooks run.",
+    "title": "Hooks"
+   },
+   {
+    "blocks": false,
+    "id": "shape",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object is shown.",
+    "title": "Object shapes"
+   },
+   {
+    "blocks": false,
+    "id": "hookObjects",
+    "objects": [],
+    "state": "pass",
+    "text": "No hook replaces an object that it did not make.",
+    "title": "Hook objects"
+   },
+   {
+    "blocks": false,
+    "id": "access",
+    "objects": [],
+    "state": "pass",
+    "text": "This login has every permission that the rollback needs.",
+    "title": "Permissions"
+   },
+   {
+    "blocks": false,
+    "id": "storage",
+    "objects": [],
+    "state": "pass",
+    "text": "The new record can be stored in a Secret.",
+    "title": "Record access"
+   },
+   {
+    "accept": "deletesData@1",
+    "blocks": false,
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "state": "pass",
+    "text": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. This was accepted.",
+    "title": "Deletes data"
+   }
+  ],
+  "counts": {
+   "change": 1,
+   "create": 1,
+   "delete": 2,
+   "gone": 0,
+   "keep": 0,
+   "notOurs": 0,
+   "same": 1,
+   "unknown": 0
+  },
+  "deployed": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "digest": "DIGEST-1",
+  "execute": {
+   "action": "helm.release.rollback",
+   "input": {
+    "deletesData": "CustomResourceDefinition/widgets.x.test",
+    "digest": "DIGEST-1",
+    "from": 3,
+    "plan": "PLAN-1",
+    "release": "shop/web",
+    "result": 4,
+    "summary": "Rolls back to r1 (r3 -\u003e r4). Changes 1, creates 1, deletes 2.",
+    "to": 1
+   }
+  },
+  "expires": "2026-12-24T17:15:00Z",
+  "head": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "hooks": [],
+  "limits": [
+   {
+    "id": "others",
+    "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."
+   },
+   {
+    "id": "release",
+    "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."
+   },
+   {
+    "id": "closing",
+    "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."
+   }
+  ],
+  "made": "2026-12-24T17:00:00Z",
+  "notUndone": [],
+  "notUndoneMore": 0,
+  "objects": [
+   {
+    "action": "change",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.color"
+     }
+    ],
+    "id": "/ConfigMap//a",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "a",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "same",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//b",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "b",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "create",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//old",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "old",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//new",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "new",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Widget",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "widgets.x.test",
+    "namespace": "",
+    "reason": ""
+   }
+  ],
+  "operation": "rollback",
+  "options": {
+   "accept": [
+    "deletesData@1"
+   ],
+   "deletesData": true,
+   "onFailure": "leave",
+   "timeoutSeconds": 5,
+   "wait": "hooks"
+  },
+  "plan": "PLAN-1",
+  "reach": {
+   "cluster": [],
+   "otherNamespaces": [],
+   "rights": [],
+   "unknown": []
+  },
+  "ready": true,
+  "release": {
+   "name": "web",
+   "namespace": "shop"
+  },
+  "result": 4,
+  "storage": "secret",
+  "summary": "Rolls back to r1 (r3 -\u003e r4). Changes 1, creates 1, deletes 2.",
+  "target": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.1",
+   "revision": 1,
+   "status": "superseded",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "warnings": [
+   {
+    "detail": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. The volumes are deleted with their claims, and no rollback brings data back.",
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "text": "Deletes CustomResourceDefinition/widgets.x.test",
+    "title": "Deletes data"
+   },
+   {
+    "detail": "The rollback can end as deployed while new Pods fail.",
+    "id": "noWait",
+    "objects": [],
+    "text": "Does not wait for Pods to become ready",
+    "title": "Does not wait"
+   }
+  ]
+ },
+ "rollbackOfTwo": {
+  "apply": "client",
+  "basis": "basis-2",
+  "checks": [
+   {
+    "blocks": false,
+    "id": "record",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 3 is the newest one.",
+    "title": "Stored record"
+   },
+   {
+    "blocks": false,
+    "id": "pending",
+    "objects": [],
+    "state": "pass",
+    "text": "No Helm operation is without a result.",
+    "title": "Pending operation"
+   },
+   {
+    "blocks": false,
+    "id": "otherStore",
+    "objects": [],
+    "state": "pass",
+    "text": "No other store has a release of this name.",
+    "title": "Other release store"
+   },
+   {
+    "blocks": false,
+    "id": "target",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 1 is stored, and it was deployed.",
+    "title": "Target revision"
+   },
+   {
+    "blocks": false,
+    "id": "served",
+    "objects": [],
+    "state": "pass",
+    "text": "The cluster serves every API version of both revisions.",
+    "title": "Served kinds"
+   },
+   {
+    "blocks": false,
+    "id": "read",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object can be read.",
+    "title": "Cluster objects"
+   },
+   {
+    "blocks": false,
+    "id": "ownership",
+    "objects": [],
+    "state": "pass",
+    "text": "No object belongs to another release.",
+    "title": "Object owner"
+   },
+   {
+    "blocks": false,
+    "id": "unmarked",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object that changes has the marks of this release.",
+    "title": "Unmarked objects"
+   },
+   {
+    "blocks": false,
+    "id": "manager",
+    "objects": [],
+    "state": "pass",
+    "text": "No marks of Flux or Argo CD were found.",
+    "title": "Field owner"
+   },
+   {
+    "blocks": false,
+    "id": "dryRun",
+    "objects": [],
+    "state": "pass",
+    "text": "The API server accepted a dry run of every change.",
+    "title": "Dry run"
+   },
+   {
+    "blocks": false,
+    "id": "immutable",
+    "objects": [],
+    "state": "pass",
+    "text": "No field that cannot change would change.",
+    "title": "Fixed fields"
+   },
+   {
+    "blocks": false,
+    "id": "hooks",
+    "objects": [],
+    "state": "pass",
+    "text": "No hooks run.",
+    "title": "Hooks"
+   },
+   {
+    "blocks": false,
+    "id": "shape",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object is shown.",
+    "title": "Object shapes"
+   },
+   {
+    "blocks": false,
+    "id": "hookObjects",
+    "objects": [],
+    "state": "pass",
+    "text": "No hook replaces an object that it did not make.",
+    "title": "Hook objects"
+   },
+   {
+    "blocks": false,
+    "id": "access",
+    "objects": [],
+    "state": "pass",
+    "text": "This login has every permission that the rollback needs.",
+    "title": "Permissions"
+   },
+   {
+    "blocks": false,
+    "id": "storage",
+    "objects": [],
+    "state": "pass",
+    "text": "The new record can be stored in a Secret.",
+    "title": "Record access"
+   },
+   {
+    "accept": "deletesData@1",
+    "blocks": false,
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+     "apiextensions.k8s.io/CustomResourceDefinition//gears.x.test"
+    ],
+    "state": "pass",
+    "text": "Deletes CustomResourceDefinition/widgets.x.test and CustomResourceDefinition/gears.x.test and the data in it. This was accepted.",
+    "title": "Deletes data"
+   }
+  ],
+  "counts": {
+   "change": 1,
+   "create": 1,
+   "delete": 3,
+   "gone": 0,
+   "keep": 0,
+   "notOurs": 0,
+   "same": 1,
+   "unknown": 0
+  },
+  "deployed": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "digest": "DIGEST-1",
+  "execute": {
+   "action": "helm.release.rollback",
+   "input": {
+    "deletesData": "CustomResourceDefinition/widgets.x.test, CustomResourceDefinition/gears.x.test",
+    "digest": "DIGEST-1",
+    "from": 3,
+    "plan": "PLAN-1",
+    "release": "shop/web",
+    "result": 4,
+    "summary": "Rolls back to r1 (r3 -\u003e r4). Changes 1, creates 1, deletes 3.",
+    "to": 1
+   }
+  },
+  "expires": "2026-12-24T17:15:00Z",
+  "head": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "hooks": [],
+  "limits": [
+   {
+    "id": "others",
+    "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."
+   },
+   {
+    "id": "release",
+    "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."
+   },
+   {
+    "id": "closing",
+    "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."
+   }
+  ],
+  "made": "2026-12-24T17:00:00Z",
+  "notUndone": [],
+  "notUndoneMore": 0,
+  "objects": [
+   {
+    "action": "change",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.color"
+     }
+    ],
+    "id": "/ConfigMap//a",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "a",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "same",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//b",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "b",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "create",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//old",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "old",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//new",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "new",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Widget",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "widgets.x.test",
+    "namespace": "",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Gear",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//gears.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "gears.x.test",
+    "namespace": "",
+    "reason": ""
+   }
+  ],
+  "operation": "rollback",
+  "options": {
+   "accept": [
+    "deletesData@1"
+   ],
+   "deletesData": true,
+   "onFailure": "leave",
+   "timeoutSeconds": 5,
+   "wait": "hooks"
+  },
+  "plan": "PLAN-1",
+  "reach": {
+   "cluster": [],
+   "otherNamespaces": [],
+   "rights": [],
+   "unknown": []
+  },
+  "ready": true,
+  "release": {
+   "name": "web",
+   "namespace": "shop"
+  },
+  "result": 4,
+  "storage": "secret",
+  "summary": "Rolls back to r1 (r3 -\u003e r4). Changes 1, creates 1, deletes 3.",
+  "target": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.1",
+   "revision": 1,
+   "status": "superseded",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "warnings": [
+   {
+    "detail": "Deletes CustomResourceDefinition/widgets.x.test and CustomResourceDefinition/gears.x.test and the data in it. The volumes are deleted with their claims, and no rollback brings data back.",
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+     "apiextensions.k8s.io/CustomResourceDefinition//gears.x.test"
+    ],
+    "text": "Deletes CustomResourceDefinition/widgets.x.test and CustomResourceDefinition/gears.x.test",
+    "title": "Deletes data"
+   },
+   {
+    "detail": "The rollback can end as deployed while new Pods fail.",
+    "id": "noWait",
+    "objects": [],
+    "text": "Does not wait for Pods to become ready",
+    "title": "Does not wait"
+   }
+  ]
+ },
+ "upgrade": {
+  "apply": "client",
+  "base": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "basis": "basis-3",
+  "chart": {
+   "address": "https://charts.test/web-2.0.0.tgz",
+   "appVersion": "9",
+   "dependencies": [],
+   "deprecated": false,
+   "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+   "from": {
+    "appVersion": "",
+    "name": "web",
+    "version": "1.0.3"
+   },
+   "kubeVersion": "",
+   "manifestDigest": "",
+   "name": "web",
+   "origin": "lab",
+   "signature": "unsigned",
+   "source": "repository",
+   "version": "2.0.0"
+  },
+  "checks": [
+   {
+    "blocks": false,
+    "id": "record",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 3 is the newest one.",
+    "title": "Stored record"
+   },
+   {
+    "blocks": false,
+    "id": "pending",
+    "objects": [],
+    "state": "pass",
+    "text": "No Helm operation is without a result.",
+    "title": "Pending operation"
+   },
+   {
+    "blocks": false,
+    "id": "otherStore",
+    "objects": [],
+    "state": "pass",
+    "text": "No other store has a release of this name.",
+    "title": "Other release store"
+   },
+   {
+    "blocks": false,
+    "id": "base",
+    "objects": [],
+    "state": "pass",
+    "text": "The upgrade starts from revision 3.",
+    "title": "Starting revision"
+   },
+   {
+    "blocks": false,
+    "id": "digest",
+    "objects": [],
+    "state": "pass",
+    "text": "The package has the digest that its source states.",
+    "title": "Package digest"
+   },
+   {
+    "blocks": false,
+    "id": "signature",
+    "objects": [],
+    "state": "unknown",
+    "text": "The source has no provenance file of Helm for this package. Nobody can say who made it.",
+    "title": "Signature"
+   },
+   {
+    "blocks": false,
+    "id": "chart",
+    "objects": [],
+    "state": "pass",
+    "text": "The package was opened.",
+    "title": "Chart"
+   },
+   {
+    "blocks": false,
+    "id": "dependencies",
+    "objects": [],
+    "state": "pass",
+    "text": "The chart has no dependencies.",
+    "title": "Subcharts"
+   },
+   {
+    "blocks": false,
+    "id": "kubeVersion",
+    "objects": [],
+    "state": "pass",
+    "text": "The chart does not say which versions of Kubernetes it is for.",
+    "title": "Kubernetes version"
+   },
+   {
+    "blocks": false,
+    "id": "values",
+    "objects": [],
+    "state": "pass",
+    "text": "The values are valid. The chart has no schema.",
+    "title": "Values"
+   },
+   {
+    "blocks": false,
+    "id": "render",
+    "objects": [],
+    "state": "pass",
+    "text": "The templates gave 2 objects and 0 hooks.",
+    "title": "Templates"
+   },
+   {
+    "blocks": false,
+    "id": "served",
+    "objects": [],
+    "state": "pass",
+    "text": "The cluster serves every API version of both revisions.",
+    "title": "Served kinds"
+   },
+   {
+    "blocks": false,
+    "id": "read",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object can be read.",
+    "title": "Cluster objects"
+   },
+   {
+    "blocks": false,
+    "id": "ownership",
+    "objects": [],
+    "state": "pass",
+    "text": "No object belongs to another release.",
+    "title": "Object owner"
+   },
+   {
+    "blocks": false,
+    "id": "unmarked",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object that changes has the marks of this release.",
+    "title": "Unmarked objects"
+   },
+   {
+    "blocks": false,
+    "id": "manager",
+    "objects": [],
+    "state": "pass",
+    "text": "No marks of Flux or Argo CD were found.",
+    "title": "Field owner"
+   },
+   {
+    "blocks": false,
+    "id": "dryRun",
+    "objects": [],
+    "state": "pass",
+    "text": "The API server accepted a dry run of every change.",
+    "title": "Dry run"
+   },
+   {
+    "blocks": false,
+    "id": "immutable",
+    "objects": [],
+    "state": "pass",
+    "text": "No field that cannot change would change.",
+    "title": "Fixed fields"
+   },
+   {
+    "blocks": false,
+    "id": "hooks",
+    "objects": [],
+    "state": "pass",
+    "text": "No hooks run.",
+    "title": "Hooks"
+   },
+   {
+    "blocks": false,
+    "id": "shape",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object is shown.",
+    "title": "Object shapes"
+   },
+   {
+    "blocks": false,
+    "id": "hookObjects",
+    "objects": [],
+    "state": "pass",
+    "text": "No hook replaces an object that it did not make.",
+    "title": "Hook objects"
+   },
+   {
+    "blocks": false,
+    "id": "access",
+    "objects": [],
+    "state": "pass",
+    "text": "This login has every permission that the upgrade needs.",
+    "title": "Permissions"
+   },
+   {
+    "blocks": false,
+    "id": "storage",
+    "objects": [],
+    "state": "pass",
+    "text": "The new record can be stored in a Secret.",
+    "title": "Record access"
+   },
+   {
+    "accept": "deletesData@1",
+    "blocks": true,
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "state": "fail",
+    "text": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. This needs a yes of its own.",
+    "title": "Deletes data"
+   }
+  ],
+  "counts": {
+   "change": 1,
+   "create": 0,
+   "delete": 2,
+   "gone": 0,
+   "keep": 0,
+   "notOurs": 0,
+   "same": 1,
+   "unknown": 0
+  },
+  "crds": [],
+  "deployed": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "digest": "DIGEST-1",
+  "expires": "2026-12-24T17:15:00Z",
+  "head": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "hooks": [],
+  "limits": [
+   {
+    "id": "others",
+    "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."
+   },
+   {
+    "id": "release",
+    "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."
+   },
+   {
+    "id": "rendered",
+    "text": "The templates were rendered once, for this plan, and the result is what is applied. What they read from the cluster or the clock is as old as the plan."
+   },
+   {
+    "id": "history",
+    "text": "Omniview does not delete old revisions. Helm keeps the values of each one in its record."
+   },
+   {
+    "id": "closing",
+    "text": "When the connection or Omniview is closed, the upgrade stops. If there is no time to store that, the release stays pending, and a recovery is offered."
+   }
+  ],
+  "made": "2026-12-24T17:00:00Z",
+  "objects": [
+   {
+    "action": "change",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.color"
+     },
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.secret"
+     }
+    ],
+    "id": "/ConfigMap//a",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "a",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "same",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//b",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "b",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//new",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "new",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Widget",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "widgets.x.test",
+    "namespace": "",
+    "reason": ""
+   }
+  ],
+  "operation": "upgrade",
+  "options": {
+   "accept": [],
+   "deletesData": false,
+   "onFailure": "leave",
+   "strategy": "resetThenReuse",
+   "timeoutSeconds": 5,
+   "wait": "hooks"
+  },
+  "plan": "PLAN-1",
+  "reach": {
+   "cluster": [],
+   "otherNamespaces": [],
+   "rights": [],
+   "unknown": []
+  },
+  "ready": false,
+  "release": {
+   "name": "web",
+   "namespace": "shop"
+  },
+  "result": 4,
+  "rollback": null,
+  "storage": "secret",
+  "summary": "Upgrades web to 2.0.0 (r3 -\u003e r4). Changes 1, deletes 2.",
+  "values": {
+   "choices": [
+    {
+     "changes": 2,
+     "dropped": 0,
+     "flag": "--reset-then-reuse-values",
+     "kept": 1,
+     "selected": true,
+     "strategy": "resetThenReuse",
+     "text": "The defaults of the new chart, then the values of the release, then this file."
+    },
+    {
+     "changes": 3,
+     "dropped": 1,
+     "flag": "--reset-values",
+     "kept": 0,
+     "selected": false,
+     "strategy": "reset",
+     "text": "The defaults of the new chart, then this file. The values of the release are dropped."
+    },
+    {
+     "changes": 0,
+     "dropped": 0,
+     "flag": "--reuse-values",
+     "kept": 1,
+     "selected": false,
+     "strategy": "reuse",
+     "text": "The defaults of the former chart, then the values of the release, then this file. Defaults that are new in the new chart are missing, and its templates can fail."
+    }
+   ],
+   "dropped": 0,
+   "edited": 0,
+   "fields": [
+    {
+     "after": "chart",
+     "afterType": "string",
+     "before": "none",
+     "beforeType": "",
+     "change": "added",
+     "hidden": true,
+     "path": "color"
+    },
+    {
+     "after": "chart",
+     "afterType": "boolean",
+     "before": "none",
+     "beforeType": "",
+     "change": "added",
+     "hidden": true,
+     "path": "extra"
+    }
+   ],
+   "issues": [],
+   "kept": 1,
+   "moreFields": 0,
+   "moreIssues": 0,
+   "partial": false,
+   "strategy": "resetThenReuse"
+  },
+  "warnings": [
+   {
+    "detail": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. The volumes are deleted with their claims, and no rollback brings data back.",
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "text": "Deletes CustomResourceDefinition/widgets.x.test",
+    "title": "Deletes data"
+   },
+   {
+    "detail": "The upgrade can end as deployed while new Pods fail.",
+    "id": "noWait",
+    "objects": [],
+    "text": "Does not wait for Pods to become ready",
+    "title": "Does not wait"
+   }
+  ]
+ },
+ "upgradeAccepted": {
+  "apply": "client",
+  "base": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "basis": "basis-3",
+  "chart": {
+   "address": "https://charts.test/web-2.0.0.tgz",
+   "appVersion": "9",
+   "dependencies": [],
+   "deprecated": false,
+   "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+   "from": {
+    "appVersion": "",
+    "name": "web",
+    "version": "1.0.3"
+   },
+   "kubeVersion": "",
+   "manifestDigest": "",
+   "name": "web",
+   "origin": "lab",
+   "signature": "unsigned",
+   "source": "repository",
+   "version": "2.0.0"
+  },
+  "checks": [
+   {
+    "blocks": false,
+    "id": "record",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 3 is the newest one.",
+    "title": "Stored record"
+   },
+   {
+    "blocks": false,
+    "id": "pending",
+    "objects": [],
+    "state": "pass",
+    "text": "No Helm operation is without a result.",
+    "title": "Pending operation"
+   },
+   {
+    "blocks": false,
+    "id": "otherStore",
+    "objects": [],
+    "state": "pass",
+    "text": "No other store has a release of this name.",
+    "title": "Other release store"
+   },
+   {
+    "blocks": false,
+    "id": "base",
+    "objects": [],
+    "state": "pass",
+    "text": "The upgrade starts from revision 3.",
+    "title": "Starting revision"
+   },
+   {
+    "blocks": false,
+    "id": "digest",
+    "objects": [],
+    "state": "pass",
+    "text": "The package has the digest that its source states.",
+    "title": "Package digest"
+   },
+   {
+    "blocks": false,
+    "id": "signature",
+    "objects": [],
+    "state": "unknown",
+    "text": "The source has no provenance file of Helm for this package. Nobody can say who made it.",
+    "title": "Signature"
+   },
+   {
+    "blocks": false,
+    "id": "chart",
+    "objects": [],
+    "state": "pass",
+    "text": "The package was opened.",
+    "title": "Chart"
+   },
+   {
+    "blocks": false,
+    "id": "dependencies",
+    "objects": [],
+    "state": "pass",
+    "text": "The chart has no dependencies.",
+    "title": "Subcharts"
+   },
+   {
+    "blocks": false,
+    "id": "kubeVersion",
+    "objects": [],
+    "state": "pass",
+    "text": "The chart does not say which versions of Kubernetes it is for.",
+    "title": "Kubernetes version"
+   },
+   {
+    "blocks": false,
+    "id": "values",
+    "objects": [],
+    "state": "pass",
+    "text": "The values are valid. The chart has no schema.",
+    "title": "Values"
+   },
+   {
+    "blocks": false,
+    "id": "render",
+    "objects": [],
+    "state": "pass",
+    "text": "The templates gave 2 objects and 0 hooks.",
+    "title": "Templates"
+   },
+   {
+    "blocks": false,
+    "id": "served",
+    "objects": [],
+    "state": "pass",
+    "text": "The cluster serves every API version of both revisions.",
+    "title": "Served kinds"
+   },
+   {
+    "blocks": false,
+    "id": "read",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object can be read.",
+    "title": "Cluster objects"
+   },
+   {
+    "blocks": false,
+    "id": "ownership",
+    "objects": [],
+    "state": "pass",
+    "text": "No object belongs to another release.",
+    "title": "Object owner"
+   },
+   {
+    "blocks": false,
+    "id": "unmarked",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object that changes has the marks of this release.",
+    "title": "Unmarked objects"
+   },
+   {
+    "blocks": false,
+    "id": "manager",
+    "objects": [],
+    "state": "pass",
+    "text": "No marks of Flux or Argo CD were found.",
+    "title": "Field owner"
+   },
+   {
+    "blocks": false,
+    "id": "dryRun",
+    "objects": [],
+    "state": "pass",
+    "text": "The API server accepted a dry run of every change.",
+    "title": "Dry run"
+   },
+   {
+    "blocks": false,
+    "id": "immutable",
+    "objects": [],
+    "state": "pass",
+    "text": "No field that cannot change would change.",
+    "title": "Fixed fields"
+   },
+   {
+    "blocks": false,
+    "id": "hooks",
+    "objects": [],
+    "state": "pass",
+    "text": "No hooks run.",
+    "title": "Hooks"
+   },
+   {
+    "blocks": false,
+    "id": "shape",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object is shown.",
+    "title": "Object shapes"
+   },
+   {
+    "blocks": false,
+    "id": "hookObjects",
+    "objects": [],
+    "state": "pass",
+    "text": "No hook replaces an object that it did not make.",
+    "title": "Hook objects"
+   },
+   {
+    "blocks": false,
+    "id": "access",
+    "objects": [],
+    "state": "pass",
+    "text": "This login has every permission that the upgrade needs.",
+    "title": "Permissions"
+   },
+   {
+    "blocks": false,
+    "id": "storage",
+    "objects": [],
+    "state": "pass",
+    "text": "The new record can be stored in a Secret.",
+    "title": "Record access"
+   },
+   {
+    "accept": "deletesData@1",
+    "blocks": false,
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "state": "pass",
+    "text": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. This was accepted.",
+    "title": "Deletes data"
+   }
+  ],
+  "counts": {
+   "change": 1,
+   "create": 0,
+   "delete": 2,
+   "gone": 0,
+   "keep": 0,
+   "notOurs": 0,
+   "same": 1,
+   "unknown": 0
+  },
+  "crds": [],
+  "deployed": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "digest": "DIGEST-1",
+  "execute": {
+   "action": "helm.release.upgrade",
+   "input": {
+    "chart": "web 2.0.0",
+    "deletesData": "CustomResourceDefinition/widgets.x.test",
+    "digest": "DIGEST-1",
+    "from": 3,
+    "package": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "plan": "PLAN-1",
+    "release": "shop/web",
+    "result": 4,
+    "summary": "Upgrades web to 2.0.0 (r3 -\u003e r4). Changes 1, deletes 2."
+   }
+  },
+  "expires": "2026-12-24T17:15:00Z",
+  "head": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.3",
+   "revision": 3,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "hooks": [],
+  "limits": [
+   {
+    "id": "others",
+    "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."
+   },
+   {
+    "id": "release",
+    "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."
+   },
+   {
+    "id": "rendered",
+    "text": "The templates were rendered once, for this plan, and the result is what is applied. What they read from the cluster or the clock is as old as the plan."
+   },
+   {
+    "id": "history",
+    "text": "Omniview does not delete old revisions. Helm keeps the values of each one in its record."
+   },
+   {
+    "id": "closing",
+    "text": "When the connection or Omniview is closed, the upgrade stops. If there is no time to store that, the release stays pending, and a recovery is offered."
+   }
+  ],
+  "made": "2026-12-24T17:00:00Z",
+  "objects": [
+   {
+    "action": "change",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.color"
+     },
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.secret"
+     }
+    ],
+    "id": "/ConfigMap//a",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "a",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "same",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//b",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "b",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//new",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "new",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Widget",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "widgets.x.test",
+    "namespace": "",
+    "reason": ""
+   }
+  ],
+  "operation": "upgrade",
+  "options": {
+   "accept": [
+    "deletesData@1"
+   ],
+   "deletesData": true,
+   "onFailure": "leave",
+   "strategy": "resetThenReuse",
+   "timeoutSeconds": 5,
+   "wait": "hooks"
+  },
+  "plan": "PLAN-1",
+  "reach": {
+   "cluster": [],
+   "otherNamespaces": [],
+   "rights": [],
+   "unknown": []
+  },
+  "ready": true,
+  "release": {
+   "name": "web",
+   "namespace": "shop"
+  },
+  "result": 4,
+  "rollback": null,
+  "storage": "secret",
+  "summary": "Upgrades web to 2.0.0 (r3 -\u003e r4). Changes 1, deletes 2.",
+  "values": {
+   "choices": [
+    {
+     "changes": 2,
+     "dropped": 0,
+     "flag": "--reset-then-reuse-values",
+     "kept": 1,
+     "selected": true,
+     "strategy": "resetThenReuse",
+     "text": "The defaults of the new chart, then the values of the release, then this file."
+    },
+    {
+     "changes": 3,
+     "dropped": 1,
+     "flag": "--reset-values",
+     "kept": 0,
+     "selected": false,
+     "strategy": "reset",
+     "text": "The defaults of the new chart, then this file. The values of the release are dropped."
+    },
+    {
+     "changes": 0,
+     "dropped": 0,
+     "flag": "--reuse-values",
+     "kept": 1,
+     "selected": false,
+     "strategy": "reuse",
+     "text": "The defaults of the former chart, then the values of the release, then this file. Defaults that are new in the new chart are missing, and its templates can fail."
+    }
+   ],
+   "dropped": 0,
+   "edited": 0,
+   "fields": [
+    {
+     "after": "chart",
+     "afterType": "string",
+     "before": "none",
+     "beforeType": "",
+     "change": "added",
+     "hidden": true,
+     "path": "color"
+    },
+    {
+     "after": "chart",
+     "afterType": "boolean",
+     "before": "none",
+     "beforeType": "",
+     "change": "added",
+     "hidden": true,
+     "path": "extra"
+    }
+   ],
+   "issues": [],
+   "kept": 1,
+   "moreFields": 0,
+   "moreIssues": 0,
+   "partial": false,
+   "strategy": "resetThenReuse"
+  },
+  "warnings": [
+   {
+    "detail": "Deletes CustomResourceDefinition/widgets.x.test and the data in it. The volumes are deleted with their claims, and no rollback brings data back.",
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "text": "Deletes CustomResourceDefinition/widgets.x.test",
+    "title": "Deletes data"
+   },
+   {
+    "detail": "The upgrade can end as deployed while new Pods fail.",
+    "id": "noWait",
+    "objects": [],
+    "text": "Does not wait for Pods to become ready",
+    "title": "Does not wait"
+   }
+  ]
+ },
+ "upgradeMakesOne": {
+  "apply": "client",
+  "base": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.2",
+   "revision": 2,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "basis": "basis-4",
+  "chart": {
+   "address": "https://charts.test/web-2.0.0.tgz",
+   "appVersion": "9",
+   "dependencies": [],
+   "deprecated": false,
+   "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+   "from": {
+    "appVersion": "",
+    "name": "web",
+    "version": "1.0.2"
+   },
+   "kubeVersion": "",
+   "manifestDigest": "",
+   "name": "web",
+   "origin": "lab",
+   "signature": "unsigned",
+   "source": "repository",
+   "version": "2.0.0"
+  },
+  "checks": [
+   {
+    "blocks": false,
+    "id": "record",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 2 is the newest one.",
+    "title": "Stored record"
+   },
+   {
+    "blocks": false,
+    "id": "pending",
+    "objects": [],
+    "state": "pass",
+    "text": "No Helm operation is without a result.",
+    "title": "Pending operation"
+   },
+   {
+    "blocks": false,
+    "id": "otherStore",
+    "objects": [],
+    "state": "pass",
+    "text": "No other store has a release of this name.",
+    "title": "Other release store"
+   },
+   {
+    "blocks": false,
+    "id": "base",
+    "objects": [],
+    "state": "pass",
+    "text": "The upgrade starts from revision 2.",
+    "title": "Starting revision"
+   },
+   {
+    "blocks": false,
+    "id": "rollback",
+    "objects": [],
+    "state": "pass",
+    "text": "Revision 2 is deployed, and can be gone back to when the upgrade fails.",
+    "title": "Rollback on failure"
+   },
+   {
+    "blocks": false,
+    "id": "digest",
+    "objects": [],
+    "state": "pass",
+    "text": "The package has the digest that its source states.",
+    "title": "Package digest"
+   },
+   {
+    "blocks": false,
+    "id": "signature",
+    "objects": [],
+    "state": "unknown",
+    "text": "The source has no provenance file of Helm for this package. Nobody can say who made it.",
+    "title": "Signature"
+   },
+   {
+    "blocks": false,
+    "id": "chart",
+    "objects": [],
+    "state": "pass",
+    "text": "The package was opened.",
+    "title": "Chart"
+   },
+   {
+    "blocks": false,
+    "id": "dependencies",
+    "objects": [],
+    "state": "pass",
+    "text": "The chart has no dependencies.",
+    "title": "Subcharts"
+   },
+   {
+    "blocks": false,
+    "id": "kubeVersion",
+    "objects": [],
+    "state": "pass",
+    "text": "The chart does not say which versions of Kubernetes it is for.",
+    "title": "Kubernetes version"
+   },
+   {
+    "blocks": false,
+    "id": "values",
+    "objects": [],
+    "state": "pass",
+    "text": "The values are valid. The chart has no schema.",
+    "title": "Values"
+   },
+   {
+    "blocks": false,
+    "id": "render",
+    "objects": [],
+    "state": "pass",
+    "text": "The templates gave 3 objects and 0 hooks.",
+    "title": "Templates"
+   },
+   {
+    "blocks": false,
+    "id": "served",
+    "objects": [],
+    "state": "pass",
+    "text": "The cluster serves every API version of both revisions.",
+    "title": "Served kinds"
+   },
+   {
+    "blocks": false,
+    "id": "read",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object can be read.",
+    "title": "Cluster objects"
+   },
+   {
+    "blocks": false,
+    "id": "ownership",
+    "objects": [],
+    "state": "pass",
+    "text": "No object belongs to another release.",
+    "title": "Object owner"
+   },
+   {
+    "blocks": false,
+    "id": "unmarked",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object that changes has the marks of this release.",
+    "title": "Unmarked objects"
+   },
+   {
+    "blocks": false,
+    "id": "manager",
+    "objects": [],
+    "state": "pass",
+    "text": "No marks of Flux or Argo CD were found.",
+    "title": "Field owner"
+   },
+   {
+    "blocks": false,
+    "id": "dryRun",
+    "objects": [],
+    "state": "pass",
+    "text": "The API server accepted a dry run of every change.",
+    "title": "Dry run"
+   },
+   {
+    "blocks": false,
+    "id": "immutable",
+    "objects": [],
+    "state": "pass",
+    "text": "No field that cannot change would change.",
+    "title": "Fixed fields"
+   },
+   {
+    "blocks": false,
+    "id": "hooks",
+    "objects": [],
+    "state": "pass",
+    "text": "No hooks run.",
+    "title": "Hooks"
+   },
+   {
+    "blocks": false,
+    "id": "shape",
+    "objects": [],
+    "state": "pass",
+    "text": "Every object is shown.",
+    "title": "Object shapes"
+   },
+   {
+    "blocks": false,
+    "id": "hookObjects",
+    "objects": [],
+    "state": "pass",
+    "text": "No hook replaces an object that it did not make.",
+    "title": "Hook objects"
+   },
+   {
+    "blocks": false,
+    "id": "access",
+    "objects": [],
+    "state": "pass",
+    "text": "This login has every permission that the upgrade needs.",
+    "title": "Permissions"
+   },
+   {
+    "blocks": false,
+    "id": "storage",
+    "objects": [],
+    "state": "pass",
+    "text": "The new record can be stored in a Secret.",
+    "title": "Record access"
+   },
+   {
+    "accept": "deletesData@1",
+    "blocks": false,
+    "id": "deletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "state": "pass",
+    "text": "When it fails and is rolled back: Deletes CustomResourceDefinition/widgets.x.test and the data in it. This was accepted.",
+    "title": "Deletes data"
+   }
+  ],
+  "counts": {
+   "change": 1,
+   "create": 1,
+   "delete": 1,
+   "gone": 0,
+   "keep": 0,
+   "notOurs": 0,
+   "same": 1,
+   "unknown": 0
+  },
+  "crds": [],
+  "deployed": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.2",
+   "revision": 2,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "digest": "DIGEST-1",
+  "execute": {
+   "action": "helm.release.upgrade",
+   "input": {
+    "chart": "web 2.0.0",
+    "digest": "DIGEST-1",
+    "from": 2,
+    "onFailure": "Rolls back to revision 2, which deletes CustomResourceDefinition/widgets.x.test",
+    "package": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "plan": "PLAN-1",
+    "release": "shop/web",
+    "result": 3,
+    "summary": "Upgrades web to 2.0.0 (r2 -\u003e r3). Changes 1, creates 1, deletes 1."
+   }
+  },
+  "expires": "2026-12-24T17:15:00Z",
+  "head": {
+   "appVersion": "",
+   "chart": "web",
+   "chartVersion": "1.0.2",
+   "revision": 2,
+   "status": "deployed",
+   "updated": "2026-12-24T17:00:00Z"
+  },
+  "hooks": [],
+  "limits": [
+   {
+    "id": "others",
+    "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."
+   },
+   {
+    "id": "release",
+    "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."
+   },
+   {
+    "id": "rendered",
+    "text": "The templates were rendered once, for this plan, and the result is what is applied. What they read from the cluster or the clock is as old as the plan."
+   },
+   {
+    "id": "history",
+    "text": "Omniview does not delete old revisions. Helm keeps the values of each one in its record."
+   },
+   {
+    "id": "closing",
+    "text": "When the connection or Omniview is closed, the upgrade stops. If there is no time to store that, the release stays pending, and a recovery is offered."
+   }
+  ],
+  "made": "2026-12-24T17:00:00Z",
+  "objects": [
+   {
+    "action": "change",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.color"
+     },
+     {
+      "change": "changes",
+      "hidden": true,
+      "path": "data.secret"
+     }
+    ],
+    "id": "/ConfigMap//a",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "a",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "same",
+    "after": "dryRun",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//b",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "b",
+    "namespace": "shop",
+    "reason": ""
+   },
+   {
+    "action": "create",
+    "after": "dryRun",
+    "apiVersion": "apiextensions.k8s.io/v1",
+    "defines": "Widget",
+    "drift": false,
+    "fields": [],
+    "id": "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test",
+    "kind": "CustomResourceDefinition",
+    "moreFields": 0,
+    "name": "widgets.x.test",
+    "namespace": "",
+    "reason": "",
+    "text": "---\n# Source: web/templates/crd.yaml\n\u003chidden name 1\u003e: \u003chidden\u003e\napiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: widgets.x.test\n"
+   },
+   {
+    "action": "delete",
+    "after": "manifest",
+    "apiVersion": "v1",
+    "drift": false,
+    "fields": [],
+    "id": "/ConfigMap//new",
+    "kind": "ConfigMap",
+    "moreFields": 0,
+    "name": "new",
+    "namespace": "shop",
+    "reason": ""
+   }
+  ],
+  "operation": "upgrade",
+  "options": {
+   "accept": [
+    "deletesData@1"
+   ],
+   "deletesData": true,
+   "onFailure": "rollback",
+   "strategy": "resetThenReuse",
+   "timeoutSeconds": 5,
+   "wait": "hooks"
+  },
+  "plan": "PLAN-1",
+  "reach": {
+   "cluster": [
+    "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+   ],
+   "otherNamespaces": [],
+   "rights": [],
+   "unknown": []
+  },
+  "ready": true,
+  "release": {
+   "name": "web",
+   "namespace": "shop"
+  },
+  "result": 3,
+  "rollback": {
+   "deletesData": [
+    "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+   ],
+   "deletesDataOpen": [],
+   "hooks": [],
+   "result": 4,
+   "text": "When the upgrade fails after it changed something, it is stored as failed and rolled back to revision 2, with every check of a rollback. A stop does not roll back. This choice is the yes to that. It covers the objects that this plan names, as they are now, and what the upgrade makes. It also covers objects and hooks that the API server does not try then. Another object of the same name, or more data, is not covered, and then nothing is rolled back. That deletes what the upgrade made. Deletes CustomResourceDefinition/widgets.x.test and the data in it.",
+   "to": 2
+  },
+  "storage": "secret",
+  "summary": "Upgrades web to 2.0.0 (r2 -\u003e r3). Changes 1, creates 1, deletes 1.",
+  "values": {
+   "choices": [
+    {
+     "changes": 2,
+     "dropped": 0,
+     "flag": "--reset-then-reuse-values",
+     "kept": 1,
+     "selected": true,
+     "strategy": "resetThenReuse",
+     "text": "The defaults of the new chart, then the values of the release, then this file."
+    },
+    {
+     "changes": 3,
+     "dropped": 1,
+     "flag": "--reset-values",
+     "kept": 0,
+     "selected": false,
+     "strategy": "reset",
+     "text": "The defaults of the new chart, then this file. The values of the release are dropped."
+    },
+    {
+     "changes": 0,
+     "dropped": 0,
+     "flag": "--reuse-values",
+     "kept": 1,
+     "selected": false,
+     "strategy": "reuse",
+     "text": "The defaults of the former chart, then the values of the release, then this file. Defaults that are new in the new chart are missing, and its templates can fail."
+    }
+   ],
+   "dropped": 0,
+   "edited": 0,
+   "fields": [
+    {
+     "after": "chart",
+     "afterType": "string",
+     "before": "none",
+     "beforeType": "",
+     "change": "added",
+     "hidden": true,
+     "path": "color"
+    },
+    {
+     "after": "chart",
+     "afterType": "boolean",
+     "before": "none",
+     "beforeType": "",
+     "change": "added",
+     "hidden": true,
+     "path": "extra"
+    }
+   ],
+   "issues": [],
+   "kept": 1,
+   "moreFields": 0,
+   "moreIssues": 0,
+   "partial": false,
+   "strategy": "resetThenReuse"
+  },
+  "warnings": [
+   {
+    "detail": "Deletes CustomResourceDefinition/widgets.x.test and the data in it.",
+    "id": "rollbackDeletesData",
+    "objects": [
+     "apiextensions.k8s.io/CustomResourceDefinition//widgets.x.test"
+    ],
+    "text": "A rollback after a failure deletes data",
+    "title": "Rollback deletes data"
+   },
+   {
+    "detail": "The upgrade can end as deployed while new Pods fail.",
+    "id": "noWait",
+    "objects": [],
+    "text": "Does not wait for Pods to become ready",
+    "title": "Does not wait"
+   }
+  ]
+ }
+}

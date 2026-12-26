@@ -43,7 +43,7 @@ export function Upgrade(props: ReleaseProps) {
   const version = versionIn(chosen);
   const planning = namingLogin(usePlan(plugin, subject, PLAN_UPGRADE, input, useCallback((answer: Value) => upgradePlanOf(answer, release, version), [release, version])), chosen);
   const { plan, refused, making } = planning;
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, follows: goesOn });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, about: step === 'review' ? `${release.namespace}/${release.name}` : undefined, follows: goesOn });
   const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object);
   if (!facts || !base) return missing;
 
@@ -60,7 +60,7 @@ export function Upgrade(props: ReleaseProps) {
   const stop = step === 'values' ? stopOf(standing) : undefined;
   return <>
     <ViewFrame label={`Upgrade ${release.name}: ${step}`} resetKey={step} header={<><ChangeHeader title={`Upgrade ${release.name}`} crumb="Upgrade" icon="arrow-up" facts={facts} act={ways}
-      state={never ? { role: 'attention', label: 'Cannot upgrade' } : step === 'values' && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && text === checked && stop.face.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
+      state={never ? { role: 'attention', label: 'Cannot upgrade' } : step === 'values' && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && text === checked && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
       lines={[{ text: plan && step === 'values' && plan.chart ? `${plan.chart.name} ${plan.chart.version}` : `${base.chart ?? 'Chart'} ${base.version ?? ''}`.trim() }, ...(step === 'values' && chosen && placeOf(chosen) ? [{ text: placeOf(chosen)!, icon: 'database' as const }] : []), { text: rev(base.number) }]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>

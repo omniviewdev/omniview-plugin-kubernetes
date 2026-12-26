@@ -256,7 +256,7 @@ func (w *work) compareAway() (bool, error) {
 			}
 		case o.action != remove || o.tried:
 		case states[i].untried:
-			w.untried = append(w.untried, o)
+			w.notTried(o, states[i])
 		default:
 			w.refused = append(w.refused, o)
 		}
@@ -272,6 +272,7 @@ func (w *work) compareAway() (bool, error) {
 		dry.state, dry.text, dry.objects = unknown, "The API server did not try "+list(names(w.untried))+".", idsFrom(w.untried)
 	}
 	w.refusedBy(&dry)
+	w.asksOfDry(&dry)
 	w.say(dry)
 	var going []manifests.Entry
 	for i := range entries {
@@ -617,7 +618,7 @@ func (x *execution) fenceAway(ctx context.Context) (differs string, err error) {
 		return "", err
 	}
 	if !lost.same(p.lost) {
-		return "Other data goes with this than when the plan was made.", nil
+		return dataChanged, nil
 	}
 	x.toDelete = infos[:objects]
 	return "", nil
@@ -736,6 +737,9 @@ func (c *client) passedOver(list kube.ResourceList) error {
 func (c *client) takeAll(list kube.ResourceList, policy metav1.DeletionPropagation) (*kube.Result, []error) {
 	x := c.x
 	all := &kube.Result{}
+	if err := x.losesTheSame(); err != nil {
+		return all, []error{err}
+	}
 	if err := c.passedOver(list); err != nil {
 		return all, []error{err}
 	}

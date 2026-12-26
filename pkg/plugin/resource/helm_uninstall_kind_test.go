@@ -22,7 +22,7 @@ func (l *installLab) away(options map[string]any) map[string]any {
 	for name, value := range options {
 		input[name] = value
 	}
-	plan, err := l.call(helm.ReleaseType, "helm.release.uninstall.plan", input)
+	plan, err := l.planned("helm.release.uninstall.plan", input)
 	require.NoError(l.t, err)
 	return plan
 }
@@ -269,7 +269,7 @@ func TestKindUninstallOfAStatefulSet(t *testing.T) {
 	l.keep("uninstall-plan-claims-go", plan)
 	require.Equal(t, false, plan["ready"])
 	require.Contains(t, checkOf(plan, "deletesData"), "fail: Deletes ")
-	require.NoError(t, <-l.start(l.away(map[string]any{"deletesData": true})))
+	require.NoError(t, <-l.start(l.away(map[string]any{"accept": []any{"deletesData"}})))
 	l.until("the claims go", func() bool { return claims() == 0 })
 }
 
@@ -325,7 +325,7 @@ func TestKindUninstallBehindAConversion(t *testing.T) {
 		_, err := l.command("kubectl", "-n", l.namespace, "get", "gadgets.v2.uninstall-lab.test", "one")
 		return err == nil
 	})
-	require.NoError(t, <-l.start(l.away(map[string]any{"deletesData": true})))
+	require.NoError(t, <-l.start(l.away(map[string]any{"accept": []any{"deletesData"}})))
 	require.Empty(t, l.in("get", "gadgets.uninstall-lab.test", "-o", "name"))
 }
 

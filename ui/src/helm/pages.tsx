@@ -10,11 +10,12 @@ import { useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
 import { runOfRelease } from './operations';
 import { comparisonOf } from './record';
-import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { strangerIn } from './live';
 import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
+import { useUninstall } from './uninstallDialog';
 import { askedText, pairOf } from './views/compared';
 import { homeOf, releaseTabs, valueOf, type Member, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
@@ -43,7 +44,8 @@ export function useLayout({ columns }: CustomPageContextV1, scope: string = RELE
 /** The review of an upgrade, with the newer chart filled in where one is known. */
 const upgradeParams = (release: Readonly<Record<'namespace' | 'name', string>>, to: Newer | undefined) => written({ ...release, ...(to ? { source: to.source, chart: to.name, version: to.version, mark: to.mark, digest: to.digest } : {}) });
 
-export function Releases({ context }: PageProps) {
+export function Releases(props: ReleaseProps) {
+  const { context } = props, { ask, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage, scope: selection } = context;
   const connected = usePageConnection(context);
@@ -76,20 +78,21 @@ export function Releases({ context }: PageProps) {
       openPage?.({ page, params: written({ ...name, tab }) });
     },
     upgrade: openPage && (({ namespace, name, newer }) => { openPage({ page: UPGRADE_PAGE, params: upgradeParams({ namespace, name }, newer) }); }),
-    uninstall: openPage && (({ namespace, name }) => { openPage({ page: UNINSTALL_PAGE, params: { namespace, name } }); }),
+    uninstall: openPage && (({ namespace, name }) => { ask({ namespace, name }); }),
     install: openPage && (() => { openPage({ page: INSTALL_PAGE }); }),
     where: conditions => ({ page: RELEASES_PAGE, params: written(conditions) }),
     setParams: change,
   };
   if (waiting) return null;
-  return <ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />;
+  return <><ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />{dialog}</>;
 }
 
 const nothing: readonly never[] = [];
 export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
 /** One press on a workload that is not done yet. */
 type Pressed = { readonly task: 'logs' | 'restart'; readonly kind: LoggedKind; readonly namespace: string; readonly name: string };
-export function Release({ context, objectTarget, objectVisual, WorkloadTask }: ReleaseProps & { readonly WorkloadTask: WorkloadTasks }) {
+export function Release(props: ReleaseProps & { readonly WorkloadTask: WorkloadTasks }) {
+  const { context, objectTarget, objectVisual, WorkloadTask } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
@@ -150,7 +153,7 @@ export function Release({ context, objectTarget, objectVisual, WorkloadTask }: R
     ...(openPage ? {
       rollback: to => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
       upgrade: to => { openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
-      uninstall: () => { openPage({ page: UNINSTALL_PAGE, params: release }); },
+      uninstall: () => { askUninstall(release); },
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
     } : {}),
@@ -169,7 +172,7 @@ export function Release({ context, objectTarget, objectVisual, WorkloadTask }: R
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
     {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
-  </ReleaseFrame></>;
+  </ReleaseFrame>{dialog}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
 function targetOf({ ref, relation, live }: Member, namespace: string, objectTarget: ObjectTarget) {

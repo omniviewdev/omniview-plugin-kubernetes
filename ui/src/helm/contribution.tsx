@@ -27,7 +27,7 @@ export type WorkloadTasks = (props: WorkloadTaskProps) => ReactNode;
 
 /** The pages of the module by their ids. `objectTarget` and `objectVisual` are the plugin's one answer for where the page of an object is and how its kind looks. */
 export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual, PodEvidence: PodReader, WorkloadTask: WorkloadTasks) {
-  const releases: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Helm releases', icon: 'package', layout: 'pane', dimensions: ['namespace'], Body: Releases };
+  const releases: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Helm releases', icon: 'package', layout: 'pane', dimensions: ['namespace'], Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Releases context={context} objectTarget={objectTarget} objectVisual={objectVisual} /> };
   // The host keeps a custom page when only its parameters change. Another release is another page.
   const release: CustomPageV1 = {
     kind: 'custom', scope: 'connection', title: 'Helm release', icon: 'package', layout: 'frame',

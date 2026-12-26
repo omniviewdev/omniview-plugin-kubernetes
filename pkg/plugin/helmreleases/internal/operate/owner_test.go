@@ -72,7 +72,7 @@ func TestAChangeOfWhatIsNotMarkedNeedsAYes(t *testing.T) {
 		for op, make := range goesOn(t, of) {
 			_, plan, _ := make()
 			it := checkIn(plan, "unmarked")
-			expect(t, []any{op, it["state"], it["blocks"], it["accept"], it["objects"], plan["ready"]}, []any{op, fail, true, "unmarked", []any{"/ConfigMap//a"}, false})
+			expect(t, []any{op, it["state"], it["blocks"], asksFor(it), it["objects"], plan["ready"]}, []any{op, fail, true, "unmarked", []any{"/ConfigMap//a"}, false})
 		}
 		for op, make := range goesOn(t, of, "unmarked") {
 			l, plan, run := make()
@@ -179,7 +179,7 @@ func TestWhatFluxHasNeedsAYesInEveryChange(t *testing.T) {
 	for op, make := range goesOn(t, flux) {
 		_, plan, _ := make()
 		it := checkIn(plan, "manager")
-		expect(t, []any{op, it["state"], it["blocks"], it["accept"], plan["ready"]}, []any{op, fail, true, "manager", false})
+		expect(t, []any{op, it["state"], it["blocks"], asksFor(it), plan["ready"]}, []any{op, fail, true, "manager", false})
 	}
 	for op, make := range goesOn(t, flux, "manager") {
 		l, plan, run := make()

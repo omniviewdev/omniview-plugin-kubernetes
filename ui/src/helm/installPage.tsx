@@ -67,7 +67,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const planning = unreached ? { ...made, making: false, refused: unreached } : made, { plan, refused, making } = planning;
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, follows: goesOn });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
 
   // Nothing here reads a chart of a registry, so it says nothing of its logo.
   const visual = useChartVisual(choice.source === 'repository' ? lookOf(choice.chart, sources.versions?.state === 'ready' ? sources.versions : undefined) : undefined);
@@ -92,7 +92,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const readable = choice.source === 'repository' && target !== undefined;
   return <>
     <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb="Install" icon="plus" facts={facts} act={act}
-      state={step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
+      state={step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
       lines={chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(placeOf(chosen) ? [{ text: placeOf(chosen)!, icon: 'database' as const }] : [])] : []}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked, onSelect: () => { open('review'); } }}
       secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
