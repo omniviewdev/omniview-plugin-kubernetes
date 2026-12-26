@@ -101,14 +101,14 @@ describe('workloadLogsCommand: the reasons it cannot be pressed', () => {
   ])('says the Deployment has no pods for %s, and never asks the host for a session that can only be empty', (_, object) => {
     const { panel, open } = handle();
     const command = workloadLogsCommand(inputs({ panel, record: recordOf(object) }));
-    expect(command.disabledReason).toBe('This Deployment has no pods, so it has no logs to read.');
+    expect(command.disabledReason).toBe('No Pods');
     command.onSelect();
     expect(open).not.toHaveBeenCalled();
   });
 
   it('says the kind it is: a Job that never started has no pods', () => {
     const command = workloadLogsCommand(inputs({ kind: jobDefinition, podCounts: ['active', 'succeeded', 'failed'], record: recordOf({ metadata: DEPLOYMENT.metadata, spec: { suspend: true }, status: {} }) }));
-    expect(command.disabledReason).toBe('This Job has no pods, so it has no logs to read.');
+    expect(command.disabledReason).toBe('No Pods');
   });
 
   it('says it needs the current workload when it has none to open the session from: the page is reading it again, or has lost it', () => {
@@ -139,11 +139,11 @@ describe('workloadLogsCommand: when the workload has pods', () => {
 
   it('counts only the names its kind gives: the counts of another kind say nothing of its pods', () => {
     const command = workloadLogsCommand(inputs({ podCounts: ['active'], record: recordOf({ ...DEPLOYMENT, status: { replicas: 3 } }) }));
-    expect(command.disabledReason).toBe('This Deployment has no pods, so it has no logs to read.');
+    expect(command.disabledReason).toBe('No Pods');
   });
 
   it('does not take a count that is not a number for pods: a status of an unknown shape says none', () => {
     const command = workloadLogsCommand(inputs({ record: recordOf({ ...DEPLOYMENT, status: { replicas: '3' } }) }));
-    expect(command.disabledReason).toBe('This Deployment has no pods, so it has no logs to read.');
+    expect(command.disabledReason).toBe('No Pods');
   });
 });

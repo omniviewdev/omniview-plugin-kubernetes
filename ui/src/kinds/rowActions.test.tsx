@@ -137,7 +137,7 @@ describe('the menus of the other rows', () => {
     mount(deploymentDefinition.type, listed);
     press(rowMenu(deploymentDefinition, listed.records[0]!), 'Logs');
     expect(openLogs.mock.calls[0]![0].resource.route).toEqual({ page: 'deployment', connection: 'kind-test', params: { namespace: 'shop', name: 'api' } });
-    expect(rowMenu(deploymentDefinition, workload({}))[0]).toMatchObject({ disabled: 'This Deployment has no pods, so it has no logs to read.' });
+    expect(rowMenu(deploymentDefinition, workload({}))[0]).toMatchObject({ disabled: 'No Pods' });
   });
 
   it('opens the logs of a CronJob that has run', () => {
@@ -146,7 +146,7 @@ describe('the menus of the other rows', () => {
     mount(cronJobDefinition.type, listed);
     press(rowMenu(cronJobDefinition, listed.records[0]!), 'Logs');
     expect(openLogs.mock.calls[0]![0]).toMatchObject({ title: 'nightly', resource: { kind: 'CronJob' } });
-    expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'This CronJob has not run yet, so it has no logs to read.' });
+    expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'Not run yet' });
   });
 
   const worker = () => identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
