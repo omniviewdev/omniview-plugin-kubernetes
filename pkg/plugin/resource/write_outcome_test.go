@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -77,7 +78,7 @@ func TestAReplyThatCannotBeReadAfterTheWriteIsUnknown(t *testing.T) {
 }
 
 func TestAnEditorWriteSaysWhenItsOutcomeIsNotKnown(t *testing.T) {
-	csr := &certificatesv1.CertificateSigningRequest{ObjectMeta: metav1.ObjectMeta{Name: "csr", ResourceVersion: "7"}}
+	csr := &certificatesv1.CertificateSigningRequest{ObjectMeta: metav1.ObjectMeta{Name: "csr", ResourceVersion: "7"}, Spec: certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{})}}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web", Namespace: "selected", UID: "uid-1", ResourceVersion: "3"}}
 	account := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "build", Namespace: "selected", UID: "uid-2"}}
 	scoped := []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "selected"}}
@@ -90,7 +91,7 @@ func TestAnEditorWriteSaysWhenItsOutcomeIsNotKnown(t *testing.T) {
 		"approve": {
 			"update", "certificatesigningrequests", csr, editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false),
 			resourcev2.ActionRequest{Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "csr"}}, Action: certificateApproveAction,
-				Input: editorTestValue(t, map[string]any{"resourceVersion": "7", "subject": unreadableRequest, "groups": unreadableRequest, "names": unreadableRequest, "requestor": "Not recorded"})},
+				Input: editorTestValue(t, map[string]any{"resourceVersion": "7", "subject": "None", "groups": "None", "names": "None", "usages": "None", "requestor": "Not recorded", "duration": "The signer's default"})},
 		},
 		"evict": {
 			"create", "pods", pod, editorTestBinding("", "v1", "pods", "Pod", true),

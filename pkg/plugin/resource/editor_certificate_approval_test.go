@@ -2,6 +2,9 @@ package resource
 
 import (
 	"context"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"maps"
 	"testing"
 
@@ -39,7 +42,7 @@ func certificateRequestFixture(t *testing.T, conditions ...any) (nativeType, *cl
 	t.Helper()
 	binding := editorTestBinding("cert-manager.io", "v1", "certificaterequests", "CertificateRequest", true)
 	binding.Subresources["status"] = metav1.APIResource{Verbs: metav1.Verbs{"update"}}
-	object := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest", "metadata": map[string]any{"name": "tls-1", "namespace": "team", "resourceVersion": "7"}, "spec": map[string]any{"issuerRef": map[string]any{"name": "ca"}}, "status": map[string]any{"conditions": conditions}}}
+	object := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest", "metadata": map[string]any{"name": "tls-1", "namespace": "team", "resourceVersion": "7"}, "spec": map[string]any{"issuerRef": map[string]any{"name": "ca"}, "request": base64.StdEncoding.EncodeToString(certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "app"}}))}, "status": map[string]any{"conditions": conditions}}}
 	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), object)
 	kube := fake.NewSimpleClientset()
 	return binding, &clients.ClientSet{DynamicClient: dynamic, KubeClient: kube}, dynamic, kube
@@ -85,7 +88,7 @@ func TestACertificateRequestIsApprovedAndDeniedByActionsOfTheirOwn(t *testing.T)
 	}
 
 	t.Run("a signing request", func(t *testing.T) {
-		current := &certificatesv1.CertificateSigningRequest{ObjectMeta: metav1.ObjectMeta{Name: "csr", ResourceVersion: "7"}, Status: certificatesv1.CertificateSigningRequestStatus{Conditions: []certificatesv1.CertificateSigningRequestCondition{{Type: "AdapterObserved", Status: "True"}}}}
+		current := &certificatesv1.CertificateSigningRequest{ObjectMeta: metav1.ObjectMeta{Name: "csr", ResourceVersion: "7"}, Spec: certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane"}})}, Status: certificatesv1.CertificateSigningRequestStatus{Conditions: []certificatesv1.CertificateSigningRequestCondition{{Type: "AdapterObserved", Status: "True"}}}}
 		kube := fake.NewSimpleClientset(current)
 		binding := editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false)
 

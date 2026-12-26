@@ -64,19 +64,39 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 	})
 
 	for name, tc := range map[string]struct {
-		subject pkix.Name
-		warning string
+		subject  pkix.Name
+		warnings []string
 	}{
-		"system:masters":           {pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}, "system:masters: full control of the cluster, which no role can take away"},
-		"kubeadm's admins":         {pkix.Name{CommonName: "jane", Organization: []string{"kubeadm:cluster-admins"}}, "kubeadm:cluster-admins: full control of the cluster"},
-		"a node":                   {pkix.Name{CommonName: "system:node:worker-1", Organization: []string{"system:nodes"}}, "The identity of a node"},
-		"the controller manager":   {pkix.Name{CommonName: "system:kube-controller-manager"}, "The identity of a control plane component"},
-		"a second name that rules": {pkix.Name{CommonName: "jane", ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "jane"}, {Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "system:kube-scheduler"}}}, "The identity of a control plane component"},
+		"system:masters":           {pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}, []string{"⚠ system:masters: full control"}},
+		"kubeadm's admins":         {pkix.Name{CommonName: "jane", Organization: []string{"kubeadm:cluster-admins"}}, []string{"⚠ kubeadm:cluster-admins: full control"}},
+		"a node":                   {pkix.Name{CommonName: "system:node:worker-1", Organization: []string{"system:nodes"}}, []string{"⚠ A node's identity"}},
+		"the controller manager":   {pkix.Name{CommonName: "system:kube-controller-manager"}, []string{"⚠ A control plane identity"}},
+		"a second name that rules": {pkix.Name{CommonName: "jane", ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "jane"}, {Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "system:kube-scheduler"}}}, []string{"⚠ A control plane identity"}},
+		"a service account":        {pkix.Name{CommonName: "system:serviceaccount:kube-system:clusterrole-aggregation-controller"}, []string{"⚠ A service account's rights"}},
+		"two at once, one a line":  {pkix.Name{CommonName: "system:node:a", Organization: []string{"system:masters"}}, []string{"⚠ system:masters: full control", "⚠ A node's identity"}},
 	} {
 		t.Run("warns of "+name, func(t *testing.T) {
-			require.Equal(t, tc.warning, factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: tc.subject})})["alert"])
+			require.Equal(t, tc.warnings, warningsIn(factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: tc.subject})})))
 		})
 	}
+
+	constraints, err := asn1.Marshal(struct{ IsCA bool }{true})
+	require.NoError(t, err)
+	keyUsage, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x04}, BitLength: 6})
+	require.NoError(t, err)
+	for name, spec := range map[string]certificatesv1.CertificateSigningRequestSpec{
+		"by its usages":             {Request: certificateRequestPEM(t, x509.CertificateRequest{}), Usages: []certificatesv1.KeyUsage{"cert sign"}},
+		"by CA:TRUE in the request": {Request: certificateRequestPEM(t, x509.CertificateRequest{ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 19}, Value: constraints}}})},
+		"by the key usage in it":    {Request: certificateRequestPEM(t, x509.CertificateRequest{ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 15}, Value: keyUsage}}})},
+	} {
+		t.Run("warns of a certificate that may sign others, "+name, func(t *testing.T) {
+			require.Equal(t, []string{"⚠ May sign other certificates"}, warningsIn(factsOf(t, spec)))
+		})
+	}
+
+	t.Run("marks what cannot be seen in a name the requester chose", func(t *testing.T) {
+		require.Equal(t, "jane<U+202E>admin", factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane\u202eadmin"}})})["subject"])
+	})
 
 	t.Run("a name of a kind that is not read is said to be there", func(t *testing.T) {
 		other, err := asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassContextSpecific, Tag: 8, Bytes: []byte{0x2a, 0x03}}})
@@ -93,6 +113,7 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 		}
 		require.Equal(t, "kubernetes-admin", facts["requestor"])
 		require.Equal(t, "The signer's default", facts["duration"])
+		require.Equal(t, []string{"⚠ The request cannot be read"}, warningsIn(facts))
 	})
 
 	t.Run("cert-manager's, which may ask to be an authority", func(t *testing.T) {
@@ -110,6 +131,7 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "ca", result.Map["subject"].String)
 		require.Equal(t, "digital signature, key encipherment (default), certificate authority", result.Map["usages"].String)
+		require.Equal(t, "⚠ May sign other certificates", result.Map["alert"].String)
 		require.Equal(t, "2160h", result.Map["duration"].String)
 		require.Equal(t, "system:serviceaccount:team:app", result.Map["requestor"].String)
 	})
@@ -118,10 +140,10 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 // The host's question lists what an action was given: the decision takes what the request asks for, and refuses anything else than it reads itself.
 func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 	spec := certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}}), Username: "kubernetes-admin"}
-	said := map[string]any{"resourceVersion": "7", "subject": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "alert": "system:masters: full control of the cluster, which no role can take away"}
+	said := map[string]any{"resourceVersion": "7", "subject": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "usages": "None", "duration": "The signer's default", "alert": "⚠ system:masters: full control"}
 
 	binding, client, kube := signingRequestOf(spec)
-	for name, wrong := range map[string]any{"subject": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "alert": nil} {
+	for name, wrong := range map[string]any{"subject": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "usages": "client auth", "duration": "1 day", "alert": nil} {
 		input := map[string]any{}
 		for key, value := range said {
 			input[key] = value
@@ -147,10 +169,37 @@ func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 		require.NotNil(t, descriptor.ParamsSchema, descriptor.ID)
 		// Only the request's own page can say what it was read to ask: no menu of the host offers a form to type it into.
 		require.True(t, descriptor.Hidden, descriptor.ID)
-		require.Subset(t, descriptor.ParamsSchema.Required, []string{"subject", "groups", "requestor"}, descriptor.ID)
+		require.Subset(t, descriptor.ParamsSchema.Required, []string{"subject", "groups", "requestor", "usages", "duration"}, descriptor.ID)
 		require.Equal(t, "Requested by", descriptor.ParamsSchema.Properties["requestor"].Title, descriptor.ID)
 		// The host's question lists parameters in the order of their names: the warning is read first, and marked.
 		require.Equal(t, "alert", slices.Sorted(maps.Keys(descriptor.ParamsSchema.Properties))[0], descriptor.ID)
-		require.Equal(t, "⚠ Warning", descriptor.ParamsSchema.Properties["alert"].Title, descriptor.ID)
+		// A title with a sign outside ASCII is drawn with the parameter's name beside it, and two alike too.
+		require.Equal(t, "Warning", descriptor.ParamsSchema.Properties["alert"].Title, descriptor.ID)
+		require.Equal(t, "Second warning", descriptor.ParamsSchema.Properties["alert2"].Title, descriptor.ID)
 	}
+}
+
+func TestARequestThatCannotBeReadIsDeniedAndNeverApproved(t *testing.T) {
+	spec := certificatesv1.CertificateSigningRequestSpec{Request: []byte("not one")}
+	binding, client, kube := signingRequestOf(spec)
+
+	_, err := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, map[string]any{"resourceVersion": "7"})
+	require.ErrorContains(t, err, "cannot be read")
+	for _, action := range kube.Actions() {
+		require.NotEqual(t, "update", action.GetVerb())
+	}
+
+	_, err = askCertificate(t, client, binding, certificateDenyAction, "csr", nil, map[string]any{"resourceVersion": "7"})
+	require.NoError(t, err)
+}
+
+// warningsIn are the warnings of the facts, in the order the question lists them.
+func warningsIn(facts map[string]string) []string {
+	var out []string
+	for _, name := range []string{"alert", "alert2", "alert3", "alert4", "alert5", "alert6"} {
+		if warning, ok := facts[name]; ok {
+			out = append(out, warning)
+		}
+	}
+	return out
 }

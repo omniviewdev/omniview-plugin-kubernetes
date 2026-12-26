@@ -58,12 +58,15 @@ func decisionParams() *sdkaction.Schema {
 	text := func(title string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Title: title}
 	}
+	properties := map[string]sdkaction.SchemaProperty{
+		"resourceVersion": text("Version read"), "subject": text("Subject (CN)"), "groups": text("Groups (O)"), "names": text("Alternative names"), "requestor": text("Requested by"), "usages": text("Usages"), "duration": text("Duration"),
+	}
+	// The question lists parameters in the order of their names, which puts the warnings first. The titles differ and are plain ASCII: otherwise the window draws the name beside each.
+	for i, title := range []string{"Warning", "Second warning", "Third warning", "Fourth warning", "Fifth warning", "Sixth warning"} {
+		properties[warningParams[i]] = text(title)
+	}
 	return &sdkaction.Schema{
-		Properties: map[string]sdkaction.SchemaProperty{
-			// The question lists them in the order of these names: `alert`, what must not be missed, is first.
-			"alert": text("⚠ Warning"), "resourceVersion": text("Version read"), "subject": text("Subject (CN)"), "groups": text("Groups (O)"), "names": text("Alternative names"), "requestor": text("Requested by"),
-		},
-		Required: []string{"resourceVersion", "subject", "groups", "names", "requestor"}, AdditionalProperties: ptr.To(false),
+		Properties: properties, Required: []string{"resourceVersion", "subject", "groups", "names", "requestor", "usages", "duration"}, AdditionalProperties: ptr.To(false),
 	}
 }
 
