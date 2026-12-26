@@ -9,6 +9,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -31,6 +32,9 @@ var (
 	errPodDeleted  = &podGoneError{why: "Pod deleted"}
 	errPodFinished = &podGoneError{why: "Pod finished"}
 )
+
+// errNoPodAnswered is an answer that says yes and holds no pod, as of something in front of the API server. It says nothing of the pod.
+var errNoPodAnswered = errors.New("the answer holds no pod")
 
 // maxLoginBackoff is the longest pause between two logins that fail, for a forward that is used all the while. Each may open a browser.
 const maxLoginBackoff = 10 * time.Minute
@@ -90,7 +94,7 @@ func (l podLife) end(ctx context.Context) error {
 		if ctx.Err() != nil || apierrors.IsForbidden(err) {
 			return nil
 		}
-		if apierrors.IsUnauthorized(err) || err != nil && diag.LoginFailed(err) {
+		if loginFailed(err) {
 			// Each request may run the login command of the kubeconfig, which may open a browser. Nobody is asked to sign in for a forward that nobody uses,
 			// nor on each connection to one that is in use.
 			select {
@@ -129,11 +133,14 @@ func (l podLife) end(ctx context.Context) error {
 // follow reads the pod and watches it until the watch ends. uid is the pod that is followed, from the first read on.
 func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	pod, err := l.pods.Get(ctx, l.name, metav1.GetOptions{})
-	if l.missing(err) {
+	if missing(err, corev1.Resource("pods"), l.name) {
 		return errPodDeleted
 	}
 	if err != nil {
 		return err
+	}
+	if pod.UID == "" {
+		return errNoPodAnswered
 	}
 	if *uid == "" {
 		*uid = pod.UID
@@ -167,14 +174,19 @@ func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	return nil
 }
 
-// missing says whether the API server answered that it has no such pod. A proxy in front of it answers 404 too, for a path or a cluster it does not know.
-func (l podLife) missing(err error) bool {
+// loginFailed says that a request had no login, or one that was refused.
+func loginFailed(err error) bool {
+	return err != nil && (apierrors.IsUnauthorized(err) || diag.LoginFailed(err))
+}
+
+// missing says whether the API server answered that it has no such object. A proxy in front of it answers 404 too, for a path or a cluster it does not know.
+func missing(err error, resource schema.GroupResource, name string) bool {
 	var answer apierrors.APIStatus
 	if !apierrors.IsNotFound(err) || apierrors.IsUnexpectedServerError(err) || !errors.As(err, &answer) {
 		return false
 	}
 	details := answer.Status().Details
-	return details != nil && details.Kind == "pods" && details.Group == "" && details.Name == l.name
+	return details != nil && details.Kind == resource.Resource && details.Group == resource.Group && details.Name == name
 }
 
 // goneBy says how the pod uid is gone, by what the API server has under its name.

@@ -24,6 +24,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	apitypes "k8s.io/apimachinery/pkg/types"
@@ -142,6 +143,8 @@ func TestWhatIsNotTheEndOfAPodEndsNothing(t *testing.T) {
 		read{pod: running, watched: []watch.Event{{Type: watch.Error, Object: &expired}}},
 		read{err: errors.New("connection refused")},
 		read{err: gateway},
+		// What says yes to everything in front of a cluster: an answer that is no pod.
+		read{pod: &corev1.Pod{}},
 		// What a proxy of many clusters answers for a cluster it does not have, in the form of an API server.
 		read{err: apierrors.NewNotFound(schema.GroupResource{Group: "management.example.com", Resource: "clusters"}, "web")},
 		read{err: apierrors.NewNotFound(pods, "another")},
@@ -150,7 +153,7 @@ func TestWhatIsNotTheEndOfAPodEndsNothing(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 3, watches)
-	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, time.Second}, clock.Waits(), "each failure waits longer, and a watch that lasted starts over at once")
+	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, maxReconnectBackoff, time.Second}, clock.Waits(), "each failure waits longer, and a watch that lasted starts over at once")
 }
 
 func TestAPodThatMayNotBeSeenIsNotFollowed(t *testing.T) {
@@ -206,6 +209,8 @@ type cluster struct {
 	// expired: the login is refused, but for tunnels.
 	expired bool
 	reads   int
+	// selector is the one that the service has now.
+	selector map[string]string
 }
 
 func newCluster(t *testing.T, names ...string) *cluster {
@@ -279,9 +284,22 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if strings.HasSuffix(r.URL.Path, "/services/web") {
+		// It is there as long as the test keeps a pod of it.
+		if len(c.pods) == 0 {
+			refuse(w, apierrors.NewNotFound(schema.GroupResource{Resource: "services"}, "web"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Service", "apiVersion": "v1", "metadata": map[string]any{"name": "web", "namespace": "ns"}, "spec": map[string]any{"selector": c.selector}})
+		return
+	}
 	if name == "" {
 		list := corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}}
+		wanted, err := labels.Parse(r.URL.Query().Get("labelSelector"))
 		for _, pod := range c.pods {
+			if err != nil || !wanted.Matches(labels.Set(pod.Labels)) {
+				continue
+			}
 			list.Items = append(list.Items, *pod)
 		}
 		_ = json.NewEncoder(w).Encode(list)

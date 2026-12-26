@@ -273,7 +273,7 @@ func TestReconnectWaitsForAPodAsLongAsThereIsNone(t *testing.T) {
 	loop.resolve = func(ctx context.Context) (string, error) {
 		resolves++
 		if resolves <= 40 {
-			return resolveBackingPod(ctx, fake.NewClientset(), "ns", map[string]string{"app": "web"})
+			return resolveBackingPod(ctx, fake.NewClientset(), "ns", "app=web")
 		}
 		return "pod-b", nil
 	}
