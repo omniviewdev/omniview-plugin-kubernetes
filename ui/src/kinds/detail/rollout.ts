@@ -92,7 +92,10 @@ export function replicaSetsToCome(workload: HostRecord): DetailSection | undefin
     return undefined;
   }
 
-  const rolling = Number(annotation(workload, REVISION)) > 1 && count(member(member(workload.record.body, 'status'), 'updatedReplicas')) < desired;
+  const status = member(workload.record.body, 'status');
+  const updated = count(member(status, 'updatedReplicas'));
+  // An old set still runs while a new Pod is yet to be made, or beside one that was made and cannot start.
+  const rolling = Number(annotation(workload, REVISION)) > 1 && (updated < desired || count(member(status, 'replicas')) > updated);
   const row = (key: string, name: string): SetRow => ({ reading: true, key, revision: '', name, current: false, whole: false, ready: 0, replicas: 0, empty: false, createdAt: Number.NaN, to: undefined });
   const section: DetailTableSection<SetRow> = {
     id: 'replicasets',

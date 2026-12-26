@@ -91,20 +91,20 @@ export function useUsageNow(
       return [];
     }
 
-    // Where nothing will be read, one line says why and no empty bar is drawn.
+    // Where nothing will be read, each meter says why under its bar: the card keeps the height it has while they are read.
     const answers = RESOURCES.map(({ signal }) => query.resultOf(subject, signal)?.status);
     const lasting = answers.every((status) => status === 'unsupported') ? CURRENT_WORDS.unsupported
       : answers.every((status) => status === 'denied') ? CURRENT_WORDS.denied
       : answers.every((status) => status === undefined) && withoutMetrics.has(where) ? CURRENT_WORDS.unsupported
       : undefined;
-    if (lasting !== undefined) {
-      return [{ id: 'usage', kind: 'kv', title: 'Usage now', priority: USAGE_PRIORITY, rows: [{ id: 'usage', label: 'CPU and memory', cell: { kind: 'text', text: lasting } }] }];
-    }
-
     const items = RESOURCES.map(({ id, label, signal, unit }): MeterStripItem => {
       const item = { id, label, references: references(record, id), format: (value: number) => amount(value, unit) };
       // With nothing to read it against the line under the bar says so, under a value; why there is no value takes its place.
       const alone = item.references.length === 0 ? { note: unbounded(record, id) } : {};
+      if (lasting !== undefined) {
+        return { ...item, note: lasting };
+      }
+
       const result = query.resultOf(subject, signal);
       if (result === undefined) {
         return { ...item, ...alone, ...(query.phase === 'ready' || query.phase === 'error' ? { note: UNREAD } : unanswered(query, subject, signal)) };

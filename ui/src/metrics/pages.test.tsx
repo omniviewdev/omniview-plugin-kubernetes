@@ -231,7 +231,7 @@ describe('CPU and memory on the Pod page', () => {
     expect(usage()).toMatchObject([{ note: 'No metrics server in this cluster.' }, { value: '1 KiB' }]);
     cleanup();
     host.current = both(refused('denied'));
-    expect(section(podSections(), 'usage')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'The cluster refused this metrics read.' } }] });
+    expect(usage()).toMatchObject([{ note: 'The cluster refused this metrics read.' }, { note: 'The cluster refused this metrics read.' }]);
     cleanup();
     host.current = {};
     host.phase = 'loading';
@@ -295,20 +295,21 @@ describe('the page of a Pod that does not run', () => {
     expect(section(sections, 'usage')).toBeUndefined();
   });
 
-  it('says in one line that there is no metrics server, at once on the next page of that connection', () => {
+  it('says under the meters that there is no metrics server, at once on the next page of that connection', () => {
     host.current = both(refused('unsupported'));
-    const line = { id: 'usage', kind: 'kv', rows: [{ label: 'CPU and memory', cell: { text: 'No metrics server in this cluster.' } }] };
-    expect(section(podSections(), 'usage')).toMatchObject(line);
+    const none = 'No metrics server in this cluster.';
+    const card = { id: 'usage', kind: 'meters', items: [{ label: 'CPU', note: none }, { label: 'Memory', note: none }] };
+    expect(section(podSections(), 'usage')).toMatchObject(card);
     cleanup();
 
     host.current = {};
     host.phase = 'loading';
-    expect(section(podSections(), 'usage')).toMatchObject(line);
+    expect(section(podSections(), 'usage')).toMatchObject(card);
     cleanup();
 
     host.current = { 'cpu.usage': series([0.1]), 'memory.working_set': series([1024]) };
     host.phase = 'ready';
-    expect(section(podSections(), 'usage')).toMatchObject({ kind: 'meters' });
+    expect(section(podSections(), 'usage')).toMatchObject({ kind: 'meters', items: [{ value: 0.1 }, { value: 1024 }] });
   });
 
   it('keeps the history under the containers, so that nothing above them moves when it comes', () => {

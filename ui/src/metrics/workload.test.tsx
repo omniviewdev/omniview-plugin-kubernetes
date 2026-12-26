@@ -167,8 +167,9 @@ describe('CPU and memory on the page of a workload', () => {
   it.each([
     ['one row of a Deployment at rest', { replicas: 3, updatedReplicas: 3, readyReplicas: 3 }, [['web-new', 3], ['web-old', 0]] as const, 1],
     ['two while a rollout is under way', { replicas: 3, updatedReplicas: 2 }, [['web-new', 2], ['web-old', 1]] as const, 2],
-  ])('holds the place of the ReplicaSets while they are read: %s', (_, status, sets, rows) => {
-    const workload = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web'), annotations: { 'deployment.kubernetes.io/revision': '4' } }, spec: { replicas: 3 }, status }, undefined, 'k8s:apps/deployments');
+    ['two where every wanted Pod is new and cannot start beside the old one', { replicas: 2, updatedReplicas: 1, readyReplicas: 1 }, [['web-new', 1], ['web-old', 1]] as const, 2, 1],
+  ])('holds the place of the ReplicaSets while they are read: %s', (_, status, sets, rows, desired = 3) => {
+    const workload = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web'), annotations: { 'deployment.kubernetes.io/revision': '4' } }, spec: { replicas: desired }, status }, undefined, 'k8s:apps/deployments');
     const table = () => {
       const { result } = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined }));
       return section(result.current.sections, 'replicasets') as { readonly rows: readonly unknown[] } | undefined;
