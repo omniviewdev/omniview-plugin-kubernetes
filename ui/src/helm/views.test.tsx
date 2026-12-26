@@ -14,7 +14,7 @@ import { helmPages } from './contribution';
 import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
-import { useNow } from './source';
+import { snapshotOf, useNow } from './source';
 import { act, endLast } from './testing';
 import { absent, denied, known, noPods, text, unknown, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
@@ -596,6 +596,20 @@ describe('the list', () => {
       over('pointerout', document.querySelector('tbody td')!, document.body);
       expect(names()).toEqual(['new', 'third', 'back']);
     }
+  });
+
+  it.each([
+    ['a cluster that stopped answering', { phase: 'unavailable', error: { code: 'UNAVAILABLE', class: 'offline' } }, 'Cluster not responding'],
+    ['a read that ran out of time', { phase: 'unavailable', error: { code: 'TIMEOUT', class: 'offline' } }, 'Cluster not responding'],
+    ['a certificate that is not trusted', { phase: 'unavailable', error: { code: 'CERTIFICATE_ERROR', class: 'offline' } }, 'The server certificate could not be verified. Check the certificate and connection settings'],
+    ['a plugin that does not run', { phase: 'unavailable', error: { code: 'OWNER_UNAVAILABLE', class: 'offline' } }, 'Plugin not running'],
+    ['a failure with no reason', { phase: 'failed', error: { code: 'INTERNAL', class: 'internal' } }, 'The releases could not be read'],
+  ])('says what failed of %s, and keeps the rows', (_, state, words) => {
+    expect(snapshotOf(state as DataState, undefined, 'list secrets').state).toEqual({ kind: 'failed', message: words });
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, { read: 'shop' });
+    answers(() => ({ state: state as Answer['state'], data: undefined }));
+    expect(pageOf(releases, { read: 'shop' })).toContain('storefront');
   });
 
   it('withdraws every row of a denial, also under the pointer', () => {

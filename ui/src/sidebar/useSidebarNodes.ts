@@ -41,7 +41,7 @@ export function useSidebarNodes({ plugin, route, connections, open, scope: selec
   const counts = useSidebarCounts({ plugin, connection, scope });
   // Helm has a tree of its own. A host that cannot draw one gets a group here, whose releases are read while it is open and not before.
   const apart = useHasPane();
-  const releases = useHelm({ plugin, connection, scope, home: homeIn(chosen), open: !apart && open?.includes(HELM_GROUP) === true });
+  const releases = useHelm({ plugin, connections, connection, chosen: landing ? undefined : chosen, scope, home: homeIn(chosen), open: !apart && open?.includes(HELM_GROUP) === true });
   const release = useOpenRelease(route);
   const catalogRoute = useMemo(() => ({ connection: connection ?? '' }), [connection]);
   const catalog = useResourceTypes({ pluginID: plugin, route: catalogRoute, enabled: connection !== undefined }).resourceTypes.data;
