@@ -22,6 +22,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	fakedynamic "k8s.io/client-go/dynamic/fake"
 	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 )
 
 // handshakeTimeout has the shape of net/http's unexported TLS handshake
@@ -47,6 +49,9 @@ func TestClassifyWatchError(t *testing.T) {
 		// Access and shape errors keep their own codes: retrying cannot fix them.
 		{"forbidden", k8serrors.NewForbidden(podsResource, "", errors.New("denied")), "FORBIDDEN"},
 		{"unauthorized", k8serrors.NewUnauthorized("expired"), "UNAUTHORIZED"},
+		{"a good login refused for its path", &url.Error{Op: "Get", URL: apiURL, Err: k8serrors.NewUnauthorized(kubeauth.PathRefused)}, "FORBIDDEN"},
+		// The host opens these again by itself.
+		{"a login made once more", &url.Error{Op: "Get", URL: apiURL, Err: kubeauth.ErrLoggingIn}, "UNAVAILABLE"},
 		{"not found", k8serrors.NewNotFound(podsResource, "pods"), "NOT_FOUND"},
 		{"method not allowed", k8serrors.NewMethodNotSupported(podsResource, "list"), "UNSUPPORTED"},
 		{"bad request", k8serrors.NewBadRequest("bad selector"), "PROVIDER_ERROR"},

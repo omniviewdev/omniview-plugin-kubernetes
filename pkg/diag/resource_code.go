@@ -18,13 +18,16 @@ func (c Classification) TransportFailure() (TransportFailure, bool) {
 // to a caller, or "" when the classification does not identify one (other,
 // validation, and the context outcomes, which the SDK maps itself).
 //
-// Kubernetes statuses follow the table in classifyResourceError in
-// pkg/plugin/resource; a test there keeps the two in step.
+// It is the one table of the codes of Kubernetes statuses. classifyResourceError in pkg/plugin/resource and classifyWatchError in its
+// resourcers add the words, and the latter what clears by itself.
 func (c Classification) ResourceCode() string {
 	switch c.Class {
 	case "kubernetes":
 		if c.StatusCode == 403 && c.Rule {
 			return "INVALID_REQUEST"
+		}
+		if c.PathRefused {
+			return "FORBIDDEN" // For UNAUTHORIZED a page asks for a login, and this one works.
 		}
 		return statusResourceCode(c.StatusCode, c.Reason)
 	case ClassNetwork, ClassCertificate:

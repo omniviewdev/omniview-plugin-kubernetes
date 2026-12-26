@@ -23,6 +23,9 @@ func AdmissionRefusal(message string) (kind, name string, ok bool) {
 	return "", "", false
 }
 
+// PathRefused is the message of a 401 where the cluster takes the login and one path alone refuses it. The connection words it so.
+const PathRefused = "Login not accepted"
+
 // RuleRefusal reports whether a 403 with this message is a rule that holds for the request whoever sends it, and no missing right: a webhook's or a policy's denial,
 // or "<object> is forbidden: <rule>". The API server words a missing right as `is forbidden: User "x" cannot …`, or for a role that grants more than the person
 // holds `is attempting to grant RBAC permissions not currently held`; a message of any other form is taken for a right's.

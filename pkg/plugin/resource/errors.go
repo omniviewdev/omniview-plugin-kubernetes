@@ -4,10 +4,8 @@ import (
 	"errors"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/diag"
-	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -32,23 +30,26 @@ func classifyResourceError(err error) error {
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: said}
 		}
 
+		kind := diag.ClassifyError(statusErr, false).ResourceCode()
 		switch {
 		case code == 422:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.InvalidSentence(statusErr.ErrStatus.Details)}
 		case code == 400:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.ClusterRejected}
-		case code == 405:
+		case kind == "UNSUPPORTED":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "The cluster does not support this resource operation."}
-		case code == 410:
+		case kind == "CONTINUATION_EXPIRED":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "CONTINUATION_EXPIRED", Title: "Source continuation expired", Message: "The resource listing continuation has expired. Start a new listing."}
-		case code == 413 || code == 429:
+		case kind == "RESOURCE_LIMIT":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Resource limit", Message: "The request exceeded a cluster resource or rate limit."}
-		case code == 502 || code == 503:
+		case kind == "UNAVAILABLE":
 			return unavailableError(err)
-		case code == 403 && diag.RuleRefusal(message):
+		case code == 403 && kind == "INVALID_REQUEST":
 			// Not the class FORBIDDEN: a host words that one itself ("not permitted"), and would show none of the server's sentence.
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: diag.OwnSentence(message, diag.RefusedRequest, diag.KnownForbidden, diag.PodSecurityForm)}
-		case code == 403:
+		case kind == "FORBIDDEN" && code == 401:
+			return &sdkresource.ResourceOperationError{Err: err, Code: "FORBIDDEN", Title: "Access denied", Message: "The cluster takes the login and refuses this resource."}
+		case kind == "FORBIDDEN":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "FORBIDDEN",
@@ -59,10 +60,7 @@ func classifyResourceError(err error) error {
 					"Contact your cluster administrator for access",
 				},
 			}
-		case code == 401 && message == kubeauth.PathRefused:
-			// Not UNAUTHORIZED: a page would ask for a login that works.
-			return &sdkresource.ResourceOperationError{Err: err, Code: "FORBIDDEN", Title: "Access denied", Message: "The cluster takes the login and refuses this resource."}
-		case code == 401:
+		case kind == "UNAUTHORIZED":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "UNAUTHORIZED",
@@ -73,7 +71,7 @@ func classifyResourceError(err error) error {
 					"Check your kubeconfig credentials",
 				},
 			}
-		case code == 404:
+		case kind == "NOT_FOUND":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "NOT_FOUND",
@@ -84,9 +82,9 @@ func classifyResourceError(err error) error {
 					"You may not have permission to discover this API group",
 				},
 			}
-		case code == 408 || code == 504 || (code == 500 && statusErr.ErrStatus.Reason == metav1.StatusReasonServerTimeout):
+		case kind == "TIMEOUT":
 			return timeoutError(err)
-		case code == 409:
+		case kind == "CONFLICT":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "CONFLICT",
@@ -97,7 +95,7 @@ func classifyResourceError(err error) error {
 					"Refresh and try again",
 				},
 			}
-		case code >= 500:
+		case kind == "PROVIDER_ERROR":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "PROVIDER_ERROR", Title: "Cluster error", Message: "The cluster could not complete the request."}
 		}
 	}
