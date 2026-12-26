@@ -6,6 +6,7 @@ import (
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	appsv1 "k8s.io/api/apps/v1"
 )
 
 func rolloutRestartConfirmation() *sdkaction.Confirmation {
@@ -42,4 +43,37 @@ func rolloutActivity(kind, name string, updated, ready, current, desired, readyP
 			{ID: "old", Label: "Old", Value: count(old), Unit: unit},
 		},
 	}
+}
+
+const (
+	// reasonStalled is the word for work that is held up and that nobody holds: a host tells of it.
+	reasonStalled = "Stalled"
+	// progressDeadlineExceeded is the reason that Kubernetes gives a rollout which made no progress in time.
+	progressDeadlineExceeded = "ProgressDeadlineExceeded"
+)
+
+// deploymentStands is how a rollout that is not complete stands, and why. One past its progress deadline did not fail: Kubernetes
+// goes on trying. It does not while the Deployment is paused, which leaves the condition as it was.
+func deploymentStands(dep *appsv1.Deployment) (state resource.ActivityState, reason, message string) {
+	if dep.Spec.Paused {
+		return resource.ActivityWaiting, "Paused", ""
+	}
+	for _, condition := range dep.Status.Conditions {
+		if condition.Type == appsv1.DeploymentProgressing && condition.Reason == progressDeadlineExceeded {
+			return resource.ActivityBlocked, reasonStalled, condition.Reason
+		}
+	}
+	return resource.ActivityRunning, "", ""
+}
+
+// deploymentActivity is rolloutActivity with the run that says how the Deployment stands.
+func deploymentActivity(at resource.ResourceReference, dep *appsv1.Deployment, desired, readyPods int32, state resource.ActivityState, reason, message string) *resource.ActivityPresentation {
+	status := dep.Status
+	out := rolloutActivity("Deployment", at.Address.ID, status.UpdatedReplicas, status.ReadyReplicas, status.Replicas, desired, readyPods, "replicas", state == resource.ActivityDone)
+	count := func(value int32) uint32 { return uint32(max(value, 0)) } //nolint:gosec // It is not negative here.
+	out.Run = &resource.ActivityRun{Groups: []resource.ActivityGroup{{
+		ID: "rollout", Title: at.Address.ID, Kind: "Deployment", State: state, Reason: reason, Message: message,
+		Done: count(min(readyPods, desired)), Total: count(desired), Old: count(status.Replicas - status.UpdatedReplicas), Resource: &at,
+	}}}
+	return out
 }

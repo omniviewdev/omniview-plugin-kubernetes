@@ -252,6 +252,9 @@ func TestRolloutReportsUnknownWhenTargetChanges(t *testing.T) {
 					meta.SetUID("replacement")
 				} else {
 					meta.SetGeneration(meta.GetGeneration() + 1)
+					if dep, ok := changed.(*appsv1.Deployment); ok {
+						dep.Spec.Template.Annotations["kubectl.kubernetes.io/restartedAt"] = "later"
+					}
 				}
 				watcher.Modify(changed)
 				require.NoError(t, <-done)

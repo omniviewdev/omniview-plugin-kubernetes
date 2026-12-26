@@ -7,6 +7,8 @@ import (
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -56,10 +58,18 @@ func patchRolloutRestart[T rolloutWorkload](ctx context.Context, workloads rollo
 }
 
 func checkRolloutTarget(patched, current metav1.Object) error {
-	if current.GetUID() != patched.GetUID() || current.GetGeneration() > patched.GetGeneration() {
+	if current.GetUID() != patched.GetUID() {
 		return errRolloutTargetChanged
 	}
-	return nil
+	if current.GetGeneration() <= patched.GetGeneration() {
+		return nil
+	}
+	// A Deployment that was paused, resumed or scaled still rolls out the same Pods.
+	before, ok := patched.(*appsv1.Deployment)
+	if now, same := current.(*appsv1.Deployment); ok && same && equality.Semantic.DeepEqual(before.Spec.Template, now.Spec.Template) {
+		return nil
+	}
+	return errRolloutTargetChanged
 }
 
 func openRolloutWatch[T rolloutWorkload](

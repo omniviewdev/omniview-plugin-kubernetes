@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -92,6 +93,9 @@ var (
 
 const rolloutObservationWindow = 5 * time.Minute
 
+// deploymentObservationWindow lets a Deployment pass its progress deadline and still finish. It ends before the action does.
+const deploymentObservationWindow = sdkaction.MaxDeadlineSeconds*time.Second - time.Minute
+
 // observedRolloutWorkload separates a confirmed deletion of the patched workload
 // from observations that cannot tell us what happened to that rollout.
 func observedRolloutWorkload[T rolloutWorkload](o rolloutObservation, open bool, patched T) (workload T, err error, lost bool) {
@@ -123,6 +127,7 @@ func observedRolloutWorkload[T rolloutWorkload](o rolloutObservation, open bool,
 
 // rolloutObservations refreshes readiness even when pod transitions leave the
 // workload's aggregate status unchanged, so its workload watch emits no update.
+// They go on when the server ends the watch, and come less often in a long rollout.
 func rolloutObservations[T runtime.Object](ctx context.Context, watcher watch.Interface, interval time.Duration, refresh func(context.Context) (T, error)) (<-chan rolloutObservation, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
 	observations := make(chan rolloutObservation)
@@ -130,17 +135,22 @@ func rolloutObservations[T runtime.Object](ctx context.Context, watcher watch.In
 		defer close(observations)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		changes, started := watcher.ResultChan(), time.Now()
 		for {
 			var observation rolloutObservation
 			select {
 			case <-ctx.Done():
 				return
-			case event, ok := <-watcher.ResultChan():
+			case event, ok := <-changes:
 				if !ok {
-					return
+					changes = nil
+					continue
 				}
 				observation.event = event
 			case <-ticker.C:
+				if time.Since(started) > rolloutObservationWindow {
+					ticker.Reset(10 * interval)
+				}
 				object, err := refresh(ctx)
 				observation = rolloutObservation{event: watch.Event{Type: watch.Modified, Object: object}, err: err}
 			}
