@@ -430,10 +430,10 @@ func TestAHostWithItsNamespaceIsLookedForThere(t *testing.T) {
 func TestAHostOfTwoPartsIsUnreadWhereNobodyKnowsTheNamespaces(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPath(t, "")
-		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.prod"), variable("MAIL_HOST", "example.com"))))
+		p.put("Deployment", "web", "", deployment("web", container(variable("DB_HOST", "db.prod"), variable("MAIL_HOST", "example.com"), variable("SITE", "https://docs.org"), variable("API", "https://api.payments"))))
 		p.open(t.Context())
 		defer p.session.Close()
-		p.says(t, `"unreadServices":2`)
+		p.says(t, `"unreadServices":3`)
 	})
 }
 

@@ -2,13 +2,13 @@ import { Button, CodeEditor, EmptyState, KeyValue, PageHeader, Sheet, Stack, Tab
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import type { AskedText } from './compared';
-import { healthFaceOf, managerWord, match, releaseSheets, releaseTabs, valueOf, type HookMember, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
+import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTabs, toolOf, valueOf, type HookMember, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { releaseTile } from './objects';
 import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
 import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
-import { absolute, amount, clock, face, isPending, rev, runningWord, when, type Face } from './words';
+import { absolute, amount, clock, face, isPending, makerWord, rev, runningWord, when, type Face } from './words';
 
 /** An operation that runs leads. Otherwise health does, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
 function chipOf(facts: ReleaseFacts): Face | undefined {
@@ -19,7 +19,7 @@ function chipOf(facts: ReleaseFacts): Face | undefined {
 }
 
 function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
-  const { head, deployed, health, rollback: back, newer, members, record, pending } = facts;
+  const { head, deployed, health, rollback: back, newer, members, record, pending, manager } = facts;
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
   const against = valueOf(head.change)?.against;
   const hooks = members.some(item => item.relation === 'hook');
@@ -39,8 +39,8 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
     { id: 'record', icon: 'database', label: 'Release record', onSelect: sheet('record') },
   ];
   const disabled = busy ?? (pending ? `${rev(head.number)} has no result` : undefined), noUpgrade = cannotUpgrade(head) ?? disabled;
-  const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: 'Upgrade…', disabledReason: noUpgrade, onSelect: goUp }] : [];
-  const upgradeItem = upgrade.map(({ id, icon, label, onSelect }): PageHeaderMenuItem => ({ id, icon, label: newer ? `Upgrade to ${newer.version}…` : label, disabled: noUpgrade, onSelect }));
+  const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: newer ? `Upgrade to ${newer.version}…` : 'Upgrade…', disabledReason: noUpgrade, onSelect: () => { goUp(newer); } }] : [];
+  const upgradeItem = upgrade.map(({ id, icon, label, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: noUpgrade, onSelect }));
   // Better values are the usual way out of a failure, so that upgrade is in sight, after the way back.
   const failed = head.status === 'Failed', [seen, listed] = failed ? [upgrade, []] : [[], upgradeItem];
   const only = head.status === 'Uninstalled', takeAway = uninstall && ({ id: 'uninstall', icon: 'trash', label: only ? 'Delete history…' : 'Uninstall…', onSelect: uninstall } as const);
@@ -60,6 +60,8 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
     primary: view, secondary: [...rollback, ...seen, ...compare], utility,
     menu: [...recovery, ...listed, ...reads, ...last],
   };
+  // The tool that works on it would undo an upgrade beside it, so that one is no button here.
+  if (toolOf(manager)) return { primary: view, secondary: compare, menu: [...upgradeItem, ...rollback, ...reads, ...last], utility };
   const leads = newer !== undefined || !view;
   return { primary: leads ? upgrade[0] : view, secondary: [...(leads ? [] : upgrade), ...compare], menu: [...rollback, ...reads, ...last], utility };
 }
@@ -81,12 +83,11 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts
   }, [tab]);
   // The chip can be Helm's own state. Then the fact after it does not say it again.
   const said = chip?.label === stored.label;
-  const recovery = recoveryAt(facts, now);
+  const recovery = recoveryAt(facts, now), managed = managerLine(facts.manager);
   const lines: PageHeaderFact[] = [
     { text: `${rev(head.number)}${said ? '' : ` ${stored.label}`}${deployed && deployed !== head ? ` · ${rev(deployed.number)} last deployed` : ''}`, icon: stored.role === 'error' && !said ? 'status-error' : undefined },
-    ...(recovery ? [{ text: recovery, icon: 'undo' as const }] : []),
-    ...(chart ? [{ text: chart }] : []),
-    ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : []),
+    // Four facts have room, and the last one says from when all of this is. The record card has the others too.
+    ...[...(recovery ? [{ text: recovery, icon: 'undo' as const }] : []), ...(chart ? [{ text: chart }] : []), ...(managed ? [{ text: managed, icon: 'git-branch' as const }] : []), ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : [])].slice(0, 2),
     // Where the objects are not followed, the moment that they are from stands for both.
     ...(reading.state === 'stale' ? [{ text: stale!, icon: 'history' as const }]
       : observedAt && reading.state === 'live' ? [{ text: absolute(observedAt, now), icon: isStateOld(facts) ? 'history' as const : 'clock' as const }] : [reading.state === 'live' ? { text: 'Live' } : { text: clock(reading.at), icon: 'clock' as const }]),
@@ -148,7 +149,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
     ...(description ? [{ label: 'Description', value: description }] : []),
     ...(record.deprecated ? [{ label: 'Deprecated', value: 'Yes' }] : []),
     { label: 'Revisions', value: [`${amount(items.filter(item => !item.unread).length)} read`, omitted > 0 && `${amount(omitted)} older not read`, missing.length > 0 && `not stored: ${missing.join(', ')}`].filter(Boolean).join(' · ') },
-    ...(valueOf(manager) ? [{ label: 'Managed by', value: managerWord(manager) }] : []), ...(head.actor ? [{ label: 'Actor', value: head.actor }] : []),
+    ...(valueOf(manager) ? [{ label: 'Marked by', value: managerLine(manager) ?? managerWord(manager) }] : []), ...(head.by ? [{ label: 'Stored by', value: makerWord(head.by) }] : []),
     ...(record.more ?? []), { label: 'Record', value: reading.state === 'stale' ? isStale(facts) : reading.state === 'live' ? 'Live' : [clock(reading.at, true), reading.needs && `live needs ${reading.needs}`].filter(Boolean).join(' · ') },
     ...(facts.observedAt ? [{ label: 'Live state', value: <Clock at={facts.observedAt} /> }] : []),
   ]} />;

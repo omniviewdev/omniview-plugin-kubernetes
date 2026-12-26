@@ -154,28 +154,24 @@ it('keeps both tabs from writing an immutable ConfigMap', async () => {
   expect(removeKey()).toHaveAttribute('aria-disabled', 'true');
 });
 
-it('warns above the YAML of an object of an installer, and again before it saves', async () => {
+it('warns above the YAML of an object of an installer, and saves at once', async () => {
   present(configMap({ labels: { 'app.kubernetes.io/managed-by': 'Helm' } }));
   await open('configmap', shop);
   expect(yaml()).not.toHaveAttribute('readonly');
   expect(words(HELM)).toBeVisible();
   fireEvent.change(yaml(), { target: { value: yaml().value.replace('mode: blue', 'mode: green') } });
   fireEvent.click(save());
-  const question = screen.getByRole('dialog', { name: 'Save changes' });
-  expect(question).toHaveTextContent(HELM);
-  expect(hostSupport.runAction).not.toHaveBeenCalled();
-  fireEvent.click(within(question).getByRole('button', { name: 'Save' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await waitFor(() => expect(hostSupport.runAction).toHaveBeenCalledOnce());
 });
 
-it('warns on the Data tab of an object in a namespace of the control plane, and in its review, and still lets it be changed', async () => {
+it('warns on the Data tab of an object in a namespace of the control plane, and still lets it be changed', async () => {
   present(configMap({ namespace: 'kube-system' }));
   await open('configmap', { namespace: 'kube-system', name: 'settings' }, 'data');
   const why = 'This object is in kube-system, a namespace of the control plane. A wrong change here can break the cluster.';
   expect(words(why)).toBeVisible();
   fireEvent.click(removeKey());
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  expect(screen.getByRole('dialog', { name: 'Review changes' })).toHaveTextContent(why);
+  expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 it('says the page is unsaved while the Data tab holds a change, though the Editor holds none', async () => {

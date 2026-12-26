@@ -21,8 +21,8 @@ export type ChangeAct = Pick<ReleaseAct, 'copy' | 'openReleases' | 'setParams'> 
 
 type HeaderProps = { readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'trash' | 'activity'; readonly facts: ChangeFacts; readonly act: Pick<ChangeAct, 'openReleases' | 'openRelease'>; readonly state: PageHeaderState; readonly lines: readonly PageHeaderFact[];
   readonly primary?: PageHeaderCommand | undefined; readonly danger?: PageHeaderCommand | undefined; readonly secondary?: readonly PageHeaderCommand[] | undefined };
-export const ChangeHeader = ({ title, crumb, icon, facts: { release, connection }, act, state, lines, primary, danger, secondary }: HeaderProps) =>
-  <PageHeader title={title} tile={{ icon, tone: 'blue' }} state={state} facts={[{ text: `${connection.label} / ${release.namespace}` }, ...lines]} commands={{ primary, danger, secondary }}
+export const ChangeHeader = ({ title, crumb, icon, facts: { release, connection, visual }, act, state, lines, primary, danger, secondary }: HeaderProps) =>
+  <PageHeader title={title} tile={{ icon, tone: 'blue', visual, marked: true }} state={state} facts={[{ text: `${connection.label} / ${release.namespace}` }, ...lines]} commands={{ primary, danger, secondary }}
     path={[{ label: 'Helm releases', onSelect: act.openReleases }, ...(act.openRelease ? [{ label: release.name, onSelect: act.openRelease }] : []), { label: crumb }]} />;
 /** What stands in the way, what came of the last try, and what another plan says differently, each in one line. `noun`: `rollback`. */
 export function PlanNotices({ noun, facts, act, standing, moved, instead, told = [], loss, about, children }: { readonly noun: string; readonly facts: ChangeFacts; readonly act: ChangeAct; readonly standing: Standing<{ readonly digest: string; readonly expires: string; readonly checks: readonly Check[] }>;

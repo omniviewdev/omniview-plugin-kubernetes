@@ -4,7 +4,7 @@ import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 import { CHART_PAGE, CHARTS_PAGE } from './charts/model';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
 import { ALL_RELEASES_PAGE, INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
-import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
+import { clusterEntries, summaryOf, useHelm, useHelmClosed, useLooks, type Looks, type Told } from './sidebar';
 import { SOURCES_PAGE } from './sources/facts';
 import type { ReleaseName } from './views/facts';
 
@@ -32,9 +32,9 @@ const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_REL
 /** Whether a page of Helm is read in no connection. */
 export const isPluginPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, CHART_PAGE, SOURCES_PAGE].includes(page);
 
-const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
+const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName, looks?: Looks): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
   const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];
-  return drawn.length ? [{ ...group, expanded: true, children: group.id === CLUSTER ? clusterEntries(told, open) : drawn }] : [];
+  return drawn.length ? [{ ...group, expanded: true, children: group.id === CLUSTER ? clusterEntries(told, open, looks) : drawn }] : [];
 });
 
 // Nothing in the contract says that a host has panes, but only such a host calls the hooks of one.
@@ -64,9 +64,9 @@ function useCluster({ plugin, route, scope }: SidebarContextV1) {
 function useTree(context: PaneContextV1): TreeV1 {
   const { pending, ...asked } = useCluster(context), inCluster = asked.connection !== undefined;
   const told = useHelm({ ...asked, open: context.open.includes(CLUSTER) });
-  const open = useOpenRelease(context.route);
-  return useMemo((): TreeV1 => told.why ? { state: 'unavailable', reason: told.why } : pending && !inCluster ? { state: 'loading' } : { state: 'ready', nodes: treeOf(told, inCluster, open) },
-    [told, pending, inCluster, open]);
+  const open = useOpenRelease(context.route), looks = useLooks(told);
+  return useMemo((): TreeV1 => told.why ? { state: 'unavailable', reason: told.why } : pending && !inCluster ? { state: 'loading' } : { state: 'ready', nodes: treeOf(told, inCluster, open, looks) },
+    [told, pending, inCluster, open, looks]);
 }
 
 /** What the closed pane still says. An open tree says it itself. */

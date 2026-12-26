@@ -3,18 +3,20 @@ import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { chartPages } from '.';
 
 // What a person reads and can do on the two pages about charts. The host is a double: it keeps what it was asked, and a test tells it what to answer.
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
-  ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(),
+  ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(), useWatchedVisual: (key?: string) => { if (key && looked.at(-1) !== key) looked.push(key); },
   useResolvedResourceTarget: ({ enabled, route: { connection } }: { readonly enabled: boolean; readonly route: { readonly connection: string } }) => !enabled ? nothing : place.silent ? unreached : resolved[connection],
   // The plugin's own saved data, as one window holds it.
   pluginData: () => saved.store,
 }));
+/** The visuals that a page asked the window to follow. */
+const looked = vi.hoisted((): string[] => []);
 const saved = vi.hoisted(() => {
   const listeners = new Set<() => void>(), held = {
     snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' },
@@ -487,4 +489,39 @@ it('asks for an exact version where a registry lists none, and reads the chart t
   await settle();
   expect(page.params()).toMatchObject({ version: '1.1.0' });
   expect(said()).toContain('Matches source');
+});
+
+describe('the logo in the header of a chart', () => {
+  const byName = 'like:kubernetes/helm:releases?{"chart":"web"}', own = 'like:kubernetes/helm:releases?{"chart":"web","chartIcon":"https://icons.test/own.svg"}';
+  beforeEach(() => { looked.length = 0; });
+
+  it('is the one of the index, else the one of the package, and by the name once the chart said that it has none', async () => {
+    answer({ ...chartAnswers, 'helm.charts.versions': versions({ icon: 'https://icons.test/own.svg' }) });
+    await show('helm-chart', web);
+    expect(looked).toEqual([own]);
+
+    cleanup();
+    looked.length = 0;
+    answer(chartAnswers);
+    await show('helm-chart', web);
+    expect(looked).toEqual([byName]);
+  });
+
+  it('is asked for by nobody while a chart of a registry is read, and when it cannot be read', async () => {
+    const registry = { source: 'oci:evil.test/charts', name: 'web', version: '1.1.0' };
+    answer({ 'helm.charts.versions': versions(), 'helm.charts.read': refusal('NOT_FOUND') });
+    await show('helm-chart', registry);
+    expect(looked).toEqual([]);
+
+    cleanup();
+    answer({ 'helm.charts.versions': versions(), 'helm.charts.read': contents({ icon: 'https://icons.test/own.svg' }) });
+    await show('helm-chart', registry);
+    expect(looked).toEqual([own]);
+  });
+
+  it('is asked for by nobody when neither the index nor the package can be read', async () => {
+    answer({ 'helm.charts.versions': refusal('UNAVAILABLE'), 'helm.charts.read': refusal('UNAVAILABLE') });
+    await show('helm-chart', { ...web, version: '1.1.0' });
+    expect(looked).toEqual([]);
+  });
 });

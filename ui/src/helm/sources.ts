@@ -1,11 +1,11 @@
 import { callAction, jsonToValue, runAction, useBinding, valueToJSON, type BindingProjection, type DataState, type HostRecord, type ResourcesBinding, type ScopeConstraint } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { count, each, instant, members, textOf } from './fields';
+import { count, each, instant, members, textOf, texts } from './fields';
 import { useServerVersion } from './host';
 import { refusalOf } from './operate';
 import type { Choice } from './views/choice';
-import type { Charts, ChartVersion, Repositories, Sources, Versions } from './views/chart';
+import type { Charts, Repositories, Sources, Versions } from './views/chart';
 import type { ChartFile, Found, FoundChart } from './views/charts';
 import { brief } from './views/operations';
 
@@ -20,17 +20,17 @@ const phaseOf = ({ phase }: DataState) => phase === 'ready' ? 'ready' : phase ==
 export const loginRefused = (what: 'repository' | 'registry') => `${what === 'registry' ? 'Registry' : 'Repository'} login refused`;
 const notFetched: Readonly<Record<string, string>> = { CONNECTION_ERROR: 'Repository not responding', UNAVAILABLE: 'Repository not responding', TIMEOUT: 'Repository timed out', UNAUTHORIZED: loginRefused('repository') };
 
-function versionsIn(body: unknown): { readonly items: readonly ChartVersion[]; readonly total: number } | undefined {
+function versionsIn(body: unknown): Omit<Extract<Versions, { state: 'ready' }>, 'state'> | undefined {
   const data = members(members(body)?.data);
   if (!data || !Array.isArray(data.versions)) return undefined;
   const items = each(data.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), at: instant(item.created), deprecated: item.deprecated === true, kube: textOf(item.kubeVersion), excluded: item.excluded === true, digest: textOf(item.digest) } : undefined; });
-  return { items, total: Math.max(items.length, count(data.total)) };
+  return { items, total: Math.max(items.length, count(data.total)), icon: textOf(data.icon), sources: texts(data.sources) };
 }
 
 function foundIn(body: unknown): Extract<Found, { state: 'ready' }> | undefined {
   const data = members(members(body)?.data);
   if (!data || !Array.isArray(data.charts)) return undefined;
-  const items = each(data.charts, (item): FoundChart | undefined => { const name = textOf(item.name); return name ? { name, version: textOf(item.version), description: textOf(item.description), deprecated: item.deprecated === true } : undefined; });
+  const items = each(data.charts, (item): FoundChart | undefined => { const name = textOf(item.name); return name ? { name, icon: textOf(item.icon), sources: texts(item.sources), version: textOf(item.version), description: textOf(item.description), deprecated: item.deprecated === true } : undefined; });
   return { state: 'ready', items, matched: Math.max(items.length, count(data.matched)), refreshed: instant(data.refreshed) };
 }
 /** Something that changes with each key, once a person pauses. */

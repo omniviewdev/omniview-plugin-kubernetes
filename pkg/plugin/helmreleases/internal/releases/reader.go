@@ -93,6 +93,8 @@ type Release struct {
 	Problem  string
 	Revision int
 	Payload  Payload
+	// By is the name that the client gave itself which stored this revision first. It is a claim of that client.
+	By string
 	// Storage is where Helm keeps it, as an answer says it.
 	Storage string
 	// Also is another release of the same name and namespace, in the other storage. Helm sees only one of them at a time.
@@ -117,6 +119,9 @@ func (r Release) Object() map[string]any {
 	if r.Payload == PayloadRead {
 		out["chart"], out["chartVersion"], out["appVersion"] = r.Chart, r.ChartVersion, r.AppVersion
 		out["updated"], out["description"] = r.Updated, r.Description
+		if r.By != "" {
+			out["by"] = r.By
+		}
 		if r.InstalledIn != "" {
 			out["installedIn"] = r.InstalledIn
 		}
@@ -543,7 +548,9 @@ func project(s entry, limit int) (Release, []byte) {
 	case record.Info.Status == "" || record.Chart.Metadata.Name == "":
 		return unreadable(s.key, s.revision, problemDamaged), body
 	}
-	return record.release(s.key.Namespace), body
+	out := record.release(s.key.Namespace)
+	out.By = s.by
+	return out, body
 }
 
 // decode reads what a list needs of a record: its row, what its manifest runs, and what its facts need.

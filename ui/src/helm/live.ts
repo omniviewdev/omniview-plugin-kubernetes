@@ -1,5 +1,5 @@
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
-import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type Edge, type Gap, type Health, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
 import { isWorkload } from './views/objects';
 import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
 
@@ -112,6 +112,19 @@ export function healthIn(field: unknown, notJudged: readonly ObjectId[] = [], po
   return known({ word, ready, desired, problem, title, detail: detail || undefined, gaps: gaps || undefined, since: instant(value.since), failing: opens ? [opens, ...failing] : failing });
 }
 
+/** Which tools marked the objects that were seen. It stands beside the health, because both come from one look at the same objects. */
+export function managerIn(field: unknown): Known<Manager> {
+  const told = members(members(field)?.manager);
+  if (!told || !Array.isArray(told.items)) return unknown('What manages it is not read yet');
+  const found = each(told.items, ({ tool, kind, namespace, name, objects }) => {
+    const of = textOf(kind), called = textOf(name);
+    return (tool === 'flux' || tool === 'argo') && of && called ? { kind: tool, object: { kind: of, namespace: textOf(namespace), name: called }, objects: count(objects) } as const : undefined;
+  });
+  const of = count(told.of);
+  // Most of the objects say it, or it is a stray label.
+  return known({ tools: found.filter(({ objects }) => objects * 2 > of), stray: found.filter(({ objects }) => objects * 2 <= of), of });
+}
+
 // ---- What the workloads made, and what stands around them ----
 
 type Around = {
@@ -222,8 +235,11 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
     if (!id) { outside('Service', textOf(item.namespace) ?? '', name, known({ ...live, uid: textOf(item.uid) }), textOf(item.claimedBy)); continue; }
     add(id, live);
     const selected = texts(item.workloads);
-    const [lost] = texts(item.noPort);
-    for (const to of selected) lead({ from: id, to, kind: 'selects', field: 'spec.selector', fault: lost && `Port ${lost} missing` });
+    // Of several workloads behind it one can have the port, and another one not.
+    const [lost] = each(item.noPort, ({ port, pods, of, names }) => ({ port: textOf(port) ?? '', pods: count(pods), of: count(of), names: texts(names) }));
+    const word = lost && `Port ${lost.port} missing${lost.pods < lost.of ? ` · ${lost.pods} of ${plural(lost.of, 'Pod')}` : ''}`, space = textOf(item.namespace) ?? '';
+    const without = new Set(lost?.names.flatMap(name => made.find(({ ref }) => ref.kind === 'Pod' && ref.name === name && (ref.namespace ?? homeOf(release)) === space)?.id ?? []).map(rootOf));
+    for (const to of selected) lead({ from: id, to, kind: 'selects', field: 'spec.selector', fault: !lost || (without.size > 0 && !without.has(to)) ? undefined : word });
     for (const other of each(item.others, value => value)) {
       const runs = textOf(other.kind), named = textOf(other.name), all = count(other.pods), serving = count(other.ready);
       if (!runs || !named) continue;
@@ -289,7 +305,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   return { made, pods, path: known([...edges.values()]), routes: gapsIn(body.ingresses), services: unread, needs, neighbours: [...neighbours.values()], more };
 }
 
-export type Live = Pick<ReleaseFacts, 'health' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours'> & {
+export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
 };
@@ -310,7 +326,7 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
     const sets = new Set([workload, ...made.filter(item => item.relation === 'controller' && item.owner === workload).map(item => item.id)]);
     return made.find(item => item.ref.kind === 'Pod' && item.ref.name === name && item.relation === 'controller' && sets.has(item.owner))?.id;
   };
-  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), ...rest };
+  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), ...rest };
 }
 
 /** Since when nobody looked again at some object, of those that no watch tells about. */
