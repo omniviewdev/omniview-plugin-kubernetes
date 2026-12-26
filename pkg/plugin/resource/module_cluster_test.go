@@ -16,6 +16,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
 )
@@ -261,7 +262,8 @@ func TestARefusedListIsAnErrorInItsSpan(t *testing.T) {
 		return errors.New("hunter2")
 	})
 	require.Error(t, next(f.ctx, c.client, resourcev2.SourceRequest{}, discard{}))
-	spans := exporter.GetSpans()
+	// The requests of the fixture have spans too, and one of them can end after the reset.
+	spans := slices.DeleteFunc(exporter.GetSpans(), func(span tracetest.SpanStub) bool { return span.Name != "kubernetes.helm.release.list" })
 	require.Len(t, spans, 1)
 	require.Equal(t, "failure", spanAttributes(spans[0])["outcome"])
 	require.NotContains(t, fmt.Sprint(spans[0].Attributes, spans[0].Status, spans[0].Events), "hunter2")
