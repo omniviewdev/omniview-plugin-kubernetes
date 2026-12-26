@@ -31,7 +31,7 @@ var (
 )
 
 // decidedFacts are the facts that a decision is given, so that the host's question says them, and is refused where they are not what the request asks for.
-var decidedFacts = []string{"subject", "groups", "names", "requestor", "warning"}
+var decidedFacts = []string{"subject", "groups", "names", "requestor", "alert"}
 
 func parseCertificateRequest(encoded []byte) (*x509.CertificateRequest, bool) {
 	block, _ := pem.Decode(encoded)
@@ -129,7 +129,7 @@ func requestFacts(encoded []byte, usages []string, requestor, duration string) m
 	facts["groups"] = orElse(parsed.Subject.Organization, nothingAsked)
 	facts["names"] = orElse(names, nothingAsked)
 	if warning := warningOf(common, parsed.Subject.Organization); warning != "" {
-		facts["warning"] = warning
+		facts["alert"] = warning
 	}
 	return facts
 }

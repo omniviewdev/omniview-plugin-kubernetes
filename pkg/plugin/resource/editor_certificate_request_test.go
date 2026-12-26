@@ -10,7 +10,9 @@ import (
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/pem"
+	"maps"
 	"net"
+	"slices"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -72,7 +74,7 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 		"a second name that rules": {pkix.Name{CommonName: "jane", ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "jane"}, {Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "system:kube-scheduler"}}}, "The identity of a control plane component"},
 	} {
 		t.Run("warns of "+name, func(t *testing.T) {
-			require.Equal(t, tc.warning, factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: tc.subject})})["warning"])
+			require.Equal(t, tc.warning, factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: tc.subject})})["alert"])
 		})
 	}
 
@@ -116,10 +118,10 @@ func TestWhatACertificateRequestAsksFor(t *testing.T) {
 // The host's question lists what an action was given: the decision takes what the request asks for, and refuses anything else than it reads itself.
 func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 	spec := certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}}), Username: "kubernetes-admin"}
-	said := map[string]any{"resourceVersion": "7", "subject": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "warning": "system:masters: full control of the cluster, which no role can take away"}
+	said := map[string]any{"resourceVersion": "7", "subject": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "alert": "system:masters: full control of the cluster, which no role can take away"}
 
 	binding, client, kube := signingRequestOf(spec)
-	for name, wrong := range map[string]any{"subject": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "warning": nil} {
+	for name, wrong := range map[string]any{"subject": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "alert": nil} {
 		input := map[string]any{}
 		for key, value := range said {
 			input[key] = value
@@ -143,7 +145,12 @@ func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
 			continue
 		}
 		require.NotNil(t, descriptor.ParamsSchema, descriptor.ID)
+		// Only the request's own page can say what it was read to ask: no menu of the host offers a form to type it into.
+		require.True(t, descriptor.Hidden, descriptor.ID)
 		require.Subset(t, descriptor.ParamsSchema.Required, []string{"subject", "groups", "requestor"}, descriptor.ID)
 		require.Equal(t, "Requested by", descriptor.ParamsSchema.Properties["requestor"].Title, descriptor.ID)
+		// The host's question lists parameters in the order of their names: the warning is read first, and marked.
+		require.Equal(t, "alert", slices.Sorted(maps.Keys(descriptor.ParamsSchema.Properties))[0], descriptor.ID)
+		require.Equal(t, "⚠ Warning", descriptor.ParamsSchema.Properties["alert"].Title, descriptor.ID)
 	}
 }

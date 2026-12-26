@@ -16,7 +16,7 @@ const ROWS = [
   ['duration', 'Duration'],
 ] as const;
 
-export type Facts = Readonly<Record<(typeof ROWS)[number][0] | 'requestor', string> & { warning?: string }>;
+export type Facts = Readonly<Record<(typeof ROWS)[number][0] | 'requestor', string> & { alert?: string }>;
 
 /** A request does not change what it asks for, so each is read once while the window is open. */
 const reads = new Map<string, Promise<Facts>>();
@@ -28,8 +28,8 @@ export function factsOf(plugin: string, { route, addressKey, record: { reference
     read = callAction({ pluginID: plugin, request: { route, reference, action: FACTS, input: jsonToValue({}) } }).then((value) => {
       const said = valueToJSON(value);
       const of = (name: string) => text(member(said, name)) ?? '';
-      const warning = text(member(said, 'warning'));
-      return { subject: of('subject'), groups: of('groups'), names: of('names'), usages: of('usages'), duration: of('duration'), requestor: of('requestor'), ...(warning === undefined ? {} : { warning }) };
+      const alert = text(member(said, 'alert'));
+      return { subject: of('subject'), groups: of('groups'), names: of('names'), usages: of('usages'), duration: of('duration'), requestor: of('requestor'), ...(alert === undefined ? {} : { alert }) };
     });
     reads.set(key, read);
     read.catch(() => {
@@ -59,7 +59,7 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
 
   const answered = read?.of === shown.addressKey ? read : undefined;
   const missing = answered === undefined ? 'Reading…' : 'Not read';
-  const warning = answered?.facts?.warning;
+  const alert = answered?.facts?.alert;
   const section: DetailSection = {
     id: 'asks',
     kind: 'kv',
@@ -68,7 +68,7 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
     rows: ROWS.map(([id, label]) => {
       const value = answered?.facts?.[id] ?? missing;
       // One mark, on whom it is for: an identity that rules the cluster or is part of it.
-      return { id, label, cell: id === 'subject' && warning !== undefined ? { kind: 'status', label: `${value} · ${warning}`, role: 'attention' } : { kind: 'text', text: value } };
+      return { id, label, cell: id === 'subject' && alert !== undefined ? { kind: 'status', label: `${value} · ${alert}`, role: 'attention' } : { kind: 'text', text: value } };
     }),
   };
   return { sections: [section] };

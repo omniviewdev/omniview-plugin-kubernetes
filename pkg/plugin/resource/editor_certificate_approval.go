@@ -31,7 +31,7 @@ func certificateApprovalDescriptors() []sdkaction.Descriptor {
 	decide := func(id, label, icon string, order int32, title, message string) sdkaction.Descriptor {
 		return sdkaction.Descriptor{
 			ID: id, Label: label, Icon: icon,
-			Group: "access", Order: order, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+			Group: "access", Order: order, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, Hidden: true,
 			Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 			Confirmation: &sdkaction.Confirmation{Title: title, Message: message, Label: label},
 			ParamsSchema: decisionParams(),
@@ -60,7 +60,8 @@ func decisionParams() *sdkaction.Schema {
 	}
 	return &sdkaction.Schema{
 		Properties: map[string]sdkaction.SchemaProperty{
-			"resourceVersion": text("Version read"), "subject": text("Subject (CN)"), "groups": text("Groups (O)"), "names": text("Alternative names"), "requestor": text("Requested by"), "warning": text("Warning"),
+			// The question lists them in the order of these names: `alert`, what must not be missed, is first.
+			"alert": text("⚠ Warning"), "resourceVersion": text("Version read"), "subject": text("Subject (CN)"), "groups": text("Groups (O)"), "names": text("Alternative names"), "requestor": text("Requested by"),
 		},
 		Required: []string{"resourceVersion", "subject", "groups", "names", "requestor"}, AdditionalProperties: ptr.To(false),
 	}

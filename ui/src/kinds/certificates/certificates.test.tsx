@@ -35,7 +35,7 @@ const settle = () => act(async () => {
 });
 
 /** What the plugin reads from a request (`editor_certificate_request.go`). */
-const FACTS = { subject: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', warning: 'system:masters: full control of the cluster, which no role can take away' };
+const FACTS = { subject: 'jane', groups: 'system:masters', names: 'None', usages: 'client auth', requestor: 'jane', duration: '1 day', alert: 'system:masters: full control of the cluster, which no role can take away' };
 const asked = (mayDecide: boolean, facts: object = FACTS) => ((given: { readonly request: { readonly action: string } }) =>
   Promise.resolve(runtime.jsonToValue(given.request.action === 'kubernetes.certificate-request-facts.v1' ? facts : { approve: mayDecide }))) as never;
 
@@ -93,7 +93,7 @@ describe('a certificate request', () => {
     await settle();
 
     expect(rows(page)).toEqual([
-      ['Subject (CN)', `attention: jane · ${FACTS.warning}`],
+      ['Subject (CN)', `attention: jane · ${FACTS.alert}`],
       ['Groups (O)', 'system:masters'],
       ['Alternative names', 'None'],
       ['Usages', 'client auth'],
