@@ -42,9 +42,9 @@ const listRow = (row: AttentionRow): DetailListRow => {
 
 /** The one row of a section with nothing to list. */
 const QUIET_ROWS: Readonly<Record<NonNullable<Attention['quiet']>, DetailListRow>> = {
-  none: { id: 'quiet', lead: { kind: 'status', label: 'Healthy', role: 'healthy' }, title: { kind: 'text', text: 'Nothing needs attention' }, detail: BLANK },
-  reading: { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Looking for problems' }, detail: BLANK },
-  'so-far': { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Nothing needs attention so far' }, detail: BLANK },
+  none: { id: 'quiet', lead: { kind: 'status', label: 'Healthy', role: 'healthy' }, title: { kind: 'text', text: 'Nothing needs attention' }, detail: 'Everything that was read is as it should be.' },
+  reading: { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Looking for problems' }, detail: 'The cluster is still being read.' },
+  'so-far': { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Nothing needs attention so far' }, detail: 'Part of the cluster is not read yet.' },
 };
 
 /** Whether the person asked for the rows past the places, and how they ask. */

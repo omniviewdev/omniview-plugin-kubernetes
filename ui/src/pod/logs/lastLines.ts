@@ -2,6 +2,7 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useState } from 'react';
 
 import type { Problem } from '../../kinds/detail/problemSection';
+import { readable } from '../../podspec/command';
 import { podDetail } from '../data/object';
 import type { PodProblems } from '../overview/problems';
 
@@ -13,8 +14,10 @@ import { openPodExcerpt } from './target';
 // a secret.
 
 type LastLineSubject = {
-  /** Names what was read: another end of the container has another. */
+  /** Names the container whose line it is. */
   readonly key: string;
+  /** Which end of it: after another the log is read again, and until it is, what was read before stands. */
+  readonly end: number | undefined;
   readonly record: HostRecord;
   readonly name: string;
   readonly container: string;
@@ -38,7 +41,7 @@ function subjectOf({ record, found }: WrongPod): LastLineSubject | undefined {
 
   // While it waits to start again or runs again, what it wrote last is in the log of the run before.
   const previous = stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
-  return { key: JSON.stringify([metadata.uid, container, stopped.restartCount]), record, name: metadata.name ?? '', container, previous };
+  return { key: JSON.stringify([metadata.uid, container]), end: stopped.restartCount, record, name: metadata.name ?? '', container, previous };
 }
 
 /** The problems of each Pod, with what its stopped container wrote last in that container's row once it is read. */
@@ -52,7 +55,7 @@ export function useCrashWords(plugin: string, pods: readonly WrongPod[]): readon
 }
 
 function useLastLines(plugin: string, subjects: readonly LastLineSubject[]): ReadonlyMap<string, string> {
-  const wanted = subjects.map(({ key }) => key).join('\n');
+  const wanted = subjects.map(({ key, end }) => `${key}${String(end)}`).join('\n');
   // The sessions are opened for another set of ends, and not for another version of the same Pods.
   const [asked, setAsked] = useState({ wanted, subjects });
   if (asked.wanted !== wanted) {
@@ -67,8 +70,9 @@ function useLastLines(plugin: string, subjects: readonly LastLineSubject[]): Rea
       let framed: string | undefined;
       const take = () => {
         for (let batch = session.read(MOST); ; batch = session.read(MOST)) {
-          for (const { origin, text } of batch.lines) {
-            if (origin === 'system' || text.trim() === '') {
+          for (const line of batch.lines) {
+            const text = readable(line.text);
+            if (line.origin === 'system' || text.trim() === '') {
               continue;
             }
 

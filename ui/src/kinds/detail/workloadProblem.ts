@@ -3,6 +3,7 @@ import { createElement, Fragment, useEffect, useMemo, useState } from 'react';
 
 import { podDetail } from '../../pod/data/object';
 import { useCrashWords } from '../../pod/logs/lastLines';
+import { useMakingProblem } from '../../pod/overview/making';
 import { problemsNow, type PodProblems } from '../../pod/overview/problems';
 import { useDue } from '../../pod/overview/usePodProblems';
 import type { KindSections, KindSectionsInput, Resolve } from '../definition';
@@ -45,10 +46,74 @@ function owns(kind: WorkloadShape['kind'], name: string, uid: string | undefined
   return hash !== undefined && owners.some((owner) => owner.kind === 'ReplicaSet' && owner.name === `${name}-${hash}`);
 }
 
-type Failing = { readonly record: HostRecord; readonly name: string; readonly found: PodProblems; readonly problem: Problem };
+/** How long what was wrong with a Pod stays on the page after its status stops saying it: a container that keeps crashing runs for a few seconds between, and the table does not come and go with it. */
+const HOLD = 60_000;
 
-/** What the cluster refused, without the name of the object it would not make: the reason is at the end of the sentence, where a row cuts it off. The whole sentence is the row's note. */
-const refusal = (message: string | undefined): string | undefined => message?.slice(message.indexOf('is forbidden: ') < 0 ? 0 : message.indexOf('is forbidden: ') + 'is forbidden: '.length);
+/** A Pod of the workload and what its own status says of it. */
+type Made = {
+  readonly record: HostRecord;
+  readonly uid: string;
+  readonly name: string;
+  readonly found: PodProblems;
+  /** It ran to an end that nothing follows: an evicted Pod, a failed attempt. */
+  readonly over: boolean;
+  /** Of the ReplicaSet the Deployment rolls out now. */
+  readonly current: boolean;
+  readonly made: number;
+};
+
+type Failing = Made & { readonly problem: Problem };
+
+/** The ReplicaSet the Deployment rolls out, which its own words name (`ReplicaSet "web-7d9" has timed out progressing.`). */
+const rolledOut = (status: unknown): string | undefined =>
+  /"([^"]+)"/.exec(text(objects(member(status, 'conditions'))?.find((condition) => condition.type === 'Progressing')?.message) ?? '')?.[1];
+
+function podOf(record: HostRecord, rollout: string | undefined, now: number): Made {
+  const { status, metadata } = podDetail(record);
+  return {
+    record,
+    uid: metadata.uid ?? record.key,
+    name: metadata.name ?? '',
+    found: problemsNow(podDetail(record), now),
+    over: status.phase === 'Failed' || status.phase === 'Succeeded',
+    current: rollout === undefined || metadata.ownerReferences.some((owner) => owner.name === rollout),
+    made: Date.parse(metadata.creationTimestamp ?? '') || 0,
+  };
+}
+
+/** What says most first: of the rollout that goes on, then what still runs or waits, errors before the rest, the newest before the older. */
+const tells = (a: Failing, b: Failing): number =>
+  Number(a.over) - Number(b.over) || Number(b.current) - Number(a.current) || Number(b.problem.role === 'error') - Number(a.problem.role === 'error') || b.made - a.made || a.name.localeCompare(b.name);
+
+/** What was last wrong with a Pod, and since when its status has not said it. */
+type Seen = { readonly problem: Problem; readonly lost?: number | undefined };
+
+const NOTHING_SEEN: ReadonlyMap<string, Seen> = new Map();
+
+/** When the container of a remembered problem last stopped, or when it was last said to be wrong. */
+function stoppedAt({ record }: Made, container: string, lost: number): number {
+  const { containerStatuses = [] } = podDetail(record).status;
+  const at = Date.parse(containerStatuses.find(({ name }) => name === container)?.lastState?.terminated?.finishedAt ?? '');
+  return Number.isFinite(at) ? at : lost;
+}
+
+/** What is wrong with each Pod now, and what was until a moment ago, of the Pods that are still there. The same map while nothing changed. */
+function held(before: ReadonlyMap<string, Seen>, pods: readonly (Made & { readonly problem: Problem | undefined })[], now: number): ReadonlyMap<string, Seen> {
+  const next = new Map<string, Seen>();
+  let same = true;
+  for (const pod of pods) {
+    const was = before.get(pod.uid);
+    if (pod.problem !== undefined) {
+      next.set(pod.uid, was !== undefined && was.lost === undefined && was.problem === pod.problem ? was : { problem: pod.problem });
+    } else if (was !== undefined && now - (was.lost ?? now) < HOLD) {
+      next.set(pod.uid, was.lost === undefined ? { problem: { ...was.problem, meta: undefined, at: stoppedAt(pod, was.problem.key, now) }, lost: now } : was);
+    }
+
+    same &&= next.get(pod.uid) === was;
+  }
+
+  return same && next.size === before.size ? before : next;
+}
 
 /** The count of the Pods that are not named, by their reasons. */
 function rest(failing: readonly Failing[]): Problem {
@@ -64,6 +129,9 @@ const podRow = (name: string, problem: Problem, namespace: string, resolve: Reso
   const to = resolve?.({ kind: podDefinition.kind, name, namespace });
   return { ...problem, key: `pod:${name}`, subject: name, ...(to === undefined ? {} : { to }) };
 };
+
+/** What the cluster refused, without the name of the object it would not make: the reason is at the end of the sentence, where a row cuts it off. The whole sentence is the row's note. */
+const refusal = (message: string | undefined): string | undefined => message?.slice(message.indexOf('is forbidden: ') < 0 ? 0 : message.indexOf('is forbidden: ') + 'is forbidden: '.length);
 
 // The reads are components the page mounts in its layer, so that a workload that is all there asks the host for nothing: not a hook of the page is another for it.
 
@@ -88,13 +156,31 @@ function EventsRead({ pluginID, record, of, read }: Read<readonly SignalEventRow
   return null;
 }
 
+/** Why a Pod that is still being made is not there yet, from the cluster's warnings of it: the words its own page says. */
+function MakingRead({ pluginID, pod, of, read }: Read<Problem | undefined> & { readonly pluginID: string; readonly pod: Made }) {
+  const said = useMakingProblem(pluginID, pod.record, pod.found.making);
+  useEffect(() => {
+    read(of, said);
+  }, [said, of, read]);
+  return null;
+}
+
 /** What a read last said, and of which object: what was said of another is nothing. */
 function useRead<T>(of: string): readonly [T | undefined, (of: string, value: T) => void] {
-  const [held, setHeld] = useState<{ readonly of: string; readonly value: T }>();
+  const [held_, setHeld] = useState<{ readonly of: string; readonly value: T }>();
   const [read] = useState(() => (from: string, value: T) => {
     setHeld((before) => (before?.of === from && before.value === value ? before : { of: from, value }));
   });
-  return [held?.of === of ? held.value : undefined, read];
+  return [held_?.of === of ? held_.value : undefined, read];
+}
+
+/** What several reads last said, each under the name it was asked by. */
+function useReads<T>(): readonly [ReadonlyMap<string, T>, (of: string, value: T) => void] {
+  const [all, setAll] = useState<ReadonlyMap<string, T>>(new Map());
+  const [read] = useState(() => (from: string, value: T) => {
+    setAll((before) => (before.get(from) === value ? before : new Map(before).set(from, value)));
+  });
+  return [all, read];
 }
 
 /** The `useSections` of a kind that makes Pods: the table of what is wrong, first on the page. */
@@ -111,31 +197,59 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
 
     const of = shown === undefined ? '' : JSON.stringify([shown.route.connection, namespace, name, uid]);
     const [records, readPods] = useRead<readonly HostRecord[]>(of);
-    const own = useMemo(() => (unwell ? records?.filter((pod) => owns(kind, name, uid, pod)) : undefined), [unwell, records, name, uid]);
+    // What was wrong a moment ago, of this object. While anything is held its Pods are read on, though its status says for a moment that all is well.
+    const [seen, setSeen] = useState<{ readonly of: string; readonly pods: ReadonlyMap<string, Seen> }>({ of, pods: NOTHING_SEEN });
+    const before = seen.of === of ? seen.pods : NOTHING_SEEN;
+    const asking = unwell || before.size > 0;
 
-    // Some problems are problems only once they have lasted: one timer to the next such moment.
+    // Some problems are problems only once they have lasted, and a remembered one only for so long: one timer to the next such moment.
     const [waited, setWaited] = useState(0);
-    const { failing, due } = useMemo(() => {
-      const found = (own ?? []).map((record) => ({ record, name: text(member(member(record.record.body, 'metadata'), 'name')) ?? '', found: problemsNow(podDetail(record), waited) }));
-      const moments = found.flatMap((each) => each.found.due ?? []);
-      return {
-        failing: found
-          .flatMap((each): Failing[] => {
-            // A container that stopped says most: its row stands for the Pod.
-            const problem = each.found.problems.find(({ key }) => key === each.found.crashed) ?? each.found.problems[0];
-            return problem === undefined ? [] : [{ ...each, problem }];
+    const rollout = rolledOut(status);
+    const { pods, now } = useMemo(() => {
+      const at = Math.max(waited, Date.now());
+      return { pods: asking ? records?.filter((pod) => owns(kind, name, uid, pod)).map((record) => podOf(record, rollout, at)) : undefined, now: at };
+    }, [asking, records, name, uid, rollout, waited]);
+
+    // A Pod that is being made says nothing of itself: the cluster's warnings of it do.
+    const making = useMemo(() => (pods ?? []).filter((pod) => pod.found.making !== undefined).slice(0, SHOWN), [pods]);
+    const [warned, readWarned] = useReads<Problem | undefined>();
+    const said = useMemo(
+      () =>
+        (pods ?? []).map((pod) => {
+          // A container that stopped says most: its row stands for the Pod.
+          const own = pod.found.problems.find(({ key }) => key === pod.found.crashed) ?? pod.found.problems[0];
+          return { ...pod, problem: own ?? (pod.found.making === undefined ? undefined : warned.get(pod.uid)) };
+        }),
+      [pods, warned],
+    );
+    const remembered = pods === undefined ? before : held(before, said, now);
+    if (seen.of !== of || remembered !== seen.pods) {
+      setSeen({ of, pods: remembered });
+    }
+
+    const failing = useMemo(
+      () =>
+        said
+          .flatMap((pod): Failing[] => {
+            const problem = pod.problem ?? remembered.get(pod.uid)?.problem;
+            // What the status no longer says is told as it was, with the log of the container it was said of.
+            const found = pod.problem === undefined && problem !== undefined ? { ...pod.found, problems: [problem], crashed: problem.key } : pod.found;
+            return problem === undefined ? [] : [{ ...pod, found, problem }];
           })
-          .sort((a, b) => Number(b.problem.role === 'error') - Number(a.problem.role === 'error') || a.name.localeCompare(b.name)),
-        due: moments.length === 0 ? undefined : Math.min(...moments),
-      };
-    }, [own, waited]);
+          .sort(tells),
+      [said, remembered],
+    );
+    const due = useMemo(() => {
+      const moments = [...(pods ?? []).flatMap((pod) => pod.found.due ?? []), ...[...remembered.values()].flatMap(({ lost }) => (lost === undefined ? [] : [lost + HOLD]))];
+      return moments.length === 0 ? undefined : Math.min(...moments);
+    }, [pods, remembered]);
     useDue(due, setWaited);
 
     const shownPods = useMemo(() => failing.slice(0, SHOWN), [failing]);
     const words = useCrashWords(pluginID, shownPods);
 
     // A Pod that was not made has no words of its own.
-    const missing = own !== undefined && failing.length === 0 && own.length < wanted(spec, status);
+    const missing = unwell && pods !== undefined && failing.length === 0 && pods.length < wanted(spec, status);
     const [events, readEvents] = useRead<readonly SignalEventRow[]>(of);
 
     const sections = useMemo(() => {
@@ -155,11 +269,12 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
       const section = problemSection(problems, headings);
       return section === undefined ? [] : [section];
     }, [missing, events, status, failing, shownPods, namespace, words, resolve]);
-    const layer = !unwell ? undefined : createElement(
+    const layer = !asking || shown === undefined ? undefined : createElement(
       Fragment,
       null,
       createElement(PodsRead, { pluginID, connection: shown.route.connection, namespace, of, read: readPods }),
       missing ? createElement(EventsRead, { pluginID, record: shown, of, read: readEvents }) : null,
+      making.map((pod) => createElement(MakingRead, { key: pod.uid, pluginID, pod, of: pod.uid, read: readWarned })),
     );
     return { sections, ...(layer === undefined ? {} : { layer }) };
   };

@@ -42,14 +42,18 @@ const resolve = (ref: { kind: string; name: string }) => ({ href: `${ref.kind}/$
 type Workload = { readonly definition: { readonly detail?: KindDetail | undefined }; readonly type: string; readonly spec: object; readonly status: object };
 const sections = ({ definition, type, spec, status }: Workload) => {
   const record = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: 'w1' }, spec, status }, undefined, type);
-  const result = { current: { sections: [] } as KindSections };
+  const result = { current: { sections: [] } as KindSections, show: (_: Workload) => undefined as void };
   // The page mounts what the sections give it, which is where they read.
-  function Page() {
-    result.current = definition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined, resolve });
+  function Page({ shown }: { readonly shown: typeof record }) {
+    result.current = definition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown, record: shown, target: undefined, resolve });
     return <>{result.current.layer}</>;
   }
 
-  render(<Page />);
+  const page = render(<Page shown={record} />);
+  // The object as it is after a change of its status.
+  result.show = (next) => {
+    page.rerender(<Page shown={hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: 'w1' }, spec: next.spec, status: next.status }, record.key, next.type)} />);
+  };
   return result;
 };
 const problem = (result: { readonly current: KindSections }) => result.current.sections.find((section) => section.id === 'problem') as { rows: ReadonlyArray<Record<string, unknown>>; columns: ReadonlyArray<{ id: string; header: string; cell: (row: unknown) => unknown }> } | undefined;
@@ -63,8 +67,10 @@ const deployment = (status: object = { replicas: 2, unavailableReplicas: 2, upda
 
 const crashing = { name: 'app', ready: false, restartCount: 5, state: { waiting: { reason: 'CrashLoopBackOff', message: 'back-off 2m40s restarting failed container' } }, lastState: { terminated: { exitCode: 1, reason: 'Error' } } };
 const running = { name: 'app', ready: true, restartCount: 0, state: { running: { startedAt: '2026-01-01T00:00:00Z' } } };
-const pod = (name: string, status: object = { phase: 'Running', containerStatuses: [crashing] }, owner: object = { kind: 'ReplicaSet', name: 'web-7d9', uid: 'rs' }) =>
-  hostRecord({ metadata: { name, namespace: 'shop', uid: name, labels: { 'pod-template-hash': '7d9' }, ownerReferences: [{ ...owner, controller: true }] }, spec: { containers: [{ name: 'app' }] }, status }, undefined, 'k8s:/pods');
+const pod = (name: string, status: object = { phase: 'Running', containerStatuses: [crashing] }, owner: { kind: string; name: string; uid?: string } = { kind: 'ReplicaSet', name: 'web-7d9', uid: 'rs' }) => {
+  const metadata = { name, namespace: 'shop', uid: name, creationTimestamp: '2026-01-01T00:00:00Z', labels: { 'pod-template-hash': owner.name.split('-').at(-1) }, ownerReferences: [{ ...owner, controller: true }] };
+  return hostRecord({ metadata, spec: { containers: [{ name: 'app' }] }, status }, undefined, 'k8s:/pods');
+};
 
 beforeEach(() => {
   read.pods = [];
@@ -176,6 +182,55 @@ describe('a broken workload says why', () => {
     });
 
     expect(problem(result)!.rows).toMatchObject([{ word: 'Not ready', subject: 'web-7d9-aaa' }]);
+    vi.useRealTimers();
+  });
+
+  it('says why a Pod that is never made has nothing to run: the volume it waits for', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:05:00Z') });
+    read.pods = [pod('web-7d9-aaa', { phase: 'Pending', containerStatuses: [{ name: 'app', ready: false, state: { waiting: { reason: 'ContainerCreating' } } }] })];
+    read.heard = [{ id: 'm', at: 2, severity: 'warning', reason: 'FailedMount', message: 'MountVolume.SetUp failed for volume "conf" : secret "web-conf" not found' }];
+
+    const rows = problem(sections(deployment({ replicas: 2, unavailableReplicas: 1, conditions: [unavailable[0]] })))!.rows;
+
+    expect(rows).toMatchObject([{ word: 'ContainerCreating', subject: 'web-7d9-aaa', detail: 'MountVolume.SetUp failed for volume "conf" : secret "web-conf" not found' }]);
+    vi.useRealTimers();
+  });
+
+  it('names the Pods of the current ReplicaSet first, and those that are over last', () => {
+    const evicted = (name: string) => pod(name, { phase: 'Failed', reason: 'Evicted', message: 'The node was low on resource: memory.' });
+    const old = pod('web-old-zzz', undefined, { kind: 'ReplicaSet', name: 'web-6c6' });
+    read.pods = [evicted('web-7d9-a'), evicted('web-7d9-b'), evicted('web-7d9-c'), old, pod('web-7d9-new')];
+    // The stuck rollout names its ReplicaSet.
+    const progressing = { type: 'Progressing', status: 'False', reason: 'ProgressDeadlineExceeded', message: 'ReplicaSet "web-7d9" has timed out progressing.' };
+
+    const rows = problem(sections(deployment({ replicas: 2, unavailableReplicas: 2, conditions: [unavailable[0], progressing] })))!.rows;
+
+    expect(rows.map(({ subject }) => subject).slice(0, 2)).toEqual(['web-7d9-new', 'web-old-zzz']);
+  });
+
+  it('keeps the last cause while a container runs for a few seconds between its crashes', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:05:00Z') });
+    const stopped = { terminated: { exitCode: 1, finishedAt: '2026-01-01T00:04:50Z' } };
+    const down = { ...crashing, restartCount: 1, lastState: stopped };
+    read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [down] })];
+    read.lines = { 'web-7d9-aaa': ['panic: no database url'] };
+    const page = sections(deployment({ replicas: 1, unavailableReplicas: 1, conditions: [unavailable[0]] }));
+    expect(problem(page)!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'panic: no database url' }]);
+
+    // It runs: the Deployment says for a moment that all is well.
+    read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [{ ...running, restartCount: 2, state: { running: { startedAt: '2026-01-01T00:05:00Z' } }, lastState: stopped }] })];
+    act(() => {
+      page.show(deployment({ replicas: 1, readyReplicas: 1, updatedReplicas: 1, conditions: [] }));
+    });
+
+    expect(problem(page)!.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'web-7d9-aaa', detail: 'panic: no database url', at: Date.parse('2026-01-01T00:04:50Z') }]);
+    expect(problem(page)!.rows[0]).not.toHaveProperty('meta', expect.anything());
+
+    // It stays up: the trouble is over.
+    act(() => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(problem(page)).toBeUndefined();
     vi.useRealTimers();
   });
 });

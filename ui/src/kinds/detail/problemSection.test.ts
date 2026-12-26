@@ -22,6 +22,28 @@ describe('the Problem section', () => {
     expect(problemSection([], { of: 'Container', figure: 'Exit' })).toBeUndefined();
   });
 
+  const said = (detail: string) => problemSection([{ key: 'app', word: 'Error', role: 'error', subject: 'app', detail, note: detail }], { of: 'Container', figure: 'Exit' })!.rows[0]!;
+
+  // A log line may be a megabyte of JSON: covering costs by the length and a row draws one line, so what is covered and drawn is bounded.
+  it('covers and draws a bounded part of a line, however long it is', () => {
+    const row = said(`{"msg":"${'x'.repeat(1_000_000)}"}`);
+
+    expect(row.detail!.length).toBe(500);
+    expect(row.note!.length).toBeLessThanOrEqual(4096);
+  });
+
+  it('covers a secret that the end of the line it draws would halve', () => {
+    const jwt = `eyJ${'a'.repeat(40)}.${'b'.repeat(400)}.${'c'.repeat(40)}`;
+
+    expect(said(`${'x '.repeat(240)}${jwt}`).detail).not.toContain('eyJ');
+    // And one that goes on past what is read of the line: it has no third part to be known by.
+    expect(said(`token is eyJ${'a'.repeat(40)}.${'b'.repeat(5_000)}.${'c'.repeat(40)}`).detail).not.toContain('eyJ');
+  });
+
+  it('covers a secret that a program printed in colour', () => {
+    expect(said('\u001b[33mPASSWORD\u001b[0m=\u001b[31mhunter2\u001b[0m \u001b[2mretrying\u001b[0m').detail).toBe('PASSWORD=\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 retrying');
+  });
+
   it('says one row for conditions that say the same, Ready first and as bad as the worst', () => {
     const unknown = (type: string) => ({ type, status: 'Unknown', reason: 'NodeStatusUnknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: AT });
     const found = conditionProblems(conditionRows([unknown('MemoryPressure'), unknown('DiskPressure'), unknown('Ready')]));

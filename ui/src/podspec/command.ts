@@ -69,40 +69,71 @@ function argOf(text: string): Arg {
 const NAMES_A_PLACE = /[-_.](?:file|path|dir|name)$/i;
 const holdsCredential = (name: string): boolean => looksLikeCredential(name) && !NAMES_A_PLACE.test(name);
 /**
- * What gives a credential away wherever it stands in a text (a shell's script is one argument). A shape: a login in an address, a bearer token or a basic login, and the tokens that say what they are (GitHub, GitLab, AWS, a signed web token).
+ * What gives a credential away wherever it stands in a text (a shell's script is one argument). A shape: a login in an address, a bearer token or a basic login, and the tokens that say what they are (GitHub, GitLab, AWS, a signed web token,
+ * whole or cut off at the end of what is read).
+ *
+ * A text can be a log line of any length, so no shape is tried from every place in a run of characters: each begins at a word of its own, or at the start of a run.
  */
 const SHAPES: readonly RegExp[] = [
-  /([a-z][a-z0-9+.-]*:\/\/[^\s/@]*:)[^\s/@]+(?=@)/,
-  /([^\s:/@]+:)[^\s@]+(?=@(?:tcp|udp|unix)\()/,
+  /(:\/\/[^\s/@:]*:)[^\s/@]+(?=@)/,
   /(\bbearer\s+)[A-Za-z0-9._~+/-]{6,}/,
   /(\bauthorization["']?\s*[:=]\s*["']?basic\s+)[A-Za-z0-9+/]+=*/,
   /()\b(?:gh[opusr]_|github_pat_|glpat-)[A-Za-z0-9_-]{16,}/,
   /()\bAKIA[0-9A-Z]{16}\b/,
-  /()\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/,
+  /()(?<![\w-])eyJ[\w-]{8,}(?:\.[\w-]{8,}\.[\w-]{8,}|(?![\w-])[\w.-]*$)/,
 ];
 const SHAPE = new RegExp(SHAPES.map(({ source }) => source).join('|'), 'i');
+/** The login before the address of a database (`user:password@tcp(`): the run of characters before it, and in it the part that is kept. */
+const DATABASE = /(?<![^\s@])[^\s@]+(?=@(?:tcp|udp|unix)\()/;
+const DATABASES = new RegExp(DATABASE.source, 'g');
+const USER = /^.*?[^:/]:(?=.)/;
 /** And a name that is given something: `NAME=x`, `NAME: x`, `"name": "x"`, or `--name x`. What it is given begins with anything but `$`, which names a variable; the word after a flag is no long flag. The name is the rule of every name. */
 const NAMED = [
   /(?<![\w./-])-{0,2}([A-Za-z_][\w.-]*)["']?\s*[=:]\s*(?=["']?[^\s"'$;&|,}])/g,
   /(?<!\S)--?([A-Za-z][\w.-]*)[ \t]+(?=["']?(?!--|-[A-Za-z](?![\w]))[^\s"'$;&|])/g,
 ];
 
-const saysSecret = (text: string): boolean => SHAPE.test(text) || NAMED.some((named) => Array.from(text.matchAll(named)).some(([, name = '']) => holdsCredential(name)));
+const saysSecret = (text: string): boolean =>
+  SHAPE.test(text) || USER.test(DATABASE.exec(text)?.[0] ?? '') || NAMED.some((named) => Array.from(text.matchAll(named)).some(([, name = '']) => holdsCredential(name)));
 
 /** What a name is given in a sentence: up to the next space, quote or separator. */
-const GIVEN = /^(["']?)[^\s"'&;|,}]+/;
+const GIVEN = /(["']?)[^\s"'&;|,}]+/y;
+
+/** How much of a long text is read: what a termination message may be. */
+const READ = 4096;
+/** The colours and cursor moves a program writes to a terminal. */
+// oxlint-disable-next-line no-control-regex -- what is looked for is the escape character
+const ESCAPES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|.)/g;
+
+/** The start of a text as a person reads it, before it is covered: without the codes that would stand between a name and what it is given. */
+export const readable = (text: string): string => text.slice(0, READ).replace(ESCAPES, '');
 
 /** A text of many words, a log line or a message, with the mask where it holds a credential, by the same rule as a command line. */
 export function coveredText(text: string): string {
   let covered = SHAPES.reduce((held, shape) => held.replace(new RegExp(shape.source, 'gi'), (_match, kept: string) => `${kept}${MASK}`), text);
+  covered = covered.replace(DATABASES, (run) => {
+    const user = USER.exec(run)?.[0];
+    return user === undefined ? run : `${user}${MASK}`;
+  });
   for (const named of NAMED) {
-    // From the last to the first, so that what was found earlier keeps its place.
-    for (const found of Array.from(covered.matchAll(named)).reverse()) {
-      if (holdsCredential(found[1] ?? '')) {
-        const from = found.index + found[0].length;
-        covered = covered.slice(0, from) + covered.slice(from).replace(GIVEN, `$1${MASK}`);
+    // Built once, from the first to the last: what a name before it was given is covered with it.
+    let built = '';
+    let done = 0;
+    for (const found of covered.matchAll(named)) {
+      const from = found.index + found[0].length;
+      if (from < done || !holdsCredential(found[1] ?? '')) {
+        continue;
+      }
+
+      GIVEN.lastIndex = from;
+      const given = GIVEN.exec(covered);
+      if (given !== null) {
+        built += `${covered.slice(done, from)}${given[1] ?? ''}${MASK}`;
+        done = from + given[0].length;
       }
     }
+
+    covered = built + covered.slice(done);
   }
 
   return covered;

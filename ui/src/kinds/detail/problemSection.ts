@@ -1,7 +1,7 @@
 import type { Cell, LinkTarget, StatusRole } from '@omniviewdev/kit';
 import type { DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { coveredText } from '../../podspec/command';
+import { coveredText, readable } from '../../podspec/command';
 
 import { notOk, type ConditionRow } from './conditions';
 
@@ -62,12 +62,18 @@ function columns({ of, figure, ofWidth = 200 }: ProblemHeadings): DetailTableSec
   return made;
 }
 
-/** A container's last words and the cluster's messages may hold a password: a problem stands at the top of the page, so none is shown, hovered or copied there. */
+/** How much of a line a row draws. */
+const LINE = 500;
+
+/**
+ * A container's last words and the cluster's messages may hold a password: a problem stands at the top of the page, so none is shown, hovered or copied there. What is read of them is covered first and cut to the line a row draws
+ * after, so that no secret is halved.
+ */
 function covered(problem: Problem): Problem {
   const { detail, note } = problem;
   return detail === undefined && note === undefined
     ? problem
-    : { ...problem, ...(detail === undefined ? {} : { detail: coveredText(detail) }), ...(note === undefined ? {} : { note: coveredText(note) }) };
+    : { ...problem, ...(detail === undefined ? {} : { detail: coveredText(readable(detail)).slice(0, LINE) }), ...(note === undefined ? {} : { note: coveredText(readable(note)) }) };
 }
 
 /** The ids of the checks whose findings a section already says, so that the page does not tell them again below. A host that does not know the member shows both. */
