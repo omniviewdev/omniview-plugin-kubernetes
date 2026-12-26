@@ -76,9 +76,9 @@ export async function decide(plugin: string, record: HostRecord, verb: 'approve'
       return undefined;
     }
 
-    return saysUnknown(outcome.message)
-      ? { state: 'unknown', words: `May have been ${verb === 'approve' ? 'approved' : 'denied'}` }
-      : { state: 'failed', words: `No answer: ${outcome.message.replace(/\.$/, '')}` };
+    // Without an answer the decision may have been made.
+    const words = saysUnknown(outcome.message) ? `May have been ${verb === 'approve' ? 'approved' : 'denied'}` : `No answer: ${outcome.message.replace(/\.$/, '')}`;
+    return { state: 'unknown', words };
   } finally {
     asking.delete(at);
   }
