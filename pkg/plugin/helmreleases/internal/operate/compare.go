@@ -164,8 +164,8 @@ func (w *work) comparable() ([]*compared, error) {
 		return nil, err
 	}
 	stated, entries := idsOf(w.target.Manifest, w.key.Namespace)
-	if len(entries) > manifests.MaxObjects {
-		return nil, sdk.NewError("RESOURCE_LIMIT", "The revision has more than "+strconv.Itoa(manifests.MaxObjects)+" objects. Use the Helm client.")
+	if err := fits("revision", len(entries)); err != nil {
+		return nil, err
 	}
 	infos, unserved, err := w.served(mapper, entries, w.To)
 	if err != nil {

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -37,6 +38,8 @@ import (
 const (
 	planLives = 15 * time.Minute
 	// Plans that nobody used yet, for one connection.
+	// maxObjects bounds what one change is about. Of 2,000 objects a run would tell half a megabyte at each step.
+	maxObjects      = 1000
 	maxPlans        = 16
 	maxHeld         = 128 << 20 // bytes of the charts in them
 	maxObjectFields = 100
@@ -502,6 +505,14 @@ func (w *work) fits(r *release.Release) error {
 	return nil
 }
 
+// fits refuses what has too many objects. An object that both revisions have is one.
+func fits(what string, objects int) error {
+	if objects <= maxObjects {
+		return nil
+	}
+	return sdk.NewError("RESOURCE_LIMIT", fmt.Sprintf("This %s has %d objects, and Omniview takes at most %d. Use the Helm client.", what, objects, maxObjects))
+}
+
 func tooLong(info *resource.Info) bool { return len(info.Name) > 253 || len(info.Namespace) > 63 }
 
 // whoami answers a digest of the login: the API server's name for the person, and the groups. Nobody can make the name
@@ -550,8 +561,8 @@ func (w *work) look(running bool) error {
 	if err != nil || !ok {
 		return err
 	}
-	if len(former)+len(target) > manifests.MaxObjects {
-		return sdk.NewError("RESOURCE_LIMIT", "Both revisions together have more than "+strconv.Itoa(manifests.MaxObjects)+" objects. Use the Helm client.")
+	if err := fits("change", len(target)+len(former.Difference(target))); err != nil {
+		return err
 	}
 	if slices.ContainsFunc(slices.Concat(former, target), tooLong) {
 		return sdk.NewError("RESOURCE_LIMIT", "This release has an object with a longer name than Kubernetes takes.")
