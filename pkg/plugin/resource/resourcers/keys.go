@@ -42,9 +42,11 @@ func annotationPath(name string) string {
 //
 // A volume handle of EFS names a file system, and an access point when it has one: the two fields read one path, and a handle with no access point counts one unresolved value of the kind of the access points.
 //
-// A Pod declares two fields, the image and the image ID of each of its containers. It gets one key for each repository (the tag and the digest of an image are no part of it) and one for each digest: the digest of the manifest the
-// kubelet pulled, which for an image built for several platforms is the manifest list. A Pod that has not pulled its images yet has no image ID and no digest. An image that was loaded onto the node and never pulled has a bare
-// `sha256:` image ID, the digest of its configuration: the kind cannot tell it from the digest of a manifest, so it is a key, and it joins nothing that holds the digest of a manifest. The images of the init and ephemeral
+// A Pod declares the image and the image ID of each of its containers. It gets one key for each repository (the tag and the digest of an image are no part of it) and one for each digest. The digest of an image ID is one the
+// runtime reports for the content that runs, which is not always the one that was pulled: containerd reports one of the references that share the image's configuration, so two builds of the same content can state each other's
+// digest, and a Pod pinned to a platform manifest can report its index. A link by digest therefore says the same content, never that a build made it. The image is not read for the digest it may pin: a condition cannot tell a
+// pinned image from another, and the host would count every other image as unresolved. A Pod that has not pulled its images yet has no image ID. An image that was loaded onto the node and never pulled has a
+// bare `sha256:` image ID, the digest of its configuration: the kind cannot tell it from the digest of a manifest, so it is a key, and it joins nothing that holds the digest of a manifest. The images of the init and ephemeral
 // containers are not declared. The workloads that make Pods declare none: their Pods do.
 //
 // No other type declares a key. The host reads the keys of every member of a type it follows, and a cluster holds far more Pods than load balancers: a type declares keys when a link needs them.
@@ -101,7 +103,7 @@ func KeyTable() map[string][]link.KeyField {
 		},
 
 		// ── k8s:/pods ──────────────────────────────────────────────
-		// The repository of each image the spec names, and the digest the kubelet resolved each to, which a registry and a build name the same image by.
+		// The repository of each image the spec names, and the digest the status reports for each. A digest says which content runs, not which build made it.
 		"k8s:/pods": {
 			{Kind: link.KindOCIRepository, Path: "spec.containers.#.image", Relationship: uses},
 			{Kind: link.KindOCIDigest, Path: "status.containerStatuses.#.imageID", Relationship: uses},
