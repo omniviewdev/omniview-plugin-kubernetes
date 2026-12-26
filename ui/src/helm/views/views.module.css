@@ -471,6 +471,21 @@
     inline-size: 80px;
   }
 
+  .room {
+    display: grid;
+    grid-template-columns: 64px auto minmax(0, 1fr);
+    gap: var(--ov-spacing-4) var(--ov-spacing-8);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .room > :nth-child(3) {
+    text-align: end;
+  }
+
+  .room > :nth-child(n + 4) {
+    grid-column: 1 / -1;
+  }
+
   .left {
     max-block-size: 132px;
     overflow: auto;

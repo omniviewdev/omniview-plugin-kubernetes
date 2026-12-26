@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useRecordOpen } from './host';
 import { send, useSent, type Planning, type Subject } from './operate';
-import { runOfRelease } from './operations';
+import { runOfRelease, withNote } from './operations';
 import type { ReleaseProps } from './pages';
 import { RECOVERY_PAGE, RELEASE_PAGE, releasesNamed, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { missingOf } from './snapshot';
@@ -11,7 +11,7 @@ import { useNow, useRun, type Reach } from './source';
 import { copy, listTarget, useRelease, written } from './useRelease';
 import type { AskedText } from './views/compared';
 import { known, type Asked, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
-import { isActive, isOver, movedBetween, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
+import { isActive, isOver, movedBetween, NOTE_LIMIT, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
 import { MissingRelease } from './views/release';
 import { rev } from './views/words';
 
@@ -59,14 +59,22 @@ export function useMoved(facts: ReleaseFacts | undefined, plan: { readonly id: s
 export const awayFor = (reach: Reach, facts: ReleaseFacts | undefined) => reach !== 'there' ? 'Not connected' : facts?.reading.state === 'stale' ? 'Cluster not responding' : undefined;
 export const storageIn = ({ record }: ReleaseFacts) => record.storage === 'ConfigMaps' ? 'configmap' : 'secret';
 
+/** A note as Helm can store it: one line without the characters that nobody sees. */
+const noteOf = (text: string) => [...text.replace(/(?!\u200d)[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, NOTE_LIMIT).join('').trimEnd();
+/** What a person types about the change. It goes with the start, so no plan is made for it. */
+function useNote(kept: string) {
+  const [{ from, text }, setText] = useState({ from: kept, text: noteOf(kept) });
+  if (from !== kept) setText({ from: kept, text: noteOf(kept) });
+  return { text, type: (next: string) => { setText({ from: kept, text: next }); }, line: noteOf(text) };
+}
 /** The choices of a person for a failure and for waiting, which stand in the address. Each operation has its own word for what follows a failure. */
-export function optionsIn({ wait, minutes, fail, create, crds, history, hooks }: Params, operation: Operation): Options {
+export function optionsIn({ wait, minutes, fail, create, crds, history, hooks, note }: Params, operation: Operation): Options {
   const limit = Math.round(Number(minutes) * 60), own = ({ rollback: 'removeCreated', upgrade: 'rollback', install: 'uninstall', uninstall: 'leave' } as const)[operation];
   return { wait: wait === 'hooks' ? wait : usual.wait, timeout: limit >= 60 && limit <= 3600 ? limit : usual.timeout, onFailure: fail === own ? own : usual.onFailure,
-    ...(operation === 'install' ? { createNamespace: create === '1', skipCrds: crds === 'skip' } : {}), ...(operation === 'uninstall' ? { keepHistory: history === 'keep', skipHooks: hooks === 'skip' } : {}) };
+    ...(operation === 'install' ? { createNamespace: create === '1', skipCrds: crds === 'skip' } : {}), ...(operation === 'uninstall' ? { keepHistory: history === 'keep', skipHooks: hooks === 'skip' } : noteOf(note ?? '') ? { note: noteOf(note!) } : {}) };
 }
-export const optionParams = ({ wait, timeout, onFailure, createNamespace, skipCrds, keepHistory, skipHooks }: Options): Params => ({ wait: wait === usual.wait ? undefined : wait, minutes: timeout === usual.timeout ? undefined : String(timeout / 60), fail: onFailure === usual.onFailure ? undefined : onFailure,
-  create: createNamespace ? '1' : undefined, crds: skipCrds ? 'skip' : undefined, history: keepHistory ? 'keep' : undefined, hooks: skipHooks ? 'skip' : undefined });
+export const optionParams = ({ wait, timeout, onFailure, createNamespace, skipCrds, keepHistory, skipHooks, note }: Options): Params => ({ wait: wait === usual.wait ? undefined : wait, minutes: timeout === usual.timeout ? undefined : String(timeout / 60), fail: onFailure === usual.onFailure ? undefined : onFailure,
+  create: createNamespace ? '1' : undefined, crds: skipCrds ? 'skip' : undefined, history: keepHistory ? 'keep' : undefined, hooks: skipHooks ? 'skip' : undefined, note: note?.trim() || undefined });
 
 /** A yes is for the plan that a person had on screen. One that took its place and says something else waits until they looked at it. Only plans of one visit to the review and of one input are compared: what a person changed themselves is no news to them, unless there was some already, and what was planned before they came here was never shown. `about`: undefined while a step before the review is on screen. `input`: what the plan was asked with, but for the yeses. While there is none, as without a connection, nothing is forgotten. */
 export function useNews<T>(plan: T | undefined, about: string | undefined, input: object | undefined, differ: (old: T, now: T) => readonly string[] | undefined): News<T> | undefined {
@@ -101,13 +109,16 @@ type Reviewing<T> = {
   readonly openRun: (plan?: string) => void;
   /** What the plan is asked with. */
   readonly input: object | undefined;
+  /** The note as the address has it. Absent for a change that takes none. */
+  readonly noted?: string | undefined;
   /** What the review on screen is about. Undefined while a step before it is. */
   readonly about: string | undefined;
   /** Whether the page goes to its run in this state. Without it, as soon as the run is there. */
   readonly follows?: ((run: LiveRun) => boolean) | undefined;
 };
 /** A plan as it stands on its page: what was sent, what changed since, and what a person accepted. The person who approved it goes with it to its run, once. */
-export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, about, follows }: Reviewing<T>) {
+export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, noted, about, follows }: Reviewing<T>) {
+  const note = useNote(noted ?? '');
   const { plan, execute } = planning, sent = useSent(plan?.id);
   const news = useNews(planning.making ? undefined : plan, about, input, movedBetween);
   const asking = sent?.state === 'over' && sent.outcome.status === 'denied', now = useNow(clock, asking);
@@ -128,8 +139,9 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   const standing: Standing<T> = { ...planning, sent: told, run: refused ? undefined : run, moved, news, away: awayFor(reach, facts), now };
   return {
     standing,
+    note: noted === undefined ? undefined : note,
     openRun: () => { openRun(own && plan?.id); },
-    start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, execute); },
+    start: () => { if (subject && plan && execute) send(plugin, subject, plan.id, noted !== undefined && note.line ? withNote(execute, note.line) : execute); },
     lift: ({ accept }: Check) => { if (accept) agree([...new Set([...given, accept])]); },
     withdraw: ({ accept }: Check) => { agree(given.filter(yes => yes !== accept)); },
   };

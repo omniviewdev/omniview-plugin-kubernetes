@@ -57,7 +57,7 @@ func (x *execution) planBack() (*plan, string) {
 	ctx, cancel := context.WithTimeout(x.until, 3*time.Minute)
 	defer cancel()
 	options := x.plan.options
-	options.To, options.OnFailure, options.Strategy, options.Storage = x.plan.base.revision, Leave, "", x.plan.storage
+	options.To, options.OnFailure, options.Strategy, options.Storage, options.Note = x.plan.base.revision, Leave, "", x.plan.storage, "" // The note was about the upgrade.
 	w := &work{ctx: ctx, from: x.access.Looking(), key: x.Key, op: rollbacks, Options: options, hooked: hookedBy(x.Run), agreed: x.agreed()}
 	if err := w.do(false); err != nil {
 		return nil, explain(err, "the objects of the release").text

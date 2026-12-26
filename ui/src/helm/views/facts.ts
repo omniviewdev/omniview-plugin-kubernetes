@@ -177,6 +177,8 @@ export type Revision = {
   readonly chart?: string | undefined; readonly version?: string | undefined; readonly app?: string | undefined;
   /** Helm's own sentence about it. */
   readonly note?: string | undefined;
+  /** What a person wrote about it in Omniview. */
+  readonly comment?: string | undefined;
   /** Why its record was not read. Then the chart, the times and the note are not known, which is not the same as not there. */
   readonly unread?: string | undefined;
   /** Compared with an older stored revision. Absent: there is none to compare with. */

@@ -329,7 +329,9 @@ func (w *work) basis(objects, hooks []any) []any {
 		}
 	}
 	for _, c := range w.checks {
-		parts = append(parts, c.id, cmp.Or(c.about, c.state), c.needs)
+		if !c.live {
+			parts = append(parts, c.id, cmp.Or(c.about, c.state), c.needs)
+		}
 	}
 	if w.target == nil {
 		return parts

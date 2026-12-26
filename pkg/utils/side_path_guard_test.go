@@ -127,6 +127,8 @@ var allowed = map[string]map[string]string{
 		engine + "reach.go":                        engineWhy,
 		engine + "recover.go":                      engineWhy,
 		engine + "rights.go":                       engineWhy,
+		engine + "room.go":                         engineWhy,
+		engine + "starts.go":                       engineWhy,
 		engine + "store.go":                        engineWhy,
 		engine + "uninstall.go":                    engineWhy,
 		engine + "upgrade.go":                      engineWhy,
@@ -161,6 +163,7 @@ var allowed = map[string]map[string]string{
 		"plugin/helmreleases/internal/way/way.go": "hands the leased transport to a plan or to a run, without the login in its configuration, and refuses the writes of a plan",
 		engine + "data.go":                        engineWhy,
 		engine + "access.go":                      engineWhy,
+		engine + "starts.go":                      engineWhy,
 		engine + "store.go":                       engineWhy,
 	},
 }

@@ -1,12 +1,13 @@
-import { Badge, Button, Disclosure, ListRows, Notice, PageHeader, SectionCard, Stack, type PageHeaderCommand, type PageHeaderFact, type PageHeaderState } from '@omniviewdev/kit';
+import { Badge, Button, Disclosure, ListRows, Meter, Notice, PageHeader, SectionCard, Stack, Text, type PageHeaderCommand, type PageHeaderFact, type PageHeaderState } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
 import { useBegun } from '../press';
 import { nameOf, type ChangeFacts, type ReleaseAct } from './facts';
-import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, titleIn, unsentWhy, type Check, type Standing, type Warning } from './operations';
+import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, titleIn, unsentWhy, type Check, type Room, type RoomOf, type Standing, type Warning } from './operations';
 import { CopyRequest } from './parts';
 import { isRunning } from './standing';
-import { accessRequest, runningWord } from './words';
+import styles from './views.module.css';
+import { accessRequest, age, plural, runningWord } from './words';
 
 // What the reviews of a rollback, an upgrade and a recovery have in common: a plan with checks, one way to start it, and the reasons why it cannot start now.
 
@@ -68,10 +69,29 @@ export function PlanNotices({ noun, facts, act, standing, instead, told = [], lo
   </>;
 }
 
+const trimmed = (value: number, digits: number) => String(+value.toFixed(digits));
+const cores = (milli: number) => trimmed(milli / 1000, Math.abs(milli) < 1000 ? 2 : 1);
+const bytes = (value: number) => Math.abs(value) >= 2 ** 30 ? `${trimmed(value / 2 ** 30, 1)} Gi` : `${trimmed(value / 2 ** 20, 0)} Mi`;
+const signed = (value: number, said: (value: number) => string) => `${value < 0 ? '−' : '+'}${said(Math.abs(value))}`;
+function RoomRow({ label, of: { allocatable, requested, largest, asks, set }, said }: { readonly label: string; readonly of: RoomOf; readonly said: (value: number) => string }) {
+  const free = requested === undefined ? undefined : Math.max(0, allocatable - requested), over = free !== undefined && asks > free;
+  return <div className={styles.room}>
+    <Text>{label}</Text>{set ? <Text>{signed(asks, said)}</Text> : <Text tone="muted">Not set</Text>}
+    <Text tone="muted">{free === undefined ? `${said(allocatable)} in all` : `${said(free)} free of ${said(allocatable)}`}</Text>
+    {requested !== undefined && <span><Meter label={label} max={allocatable} parts={[{ value: requested, label: `Used ${said(requested)}`, tone: 'neutral' }, ...(asks > 0 ? [{ value: asks, label: `This change ${said(asks)}`, tone: over ? 'error' as const : 'info' as const }] : [])]} /></span>}
+    {largest !== undefined && <small><Text tone="muted">{`At most ${said(largest)} on one node`}</Text></small>}
+  </div>;
+}
+/** What the nodes have free, and what the change asks for of it. */
+export const RoomCard = ({ room: { nodes, read, cpu, memory, storage }, now }: { readonly room: Room; readonly now: string }) => <SectionCard title="Room" meta={read ? `${plural(nodes, 'node')} · ${age(read, now)} ago` : plural(nodes, 'node')} pad><Stack gap={12}>
+  <RoomRow label="CPU" of={cpu} said={cores} /><RoomRow label="Memory" of={memory} said={bytes} />
+  {storage > 0 && <div className={styles.room}><Text>Storage</Text><Text>{signed(storage, bytes)}</Text></div>}
+</Stack></SectionCard>;
+
 /** What needs a look, one line each. What passed is a number until a person opens it. */
 export function ChecksCard({ checks, warnings = [], about }: { readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined }) {
   const rows = byWeight(checks), open = rows.filter(({ state }) => state !== 'pass'), passed = rows.filter(({ state }) => state === 'pass');
-  const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
+  const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : check.missing?.length ? 'Missing' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
   const notes = warnings.map(({ id, title, text, objects }) => ({ id: `warning:${id}`, title, detail: about?.(id) ?? (some(objects.map(titleIn), 2) || undefined), icon: <Badge status="attention" label="Warning" focusable={false} />, tip: text }));
   return <SectionCard title="Checks"><Stack>
     <ListRows label="Checks to look at" rows={[...open.map(row), ...notes]} />

@@ -374,6 +374,53 @@ describe('the review', () => {
     expect(said()).toContain('60 to 3600');
   });
 
+  describe('a note', () => {
+    const note = () => [...document.querySelectorAll('label')].find(item => item.textContent.startsWith('Note'))!.control as HTMLInputElement;
+    const type = async (value: string) => { fireEvent.change(note(), { target: { value } }); await settle(); };
+    it('makes no other plan, and goes with the start of the one on screen', async () => {
+      answerPlans(fresh(answers.plan({ basis: 'one' })));
+      const page = await show('helm-rollback', { to: 'r3' }), planned = valueToJSON(((await call.mock.results[0]!.value) as { value: { execute: { value: { input: Value } } } }).value.execute.value.input);
+      await type(' Fix  the rounding\u202e ');
+      expect([page.params().note, isOff('Roll back')]).toEqual([undefined, false]);
+      fireEvent.blur(note());
+      await settle();
+      expect([page.params().note, note().value, note().maxLength]).toEqual(['Fix the rounding', 'Fix the rounding', 256]);
+      expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([1, false, false]);
+      question();
+      await press('Roll back');
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(sentTo(start)).toEqual([expect.objectContaining({ input: { ...planned as object, note: 'Fix the rounding' } })]);
+      expect(start.mock.calls[0]![0]).toMatchObject({ reviewed: true });
+    });
+    it('keeps what was typed while a plan is made again, and asks nothing more', async () => {
+      answerPlans(fresh(answers.plan({ basis: 'one' })), fresh(answers.plan({ basis: 'one', digest: 'two', expires: '2026-12-23T19:45:00Z' })));
+      await show('helm-rollback', { to: 'r3' });
+      await type('Half a sen');
+      await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+      expect([call.mock.calls.length, note().value, said().includes('Plan changed'), isOff('Roll back')]).toEqual([2, 'Half a sen', false, false]);
+      question();
+      await press('Roll back');
+      expect(sentTo(start)).toEqual([expect.objectContaining({ input: expect.objectContaining({ note: 'Half a sen' }) as object })]);
+    });
+    it('comes back with the address, and is left out where there is none', async () => {
+      answerPlans(fresh(answers.plan({ basis: 'one' })));
+      await show('helm-rollback', { to: 'r3', note: 'Fix the rounding' });
+      expect(note().value).toBe('Fix the rounding');
+      await type('   ');
+      question();
+      await press('Roll back');
+      expect(sentTo(start)[0]?.input).not.toHaveProperty('note');
+    });
+  });
+
+  it.each([['overview', 'Installed as r8|Changed in r8'], ['history', 'r8']])('shows the note of a revision on %s', async (tab, card) => {
+    const body = answers.detail([8, 'deployed'], [7, 'superseded']), told = { note: 'Fix the rounding', description: 'Rollback to 3' };
+    fake.rows[DETAIL] = [record('helm:releases', { ...body, ...told, history: body.history.map((row: object, index: number) => index ? row : { ...row, ...told }) })];
+    await show('helm-release', { tab });
+    expect(said()).toMatch(new RegExp(`(${card}).*NoteFix the rounding`));
+    if (tab === 'history') expect(said()).toContain('NoteFix the roundingMessageRollback to 3');
+  });
+
   it('makes another plan for another choice, and never starts the old one', async () => {
     answerPlans(fresh(answers.plan()), new Promise(() => undefined));
     const page = await show('helm-rollback', { to: 'r3', wait: 'hooks', minutes: '7', fail: 'removeCreated' });
@@ -387,6 +434,32 @@ describe('the review', () => {
     expect(call).toHaveBeenCalledTimes(2);
     expect(isOff('Roll back')).toBe(true);
     expect(said()).toContain('Planning');
+  });
+
+  it('names what the cluster lacks, the gravest first, and lets a person go on', async () => {
+    const live = (id: string, title: string, state: string, more: object) => answers.check(id, state, { title, ...more });
+    answerPlans(fresh(answers.plan({ checks: [
+      live('named', 'Secrets and ConfigMaps', 'fail', { objects: ['apps/Deployment//web'], missing: ['/Secret/shop/tls', '/Secret/shop/login', '/ConfigMap/shop/env'] }),
+      live('pods', 'Pod admission', 'unknown', { objects: ['apps/Deployment//web'], needs: ['create pods'] }), live('ingressClass', 'Ingress class', 'pass', { missing: [] }),
+      live('storageClass', 'Storage class', 'fail', { grave: true, objects: ['apps/StatefulSet//db'], missing: ['storage.k8s.io/StorageClass//fast'] }),
+    ] })));
+    await show('helm-rollback', { to: 'r3' });
+    expect(rowsIn('Checks to look at')).toEqual([expect.stringContaining('StorageClass fastMissing'), expect.stringContaining('Secret tls, Secret login and 1 moreMissing'), expect.stringContaining('create pods')]);
+    expect(rowsIn('Checks to look at')[2]).toContain('Unknown');
+    expect(isOff('Roll back')).toBe(false);
+    await press('1 passed');
+    expect(rowsIn('Checks that passed')).toEqual(['Ingress class']);
+  });
+
+  it('takes no change of what the cluster has for a changed plan, alone or beside one', async () => {
+    const lacks = (state: string) => answers.check('storageClass', state, { title: 'Storage class', grave: true, missing: state === 'fail' ? ['storage.k8s.io/StorageClass//fast'] : [] }), body = answers.plan();
+    answerPlans(fresh({ ...body, basis: 'one', checks: [lacks('pass')] }), fresh(answers.plan({ basis: 'one', digest: 'two', checks: [lacks('fail')], expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ basis: 'three', digest: 'three', checks: [lacks('pass')], objects: body.objects.slice(1) })));
+    await show('helm-rollback', { to: 'r3' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+    expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed'), said().includes('StorageClass fast')]).toEqual([2, false, false, true]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(said()).toContain('Plan changed: Deployment checkoutLook');
   });
 
   it('puts what blocks first, names the permission, and does not call a plan without a comparison unchanged', async () => {
@@ -1586,6 +1659,38 @@ describe('an upgrade and an install', () => {
     return page;
   }
 
+  describe('its room', () => {
+    const Gi = 2 ** 30, cpu = { allocatable: 24000, requested: 15100, largest: 2400, asks: 500, set: true }, memory = { allocatable: 96 * Gi, requested: 71 * Gi, largest: Math.round(1.6 * Gi), asks: 2 * Gi, set: true };
+    const bar = (name: string) => document.querySelector(`[role="img"][aria-label^="${name}"]`)?.getAttribute('aria-label');
+    const at = async (room: unknown) => { serve(fresh(upgrades.plan({ room }))); await show('helm-upgrade'); await press('Values'); await press('Review'); const text = said(); return text.includes('Room') ? text.slice(text.indexOf('Room')) : ''; };
+
+    it('says what is free, what the change asks for, and the most that one node has', async () => {
+      const text = await at({ nodes: 6, storage: 50 * Gi, read: new Date(Date.now() - 20_000).toISOString(), cpu, memory });
+      for (const part of ['6 nodes · 21', '+0.5', '8.9 free of 24', 'At most 2.4 on one node', '+2 Gi', '25 Gi free of 96 Gi', 'At most 1.6 Gi on one node', 'Storage+50 Gi']) expect(text).toContain(part);
+      expect(bar('CPU')).toContain('This change 0.5');
+    });
+
+    it('draws no bar of what nobody could read, and calls nothing zero that is not set', async () => {
+      const text = await at({ nodes: 1, storage: 0, cpu: { ...cpu, requested: null, largest: null, asks: 0, set: false }, memory: { ...memory, requested: null, largest: null, asks: -256 * 2 ** 20 } });
+      for (const part of ['1 node', 'Not set', '24 in all', '−256 Mi', '96 Gi in all']) expect(text).toContain(part);
+      expect(text).not.toMatch(/free|At most|Storage/);
+      expect([bar('CPU'), bar('Memory')]).toEqual([undefined, undefined]);
+    });
+
+    it('moves by itself, which is no news and turns no button off, also where the change does not fit', async () => {
+      const room = (requested: number) => ({ nodes: 6, storage: 0, cpu: { ...cpu, requested }, memory }), full = upgrades.check('room', 'fail', { title: 'Room', missing: [], text: 'No node has room.' });
+      serve(fresh(upgrades.plan({ basis: 'one', room: room(15100) })), fresh(upgrades.plan({ basis: 'one', digest: 'two', room: room(23900), checks: [...upgrades.plan().checks, full], expires: '2026-12-23T23:45:00Z' })));
+      await show('helm-upgrade');
+      await press('Values');
+      await press('Review');
+      expect(said()).toContain('8.9 free of 24');
+      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+      expect([planned().length, said().includes('0.1 free of 24'), said().includes('Plan changed'), isOff('Upgrade')]).toEqual([2, true, false, false]);
+    });
+
+    it.each([null, undefined, { nodes: 2, cpu: {}, memory }, 'much'])('is not there for %j', async room => { expect(await at(room)).toBe(''); });
+  });
+
   describe('its entries', () => {
     it('stands on the release page, and says why it cannot apply', async () => {
       fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
@@ -1959,6 +2064,20 @@ describe('an upgrade and an install', () => {
       expect(upgradePlanOf(jsonToValue(upgrades.plan({ rollback: { to: 6 } })), answers.release, '2.10.0')).toBeUndefined();
       expect(upgradePlanOf(jsonToValue(upgrades.plan()), answers.release, '2.9.0')).toBeUndefined();
       expect(upgradePlanOf(jsonToValue(answers.plan()), answers.release, undefined)).toBeUndefined();
+    });
+
+    it('takes a note for the start', async () => {
+      const plan = fresh(stored()) as unknown as { readonly execute: { readonly input: object } };
+      serve(plan);
+      question();
+      await show('helm-upgrade');
+      await press('Values');
+      await press('Review');
+      const asked = planned().length;
+      await field('Note', 'Fix the rounding');
+      await press('Upgrade');
+      expect(planned()).toHaveLength(asked);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, note: 'Fix the rounding' }]);
     });
 
     it('gives the plan back as it came, and goes to its run once that began', async () => {
@@ -2477,6 +2596,17 @@ describe('an upgrade and an install', () => {
       expect(valueToJSON(start.mock.calls[0]![0].request.input!)).toEqual(plan.execute.input);
       await tell(RUN, { ...installed.waiting, metadata: answers.release, plan: plan.plan });
       expect(opened).toEqual([{ page: 'helm-run', params: { ...answers.release, plan: plan.plan } }]);
+    });
+
+    it('takes a note for the start', async () => {
+      const plan = fresh(installs.plan()) as ReturnType<typeof installs.plan>;
+      await review(plan);
+      const asked = call.mock.calls.length;
+      await field('Note', 'Fix the rounding');
+      question();
+      await press('Install');
+      expect(call.mock.calls).toHaveLength(asked);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, note: 'Fix the rounding' }]);
     });
 
     it('asks before it leaves typed values, and writes none of them anywhere', async () => {

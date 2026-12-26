@@ -3,7 +3,7 @@ import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
 import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
-import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
+import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type Room, type RoomOf, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
 
 // The one way from an answer about a change of a release to what the views may know of it. An answer that is not what was asked for, or that has a word nobody knows, is no answer.
@@ -27,11 +27,11 @@ function optionsOf(value: unknown): Options {
   const fields = members(value);
   return { wait: oneOf(fields?.wait, 'hooks', 'workloads') ?? usual.wait, timeout: amountOf(fields?.timeoutSeconds) ?? usual.timeout, onFailure: oneOf(fields?.onFailure, 'leave', 'removeCreated', 'rollback', 'uninstall') ?? usual.onFailure, deletesData: fields?.deletesData === true,
     ...(fields?.createNamespace === true ? { createNamespace: true } : {}), ...(fields?.skipCrds === true ? { skipCrds: true } : {}),
-    ...(fields?.keepHistory === true ? { keepHistory: true } : {}), ...(fields?.skipHooks === true ? { skipHooks: true } : {}), ...(texts(fields?.accept).length ? { accept: texts(fields?.accept) } : {}) };
+    ...(fields?.keepHistory === true ? { keepHistory: true } : {}), ...(fields?.skipHooks === true ? { skipHooks: true } : {}), ...(texts(fields?.accept).length ? { accept: texts(fields?.accept) } : {}), ...(textOf(fields?.note) ? { note: textOf(fields?.note) } : {}) };
 }
 function checkOf(fields: Fields): Check | undefined {
   const id = textOf(fields.id), text = textOf(fields.text);
-  return id && text ? { id, title: textOf(fields.title) ?? brief(text), text, state: oneOf(fields.state, 'pass', 'fail') ?? 'unknown', blocks: fields.blocks === true, needs: texts(fields.needs), objects: texts(fields.objects),
+  return id && text ? { id, title: textOf(fields.title) ?? brief(text), text, state: oneOf(fields.state, 'pass', 'fail') ?? 'unknown', blocks: fields.blocks === true, needs: texts(fields.needs), objects: texts(fields.objects), missing: texts(fields.missing), grave: fields.grave === true, live: fields.missing !== undefined,
     places: each(fields.places, place => { const why = textOf(place.text); return why ? { path: textOf(place.path) ?? '', text: why } : undefined; }), line: amountOf(fields.line), accept: textOf(fields.accept), ...(texts(fields.anew).length ? { anew: texts(fields.anew) } : {}), until: instant(fields.until) } : undefined;
 }
 function warningOf(fields: Fields): Warning | undefined {
@@ -75,6 +75,8 @@ function executeOf(answer: Value, action: string): Execute | undefined {
   const { action: named, input } = execute.value;
   return named?.kind === 'string' && named.value === action && input ? { action, input } : undefined;
 }
+/** The start that a plan names, with a note beside what the plan says. */
+export const withNote = ({ action, input }: Execute, note: string): Execute => ({ action, input: input.kind === 'map' ? { ...input, value: { ...input.value, note: { kind: 'string', value: note } } } : input });
 export type Startable<T> = { readonly plan: T; readonly execute: Execute | undefined };
 
 function planned(answer: Value, operation: string, action: string, { namespace, name }: ReleaseName) {
@@ -98,6 +100,15 @@ function reachOf(value: unknown): Reached | undefined {
     rights: each(fields.rights, right => { const id = textOf(right.id), told = texts(right.grants); return id ? { id, clusterWide: right.clusterWide === true, grants: grantIds.filter(grant => grant === 'other' ? told.some(word => !(grantIds as readonly string[]).includes(word)) : told.includes(grant)), to: texts(right.to) } : undefined; }),
     unknown: each(fields.unknown, item => { const id = textOf(item.id); return id ? { id, why: oneOf(item.why, 'role', 'account', 'operator') ?? 'other' } : undefined; }),
   };
+}
+function roomOf(value: unknown): Room | undefined {
+  const fields = members(value), nodes = amountOf(fields?.nodes), storage = count(fields?.storage);
+  const part = (value: unknown): RoomOf | undefined => {
+    const of = members(value), allocatable = amountOf(of?.allocatable), asks = of?.asks;
+    return of && allocatable !== undefined && typeof asks === 'number' && Number.isSafeInteger(asks) ? { allocatable, requested: amountOf(of.requested), largest: amountOf(of.largest), asks, set: of.set === true } : undefined;
+  };
+  const cpu = part(fields?.cpu), memory = part(fields?.memory);
+  return nodes !== undefined && cpu && memory ? { nodes, read: instant(fields?.read), cpu, memory, storage } : undefined;
 }
 /** A rollback of this release to this revision. */
 export function rollbackPlanOf(answer: Value, release: ReleaseName, to: number): Startable<RollbackPlan> | undefined {
@@ -149,7 +160,7 @@ export function upgradePlanOf(answer: Value, release: ReleaseName, version: stri
   if (!read || !change) return undefined;
   const { fields, common, execute } = read, charted = chartedOf(fields, version, fields.rollback), undo = members(fields.rollback);
   if (!charted || (undo && (!amountOf(undo.to) || !amountOf(undo.result)))) return undefined;
-  return { execute, plan: { ...common, ...change, ...charted, operation: 'upgrade', from: markOf(fields.base) ?? change.head, reach: reachOf(fields.reach) } };
+  return { execute, plan: { ...common, ...change, ...charted, operation: 'upgrade', from: markOf(fields.base) ?? change.head, reach: reachOf(fields.reach), room: roomOf(fields.room) } };
 }
 /** An uninstall of this release. */
 export function uninstallPlanOf(answer: Value, release: ReleaseName): Startable<UninstallPlan> | undefined {
@@ -165,7 +176,7 @@ export function installPlanOf(answer: Value, release: ReleaseName, version: stri
   // A name that is taken by something that cannot be read is not a free one.
   if (!charted || (fields.taken !== null && fields.taken !== undefined && !taken)) return undefined;
   return { execute, plan: {
-    ...common, ...contentsOf(fields), ...charted, operation: 'install', head: undefined, from: undefined, release, result, taken, space: oneOf(members(fields.namespace)?.state, 'exists', 'missing', 'terminating') ?? 'unknown', reach: reachOf(fields.reach),
+    ...common, ...contentsOf(fields), ...charted, operation: 'install', head: undefined, from: undefined, release, result, taken, space: oneOf(members(fields.namespace)?.state, 'exists', 'missing', 'terminating') ?? 'unknown', reach: reachOf(fields.reach), room: roomOf(fields.room),
   } };
 }
 export function recoveryPlanOf(answer: Value, release: ReleaseName): Startable<RecoveryPlan> | undefined {

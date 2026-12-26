@@ -155,6 +155,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
   return <KeyValue rows={[
     { label: 'Connection', value: connection.label }, { label: 'Storage', value: record.storage },
     { label: 'Latest', value: `${rev(head.number)} · ${head.status}` },
+    ...(head.comment ? [{ label: 'Note', value: head.comment }] : []),
     ...(head.note ? [{ label: 'Message', value: head.note }] : []),
     { label: 'Last deployed', value: deployed ? `${rev(deployed.number)}${deployed.at ? ` · ${when(deployed.at, now)}` : ''}` : 'None' },
     { label: 'First deployed', value: firstDeployed && <When at={firstDeployed} now={now} /> },

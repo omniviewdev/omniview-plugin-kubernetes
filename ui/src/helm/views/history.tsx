@@ -13,9 +13,9 @@ import { chartLine, headFace, isRunning } from './standing';
 import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, runningWord, statusProps, when } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
-const line = (row: Revision) => [failure(row), changeText(row.change)].filter(Boolean).join(' · ');
+const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
 /** What a revision changed, and before it why it failed. */
-const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} /></>;
+const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
 const changedColumns: readonly DataTableColumn<ChangedObject>[] = [
   { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
   { id: 'kind', header: 'Kind', fit: 'flex', text: row => row.ref.kind, cell: row => row.hook ? `${row.ref.kind} (hook)` : row.ref.kind },
@@ -101,7 +101,7 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
       record: <FactsCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
         <KeyValue rows={[
           ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
-            { label: 'Message', value: shown.note }, { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
+            ...(shown.comment ? [{ label: 'Note', value: shown.comment }] : []), ...(shown.note || !shown.comment ? [{ label: 'Message', value: shown.note }] : []), { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
           ...(shown.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
         ]} />
       </FactsCard>,
