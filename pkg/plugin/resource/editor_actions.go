@@ -29,6 +29,9 @@ const (
 	scaleReplicasAction = "kubernetes.scale-replicas.v1"
 )
 
+// certManagerApprovalAction approves or denies a cert-manager CertificateRequest.
+const certManagerApprovalAction = "kubernetes.cert-manager-approval.v1"
+
 func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	result := []sdkaction.Descriptor{}
 	// Keep raw editor protocols in the catalog for exact direct lookup,
@@ -122,15 +125,29 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, namespaceSummaryDescriptor(), namespaceLimitsDescriptor())
 		}
-	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
+	case "k8s:cert-manager.io/certificates":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
 			addProtocol(sdkaction.Descriptor{
 				ID: "kubernetes.cert-manager.v1", Label: "cert-manager workflow", Icon: "shield",
 				Group: "editor", Order: 30, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
 				Confirmation: &sdkaction.Confirmation{
 					Title:   "Run cert-manager workflow for {name}?",
-					Message: "This requests certificate renewal or records the selected approval or denial.",
+					Message: "This requests certificate renewal.",
 					Label:   "Run Workflow",
+				},
+			})
+		}
+	case "k8s:cert-manager.io/certificaterequests":
+		// Approving decides who gets a certificate: it is in the access group, which the host asks about apart from editing.
+		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
+			addProtocol(sdkaction.Descriptor{
+				ID: certManagerApprovalAction, Label: "Update approval", Icon: "clipboard-check",
+				Group: "access", Order: 60, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+				Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
+				Confirmation: &sdkaction.Confirmation{
+					Title:   "Decide certificate request {name}?",
+					Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
+					Label:   "Update Approval",
 				},
 			})
 		}
@@ -267,7 +284,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
-	case scaleReplicasAction, editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", crossplaneActivationProtocol, crossplaneApplyProtocol:
+	case scaleReplicasAction, editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", certManagerApprovalAction, crossplaneActivationProtocol, crossplaneApplyProtocol:
 		if client.DynamicClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes dynamic client is unavailable")
 		}
@@ -312,7 +329,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return serviceEndpoints(ctx, client, request, namespace)
 	case debugAccessAction:
 		return debugAccess(ctx, client, request, namespace)
-	case "kubernetes.cert-manager.v1":
+	case "kubernetes.cert-manager.v1", certManagerApprovalAction:
 		return editorCertManager(ctx, client, binding, request, namespace)
 	case crossplaneActivationProtocol:
 		return editorCrossplaneReview(ctx, client, binding, request)

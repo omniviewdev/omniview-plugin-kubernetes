@@ -1,7 +1,9 @@
-import { Avatar, Button, Icon, IconButton, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
+import { Avatar, Button, Icon, IconButton, Link, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
 import { connectionVisualKey, useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
+import type { MouseEvent } from 'react';
 
 import { usePublishRead } from '../extensions/reads';
+import { OVERVIEW_PAGE } from '../overview/entry';
 
 import { statedOf, versionOf, type Shown } from './facts';
 import type { Answer } from './hooks';
@@ -16,14 +18,21 @@ import { allowedOf, lineOf, primaryOf, standingOf, type ConnectionRow } from './
  */
 export function ConnectionIdentity({ plugin, row, onOpen }: { readonly plugin: string; readonly row: ConnectionRow; readonly onOpen: () => void }) {
   const line = lineOf(row);
+  // A plain press opens through the host, which starts the connection and says why it could not; every other press is the link's, as anywhere: behind, in a new tab, in a window.
+  const press = (event: MouseEvent) => {
+    if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      onOpen();
+    }
+  };
   return (
     <div className={styles.identity}>
       <Avatar name={row.name} size={16} shape="square" icon="server" color={row.color} visual={connectionVisualKey(plugin, row.key)} />
       <div className={styles.lines}>
         <span className={styles.title}>
-          <button type="button" className={styles.name} data-ov-clip="" onClick={onOpen}>
-            {row.name}
-          </button>
+          <span className={styles.name} data-ov-clip="" onClickCapture={press}>
+            <Link to={{ page: OVERVIEW_PAGE, params: { connection: row.key } }}>{row.name}</Link>
+          </span>
           {row.pinned ? (
             <span className={styles.pin} role="img" aria-label="Pinned" data-ov-tip="Pinned">
               <Icon name="pin" size={12} />
