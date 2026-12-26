@@ -30,6 +30,7 @@ const (
 	NoSpare       EffectKind = "spare"   // for a moment none of its Pods is there
 	KeepsOld      EffectKind = "old"     // its Pods go on with the variables that they started with
 	MayRestart    EffectKind = "may"     // the same, and its marks ask some program to start it again
+	Renews        EffectKind = "renews"  // its files change while its Pods run
 	Waits         EffectKind = "waits"   // its template changes, and its Pods only when somebody lets them
 	Restarts      EffectKind = "restart" // its Pods are replaced
 	Autoscaled    EffectKind = "scale"   // an autoscaler sets its replicas
@@ -37,7 +38,7 @@ const (
 	VolumesRemain EffectKind = "kept"    // claims that nobody deletes
 )
 
-var effectOrder = []EffectKind{LosesPods, LosesTarget, NoSpare, KeepsOld, MayRestart, Waits, Restarts, Autoscaled, Stops, VolumesRemain}
+var effectOrder = []EffectKind{LosesPods, LosesTarget, NoSpare, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
 
 // Touched is one object of a change, before and after it. Before is nil for one that is not there, After for one that
 // goes.
@@ -253,6 +254,9 @@ func downIn(o Object, body map[string]any, now, next int64) (int64, string) {
 	case "StatefulSet":
 		return min(max(1, share(fieldsAt(body, "spec", "updateStrategy", "rollingUpdate")["maxUnavailable"], next, true)), pods), "spec.replicas"
 	}
+	if rolling := fieldsAt(body, "spec", "updateStrategy", "rollingUpdate"); now == 1 && share(rolling["maxSurge"], now, true) == 0 {
+		return 1, "spec.updateStrategy"
+	}
 	return -1, "" // A DaemonSet has one on each node, and each node is alone.
 }
 
@@ -399,7 +403,11 @@ func (a *Affects) workload(t *Touched, moving map[string]labels.Set) {
 	if now != next {
 		a.scaled[keyOf(t.Object)] = scaling{t.ID, object}
 	}
-	if same := reflect.DeepEqual(pod, podIn(t.Kind, t.After)); same || next == 0 {
+	same, stale := reflect.DeepEqual(pod, podIn(t.Kind, t.After)), int64(0)
+	if same && next != 0 && t.letsGo() {
+		stale = t.stale() // The template that waits comes to the Pods now.
+	}
+	if (same && stale == 0) || next == 0 {
 		if next < now {
 			a.effects = append(a.effects, effect{kind: Stops, object: object, by: []string{t.ID}, count: now - next, field: "spec.replicas", unsure: !t.Sure})
 		}
@@ -411,13 +419,21 @@ func (a *Affects) workload(t *Touched, moving map[string]labels.Set) {
 	if now == 0 {
 		return
 	}
-	restart := effect{kind: Restarts, object: object, by: []string{t.ID}, count: now, from: now, to: next, field: "spec.template", down: -1, unsure: !t.Sure}
+	count := now
+	if same {
+		count = stale
+	} else if hold := heldIn(t.Kind, t.Before); hold != "" && t.held() == "" && t.stale() > 0 {
+		// The Pods run the template before the one that was held. It can be this one, and only a ReplicaSet could tell.
+		a.effects = append(a.effects, effect{kind: MayRestart, object: object, by: []string{t.ID}, count: 1, field: hold})
+		return
+	}
+	restart := effect{kind: Restarts, object: object, by: []string{t.ID}, count: count, from: now, to: next, field: "spec.template", down: -1, unsure: !t.Sure}
 	if field := t.held(); field != "" {
 		restart.kind, restart.field = Waits, field
 	} else {
 		if first, ok := numberIn(t.After, "spec", "updateStrategy", "rollingUpdate", "partition"); ok && t.Kind == "StatefulSet" {
-			restart.count = max(0, now-first) // Only the Pods from that number on.
-			if waits := now - restart.count; waits > 0 {
+			restart.count = min(count, max(0, now-first)) // Only the Pods from that number on.
+			if waits := count - restart.count; waits > 0 {
 				a.effects = append(a.effects, effect{kind: Waits, object: object, by: []string{t.ID}, count: waits, field: "spec.updateStrategy.rollingUpdate.partition", unsure: !t.Sure})
 			}
 		}
@@ -452,6 +468,17 @@ func (a *Affects) keepsOld(object told, body map[string]any, now int64) {
 		}
 		if !slices.Contains(by, it.id) {
 			by = append(by, it.id)
+		}
+	}
+	if len(by) == 0 {
+		kind = Renews
+		for _, v := range t.renewed {
+			if it, ok := a.changed[usedKey{v.kind, object.Namespace, v.name}]; ok && (v.item == "" || it.names[v.item]) {
+				field = cmp.Or(field, v.field)
+				if !slices.Contains(by, it.id) {
+					by = append(by, it.id)
+				}
+			}
 		}
 	}
 	if len(by) != 0 {
@@ -560,6 +587,13 @@ func (a *Affects) autoscales(object told, body map[string]any, comes bool, chang
 	k := usedKey{textAt(target, "kind"), object.Namespace, textAt(target, "name")}
 	a.loses(object, k, "spec.scaleTargetRef", false)
 	it, ok := a.scaled[k]
+	var by []string
+	if ok {
+		by = append(by, it.id)
+	}
+	if comes {
+		by = append(by, object.id)
+	}
 	if !ok && comes {
 		for i := range change {
 			if t := &change[i]; keyOf(t.Object) == k && t.After != nil {
@@ -578,7 +612,7 @@ func (a *Affects) autoscales(object told, body map[string]any, comes bool, chang
 		least = 1
 	}
 	most, _ := numberIn(body, "spec", "maxReplicas")
-	a.effects = append(a.effects, effect{kind: Autoscaled, object: it.object, by: []string{cmp.Or(object.id, it.id)}, count: 1, least: least, most: most, field: "spec.scaleTargetRef"})
+	a.effects = append(a.effects, effect{kind: Autoscaled, object: it.object, by: by, count: 1, least: least, most: most, field: "spec.scaleTargetRef"})
 }
 
 // serves notes a Service that stays before workloads in motion.

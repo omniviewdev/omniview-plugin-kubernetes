@@ -287,6 +287,12 @@ describe('the review', () => {
     fake.affected = jsonToValue({ plan: plan.plan, totals: {}, effects: [], followers: [], unread: [], unreadObjects: [], moreEffects: 0, moreFollowers: 0 });
     await act(async () => { deliver(); });
     expect(said()).toContain('Nothing else affected');
+    // What no rule knows stands beside it, with its reason, and then nobody says that nothing happens.
+    fake.affected = jsonToValue({ plan: plan.plan, totals: {}, effects: [], followers: [], unread: [], unreadObjects: [], notJudged: [{ id: 'db.example.com/Postgres//db', why: 'rule' }], moreEffects: 0, moreFollowers: 0 });
+    await act(async () => { deliver(); });
+    expect(said()).not.toContain('Nothing else affected');
+    await press('1 not judged');
+    expect(said()).toContain('No rule');
     // An answer about another plan is none.
     fake.affected = jsonToValue({ plan: 'another', totals: {} });
     await act(async () => { deliver(); });

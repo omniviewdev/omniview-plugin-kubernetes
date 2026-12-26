@@ -49,6 +49,21 @@ describe('what a plan touches', () => {
     expect(map.quiet).toBe(1);
   });
 
+  it('counts as without effect only what somebody judged, and puts a Service without Pods behind them', () => {
+    const service = object('Service', 'web', { id: 'service' }), found = valueOf(affectedIn(body({
+      totals: { pods: 1, spare: 1, waits: 2, may: 1, renews: 1 }, notJudged: [{ id: 'calm', why: 'rule' }, { id: 'old', why: 'beyond' }], beyond: true, unread: [],
+      effects: [{ kind: 'pods', object: service, by: ['web'], count: 1, field: 'spec.selector' }, { kind: 'spare', object: object('Service', 'api', { id: 'api' }), by: ['web'], count: 1, field: 'spec.selector' },
+        { kind: 'waits', object: web, by: ['web'], count: 2, field: 'spec.updateStrategy.rollingUpdate.partition' }, { kind: 'may', object: web, by: ['web'], count: 1, field: 'spec.paused' }, { kind: 'renews', object: web, by: ['web'], count: 1, field: 'volumeMounts' }],
+    }), 'P')!)!, map = draw(found);
+    expect(found.effects.map(wordOf)).toEqual(['Loses its Pods', 'No spare Pod', '2 Pods held back', 'May restart', 'Updates by itself']);
+    expect(totalsOf(found).map(({ label }) => label)).toEqual(['1 loses its Pods', '1 without a spare Pod', '1 may restart', '2 Pods wait', '1 updates by itself']);
+    expect(map.nodes.get('on:service')).toMatchObject({ lane: 'on', tone: 'error' });
+    expect(map.nodes.get('on:api')).toMatchObject({ lane: 'on', tone: 'attention' });
+    // `conf` was judged. Of `calm` and `old` nobody can say it.
+    expect(map.quiet).toBe(1);
+    expect(found).toMatchObject({ beyond: true, notJudged: [{ id: 'calm', why: 'rule' }, { id: 'old', why: 'beyond' }] });
+  });
+
   it('says of a change what it does to the first fields, and no value that is hidden', () => {
     const text = (value: string) => ({ masked: false, text: value }), field = (path: string, live: unknown, after: unknown) => ({ path, change: 'changes', live, after });
     const fields = [field('spec.template.spec.containers[web].image', text('shop/web:1'), text('shop/web:2')), field('data.password', { masked: true }, { masked: true }), field('spec.replicas', undefined, text('2')), { ...field('x', undefined, undefined), change: 'drift' }];

@@ -11,11 +11,14 @@ import { amount, face, plural, unseen, type Face } from './words';
 
 /** The worst first. */
 const kinds = {
+  pods: { label: count => `${amount(count)} ${count === 1 ? 'loses its Pods' : 'lose their Pods'}`, tone: 'error' },
   target: { label: count => `${amount(count)} ${count === 1 ? 'loses its target' : 'lose their target'}`, tone: 'error' },
   spare: { label: count => `${amount(count)} without a spare Pod`, tone: 'warning' },
   old: { label: count => `${amount(count)} ${count === 1 ? 'keeps' : 'keep'} old config`, tone: 'warning' },
+  may: { label: count => `${amount(count)} may restart`, tone: 'neutral' },
   waits: { label: count => `${plural(count, 'Pod')} ${count === 1 ? 'waits' : 'wait'}`, tone: 'warning' },
   restart: { label: count => `${plural(count, 'Pod')} ${count === 1 ? 'restarts' : 'restart'}`, tone: 'neutral' },
+  renews: { label: count => `${amount(count)} ${count === 1 ? 'updates by itself' : 'update by themselves'}`, tone: 'neutral' },
   scale: { label: count => `${amount(count)} autoscaled`, tone: 'neutral' },
   stop: { label: count => `${plural(count, 'Pod')} ${count === 1 ? 'stops' : 'stop'}`, tone: 'neutral' },
   kept: { label: count => `${plural(count, 'volume')} ${count === 1 ? 'stays' : 'stay'}`, tone: 'neutral' },
@@ -40,6 +43,10 @@ export type Affected = {
   readonly followers: readonly { readonly object: Touched; readonly of: ObjectId; readonly field: string }[];
   /** How many effects and followers the answer leaves out. */
   readonly more: number;
+  /** Objects of the plan of which nobody can say that they do nothing: no rule knows them, a list is missing, or somebody can name them where nobody looks. */
+  readonly notJudged: readonly { readonly id: ObjectId; readonly why: 'rule' | 'list' | 'beyond' }[]; readonly moreNotJudged: number;
+  /** A Service goes, or a port of one. */
+  readonly beyond: boolean;
   /** Kinds of which nobody could say who is touched, and objects of the plan that nobody could read. */
   readonly unread: readonly { readonly kind: string; readonly namespace: string; readonly why: Unanswered }[]; readonly unreadObjects: readonly ObjectId[];
 };
@@ -50,10 +57,13 @@ export const totalsOf = ({ totals }: Affected) => (Object.keys(kinds) as EffectK
 /** `Restarts · 2 → 4 Pods` */
 export function wordOf({ kind, count, replicas, range, field }: Effect): string {
   switch (kind) {
+    case 'pods': return field === 'spec.selector' ? 'Loses its Pods' : 'Port without Pods';
     case 'target': return 'Loses its target';
+    case 'may': return 'May restart';
+    case 'renews': return 'Updates by itself';
     case 'spare': return 'No spare Pod';
     case 'old': return 'Keeps old config';
-    case 'waits': return field === 'spec.paused' ? 'Rollout paused' : 'Updates on delete';
+    case 'waits': return field === 'spec.paused' ? 'Rollout paused' : field.endsWith('.partition') ? `${plural(count, 'Pod')} held back` : 'Updates on delete';
     case 'restart': return `Restarts · ${replicas ? `${amount(replicas.from)} → ${amount(replicas.to)} Pods` : plural(count, 'Pod')}`;
     case 'scale': return range ? `Autoscaler sets ${amount(range.least)} to ${amount(range.most)}` : 'Autoscaled';
     case 'stop': return `Stops · ${plural(count, 'Pod')}`;
@@ -89,8 +99,12 @@ function stepsOf({ fields, more }: PlannedObject): readonly CardLine[] {
   return [...new Map(own.slice(0, STEPS).map(stepOf).map(line => [saidOf(line), line])).values(), ...(left > 0 ? [`+${plural(left, 'field')}`] : [])];
 }
 
+/** What stops carrying requests. */
+export const isLost = (kind: EffectKind) => kind === 'target' || kind === 'pods';
+/** It stands behind the Pods, and so does a Service that has none for a moment. */
+export const laneOf = ({ kind, object }: Effect): AffectedLane => isLost(kind) || object.ref.kind === 'Service' ? 'on' : 'pods';
 /** What changes, the Pods that feel it, and what stands on them. Of the cards that belong together the worst come first. */
-export function mapOf({ effects, followers, unread }: Affected, { objects }: ChangePlan, own: string): AffectedMap {
+export function mapOf({ effects, followers, unread, notJudged, moreNotJudged }: Affected, { objects }: ChangePlan, own: string): AffectedMap {
   const changed = new Map(objects.filter(isMarked).map(object => [object.id, object])), nodes = new Map<string, AffectedNode>(), lines = new Map<string, LayerLine>(), rows = new Map<string, string>();
   const order = Object.keys(kinds) as EffectKind[], ranks = new Map<string, number>();
   const line = (from: string, to: string, tone?: LayerLine['tone']) => { const id = `${from}>${to}`; if (!lines.has(id)) lines.set(id, { id, from, to, tone }); };
@@ -98,13 +112,13 @@ export function mapOf({ effects, followers, unread }: Affected, { objects }: Cha
   const other = ({ of }: Touched) => of === own ? undefined : of;
   const source = (id: ObjectId, row: string) => { const change = changed.get(id); return change && put({ id: cardOf('change', id), lane: 'change', ref: change.ref, title: change.ref.name, lines: stepsOf(change), change, effects: [] }, row); };
   const felt = new Map<string, Effect[]>();
-  for (const effect of effects) { const id = cardOf(effect.kind === 'target' ? 'on' : 'pods', effect.object.id), all = felt.get(id); if (all) all.push(effect); else felt.set(id, [effect]); }
+  for (const effect of effects) { const id = cardOf(laneOf(effect), effect.object.id), all = felt.get(id); if (all) all.push(effect); else felt.set(id, [effect]); }
   // The answer begins with the worst effects, and so does each of these.
   for (const [id, all] of felt) {
-    const [first] = all, { tone } = kinds[first.kind], lost = first.kind === 'target', down = all.find(effect => effect.down)?.down;
+    const [first] = all, { tone } = kinds[first.kind], lost = isLost(first.kind), down = all.find(effect => effect.down)?.down;
     ranks.set(id, order.indexOf(first.kind));
     put({
-      id, lane: lost ? 'on' : 'pods', ref: first.object.ref, title: first.object.ref.name, of: other(first.object), effects: all.map(({ kind }) => kind),
+      id, lane: laneOf(first), ref: first.object.ref, title: first.object.ref.name, of: other(first.object), effects: all.map(({ kind }) => kind),
       lines: [...all.map(wordOf), ...(down ? [`At most ${amount(down)} down`] : []), ...(all.some(({ unsure }) => unsure) ? ['Not tried'] : [])],
       ...(tone === 'error' ? { tone, state: face('error', wordOf(first)) } : tone === 'warning' ? { tone: 'attention', state: face('attention', wordOf(first)) } : {}),
     }, id);
@@ -119,10 +133,10 @@ export function mapOf({ effects, followers, unread }: Affected, { objects }: Cha
     const id = cardOf('on', `unread:${kind}/${namespace}`);
     put({ id, lane: 'on', ref: { group: '', kind, name: kind, namespace }, title: kind, lines: [why.state === 'denied' ? unseen.denied.label : unseen.unknown.label, `In ${namespace}`], tone: 'unknown', effects: [] }, 'unread');
   }
-  const placed = new Map<string, string[]>();
+  const placed = new Map<string, string[]>(), left = new Set(notJudged.map(({ id }) => id));
   for (const [id, row] of rows) { const all = placed.get(row); if (all) all.push(id); else placed.set(row, [id]); }
   return {
-    nodes, lines: [...lines.values()], quiet: [...changed.keys()].filter(id => !nodes.has(cardOf('change', id))).length,
+    nodes, lines: [...lines.values()], quiet: Math.max(0, [...changed.keys()].filter(id => !nodes.has(cardOf('change', id)) && !left.has(id)).length - moreNotJudged),
     strands: [...placed].sort(([a], [b]) => (ranks.get(a) ?? order.length) - (ranks.get(b) ?? order.length)).map(([id, all]) => ({ id, cells: Object.fromEntries(lanes.map(lane => [lane, all.filter(card => nodes.get(card)!.lane === lane)])) })),
   };
 }

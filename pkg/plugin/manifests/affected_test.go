@@ -62,7 +62,7 @@ func TestARolloutIsReadFromItsRules(t *testing.T) {
 		"no room for another one": {"Deployment", webOf("1", `,"replicas":1`), webOf("2", `,"replicas":1,"strategy":{"rollingUpdate":{"maxUnavailable":0,"maxSurge":0}}`),
 			[]string{"spare Deployment/web 1 spec.strategy.rollingUpdate", "restart Deployment/web 1 spec.template down=1"}},
 		"a set of one":           {"StatefulSet", webOf("1", `,"replicas":1`), webOf("2", `,"replicas":1`), []string{"spare StatefulSet/web 1 spec.replicas", "restart StatefulSet/web 1 spec.template down=1"}},
-		"a set from a number on": {"StatefulSet", webOf("1", `,"replicas":3`), webOf("2", `,"replicas":3,"updateStrategy":{"rollingUpdate":{"partition":2}}`), []string{"restart StatefulSet/web 1 spec.template down=1"}},
+		"a set from a number on": {"StatefulSet", webOf("1", `,"replicas":3`), webOf("2", `,"replicas":3,"updateStrategy":{"rollingUpdate":{"partition":2}}`), []string{"waits StatefulSet/web 2 spec.updateStrategy.rollingUpdate.partition", "restart StatefulSet/web 1 spec.template down=1"}},
 		"one for each node":      {"DaemonSet", `{"status":{"desiredNumberScheduled":7},` + webOf("1", ``)[1:], webOf("2", ``), []string{"restart DaemonSet/web 7 spec.template"}},
 		"only when Pods go":      {"DaemonSet", `{"status":{"desiredNumberScheduled":7},` + webOf("1", ``)[1:], webOf("2", `,"updateStrategy":{"type":"OnDelete"}`), []string{"waits DaemonSet/web 7 spec.updateStrategy.type"}},
 		"paused":                 {"Deployment", webOf("1", `,"replicas":2`), webOf("2", `,"replicas":2,"paused":true`), []string{"waits Deployment/web 2 spec.paused"}},
@@ -126,7 +126,7 @@ func TestWhatAChangeTouches(t *testing.T) {
 			listed[i].Needs = "list cronjobs.batch in shop"
 		}
 	}
-	if want := []string{"cronjobs.batch", "daemonsets.apps", "deployments.apps", "horizontalpodautoscalers.autoscaling", "ingresses.networking.k8s.io", "statefulsets.apps"}; !slices.Equal(queries, want) {
+	if want := []string{"cronjobs.batch", "daemonsets.apps", "deployments.apps", "horizontalpodautoscalers.autoscaling", "httproutes.gateway.networking.k8s.io", "ingresses.networking.k8s.io", "services", "statefulsets.apps"}; !slices.Equal(queries, want) {
 		t.Errorf("asks for %q", queries)
 	}
 	answer := a.Answer(listed, noOwner)
@@ -163,7 +163,7 @@ func TestAnAutoscalerLosesItsWorkload(t *testing.T) {
 	listed := make([]Listed, len(a.Queries()))
 	for i, q := range a.Queries() {
 		if q.Kind != autoscalerKind {
-			t.Errorf("%v is asked for", q)
+			continue
 		}
 		for _, name := range []string{"web", "other"} {
 			listed[i].Objects = append(listed[i].Objects, unstructured.Unstructured{Object: fieldsOf(t, `{"apiVersion":"autoscaling/v2","metadata":{"name":"`+name+`"},"spec":{"maxReplicas":3,"scaleTargetRef":{"kind":"Deployment","name":"`+name+`"}}}`)})

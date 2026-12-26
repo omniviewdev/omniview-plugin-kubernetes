@@ -29,6 +29,7 @@ export function affectedIn(body: unknown, plan: string): Known<Affected> | undef
       const kind = textOf(item.kind), namespace = textOf(item.namespace) ?? '';
       return kind ? { kind, namespace, why: item.state === 'denied' ? denied(textOf(item.needs) ?? 'read access to it') : unknown(sentence(textOf(item.reason) ?? 'Not read')) } : undefined;
     }),
-    unreadObjects: texts(fields.unreadObjects),
+    unreadObjects: texts(fields.unreadObjects), beyond: fields.beyond === true, moreNotJudged: count(fields.moreNotJudged),
+    notJudged: each(fields.notJudged, item => { const id = textOf(item.id), why = item.why; return id ? { id, why: why === 'list' || why === 'beyond' ? why : 'rule' } : undefined; }),
   });
 }

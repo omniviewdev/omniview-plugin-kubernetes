@@ -63,6 +63,8 @@ type template struct {
 	// led are the Services that a text led to while somebody looked. One of them that goes away is missing, and no word like any other.
 	led       map[Key]bool
 	variables []variable
+	// renewed are the files that Kubernetes writes again in a Pod that runs.
+	renewed   []variable
 	files     map[string][]mounted // of each volume, by its name
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
 	claims, ephemeral []placedClaim
@@ -107,6 +109,16 @@ func (t *template) mounts(volume, kind string, source map[string]any, name strin
 func (t *template) single(mount map[string]any, field string) {
 	path, some := textAt(mount, "subPath"), fieldsAt(mount)["subPathExpr"] != nil
 	if path == "" && !some {
+		for _, file := range t.files[textAt(mount, "name")] {
+			if file.paths == nil && len(t.renewed) < maxNamed {
+				t.renewed = append(t.renewed, variable{file.kind, file.name, "", field})
+			}
+			for key := range file.paths {
+				if len(t.renewed) < maxNamed {
+					t.renewed = append(t.renewed, variable{file.kind, file.name, key, field})
+				}
+			}
+		}
 		return
 	}
 	for _, file := range t.files[textAt(mount, "name")] {
@@ -248,7 +260,7 @@ func (t *template) volume(v map[string]any) {
 }
 
 func (t *template) container(container string, c map[string]any) {
-	each(c, func(m map[string]any) { t.single(m, container+"."+place("volumeMounts", m)+".subPath") }, "volumeMounts")
+	each(c, func(m map[string]any) { t.single(m, container+"."+place("volumeMounts", m)) }, "volumeMounts")
 	each(c, func(v map[string]any) {
 		t.from("ConfigMap", fieldsAt(v, "configMapRef"), "name", container+".envFrom")
 		t.from("Secret", fieldsAt(v, "secretRef"), "name", container+".envFrom")

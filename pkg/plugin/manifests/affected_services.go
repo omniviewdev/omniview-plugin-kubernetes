@@ -90,14 +90,35 @@ func (t *Touched) stays() bool {
 }
 
 // held answers the field that keeps a new template from the Pods, or nothing.
-func (t *Touched) held() string {
+func (t *Touched) held() string { return heldIn(t.Kind, t.After) }
+
+func heldIn(kind string, body map[string]any) string {
 	switch {
-	case t.Kind != "Deployment" && textAt(t.After, "spec", "updateStrategy", "type") == "OnDelete":
+	case kind != "Deployment" && textAt(body, "spec", "updateStrategy", "type") == "OnDelete":
 		return "spec.updateStrategy.type"
-	case t.Kind == "Deployment" && fieldsAt(t.After, "spec")["paused"] == true:
+	case kind == "Deployment" && fieldsAt(body, "spec")["paused"] == true:
 		return "spec.paused"
 	}
 	return ""
+}
+
+// letsGo says that more Pods than before may get the template of the workload.
+func (t *Touched) letsGo() bool {
+	const at = "partition"
+	was, _ := numberIn(t.Before, "spec", "updateStrategy", "rollingUpdate", at)
+	is, _ := numberIn(t.After, "spec", "updateStrategy", "rollingUpdate", at)
+	return t.held() == "" && (heldIn(t.Kind, t.Before) != "" || t.Kind == "StatefulSet" && is < was)
+}
+
+// stale counts the Pods that do not have the template of the workload yet, as its controller says.
+func (t *Touched) stale() int64 {
+	all, updated := "replicas", "updatedReplicas"
+	if t.Kind == "DaemonSet" {
+		all, updated = "desiredNumberScheduled", "updatedNumberScheduled"
+	}
+	n, _ := numberIn(t.Before, "status", all)
+	of, _ := numberIn(t.Before, "status", updated)
+	return max(0, n-of)
 }
 
 func (b *backing) has(namespace string, pod livePod) bool {
@@ -210,12 +231,17 @@ func (a *Affects) stands(s *fronting, pods []livePod, whole bool) {
 		return nil
 	}
 	before, after := labels.SelectorFromSet(s.before), labels.SelectorFromSet(s.after)
-	had, has := false, false
+	// now says that a Pod of now is still chosen until the next one is ready.
+	had, has, now := false, false, false
 	brought := make(map[string]bool) // Ports that live Pods have, and that no template names.
 	for _, pod := range pods {
 		of := owner(pod)
 		had = had || len(s.before) != 0 && before.Matches(pod.labels)
-		if len(s.after) == 0 || !after.Matches(pod.labels) || of != nil && of.moves {
+		if len(s.after) == 0 || !after.Matches(pod.labels) {
+			continue
+		}
+		now = now || of == nil || of.after.meets(s.after)
+		if of != nil && of.moves {
 			continue
 		}
 		has = true
@@ -247,6 +273,8 @@ func (a *Affects) stands(s *fronting, pods []livePod, whole bool) {
 		return
 	case !has && !whole:
 		a.leave(s, "list")
+	case had && !now && whole:
+		a.effects = append(a.effects, effect{kind: NoSpare, object: s.object, by: by, count: 1, field: "spec.selector"})
 	}
 	for _, p := range s.ports {
 		if p.name == "" || brought[p.name] || !a.misses(s, p) {
