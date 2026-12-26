@@ -27,15 +27,51 @@ const (
 // applied is what was applied last, as kubectl keeps it with the object, or nil. It says what goes. So do the owners of
 // a field, when kubectl applied it and nobody else owns it: the server keeps a field for as long as it has an owner. Without either nobody knows.
 func (m Masker) CompareMore(out *ThreeList, object Object, stated, is, applied map[string]any, writers []Writer, defaults Defaults) {
-	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), applied: missing{}, object: object, files: stated, live: is}
-	if w.fills = serverFills[object.group()+"/"+object.Kind]; w.fills == nil && !object.ofKubernetes() {
-		w.defaults = defaults
-	}
+	w := m.walkOf(out, object, stated, is, defaults)
 	if applied != nil {
 		w.applied = applied
 	}
 	w.traced = applied != nil || slices.ContainsFunc(writers, func(by Writer) bool { return by.Applies != "" })
 	w.maps("", ruleFor(object), stated, is, authors(writers), 0)
+}
+
+func (m Masker) walkOf(out *ThreeList, object Object, stated, is map[string]any, defaults Defaults) moreWalk {
+	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), applied: missing{}, object: object, files: stated, live: is}
+	if w.fills = serverFills[object.group()+"/"+object.Kind]; w.fills == nil && !object.ofKubernetes() {
+		w.defaults = defaults
+	}
+	return w
+}
+
+// WithoutDefaults is a live object without the places that CompareMore passes over because the server fills them, and how many those are.
+func WithoutDefaults(object Object, stated, is map[string]any, defaults Defaults) (map[string]any, int) {
+	left, drops := 0, []func(){}
+	is = copied(is).(map[string]any)
+	w := Masker{}.walkOf(&ThreeList{left: &left}, object, stated, is, defaults)
+	w.drops = &drops
+	w.maps("", ruleFor(object), stated, is, nil, 0)
+	for _, drop := range drops { // Not before: a default can be known by another one.
+		drop()
+	}
+	return is, len(drops)
+}
+
+func copied(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for name, inner := range v {
+			out[name] = copied(inner)
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, inner := range v {
+			out[i] = copied(inner)
+		}
+		return out
+	}
+	return value
 }
 
 type moreWalk struct {
@@ -55,6 +91,9 @@ type moreWalk struct {
 	words []string
 	// place is the same with [] for each item.
 	place []string
+	// drops take the places out that are passed over, and set puts another list in the place of the one of the walk. Only WithoutDefaults has them.
+	drops *[]func()
+	set   func([]any)
 }
 
 func (w moreWalk) into(name string) moreWalk {
@@ -76,10 +115,19 @@ func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []aut
 				next.anchor = at // A field of a whole object is told by its name.
 			}
 		}
+		if next.drops != nil {
+			next.set = func(items []any) {
+				if is[name] = items; len(items) == 0 {
+					delete(is, name)
+				}
+			}
+		}
 		value, known := stated[name]
 		if !known || value == nil {
-			if !next.written(is[name], is) {
+			if fills := next.written(is[name], is) || nothing(is[name]); !fills {
 				next.add(at, below, is[name], w.member(by, name), depth+1)
+			} else if w.drops != nil {
+				*w.drops = append(*w.drops, func() { delete(is, name) })
 			}
 			continue
 		}
@@ -105,6 +153,7 @@ func (w moreWalk) compare(path string, r *rule, stated, is any, by []authored, d
 }
 
 func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, depth int) {
+	var files []any
 	token := w.token
 	w.place = append(slices.Clone(w.place), "[]")
 	keys := []string{"name"}
@@ -112,6 +161,7 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 		keys = r.keys
 	}
 	if slices.Contains(keys, protocolKey) {
+		files = stated
 		stated, is = withProtocol(stated), withProtocol(is)
 	}
 	asked, ok := keyed(stated, keys)
@@ -128,6 +178,16 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 		applied = withProtocol(applied)
 	}
 	before, _ := keyed(applied, keys)
+	for i := range files {
+		file, _ := files[i].(map[string]any)
+		key, _ := identityOf(stated[i], keys)
+		if port, ok := have[key].(map[string]any); ok && w.drops != nil && file[protocolKey] == nil {
+			*w.drops = append(*w.drops, func() { delete(port, protocolKey) })
+		}
+	}
+	if set := w.set; w.drops != nil && slices.ContainsFunc(is, token) {
+		*w.drops = append(*w.drops, func() { set(slices.DeleteFunc(slices.Clone(is), token)) })
+	}
 	for _, key := range orderOf(is, keys) {
 		w.applied = member(before, key)
 		label, item := strings.TrimSuffix(key, "/"), have[key]

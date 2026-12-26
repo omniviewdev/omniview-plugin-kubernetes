@@ -3,6 +3,7 @@ package manifests
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -126,7 +127,7 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 		"Service":                            {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: LoadBalancer, ports: [{port: 80}]}", "metadata: {finalizers: [service.kubernetes.io/load-balancer-cleanup]}\nspec: {type: LoadBalancer, clusterIP: 1.1.1.1, clusterIPs: [1.1.1.1], ipFamilies: [IPv4], ipFamilyPolicy: SingleStack, sessionAffinity: None, internalTrafficPolicy: Cluster, externalTrafficPolicy: Cluster, allocateLoadBalancerNodePorts: true, ports: [{port: 80, targetPort: 80, protocol: TCP, nodePort: 30000}]}"},
 		"NetworkPolicy":                      {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {podSelector: {}}", "spec: {podSelector: {}, policyTypes: [Ingress]}"},
 		"NetworkPolicy out":                  {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {egress: [{}]}", "spec: {egress: [{}], policyTypes: [Ingress, Egress]}"},
-		"a Pod in the network of its node":   {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {hostNetwork: true, priorityClassName: high, containers: [{name: a, ports: [{containerPort: 80}]}]}", "spec: {hostNetwork: true, priorityClassName: high, priority: 1000, containers: [{name: a, ports: [{containerPort: 80, hostPort: 80}]}]}"},
+		"a Pod in the network of its node":   {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {hostNetwork: true, priorityClassName: high, containers: [{name: a, ports: [{containerPort: 80}]}]}", "spec: {hostNetwork: true, priorityClassName: high, priority: 1000, containers: [{name: a, ports: [{containerPort: 80, hostPort: 80, protocol: TCP}]}]}"},
 		"scaling down":                       {Object{APIVersion: "autoscaling/v2", Kind: "HorizontalPodAutoscaler"}, "spec: {behavior: {scaleDown: {selectPolicy: Max}}}", "spec: {behavior: {scaleDown: {selectPolicy: Max, policies: [{type: Percent, value: 100, periodSeconds: 15}]}}}"},
 		"VolumeAttributesClass":              {Object{APIVersion: "storage.k8s.io/v1", Kind: "VolumeAttributesClass"}, "driverName: x", "metadata: {finalizers: [kubernetes.io/vac-protection]}\ndriverName: x"},
 		"Service whose files gave a port up": {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: NodePort, ports: [{port: 80}]}", "spec: {type: NodePort, ports: [{port: 80, protocol: TCP, nodePort: 30080}]}"},
@@ -147,6 +148,11 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 	} {
 		if got := moreIn(t, c.object, c.stated, c.live, c.live, nil); got != "" {
 			t.Errorf("%s:\n%s", name, got)
+		}
+		// The text of the object without them is what the files say.
+		stated := named(yamlOf(t, c.stated))
+		if got, left := WithoutDefaults(c.object, stated, Own(named(yamlOf(t, c.live))), nil); !reflect.DeepEqual(got, stated) || left == 0 {
+			t.Errorf("%s, %d left out:\n%v\n%v", name, left, got, stated)
 		}
 	}
 }

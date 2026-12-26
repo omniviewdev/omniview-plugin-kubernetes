@@ -108,7 +108,9 @@ type Text struct {
 	Object
 	Text   string `json:"text"`
 	Hidden int    `json:"hidden"`
-	Cut    bool   `json:"cut"`
+	// Defaults are the places of a live object that the server filled. They are left out.
+	Defaults int  `json:"defaults,omitempty"`
+	Cut      bool `json:"cut"`
 }
 
 // made is what the process answers, and what the page gets.

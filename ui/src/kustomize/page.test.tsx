@@ -609,9 +609,10 @@ it('asks for the namespace of objects that name none, and guesses none', async (
   expect(page.params()).toEqual({ ...inCluster, home: 'shop' });
   expect(of('kustomize.live').at(-1)).toEqual({ folder: 'f1', path: 'prod', home: 'shop' });
   answers['kustomize.object'] = { problems: [], object: { text: 'files', hidden: 0, cut: false } };
-  answers['kustomize.live.object'] = { problems: [], object: { text: 'live', hidden: 0, cut: false } };
+  answers['kustomize.live.object'] = { problems: [], object: { text: 'live', hidden: 0, defaults: 12, cut: false } };
   fireEvent.click(row('spec.replicas').querySelector('td')!);
   await settle();
+  expect(said()).toContain('12 defaults left out');
   expect(document.querySelector('textarea')?.value).toBe('files=>live');
   expect(of('kustomize.live.object')).toMatchObject([{ kind: 'Deployment', home: 'shop' }]);
   fireEvent.click(row('Service/new').querySelector('td')!);

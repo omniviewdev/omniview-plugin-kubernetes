@@ -401,12 +401,20 @@ func (l *looking) one(ctx context.Context, objects []built, wanted Object, out *
 		out.fail(refusal(why), ".")
 		return
 	}
+	stated := manifests.Normal(b.Fields)
+	if ref.whole {
+		stated = homeless(stated)
+	}
 	fields, _ := l.names.cut(manifests.Own(numbered(live.Object)), false)
-	if b.Fields = fields; fields == nil {
+	if fields == nil {
 		out.fail(refusal(unread), ".")
 		return
 	}
-	out.Object = textIn(b, maskerOf(live))
+	defaults := 0
+	b.Fields, defaults = manifests.WithoutDefaults(b.id(), stated, fields, l.defaultsOf(ctx, b))
+	if out.Object = textIn(b, maskerOf(live)); out.Object != nil {
+		out.Object.Defaults = defaults
+	}
 }
 
 // maskerOf says what is told of a live object. A chart puts values into its labels, so those of a release are told as Helm's are.

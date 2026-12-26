@@ -26,7 +26,7 @@ function useYaml({ plugin, folder, path, turn }: At, object: KubeObject | undefi
   const { apiVersion = '', kind = '', namespace, name = '', file, at } = object ?? {};
   return useAnswer(plugin, live ? 'kustomize.live.object' : 'kustomize.object', object && { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}), ...(at ? { at } : {}), ...(live?.home ? { home: live.home } : {}) }, textIn, turn, { about: live?.subject.route.connection, subject: live?.subject });
 }
-const Told = ({ hidden, cut }: { readonly hidden: number; readonly cut: boolean }) => (hidden > 0 || cut) && <span className={styles.line}>{hidden > 0 && <><Masked label="Hidden values" count={hidden} /><Text tone="muted">{`${hidden} hidden`}</Text></>}{cut && <Text tone="muted">Cut</Text>}</span>;
+const Told = ({ hidden, defaults, cut }: { readonly hidden: number; readonly defaults: number; readonly cut: boolean }) => (hidden > 0 || defaults > 0 || cut) && <span className={styles.line}>{hidden > 0 && <><Masked label="Hidden values" count={hidden} /><Text tone="muted">{`${hidden} hidden`}</Text></>}{defaults > 0 && <Text tone="muted">{`${defaults} ${defaults === 1 ? 'default' : 'defaults'} left out`}</Text>}{cut && <Text tone="muted">Cut</Text>}</span>;
 const NotRead = ({ value, fault }: Pick<ReturnType<typeof useYaml>, 'value' | 'fault'>) => <Notice tone="warning" live="status" title={value?.problems[0] ? verdictOf(value.problems[0].code).word : fault ?? 'Not read'} />;
 
 function Yaml({ object, close, ...at }: At & { readonly object: KubeObject; readonly close: () => void }) {
@@ -46,7 +46,7 @@ export function YamlOfBoth({ from, to, before, after, differs, live, close, ...a
   const object = (after ?? before)!, label = `YAML of ${titleOf(object)}`, uri = `kustomize:/${at.folder}/${from}/${live?.subject.route.connection ?? to}/${objectKey(object)}`, ready = sides.every(({ value }) => value?.text !== undefined);
   return <InspectorPanel title={object.name} icon="file-code" meta={[object.kind, object.namespace].filter(Boolean).join(' · ')} onClose={close}>
     <div className={styles.yaml}>
-      <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} cut={sides.some(({ value }) => value?.cut)} />
+      <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} defaults={(after && now.value?.defaults) ?? 0} cut={sides.some(({ value }) => value?.cut)} />
       {differs && <Text tone="muted">Hidden value differs</Text>}
       {failed ? <NotRead value={failed.value} fault={failed.fault} /> : !ready ? <LoadingBody label="YAML" columns={1} />
         : <div className={styles.editor}>{before && after ? <DiffEditor uri={uri} language="yaml" layout="inline" accessibleLabel={label} original={old.value!.text!} modified={now.value!.text!} /> : <CodeEditor uri={uri} language="yaml" readOnly wrap value={sides[0].value!.text!} accessibleLabel={label} />}</div>}
