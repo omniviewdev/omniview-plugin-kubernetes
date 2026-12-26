@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/publicsuffix"
 	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
@@ -248,6 +249,8 @@ type address struct {
 	full bool
 	// sure says that the text is a URL, or that the name of its variable says that it is a host. Without that its port has to be one of the Service.
 	sure bool
+	// site says that the text is an https URL.
+	site bool
 	port int64
 }
 
@@ -292,6 +295,9 @@ func authority(text string) (_ []address, ok bool) {
 		return nil, false
 	}
 	out := hostsIn(hosts[strings.IndexByte(hosts, '@')+1:], true)
+	for i := range out {
+		out[i].site = scheme == "https"
+	}
 	return out, out != nil
 }
 
@@ -349,9 +355,16 @@ func (a *address) at(names []string) bool {
 }
 
 // elsewhere says that an address leads out of this cluster: `example.com` reads like `db.data`, and only the names of
-// the namespaces tell one from the other. Where nobody holds them it answers false.
+// the namespaces tell one from the other. Where nobody holds them only a site of the internet is told from a Service.
 func (b *board) elsewhere(found address) bool {
-	return !found.full && found.namespace != "" && b.from.Holds(cluster.Query{Kind: namespaceKind}) && b.from.Held(cluster.Ref{Kind: namespaceKind, Name: found.namespace}) == nil
+	if found.full || found.namespace == "" {
+		return false
+	}
+	if b.from.Holds(cluster.Query{Kind: namespaceKind}) {
+		return b.from.Held(cluster.Ref{Kind: namespaceKind, Name: found.namespace}) == nil
+	}
+	_, listed := publicsuffix.PublicSuffix(found.name + "." + found.namespace)
+	return found.site && listed
 }
 
 // service answers the Service that an address leads to. unread says that nobody can tell whether there is one.
