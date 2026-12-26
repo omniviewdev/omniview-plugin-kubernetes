@@ -8,10 +8,10 @@ import { helmPane, useHasPane } from './pane';
 import { forgetTold } from './sidebar';
 import { RELEASE_TYPE } from './releases';
 
-const host = vi.hoisted(() => ({ data: [] as unknown[], asked: [] as unknown[], state: {} as object, pending: false, list: { loaded: true, failed: false, connections: [] as unknown[] }, listeners: new Set<() => void>(), chosen: { id: 'work' } as object, cluster: 'one' }));
+const host = vi.hoisted(() => ({ data: [] as unknown[], asked: [] as unknown[], state: {} as object, pending: false, list: { loaded: true, failed: false, connections: [] as unknown[] }, listeners: new Set<() => void>(), chosen: { id: 'work' } as object, cluster: 'one', generation: 1, refresh: async () => undefined }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
-  useBinding: (binding: unknown) => { if (binding !== undefined) host.asked.push(binding); return binding === undefined ? { data: undefined, generation: 0, state: { phase: 'idle' } } : { data: host.data, generation: 1, state: host.state }; },
+  useBinding: (binding: unknown) => { if (binding !== undefined) host.asked.push(binding); return binding === undefined ? { data: undefined, generation: 0, state: { phase: 'idle' } } : { data: host.data, generation: host.generation, state: host.state, refresh: host.refresh }; },
 }));
 vi.mock('./host', async (original) => ({ ...await original<typeof import('./host')>(), useClusterIdentity: () => ({ state: 'last', id: host.cluster }), useChosenConnection: () => ({ chosen: host.pending ? undefined : host.chosen, named: 'work', pending: host.pending }) }));
 
@@ -28,7 +28,7 @@ const tree = (page: string, open: readonly string[]) => renderHook(() => helmPan
 const nodes = (page: string, open: readonly string[]) => { const answer = tree(page, open); return answer.state === 'ready' ? answer.nodes : []; };
 const header = (open: readonly string[]) => renderHook(() => helmPane.useHeader!(context('pods', open))).result.current;
 const stands = (state: string, word: string) => { host.list = { loaded: true, failed: false, connections: [{ key: 'work', state, word }] }; tellList(); };
-beforeEach(() => { forgetTold(); stands('connected', 'Connected'); host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = all; host.chosen = { id: 'work' }; host.cluster = 'one'; });
+beforeEach(() => { forgetTold(); stands('connected', 'Connected'); host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = all; host.chosen = { id: 'work' }; host.cluster = 'one'; host.generation = 1; host.refresh = async () => undefined; });
 afterEach(cleanup);
 
 it('has the releases of the open cluster, and the pages of all clusters also where none is open', () => {
@@ -190,6 +190,24 @@ describe('what may no longer be known is forgotten, and does not come back when 
     head();
     expect(outage()).toEqual(nothing);
   });
+});
+
+it('reads again when the list says later than the read that the connection is back', () => {
+  stands('disconnected', 'Disconnected');
+  const { result, rerender } = renderHook(() => helmPane.useTree!(context('pods', ['helm-cluster'])));
+  const count = () => result.current.state === 'ready' && result.current.nodes[0]!.children![0]!.count;
+  const refresh = vi.fn(async () => { host.generation += 1; });
+  host.refresh = refresh;
+  // The new read has answered, and the list still says that there is no connection.
+  host.generation = 2;
+  rerender();
+  expect(refresh).not.toHaveBeenCalled();
+  stands('connected', 'Connected');
+  rerender();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  rerender();
+  expect(count()).toBe(4);
+  expect(refresh).toHaveBeenCalledTimes(1);
 });
 
 it('gives each entry an id of its own in the tree', () => {
