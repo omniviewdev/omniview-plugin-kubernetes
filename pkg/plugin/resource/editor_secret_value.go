@@ -35,6 +35,9 @@ import (
 //   - Confirmation and no agent exposure. Revealing a credential is a sensitive read, not a change to the Secret.
 const secretValueAction = "kubernetes.secret-value.v1"
 
+// secretCopyAction is the same read for a value that goes to the clipboard and is not shown. The question of an action is one text, and who answers it later has to know what a yes does.
+const secretCopyAction = "kubernetes.secret-copy.v1"
+
 // secretValueEncoding is how the bytes of a value travel: a Secret's data is bytes, and bytes that are not text must arrive whole. The page decodes them, and shows what is text as text.
 const secretValueEncoding = "base64"
 
@@ -71,6 +74,18 @@ func secretValueDescriptor() sdkaction.Descriptor {
 			Required: []string{"key", "size", "encoding", "value"},
 		},
 	}
+}
+
+func secretCopyDescriptor() sdkaction.Descriptor {
+	d := secretValueDescriptor()
+	d.ID, d.Label, d.Icon, d.Order = secretCopyAction, "Copy value", "copy", 70
+	d.Hidden = true // A page asks for it, for the key that it shows.
+	d.Confirmation = &sdkaction.Confirmation{
+		Title:   "Copy {params.key} of Secret {name}?",
+		Message: "The value goes to the clipboard and is not shown. Other programs can read the clipboard.",
+		Label:   "Copy Value",
+	}
+	return d
 }
 
 // secretValueInput is what a request asks for: the one key, and the version of the Secret it was shown, which it may leave out. The key is a name the API accepts for a key of a Secret's data (it validates them with the same rule), and a version is a

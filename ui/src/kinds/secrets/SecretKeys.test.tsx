@@ -41,7 +41,7 @@ it('copies one value at a press and shows it nowhere', async () => {
   const { container } = render(keys());
   await press('Copy password');
   expect(call).toHaveBeenCalledTimes(1);
-  expect(call.mock.calls[0]![0].request).toMatchObject({ action: 'kubernetes.secret-value.v1', input: runtime.jsonToValue({ key: 'password', resourceVersion: '7' }) });
+  expect(call.mock.calls[0]![0].request).toMatchObject({ action: 'kubernetes.secret-copy.v1', input: runtime.jsonToValue({ key: 'password', resourceVersion: '7' }) });
   expect(writeText).toHaveBeenCalledExactlyOnceWith(VALUE);
   expect(container.innerHTML).not.toContain(VALUE);
   expect(screen.getByText('Copied').closest('[role=status]')).toBeTruthy();
@@ -179,4 +179,34 @@ it('puts what a person logs in with before the other names', () => {
   shows('ready', secret('7', { 'app.conf': { size: 9 }, notes: { size: 1 }, 'db-password': { size: 20 } }));
   const { container } = render(keys());
   expect(container.textContent!.indexOf('db-password')).toBeLessThan(container.textContent!.indexOf('app.conf'));
+});
+
+it('leaves what the person copied meanwhile on the clipboard', async () => {
+  // As WebKit: the promise is refused once the clipboard is another one than at the press.
+  const board = { text: 'before', owner: 0 };
+  vi.stubGlobal('ClipboardItem', class { constructor(readonly items: Record<string, Promise<Blob>>) {} });
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    write: async ([item]: { items: Record<string, Promise<Blob>> }[]) => { const at = board.owner; await item!.items['text/plain']; if (board.owner !== at) throw new DOMException('', 'NotAllowedError'); board.text = 'the value'; },
+    writeText: async (text: string) => { board.text = text; },
+  } });
+  let yes = () => {};
+  call.mockImplementationOnce(() => new Promise(resolve => { yes = () => { resolve(runtime.jsonToValue({ key: 'password', size: VALUE.length, encoding: 'base64', value: btoa(VALUE) })); }; }));
+  shows('ready', secret());
+  render(keys());
+  await press('Copy password');
+  board.text = 'copied meanwhile';
+  board.owner += 1;
+  await act(async () => { yes(); });
+  expect(board.text).toBe('copied meanwhile');
+  expect(screen.getByText('Not copied: clipboard refused')).toBeTruthy();
+  await press('Copy password');
+  expect(board.text).toBe('the value');
+});
+
+it('asks for a copy by the action whose question says that it copies, and for a reveal by the other', async () => {
+  shows('ready', secret());
+  render(keys());
+  await press('Copy password');
+  await press('Reveal password');
+  expect(call.mock.calls.map(([{ request }]) => request.action)).toEqual(['kubernetes.secret-copy.v1', 'kubernetes.secret-value.v1']);
 });

@@ -3,7 +3,7 @@ import { ErrorTypes, parseAppError, useBinding, type HostRecord, type ResourcesB
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { EnvValue } from '../../podspec/env';
-import { secretReader, type ReadSecret, type SecretReveal } from '../../podspec/reveal';
+import { SECRET_COPY_ACTION, secretReader, type ReadSecret, type SecretReveal } from '../../podspec/reveal';
 import { CoveredValue, isRefusal } from '../../podspec/tab/sections/CoveredValue';
 import { bytesOfBase64, textOf } from '../data/bytes';
 import { secretData, type Entry } from '../data/entries';
@@ -31,24 +31,19 @@ export type SecretKeysProps = {
   readonly revision?: string | undefined;
 };
 
-/** Not every clipboard takes a text that is not there yet. */
+/** The clipboard did not take the value. */
 class NoClipboard extends Error {}
 
-/** Puts a text that is still read on the clipboard. The clipboard takes the press and not the moment when the text is there, so it is given the promise where it can hold one. A Secret goes no other way: it stands in no field of the page, not for a moment. */
+/** Puts a text that is still read on the clipboard. The clipboard takes the press and not the moment when the text is there, so it is given the promise. It refuses that one when somebody copied something else meanwhile, and what they copied stays: there is no second write. Only a clipboard that knows no promise gets the text itself. A Secret goes no other way: it stands in no field of the page, not for a moment. */
 async function copyLater(text: Promise<string>): Promise<void> {
-  if (typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function') {
-    try {
-      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })]);
-      return;
-    } catch {
-      // Either there is no text, which the next line says, or this clipboard takes no promise.
-    }
-  }
-
-  const value = await text;
+  const promised = typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function'
+    ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })])
+    : text.then((value) => navigator.clipboard.writeText(value));
   try {
-    await navigator.clipboard.writeText(value);
+    await promised;
   } catch {
+    // Without a text its own reason is told.
+    await text;
     throw new NoClipboard();
   }
 }
@@ -131,7 +126,7 @@ function useCover(): { readonly turn: number; readonly onShownChange: (shown: bo
 
     const cover = () => { setTurn((last) => last + 1); };
     const hidden = () => { if (document.hidden) cover(); };
-    const timer = setTimeout(cover, SHOWN_MS);
+    const timer = setTimeout(cover, document.hidden ? 0 : SHOWN_MS);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       clearTimeout(timer);
@@ -141,15 +136,15 @@ function useCover(): { readonly turn: number; readonly onShownChange: (shown: bo
   return { turn, onShownChange };
 }
 
-function Key({ entry, record, version, revision, read, refused, refuse }: {
-  readonly entry: Entry; readonly record: HostRecord; readonly version: string; readonly revision: string; readonly read: ReadSecret | undefined; readonly refused: ReadonlySet<string>; readonly refuse: (secret: string) => void;
+function Key({ entry, record, version, revision, read, copy, refused, refuse }: {
+  readonly entry: Entry; readonly record: HostRecord; readonly version: string; readonly revision: string; readonly read: ReadSecret | undefined; readonly copy: ReadSecret | undefined; readonly refused: ReadonlySet<string>; readonly refuse: (secret: string) => void;
 }) {
   const target = useMemo((): SecretReveal => ({ kind: 'secret', route: record.route, reference: record.record.reference, key: entry.key, version }), [record, entry.key, version]);
   const value = useMemo((): Extract<EnvValue, { readonly kind: 'masked' }> => ({ kind: 'masked', size: entry.size, ...(read === undefined ? {} : { reveal: target }) }), [entry.size, read, target]);
   const { turn, onShownChange } = useCover();
   return <Stack direction="row" align="center" justify="between" gap={8}>
     <CoveredValue name={entry.key} value={value} container={`data ${revision} ${String(turn)}`} readSecret={read} overridden={false} refused={refused} onRefused={refuse} onShownChange={onShownChange} />
-    {read !== undefined && <CopyValue target={target} read={read} denied={refused.has(record.record.reference.address.id)} />}
+    {copy !== undefined && <CopyValue target={target} read={copy} denied={refused.has(record.record.reference.address.id)} />}
   </Stack>;
 }
 
@@ -168,8 +163,7 @@ export function SecretKeys({ plugin, connection, namespace, name, to, stranger, 
   const [refused, setRefused] = useState(NONE);
   const refuse = useCallback((secret: string) => { setRefused((now) => new Set([...now, secret])); }, []);
   const again = useCallback(() => { void Promise.resolve(refresh()).catch(() => undefined); }, [refresh]);
-  const ask = useMemo(() => secretReader(plugin), [plugin]);
-  const read = useCallback<ReadSecret>(async (target, signal) => {
+  const reading = useCallback((ask: ReadSecret): ReadSecret => async (target, signal) => {
     try {
       return await ask(target, signal);
     } catch (error) {
@@ -182,7 +176,8 @@ export function SecretKeys({ plugin, connection, namespace, name, to, stranger, 
 
       throw error;
     }
-  }, [ask, refuse, again]);
+  }, [refuse, again]);
+  const reveal = useMemo(() => reading(secretReader(plugin)), [reading, plugin]), copy = useMemo(() => reading(secretReader(plugin, SECRET_COPY_ACTION)), [reading, plugin]);
   const last = useRef(revision);
   useEffect(() => {
     if (last.current !== revision) {
@@ -206,7 +201,7 @@ export function SecretKeys({ plugin, connection, namespace, name, to, stranger, 
   if (held.entries.length === 0) return <Text tone="muted">No keys</Text>;
   const more = held.entries.length - SHOWN;
   return <Stack gap={4}>
-    <KeyValue rows={[...held.entries].sort(byUse).slice(0, SHOWN).map((entry) => ({ id: entry.key, label: entry.key, value: <Key entry={entry} record={record} version={held.version ?? ''} revision={revision} read={away ? undefined : read} refused={refused} refuse={refuse} /> }))} />
+    <KeyValue rows={[...held.entries].sort(byUse).slice(0, SHOWN).map((entry) => ({ id: entry.key, label: entry.key, value: <Key entry={entry} record={record} version={held.version ?? ''} revision={revision} read={away ? undefined : reveal} copy={away ? undefined : copy} refused={refused} refuse={refuse} /> }))} />
     {more > 0 && (to === undefined ? <Text tone="muted">{`${String(more)} more`}</Text> : <Link to={to}>{`${String(more)} more`}</Link>)}
   </Stack>;
 }

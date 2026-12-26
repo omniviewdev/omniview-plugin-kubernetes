@@ -173,7 +173,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		helm.ReleaseType:        {"helm.release.upgrade": sdkaction.EffectDestructive, "helm.release.rollback": sdkaction.EffectDestructive, "helm.release.recover": sdkaction.EffectWrite, "helm.release.uninstall": sdkaction.EffectDestructive},
 		"k8s:/nodes":            {"drain": sdkaction.EffectDestructive, "add-taint": sdkaction.EffectDestructive, "remove-taint": sdkaction.EffectDestructive},
 		"k8s:/pods":             {"debug-create": sdkaction.EffectDestructive, "exec": sdkaction.EffectDestructive, "kubernetes.pod-eviction.v1": sdkaction.EffectDestructive},
-		"k8s:/secrets":          {secretValueAction: sdkaction.EffectRead},
+		"k8s:/secrets":          {secretValueAction: sdkaction.EffectRead, secretCopyAction: sdkaction.EffectRead},
 		"k8s:/serviceaccounts":  {"kubernetes.service-account-token.v1": sdkaction.EffectWrite},
 		"k8s:apps/daemonsets":   {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
 		"k8s:apps/deployments":  {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
@@ -256,6 +256,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 
 	for _, descriptor := range []sdkaction.Descriptor{
 		discoveredAction(t, byType["k8s:/secrets"], secretValueAction),
+		discoveredAction(t, byType["k8s:/secrets"], secretCopyAction),
 		discoveredAction(t, byType["k8s:/serviceaccounts"], "kubernetes.service-account-token.v1"),
 		discoveredAction(t, byType["k8s:authentication.k8s.io/tokenreviews"], "kubernetes.review.v1"),
 	} {
