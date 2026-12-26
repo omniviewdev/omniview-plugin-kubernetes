@@ -203,10 +203,8 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		immediate := discoveredAction(t, byType[typ], "rollout-restart")
 		require.False(t, immediate.Streaming)
 		require.False(t, immediate.Bulk)
-		require.Equal(t, "Restart without waiting", immediate.Label)
-		require.NotNil(t, immediate.Presentation)
-		require.NotNil(t, immediate.Presentation.Palette)
-		require.False(t, *immediate.Presentation.Palette)
+		require.Equal(t, "Restart", immediate.Label)
+		require.False(t, immediate.PersonEligible(), "a person has one restart: the one that is followed")
 		require.True(t, immediate.AgentEligible(), "the finite variant still serves MCP")
 
 		if typ == "k8s:apps/deployments" {
