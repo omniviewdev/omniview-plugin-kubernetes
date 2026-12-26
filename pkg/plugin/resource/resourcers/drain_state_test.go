@@ -93,11 +93,12 @@ func TestDrainStateSaysWhatADrainHitsBeforeItIsPressed(t *testing.T) {
 	)
 
 	assert.Equal(t, map[string]said{
-		"evicted":   {value: "5 Pods"},
+		// Local data and a Pod without an owner stop a drain at the form's starting values: no number of evictions is promised over them.
+		"evicted":   {value: "5 Pods", detail: "if nothing stops it"},
 		"stays":     {value: "3 Pods", detail: "1 DaemonSet · 1 static · 1 finished"},
-		"budgets":   {value: "2 Pods", detail: "cart-pdb allows 0", tone: "error"},
-		"localData": {value: "1 Pod", detail: "cache-0", tone: "warning"},
-		"unowned":   {value: "1 Pod", detail: "debug-x", tone: "warning"},
+		"budgets":   {value: "2 Pods wait", detail: "cart-pdb allows 0", tone: "error"},
+		"localData": {value: "1 Pod stops it", detail: "unless deleted · cache-0", tone: "error"},
+		"unowned":   {value: "1 Pod stops it", detail: "unless evicted · debug-x", tone: "error"},
 	}, drainFacts(t, client))
 }
 
@@ -105,11 +106,11 @@ func TestDrainStateNamesOnePodAndCountsTheRestAndSaysNoneWhereThereIsNone(t *tes
 	client := fake.NewClientset(nodePod("lone-1", ""), nodePod("lone-2", ""), nodePod("lone-3", ""))
 
 	assert.Equal(t, map[string]said{
-		"evicted":   {value: "3 Pods"},
+		"evicted":   {value: "3 Pods", detail: "if nothing stops it"},
 		"stays":     {value: "None"},
 		"budgets":   {value: "None"},
 		"localData": {value: "None"},
-		"unowned":   {value: "3 Pods", detail: "lone-1 +2", tone: "warning"},
+		"unowned":   {value: "3 Pods stop it", detail: "unless evicted · lone-1 +2", tone: "error"},
 	}, drainFacts(t, client))
 }
 
@@ -120,4 +121,19 @@ func TestDrainStateSaysNotKnownForBudgetsItMayNotRead(t *testing.T) {
 	})
 
 	assert.Equal(t, said{value: "Not known"}, drainFacts(t, client)["budgets"])
+}
+
+func TestDrainStateCountsThePodsBeyondWhatABudgetAllows(t *testing.T) {
+	// One of the three Pods of a budget that allows one disruption goes; the other two wait. A Pod that two budgets cover is evicted by nobody, whatever they allow.
+	client := fake.NewClientset(
+		nodePod("cart-1", "ReplicaSet"), nodePod("cart-2", "ReplicaSet"), nodePod("cart-3", "ReplicaSet"),
+		nodePod("web-1", "ReplicaSet"), nodePod("web-2", "ReplicaSet"),
+		budget("cart-pdb", "cart", 1), budget("web-pdb", "web", 2),
+	)
+	facts := drainFacts(t, client)
+	assert.Equal(t, said{value: "5 Pods"}, facts["evicted"])
+	assert.Equal(t, said{value: "2 Pods wait", detail: "cart-pdb allows 1", tone: "error"}, facts["budgets"])
+
+	client = fake.NewClientset(nodePod("web-1", "ReplicaSet"), budget("web-pdb", "web", 1), budget("other-pdb", "web", 1))
+	assert.Equal(t, said{value: "1 Pod waits", detail: "other-pdb +1, two budgets", tone: "error"}, drainFacts(t, client)["budgets"])
 }

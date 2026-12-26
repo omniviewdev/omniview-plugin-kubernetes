@@ -10,6 +10,7 @@ import (
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
@@ -67,21 +68,26 @@ func drainPods(n int) string {
 	return fmt.Sprintf("%d Pods", n)
 }
 
-// drainHeld is the line of the Pods that hold a drain up: how many, and the first of them by name.
-func drainHeld(names []string) drainFact {
+// drainHeld is the line of the Pods that stop a drain before anything is changed: how many, what lifts it, and the first of them by name. The read is not told
+// what stands in the form, so the line says what lifts it and stays true once the switch is on.
+func drainHeld(names []string, unless string) drainFact {
 	if len(names) == 0 {
 		return drainFact{value: "None"}
 	}
 	slices.Sort(names)
-	detail := names[0]
+	detail := "unless " + unless + " · " + names[0]
 	if len(names) > 1 {
 		detail = fmt.Sprintf("%s +%d", detail, len(names)-1)
 	}
-	return drainFact{value: drainPods(len(names)), detail: detail, tone: "warning"}
+	value := drainPods(len(names)) + " stop it"
+	if len(names) == 1 {
+		value = "1 Pod stops it"
+	}
+	return drainFact{value: value, detail: detail, tone: "error"}
 }
 
 // drainState says what a drain with the form's starting values would hit. A Pod's local data and a Pod without an owner stop such a drain until the form
-// says otherwise, and a budget that allows no disruption keeps its Pods: each is counted by itself. What cannot be read is said to be not known.
+// says otherwise, and a budget keeps the Pods beyond what it allows: each is counted by itself. What cannot be read is said to be not known.
 func drainState(ctx context.Context, client *clients.ClientSet, input resource.ActionRequest) (resource.Value, error) {
 	node := input.Reference.Address.ID
 	found, err := client.KubeClient.CoreV1().Pods("").List(ctx, metav1.ListOptions{FieldSelector: fields.OneTermEqualSelector("spec.nodeName", node).String()})
@@ -129,9 +135,13 @@ func drainState(ctx context.Context, client *clients.ClientSet, input resource.A
 	if err != nil {
 		return resource.Value{}, err
 	}
+	evicted := drainFact{value: drainPods(len(going))}
+	if len(scratch)+len(unowned) > 0 {
+		evicted.detail = "if nothing stops it"
+	}
 	said := map[string]drainFact{
-		"evicted": {value: drainPods(len(going))}, "stays": stays, "budgets": budgets,
-		"localData": drainHeld(scratch), "unowned": drainHeld(unowned),
+		"evicted": evicted, "stays": stays, "budgets": budgets,
+		"localData": drainHeld(scratch, "deleted"), "unowned": drainHeld(unowned, "evicted"),
 	}
 	text := func(s string) resource.Value { return resource.Value{Kind: "string", String: s} }
 	answer := make(map[string]resource.Value, len(said))
@@ -152,7 +162,8 @@ func drainState(ctx context.Context, client *clients.ClientSet, input resource.A
 	}}, nil
 }
 
-// drainBudgets counts the Pods to go that a disruption budget keeps now: one that runs, of a budget that allows no disruption.
+// drainBudgets counts the Pods to go that a disruption budget keeps now: of the running Pods a budget covers, those beyond the disruptions it allows. A Pod
+// that two budgets cover is evicted by nobody, whatever they allow.
 func drainBudgets(ctx context.Context, client *clients.ClientSet, going []*corev1.Pod) (drainFact, error) {
 	list, err := client.KubeClient.PolicyV1().PodDisruptionBudgets("").List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -161,34 +172,60 @@ func drainBudgets(ctx context.Context, client *clients.ClientSet, going []*corev
 		}
 		return drainFact{value: "Not known"}, nil
 	}
-	kept := map[*corev1.Pod]bool{}
-	var names []string
-	for _, budget := range list.Items {
-		if budget.Status.DisruptionsAllowed > 0 {
-			continue
-		}
+	slices.SortFunc(list.Items, func(a, b policyv1.PodDisruptionBudget) int { return strings.Compare(a.Name, b.Name) })
+	covered := make([][]*corev1.Pod, len(list.Items))
+	budgetsOf := map[*corev1.Pod]int{}
+	for i, budget := range list.Items {
 		selector, err := metav1.LabelSelectorAsSelector(budget.Spec.Selector)
 		if err != nil {
 			continue
 		}
-		matched := false
 		for _, pod := range going {
 			// A Pod that does not run yet is evicted whatever a budget says.
 			if pod.Namespace == budget.Namespace && pod.Status.Phase != corev1.PodPending && selector.Matches(labels.Set(pod.Labels)) {
-				kept[pod], matched = true, true
+				covered[i] = append(covered[i], pod)
+				budgetsOf[pod]++
 			}
 		}
-		if matched {
-			names = append(names, budget.Name)
+	}
+	waiting := 0
+	var short, twice []string
+	for i, budget := range list.Items {
+		alone, shared := 0, false
+		for _, pod := range covered[i] {
+			if budgetsOf[pod] == 1 {
+				alone++
+			} else {
+				shared = true
+			}
+		}
+		if shared {
+			twice = append(twice, budget.Name)
+		}
+		if allowed := int(budget.Status.DisruptionsAllowed); alone > allowed {
+			waiting += alone - allowed
+			short = append(short, fmt.Sprintf("%s allows %d", budget.Name, allowed))
 		}
 	}
-	if len(kept) == 0 {
+	for _, budgets := range budgetsOf {
+		if budgets > 1 {
+			waiting++
+		}
+	}
+	if waiting == 0 {
 		return drainFact{value: "None"}, nil
 	}
-	slices.Sort(names)
-	detail := names[0] + " allows 0"
-	if len(names) > 1 {
-		detail = fmt.Sprintf("%s +%d allow 0", names[0], len(names)-1)
+	value := drainPods(waiting) + " wait"
+	if waiting == 1 {
+		value = "1 Pod waits"
 	}
-	return drainFact{value: drainPods(len(kept)), detail: detail, tone: "error"}, nil
+	names, more := short, ""
+	if len(short) == 0 {
+		names, more = twice, ", two budgets"
+	}
+	detail := names[0]
+	if len(names) > 1 {
+		detail = fmt.Sprintf("%s +%d", detail, len(names)-1)
+	}
+	return drainFact{value: value, detail: detail + more, tone: "error"}, nil
 }
