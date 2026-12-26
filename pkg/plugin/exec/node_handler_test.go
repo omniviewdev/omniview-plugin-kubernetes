@@ -928,7 +928,8 @@ func TestALostPodIsToldAfterAWhileAndTheAlertGoesWithIt(t *testing.T) {
 
 			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is still looked for", name); return true })
 			require.Len(t, said.alerts, 1)
-			assert.Equal(t, "Node shell Pod may be left on node worker-1", said.alerts[0].Presentation.Title)
+			assert.Equal(t, "A Node shell's Pod may be left on node worker-1", said.alerts[0].Presentation.Title)
+			assert.Equal(t, "It ends by itself.", said.alerts[0].Presentation.Message)
 			assert.Empty(t, podNames(t, kube))
 			if tc.stopped {
 				assert.Len(t, recordedNames(t), 1, "the next connect looks again")
@@ -1040,7 +1041,7 @@ func TestALostPodThatMayNotBeDeletedIsCalledLeftOnceItIsThere(t *testing.T) {
 			assert.Contains(t, lines[1], "Not known whether a Pod is left on worker-1 · remove it with: kubectl delete pod "+late.Name)
 			FinishNodeShells(t.Context())
 			require.Len(t, said.alerts, 1)
-			assert.Equal(t, map[bool]string{false: "Node shell Pod may be left on node worker-1", true: "Privileged Pod left on node worker-1"}[comes], said.alerts[0].Presentation.Title)
+			assert.Equal(t, map[bool]string{false: "A Node shell's Pod may be left on node worker-1", true: "Privileged Pod left on node worker-1"}[comes], said.alerts[0].Presentation.Title)
 			assert.Len(t, recordedNames(t), map[bool]int{false: 0, true: 1}[comes], "one that never came is no Pod to remember")
 		})
 	}

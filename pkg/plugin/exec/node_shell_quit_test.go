@@ -274,7 +274,7 @@ func TestAForbiddenDeleteIsToldAndTheOthersAreStillRemoved(t *testing.T) {
 	require.Len(t, told.alerts, 1)
 	assert.Equal(t, "warning", told.alerts[0].Severity)
 	assert.Contains(t, told.alerts[0].Presentation.Title, "worker-1")
-	assert.Contains(t, told.alerts[0].Presentation.Message, "kubectl delete pod "+debugPodPrefix+"a-refused -n kube-system")
+	assert.Equal(t, debugPodPrefix+"a-refused · kube-system. It ends within 4 hours.", told.alerts[0].Presentation.Message)
 	require.NoError(t, activity.ValidateRequest("upsert-alert", told.alerts[0]), "the host takes it")
 }
 
@@ -421,7 +421,8 @@ func TestAnAlertEndsAsNotKnownWhereThePodMayNotBeRead(t *testing.T) {
 
 	require.Len(t, told.alerts, 1)
 	assert.Equal(t, "Not known whether a Pod is left on node worker-1", told.alerts[0].Presentation.Title)
-	assert.Equal(t, `Remove it with: kubectl --context 'it'\''s prod' delete pod `+shell.Name+" -n kube-system", told.alerts[0].Presentation.Message)
+	assert.Equal(t, "If there is one, it ends by itself.", told.alerts[0].Presentation.Message)
+	assert.Equal(t, `kubectl --context 'it'\''s prod' delete pod `+shell.Name+" -n kube-system", shell.removal())
 	assert.Equal(t, []string{alertKey(shell.Name)}, told.resolved)
 	assert.Empty(t, recordedNames(t))
 }
