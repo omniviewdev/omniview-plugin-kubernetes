@@ -13,7 +13,6 @@ import (
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	authenticationv1 "k8s.io/api/authentication/v1"
-	certificatesv1 "k8s.io/api/certificates/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,9 +28,6 @@ const (
 	editorScaleUpdate   = "kubernetes.scale-update.v1"
 	scaleReplicasAction = "kubernetes.scale-replicas.v1"
 )
-
-// certManagerApprovalAction approves or denies a cert-manager CertificateRequest.
-const certManagerApprovalAction = "kubernetes.cert-manager-approval.v1"
 
 func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	result := []sdkaction.Descriptor{}
@@ -79,16 +75,9 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		}
 	case "k8s:certificates.k8s.io/certificatesigningrequests":
 		if verbSliceContains(binding.Subresources["approval"].Verbs, "update") {
-			addProtocol(sdkaction.Descriptor{
-				ID: "kubernetes.csr-approval.v1", Label: "Update approval", Icon: "clipboard-check",
-				Group: "access", Order: 50, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
-				Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
-				Confirmation: &sdkaction.Confirmation{
-					Title:   "Decide certificate request {name}?",
-					Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
-					Label:   "Update Approval",
-				},
-			})
+			for _, descriptor := range certificateApprovalDescriptors() {
+				addProtocol(descriptor)
+			}
 		}
 	case "k8s:/nodes":
 		if verbSliceContains(binding.API.Verbs, "get") {
@@ -139,18 +128,10 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			})
 		}
 	case "k8s:cert-manager.io/certificaterequests":
-		// Approving decides who gets a certificate: it is in the access group, which the host asks about apart from editing.
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
-			addProtocol(sdkaction.Descriptor{
-				ID: certManagerApprovalAction, Label: "Update approval", Icon: "clipboard-check",
-				Group: "access", Order: 60, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
-				Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
-				Confirmation: &sdkaction.Confirmation{
-					Title:   "Decide certificate request {name}?",
-					Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
-					Label:   "Update Approval",
-				},
-			})
+			for _, descriptor := range certificateApprovalDescriptors() {
+				addProtocol(descriptor)
+			}
 		}
 	case "k8s:pkg.crossplane.io/providerrevisions", "k8s:pkg.crossplane.io/configurationrevisions", "k8s:pkg.crossplane.io/functionrevisions":
 		if verbSliceContains(binding.API.Verbs, "get") && verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "patch") {
@@ -307,11 +288,11 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
+	case editorReview, "kubernetes.service-account-token.v1", certificateApproveAction, certificateDenyAction, certificateAccessAction, "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
-	case scaleReplicasAction, editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", certManagerApprovalAction, crossplaneActivationProtocol, crossplaneApplyProtocol:
+	case scaleReplicasAction, editorScaleRead, editorScaleUpdate, "kubernetes.metrics.v1", "kubernetes.cert-manager.v1", crossplaneActivationProtocol, crossplaneApplyProtocol:
 		if client.DynamicClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes dynamic client is unavailable")
 		}
@@ -356,7 +337,9 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return serviceEndpoints(ctx, client, request, namespace)
 	case debugAccessAction:
 		return debugAccess(ctx, client, request, namespace)
-	case "kubernetes.cert-manager.v1", certManagerApprovalAction:
+	case certificateApproveAction, certificateDenyAction, certificateAccessAction:
+		return editorCertificateDecision(ctx, client, binding, request, namespace)
+	case "kubernetes.cert-manager.v1":
 		return editorCertManager(ctx, client, binding, request, namespace)
 	case crossplaneActivationProtocol:
 		return editorCrossplaneReview(ctx, client, binding, request)
@@ -430,39 +413,6 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 			return result, bindingErr
 		}
 		output = response
-	case "kubernetes.csr-approval.v1":
-		var body certificatesv1.CertificateSigningRequest
-		if err = json.Unmarshal(data, &body); err != nil {
-			return result, err
-		}
-		if body.Name != name || body.ResourceVersion == "" {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Approval requires exact name and observed resourceVersion")
-		}
-		current, getErr := client.KubeClient.CertificatesV1().CertificateSigningRequests().Get(ctx, name, metav1.GetOptions{})
-		if getErr != nil {
-			return result, getErr
-		}
-		if current.ResourceVersion != body.ResourceVersion || (request.Reference.Incarnation != nil && string(current.UID) != *request.Reference.Incarnation) {
-			return result, resourcev2.NewError("CONFLICT", "Certificate request changed")
-		}
-		if len(body.Status.Conditions) != 1 {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Choose one approval or denial condition")
-		}
-		condition := body.Status.Conditions[0]
-		if (condition.Type != certificatesv1.CertificateApproved && condition.Type != certificatesv1.CertificateDenied) || condition.Status != "True" {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Invalid approval condition")
-		}
-		for _, existing := range current.Status.Conditions {
-			if existing.Type == certificatesv1.CertificateApproved || existing.Type == certificatesv1.CertificateDenied || existing.Type == certificatesv1.CertificateFailed {
-				return result, resourcev2.NewError("CONFLICT", "Certificate request already decided")
-			}
-		}
-		if len(current.Status.Certificate) != 0 {
-			return result, resourcev2.NewError("CONFLICT", "Certificate request already issued")
-		}
-		current.Status.Conditions = append(current.Status.Conditions, condition)
-		output, err = client.KubeClient.CertificatesV1().CertificateSigningRequests().UpdateApproval(ctx, name, current, metav1.UpdateOptions{})
-		written, err = err == nil, writeoutcome.Mark(err, err)
 	case "kubernetes.pod-eviction.v1":
 		var body policyv1.Eviction
 		if err = json.Unmarshal(data, &body); err != nil {

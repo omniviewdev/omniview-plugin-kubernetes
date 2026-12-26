@@ -7,7 +7,6 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
@@ -29,43 +28,10 @@ func editorCertManager(ctx context.Context, client *clients.ClientSet, binding n
 	if current.GetResourceVersion() != revision || request.Reference.Incarnation != nil && string(current.GetUID()) != *request.Reference.Incarnation {
 		return resourcev2.Value{}, resourcev2.NewError("CONFLICT", "cert-manager object changed")
 	}
-	conditionType, reason, message := "", "", ""
-	switch {
-	case operation == "renew" && binding.GVR.Resource == "certificates":
-		conditionType, reason, message = "Issuing", "ManuallyTriggered", "Certificate re-issuance manually triggered"
-	case (operation == "approve" || operation == "deny") && binding.GVR.Resource == "certificaterequests":
-		if client.KubeClient == nil {
-			return resourcev2.Value{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes authorization client is unavailable")
-		}
-		issuer, _, _ := unstructured.NestedString(current.Object, "spec", "issuerRef", "name")
-		kind, _, _ := unstructured.NestedString(current.Object, "spec", "issuerRef", "kind")
-		group, _, _ := unstructured.NestedString(current.Object, "spec", "issuerRef", "group")
-		if group != "" && group != "cert-manager.io" {
-			return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "External issuer approval is not supported")
-		}
-		signer := "issuers.cert-manager.io/" + namespace + "." + issuer
-		if kind == "ClusterIssuer" {
-			signer = "clusterissuers.cert-manager.io/" + issuer
-		} else if kind != "" && kind != "Issuer" {
-			return resourcev2.Value{}, resourcev2.NewError("UNSUPPORTED", "Issuer kind is unsupported")
-		}
-		if issuer == "" {
-			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Issuer identity missing")
-		}
-		review, reviewErr := client.KubeClient.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{Group: "cert-manager.io", Resource: "signers", Name: signer, Verb: "approve"}}}, metav1.CreateOptions{})
-		if reviewErr != nil {
-			return resourcev2.Value{}, reviewErr
-		}
-		if !review.Status.Allowed || review.Status.Denied {
-			return resourcev2.Value{}, resourcev2.NewError("FORBIDDEN", "Signer approval is not permitted")
-		}
-		conditionType, reason, message = "Approved", "OmniviewApproval", "Certificate request approved"
-		if operation == "deny" {
-			conditionType, reason, message = "Denied", "OmniviewDenial", "Certificate request denied"
-		}
-	default:
+	if operation != "renew" || binding.GVR.Resource != "certificates" {
 		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Workflow does not match cert-manager target")
 	}
+	const conditionType, reason, message = "Issuing", "ManuallyTriggered", "Certificate re-issuance manually triggered"
 	conditions, _, err := unstructured.NestedSlice(current.Object, "status", "conditions")
 	if err != nil {
 		return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Invalid cert-manager conditions")
@@ -75,9 +41,6 @@ func editorCertManager(ctx context.Context, client *clients.ClientSet, binding n
 		condition, ok := raw.(map[string]any)
 		if !ok {
 			return resourcev2.Value{}, resourcev2.NewError("INVALID_REQUEST", "Invalid cert-manager condition")
-		}
-		if binding.GVR.Resource == "certificaterequests" && (condition["type"] == "Approved" || condition["type"] == "Denied") {
-			return resourcev2.Value{}, resourcev2.NewError("CONFLICT", "Certificate request already decided")
 		}
 		if condition["type"] != conditionType {
 			kept = append(kept, condition)

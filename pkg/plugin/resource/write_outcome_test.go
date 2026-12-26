@@ -89,8 +89,8 @@ func TestAnEditorWriteSaysWhenItsOutcomeIsNotKnown(t *testing.T) {
 	}{
 		"approve": {
 			"update", "certificatesigningrequests", csr, editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false),
-			resourcev2.ActionRequest{Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "csr"}}, Action: "kubernetes.csr-approval.v1",
-				Input: editorTestValue(t, map[string]any{"metadata": map[string]any{"name": "csr", "resourceVersion": "7"}, "status": map[string]any{"conditions": []any{map[string]any{"type": "Approved", "status": "True"}}}})},
+			resourcev2.ActionRequest{Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "csr"}}, Action: certificateApproveAction,
+				Input: editorTestValue(t, map[string]any{"resourceVersion": "7"})},
 		},
 		"evict": {
 			"create", "pods", pod, editorTestBinding("", "v1", "pods", "Pod", true),

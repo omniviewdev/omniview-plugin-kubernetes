@@ -178,7 +178,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		"k8s:apps/daemonsets":   {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
 		"k8s:apps/deployments":  {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
 		"k8s:apps/statefulsets": {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
-		"k8s:certificates.k8s.io/certificatesigningrequests": {"kubernetes.csr-approval.v1": sdkaction.EffectWrite},
+		"k8s:certificates.k8s.io/certificatesigningrequests": {"kubernetes.certificate-request-approve.v1": sdkaction.EffectWrite, "kubernetes.certificate-request-deny.v1": sdkaction.EffectWrite},
 		"k8s:cert-manager.io/certificates":                   {"kubernetes.cert-manager.v1": sdkaction.EffectWrite},
 		"k8s:pkg.crossplane.io/providerrevisions":            {"kubernetes.crossplane-apply.v1": sdkaction.EffectDestructive},
 	} {
@@ -243,7 +243,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		scaleUpdate,
 		discoveredAction(t, byType["k8s:/pods"], "kubernetes.pod-eviction.v1"),
 		discoveredAction(t, byType["k8s:/serviceaccounts"], "kubernetes.service-account-token.v1"),
-		discoveredAction(t, byType["k8s:certificates.k8s.io/certificatesigningrequests"], "kubernetes.csr-approval.v1"),
+		discoveredAction(t, byType["k8s:certificates.k8s.io/certificatesigningrequests"], "kubernetes.certificate-request-approve.v1"),
 		discoveredAction(t, byType["k8s:cert-manager.io/certificates"], "kubernetes.cert-manager.v1"),
 		discoveredAction(t, byType["k8s:metrics.k8s.io/pods"], "kubernetes.metrics.v1"),
 		discoveredAction(t, deploymentActions, "kubernetes.references.v1"),
