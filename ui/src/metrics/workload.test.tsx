@@ -215,7 +215,7 @@ describe('CPU and memory on the page of a workload', () => {
       return hourOfIt();
     };
 
-    expect(reading()).toMatchObject([{ id: 'history', loading: true, thresholds: [{ label: 'Request 100 mCPU' }, { label: 'Limit 500 mCPU' }] }]);
+    expect(reading()).toMatchObject([{ id: 'history', loading: true, thresholds: [{ label: 'Request 300 mCPU' }, { label: 'Limit 1.5 cores' }] }]);
     cleanup();
     host.phase = 'ready';
     host.waiting = false;
@@ -233,6 +233,28 @@ describe('CPU and memory on the page of a workload', () => {
     host.history.clear();
     host.pods = [];
     expect(hourOfIt()).toMatchObject([{ id: 'history-cpu', title: 'CPU, last hour · No points in the last hour' }, { id: 'history-memory', title: 'Memory, last hour · No points in the last hour' }]);
+  });
+
+  it('keeps the lines of its template, for the Pods it wants, on the hour of a workload that has no Pod', () => {
+    const workload = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web') }, spec: { replicas: 3, template: { spec: { containers: [{ name: 'app', resources }] } } } }, undefined, 'k8s:apps/deployments');
+    const lines = () => renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined })).result.current.sections
+      .flatMap((each) => (each.kind === 'chart' ? [each.thresholds?.map(({ label }) => label)] : []));
+    // None can be made (a quota), and then none are read yet: the card is as high either way, summed by the source or not.
+    host.pods = [];
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-20), 0.8], [t(10), 0.8]]));
+    }
+    expect(lines()).toEqual([['Request 300 mCPU', 'Limit 1.5 cores'], ['Request 192 MiB', 'Limit 384 MiB']]);
+    // The Rollout card stays when there is no Pod to count: a card that goes moves everything under it.
+    cleanup();
+    const rollout = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined })).result.current.sections.find(({ id }) => id === 'rollout');
+    expect(rollout).toMatchObject({ parts: [{ label: 'No Pods', value: 0 }] });
+
+    cleanup();
+    host.phase = 'reading';
+    host.waiting = true;
+    host.history.clear();
+    expect(lines()).toEqual([['Request 300 mCPU', 'Limit 1.5 cores'], ['Request 192 MiB', 'Limit 384 MiB']]);
   });
 
   it('says from when it knows, where the source knows less than the hour', () => {

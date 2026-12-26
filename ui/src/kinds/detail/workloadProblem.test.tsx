@@ -252,6 +252,14 @@ describe('a broken workload says why', () => {
     expect(rows).toMatchObject([{ word: 'FailedCreate', subject: 'ReplicaFailure', detail: 'exceeded quota: shop, requested: pods=1', note: refused.message }]);
   });
 
+  it('holds one place while the Pods are read where a quota has let none be made, the row the refusal then takes', () => {
+    const refused = { type: 'ReplicaFailure', status: 'True', reason: 'FailedCreate', message: 'pods "web-7d9-x" is forbidden: exceeded quota: shop, requested: pods=1' };
+    read.unread = true;
+
+    expect(problem(sections(deployment({ unavailableReplicas: 2, conditions: [unavailable[0], refused] })))!.rows).toHaveLength(1);
+    read.unread = false;
+  });
+
   it('looks for the Pods of a rollout that is stuck beside old Pods that are ready', () => {
     read.pods = [pod('web-7d9-new')];
 

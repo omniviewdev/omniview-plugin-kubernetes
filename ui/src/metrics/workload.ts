@@ -176,19 +176,25 @@ const charted = (charts: readonly DetailSection[], without: ReadonlyArray<{ read
   return [...charts, { id: 'history', kind: 'kv', title: 'Last hour', priority: HISTORY_PRIORITY, rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })) }];
 };
 
-/** A chart of a workload's hour with nothing drawn, with the lines of its running Pods, or of its template while those are not known: it is as high as the one with readings. */
-function unread(workload: HostRecord, pods: readonly HostRecord[] | undefined | null) {
-  const of = pods ?? [{ ...workload, record: { ...workload.record, body: member(member(workload.record.body, 'spec'), 'template') } } as HostRecord];
-  return (resource: (typeof RESOURCES)[number]) => historyChart(resource, [], together(of, 'requests', resource.id), together(of, 'limits', resource.id), '');
+/**
+ * The request and the limit across a workload's hour: of its running Pods, and where it has none, or they are not read yet, of its template for the Pods it is to have. A chart is higher with them than without, so they stand from the first frame.
+ */
+function linesOf(workload: HostRecord, pods: readonly HostRecord[] | undefined | null, desired: number) {
+  const running = pods !== undefined && pods !== null && pods.length > 0;
+  const of = running ? pods : [{ ...workload, record: { ...workload.record, body: member(member(workload.record.body, 'spec'), 'template') } } as HostRecord];
+  const times = running ? 1 : Math.max(desired, 1);
+  return (field: 'requests' | 'limits', resource: 'cpu' | 'memory'): number | undefined => {
+    const one = together(of, field, resource);
+    return one === undefined ? undefined : one * times;
+  };
 }
 
 /**
  * The charts of the last hour. This is the one place that says whose hour is drawn: what the source summed for the workload where it knows its Pods' owners, else the sum of the Pods of now, which `alone` asked.
  */
-function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefined>, workload: HostRecord, pods: readonly HostRecord[] | undefined | null, alone: Asked, off: boolean, two: boolean): readonly DetailSection[] {
+function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefined>, lines: ReturnType<typeof linesOf>, pods: readonly HostRecord[] | undefined | null, alone: Asked, off: boolean, two: boolean): readonly DetailSection[] {
   const mark = off ? ' · live metrics off' : '';
-  const running = pods ?? [];
-  const bare = unread(workload, pods);
+  const bare = (resource: (typeof RESOURCES)[number]) => historyChart(resource, [], lines('requests', resource.id), lines('limits', resource.id), '');
   /** One line in place of the charts, or both of them saying it where two are expected. */
   const said = (words: string, of = words): readonly DetailSection[] =>
     two ? RESOURCES.map((resource) => emptyChart(bare(resource), of)) : [kv('history', 'Last hour', 'History', words, HISTORY_PRIORITY)];
@@ -215,7 +221,7 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
       }
 
       const drawn = [...points].map(([timeMs, value]) => ({ timeMs, value }));
-      charts.push(historyChart(resource, drawn, together(running, 'requests', resource.id), together(running, 'limits', resource.id), `${from(points)}${mark}`));
+      charts.push(historyChart(resource, drawn, lines('requests', resource.id), lines('limits', resource.id), `${from(points)}${mark}`));
     });
     return charted(charts, without);
   }
@@ -353,7 +359,7 @@ export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload:
   const changedAt = useChangedAt(of, listed);
   const tooFull = whole === 'summed' && foreign(answers[RESOURCES.length], listed?.has, changedAt);
   const where = workload === undefined ? '' : `${pluginID}\n${workload.route.connection}`;
-  const hour = workload === undefined ? [] : tooFull ? overfull(pods ?? []) : history(whole, ofWorkload, workload, pods, alone, off, drawsTwo(where));
+  const hour = workload === undefined ? [] : tooFull ? overfull(pods ?? []) : history(whole, ofWorkload, linesOf(workload, pods, desiredOf(kind, workload)), pods, alone, off, drawsTwo(where));
   useHourSeen(where, hour);
   // Switched off, or while the Pods of now are asked again, the page keeps the hour it drew.
   const drawn = hour.some((section) => section.kind === 'chart' && section.series.some(({ points }) => points.length > 0));
