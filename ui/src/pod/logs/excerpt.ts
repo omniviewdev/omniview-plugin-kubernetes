@@ -28,7 +28,7 @@ function footOfTrace() {
   };
 }
 
-function stateOf({ state, cause, stalled, sources }: LogSessionSnapshot, wrote: boolean): ExcerptState {
+export function stateOf({ state, cause, stalled, sources }: LogSessionSnapshot, wrote: boolean): ExcerptState {
   const failed = sources.find(source => source.state === 'failed'), broken = state === 'failed' || stalled !== undefined || failed !== undefined;
   if (broken && [cause?.failureClass, stalled?.failureClass, failed?.code].some(code => code !== undefined && REFUSED.includes(code))) return 'denied';
   if (wrote) return 'lines';

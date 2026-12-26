@@ -44,6 +44,11 @@ describe('the Problem section', () => {
     expect(said('\u001b[33mPASSWORD\u001b[0m=\u001b[31mhunter2\u001b[0m \u001b[2mretrying\u001b[0m').detail).toBe('PASSWORD=\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022 retrying');
   });
 
+  it('draws no control character and no mark that turns the text around', () => {
+    expect(said('\u0007re\u202edner\u202c \u2066done\u2069\u200f \u0000ok').detail).toBe('redner done ok');
+    expect(said('pass\u200bword=hunter2').detail).toBe('password=\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022');
+  });
+
   it('says one row for conditions that say the same, Ready first and as bad as the worst', () => {
     const unknown = (type: string) => ({ type, status: 'Unknown', reason: 'NodeStatusUnknown', message: 'Kubelet stopped posting node status.', lastTransitionTime: AT });
     const found = conditionProblems(conditionRows([unknown('MemoryPressure'), unknown('DiskPressure'), unknown('Ready')]));

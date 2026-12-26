@@ -1,12 +1,12 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { Problem } from '../../kinds/detail/problemSection';
 import { readable } from '../../podspec/command';
 import { podDetail } from '../data/object';
 import type { PodProblems } from '../overview/problems';
 
-import { FRAME } from './excerpt';
+import { FRAME, stateOf } from './excerpt';
 import { openPodExcerpt } from './target';
 
 // The last thing a stopped container said, one line of it, in the row of its problem: the same words on the Pod's page and on the page of its workload. Where the Pod's status has words of its own (a termination
@@ -26,6 +26,7 @@ type LastLineSubject = {
 
 const MOST = 1000;
 const NONE: ReadonlyMap<string, string> = new Map();
+const DENIED = 'You may not read the logs of this Pod.';
 
 /** A Pod as a page holds it, and what is wrong with it (`podProblems`). */
 export type WrongPod = { readonly record: HostRecord; readonly found: PodProblems };
@@ -54,54 +55,78 @@ export function useCrashWords(plugin: string, pods: readonly WrongPod[]): readon
   });
 }
 
+/** Reads the last line of one container and tells it, until it is closed. */
+function lastLine(plugin: string, { record, name, container, previous }: LastLineSubject, tell: (line: string) => void): () => void {
+  const session = openPodExcerpt({ plugin, record, name, container, previous, follow: false });
+  let said: string | undefined;
+  let framed: string | undefined;
+  const take = () => {
+    for (let batch = session.read(MOST); ; batch = session.read(MOST)) {
+      for (const line of batch.lines) {
+        const text = readable(line.text);
+        if (line.origin === 'system' || text.trim() === '') {
+          continue;
+        }
+
+        framed = text;
+        if (!FRAME.test(text)) {
+          said = text;
+        }
+      }
+
+      if (batch.held === 0) break;
+    }
+
+    const last = said ?? framed ?? (stateOf(session.getSnapshot(), false) === 'denied' ? DENIED : undefined);
+    if (last !== undefined) {
+      tell(last);
+    }
+  };
+  const leave = session.subscribe(take);
+  take();
+  return () => {
+    leave();
+    void session.close().catch(() => undefined);
+  };
+}
+
 function useLastLines(plugin: string, subjects: readonly LastLineSubject[]): ReadonlyMap<string, string> {
   const wanted = subjects.map(({ key, end }) => `${key}${String(end)}`).join('\n');
-  // The sessions are opened for another set of ends, and not for another version of the same Pods.
+  // The sessions are looked at again for another set of ends, and not for another version of the same Pods.
   const [asked, setAsked] = useState({ wanted, subjects });
   if (asked.wanted !== wanted) {
     setAsked({ wanted, subjects });
   }
 
   const [lines, setLines] = useState(NONE);
+  // What is open, by the end of the container it reads: an end that is read already is not read again when another changes.
+  const open = useRef(new Map<string, () => void>());
   useEffect(() => {
-    const closes = asked.subjects.map(({ key, record, name, container, previous }) => {
-      const session = openPodExcerpt({ plugin, record, name, container, previous, follow: false });
-      let said: string | undefined;
-      let framed: string | undefined;
-      const take = () => {
-        for (let batch = session.read(MOST); ; batch = session.read(MOST)) {
-          for (const line of batch.lines) {
-            const text = readable(line.text);
-            if (line.origin === 'system' || text.trim() === '') {
-              continue;
-            }
-
-            framed = text;
-            if (!FRAME.test(text)) {
-              said = text;
-            }
-          }
-
-          if (batch.held === 0) break;
-        }
-
-        const last = said ?? framed;
-        if (last !== undefined) {
-          setLines((held) => (held.get(key) === last ? held : new Map(held).set(key, last)));
-        }
-      };
-      const leave = session.subscribe(take);
-      take();
-      return () => {
-        leave();
-        void session.close().catch(() => undefined);
-      };
-    });
-    return () => {
-      closes.forEach((close) => {
+    const ends = new Map(asked.subjects.map((subject) => [`${subject.key}${String(subject.end)}`, subject]));
+    for (const [end, close] of open.current) {
+      if (!ends.has(end)) {
         close();
-      });
-    };
+        open.current.delete(end);
+      }
+    }
+
+    for (const [end, subject] of ends) {
+      if (!open.current.has(end)) {
+        open.current.set(end, lastLine(plugin, subject, (line) => {
+          setLines((held) => (held.get(subject.key) === line ? held : new Map(held).set(subject.key, line)));
+        }));
+      }
+    }
   }, [asked, plugin]);
+  useEffect(() => {
+    const reads = open.current;
+    return () => {
+      for (const close of reads.values()) {
+        close();
+      }
+
+      reads.clear();
+    };
+  }, []);
   return lines;
 }

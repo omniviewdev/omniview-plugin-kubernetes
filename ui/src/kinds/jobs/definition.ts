@@ -173,10 +173,12 @@ export const jobDefinition: KindDefinition<JobRow> = {
     useSections: workloadProblem({
       kind: 'Job',
       wanted: (spec) => count(member(spec, 'parallelism')) ?? 1,
-      // A Job that completed is done, whatever failed on the way.
-      broken: (_spec, status) =>
-        objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Complete' && condition.status === 'True') !== true &&
-        ((count(member(status, 'failed')) ?? 0) > 0 || (count(member(status, 'ready')) ?? 0) < (count(member(status, 'active')) ?? 0)),
+      // A Job that completed is done, and one whose Pods run as they should is well, whatever failed on the way.
+      broken: (_spec, status) => {
+        const active = count(member(status, 'active')) ?? 0;
+        const done = objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Complete' && condition.status === 'True') === true;
+        return !done && (active === 0 ? (count(member(status, 'failed')) ?? 0) > 0 : (count(member(status, 'ready')) ?? 0) < active);
+      },
       faults: (conditions) => conditions?.filter(({ type }) => type === 'Failed'),
     }),
     useSessions: workloadSessions({ kind: () => jobDefinition, primaryLogs: true, podCounts: jobPodCounts, running: jobRunningCounts, template: readTemplate }),

@@ -12,14 +12,14 @@ import { useKindSource } from '../useKindRows';
 
 import { hostRecord } from '../testing';
 
-const read = vi.hoisted(() => ({ pods: [] as unknown[], heard: [] as unknown[], lines: {} as Record<string, readonly string[]> }));
+const read = vi.hoisted(() => ({ none: [] as unknown[], pods: [] as unknown[], heard: [] as unknown[], lines: {} as Record<string, readonly string[]>, denied: { pods: false, logs: false } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof import('@omniviewdev/runtime/ui/v2')>()),
   useSignalEvents: ({ enabled }: { enabled: boolean }) => ({ events: enabled ? read.heard : [] }),
 }));
 vi.mock('../useKindRows', async (importActual) => ({
   ...(await importActual<typeof import('../useKindRows')>()),
-  useKindSource: vi.fn(() => ({ collection: { data: read.pods } })),
+  useKindSource: vi.fn(() => ({ target: { error: null }, collection: { data: read.denied.pods ? read.none : read.pods, state: { phase: read.denied.pods ? 'denied' : 'ready' } } })),
 }));
 vi.mock('../../pod/logs/target', async (importActual) => ({
   ...(await importActual<typeof import('../../pod/logs/target')>()),
@@ -32,6 +32,7 @@ vi.mock('../../pod/logs/target', async (importActual) => ({
         return { lines: taken, held: 0 };
       },
       subscribe: () => () => undefined,
+      getSnapshot: () => (read.denied.logs ? { state: 'failed', cause: { failureClass: 'FORBIDDEN' }, sources: [] } : { state: 'ended', sources: [] }),
       close: async () => undefined,
     };
   }),
@@ -76,6 +77,7 @@ beforeEach(() => {
   read.pods = [];
   read.heard = [];
   read.lines = {};
+  read.denied = { pods: false, logs: false };
   vi.mocked(openPodExcerpt).mockClear();
   vi.mocked(useKindSource).mockClear();
 });
@@ -232,5 +234,62 @@ describe('a broken workload says why', () => {
     });
     expect(problem(page)).toBeUndefined();
     vi.useRealTimers();
+  });
+
+  it.each([
+    ['StatefulSet', statefulSetDefinition, 'k8s:apps/statefulsets'],
+    ['Deployment', deploymentDefinition, 'k8s:apps/deployments'],
+  ] as const)('says that the Pods of a %s may not be listed, and still what the cluster said of making them', (kind, definition, type) => {
+    read.denied.pods = true;
+    read.heard = [{ id: 'e', at: 2, severity: 'warning', reason: 'FailedCreate', message: 'create Pod web-0 failed error: pods "web-0" is forbidden: exceeded quota' }];
+
+    const rows = problem(sections({ definition, type, spec: { replicas: 1 }, status: { replicas: 0 } }))!.rows;
+
+    expect(rows.map(({ word, subject, detail }) => [word, subject, detail])).toEqual([
+      ['Forbidden', 'Pods', 'You may not list Pods in this namespace.'],
+      ['FailedCreate', kind, 'exceeded quota'],
+    ]);
+  });
+
+  it('says that a log may not be read, and draws no empty line for it', () => {
+    read.denied.logs = true;
+    read.pods = [pod('web-7d9-aaa')];
+
+    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'You may not read the logs of this Pod.' }]);
+  });
+
+  it('shows no trouble of a Job that runs well after tries that failed', () => {
+    read.pods = [pod('web-a', { phase: 'Failed', containerStatuses: [{ name: 'app', ready: false, state: { terminated: { exitCode: 1, reason: 'Error' } } }] }, { kind: 'Job', name: 'web', uid: 'w1' })];
+
+    expect(problem(sections({ definition: jobDefinition, type: 'k8s:batch/jobs', spec: {}, status: { active: 1, ready: 1, failed: 2 } }))).toBeUndefined();
+    expect(useKindSource).not.toHaveBeenCalled();
+  });
+
+  it('says what the kubelet said of a probe that fails, and for a container a probe killed that and not its last line', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-01-01T00:05:00Z') });
+    const startedAt = '2026-01-01T00:00:00Z';
+    read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 0, state: { running: { startedAt } } }] })];
+    read.heard = [{ id: 'u', at: 3, severity: 'warning', reason: 'Unhealthy', message: 'Readiness probe failed: HTTP probe failed with statuscode: 503' }];
+    expect(problem(sections(deployment({ unavailableReplicas: 1, conditions: [] })))!.rows).toMatchObject([{ word: 'Not ready', detail: 'Readiness probe failed: HTTP probe failed with statuscode: 503' }]);
+
+    read.pods = [pod('web-7d9-bbb', { phase: 'Running', containerStatuses: [{ ...crashing, lastState: { terminated: { exitCode: 137, reason: 'Error' } } }] })];
+    read.heard = [{ id: 'l', at: 3, severity: 'warning', reason: 'Unhealthy', message: 'Liveness probe failed: Get "http://10.0.0.1/healthz": context deadline exceeded' }];
+    read.lines = { 'web-7d9-bbb': ['GET /shop 200'] };
+    expect(problem(sections(deployment()))!.rows).toMatchObject([{ word: 'CrashLoopBackOff', detail: 'Liveness probe failed: Get "http://10.0.0.1/healthz": context deadline exceeded' }]);
+    vi.useRealTimers();
+  });
+
+  it('reads again only the log of the container that stopped again', () => {
+    const at = (restartCount: number) => ({ phase: 'Running', containerStatuses: [{ ...crashing, restartCount }] });
+    read.pods = [pod('web-7d9-a', at(5)), pod('web-7d9-b', at(5))];
+    const page = sections(deployment());
+    expect(openPodExcerpt).toHaveBeenCalledTimes(2);
+
+    read.pods = [read.pods[0], pod('web-7d9-b', at(6))];
+    act(() => {
+      page.show(deployment());
+    });
+
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => asked.name)).toEqual(['web-7d9-a', 'web-7d9-b', 'web-7d9-b']);
   });
 });

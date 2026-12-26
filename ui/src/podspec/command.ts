@@ -105,8 +105,12 @@ const READ = 4096;
 // oxlint-disable-next-line no-control-regex -- what is looked for is the escape character
 const ESCAPES = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)?|.)/g;
 
-/** The start of a text as a person reads it, before it is covered: without the codes that would stand between a name and what it is given. */
-export const readable = (text: string): string => text.slice(0, READ).replace(ESCAPES, '');
+/** Control characters but the tab and the line's end, and the marks that turn a text around or stand in it unseen. */
+// oxlint-disable-next-line no-control-regex -- what is looked for is the control characters
+const UNSEEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** The start of a text as a person reads it, before it is covered: without what would stand unseen between a name and what it is given. */
+export const readable = (text: string): string => text.slice(0, READ).replace(ESCAPES, '').replace(UNSEEN, '');
 
 /** A text of many words, a log line or a message, with the mask where it holds a credential, by the same rule as a command line. */
 export function coveredText(text: string): string {
