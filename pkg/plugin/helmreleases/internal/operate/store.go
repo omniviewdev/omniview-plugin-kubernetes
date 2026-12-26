@@ -328,7 +328,7 @@ func createRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 				r.wrote(held)
 				return held, nil
 			}
-			return none, apierrors.NewAlreadyExists(schema.GroupResource{}, name)
+			return none, refusedAfter(unanswered, apierrors.NewAlreadyExists(schema.GroupResource{}, name))
 		}
 		if !r.pause(n) {
 			return none, fmt.Errorf("%w: %w", errUnsure, err)
@@ -365,7 +365,8 @@ func updateRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 			return none, refusedAfter(unanswered, apierrors.NewConflict(schema.GroupResource{}, name, errors.New("another client changed it")))
 		case failed == nil: // It is ours, and this write is not there yet.
 			r.seen[name] = held.GetResourceVersion()
-			err = fmt.Errorf("the record is not written: %w", err)
+			// A lost try may still land: the last refusal does not say that nothing was written.
+			err = refusedAfter(unanswered, fmt.Errorf("the record is not written: %w", err))
 		default:
 			err = fmt.Errorf("%w: %w", errUnsure, err)
 		}

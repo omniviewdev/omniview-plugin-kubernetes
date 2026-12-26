@@ -222,7 +222,15 @@ func editorSafeError(err error) error {
 	}
 	var unknown interface{ ActionOutcomeUnknown() bool }
 	if errors.As(err, &unknown) && unknown.ActionOutcomeUnknown() {
-		return writeoutcome.Unknown(editorErrorText(err, "It is not known whether this was done. Check before you try again."))
+		const unsure = "It is not known whether this was done. Check before you try again."
+		// One that was cut short may have been made like any other, and says it in the same words.
+		for cut, code := range map[error]string{context.Canceled: "CANCELLED", context.DeadlineExceeded: "TIMEOUT"} {
+			var safe *resourcev2.ResourceOperationError
+			if errors.Is(err, cut) && !errors.As(err, &safe) {
+				return writeoutcome.Unknown(resourcev2.NewError(code, unsure))
+			}
+		}
+		return writeoutcome.Unknown(editorErrorText(err, unsure))
 	}
 	return editorErrorText(err, "Kubernetes rejected or could not complete this operation")
 }
