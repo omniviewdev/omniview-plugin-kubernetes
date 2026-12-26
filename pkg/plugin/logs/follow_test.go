@@ -766,3 +766,32 @@ func TestAContainerReplacedBeforeTheStatusSaysSoIsReadFromThePreviousLog(t *test
 	}
 	assert.Zero(t, r.podGets(), "the previous log told it: no Pod was read")
 }
+
+// The SDK opens an instance again after its stream ended and before the pod watch has told of the next: the log under the name is the next container's by then, and
+// the old one, which wrote nothing, left nothing in the previous log to tell by. The next container is not read as the old one.
+func TestAContainerThatWroteNothingIsNotFollowedIntoTheNextOneWhileTheWatchLags(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	id := idOf("web-1", "app")
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	r.h.WaitState(id, logsv2.StateStreaming)
+	first := c.current
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	next := webPod("web-1", restarted("app", 2, "OOMKilled", 137))
+	r.api.setPods(next)
+	first.end()
+	// The old log is followed, its end is followed by a read of the previous log, and then the old instance is opened again, a third read: the watch has said nothing.
+	r.advances("the old instance to be opened again", func() bool {
+		return len(r.reads("web-1")) >= 3 && (len(r.h.Texts(id)) >= 2 || r.h.State(id) == logsv2.StateReconnecting)
+	})
+	pods.Modify(next)
+
+	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 3 })
+	r.h.Advance(time.Minute)
+	got := r.h.Texts(id)
+	require.Len(t, got, 3, "%q", got)
+	assert.Contains(t, got[0], "restarted: OOMKilled")
+	assert.Contains(t, got[1], "second 000001")
+}

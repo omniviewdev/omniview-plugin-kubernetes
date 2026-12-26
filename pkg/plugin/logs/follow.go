@@ -62,6 +62,8 @@ type podReads struct {
 	flights map[string]*podRead
 	// holds are the openings that are not made again for a while (hold).
 	holds map[string]heldOpening
+	// over are the containers, by their instance, whose followed stream has ended, and when (ended).
+	over map[string]time.Time
 }
 
 // heldOpening is an opening that is not made again before until; the next time it is held, for twice wait.
@@ -78,11 +80,39 @@ const (
 	longestHold = 5 * time.Minute
 )
 
+// instanceKey is one container: the instance of a container of a Pod.
+func instanceKey(req openRequest) string {
+	t := req.target
+	return t.origin.connection + "/" + t.namespace + "/" + t.pod + "/" + t.container + "/" + req.instance
+}
+
 // holdKey is one opening of one container: the same again only where the last one delivered nothing.
 func holdKey(req openRequest) string {
-	t := req.target
-	return t.origin.connection + "/" + t.namespace + "/" + t.pod + "/" + t.container + "/" + req.instance + "/" +
-		strconv.FormatInt(req.resume.After.UnixNano(), 10) + "/" + strconv.Itoa(req.resume.SkipAt)
+	return instanceKey(req) + "/" + strconv.FormatInt(req.resume.After.UnixNano(), 10) + "/" + strconv.Itoa(req.resume.SkipAt)
+}
+
+// ended notes that a followed stream of the container has ended: one that is opened again is asked about first, whether it delivered a
+// line or none. What ended longer ago than the longest hold is forgotten.
+func (r *podReads) ended(key string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for other, at := range r.over {
+		if now.Sub(at) > longestHold {
+			delete(r.over, other)
+		}
+	}
+	if r.over == nil {
+		r.over = map[string]time.Time{}
+	}
+	r.over[key] = now
+}
+
+// hasEnded says that a followed stream of the container has ended before.
+func (r *podReads) hasEnded(key string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ended := r.over[key]
+	return ended
 }
 
 // held says that the opening was made a short while ago, and is not to be made again yet.
@@ -371,6 +401,7 @@ func (f *containerFollow) over(cause error, partial []byte) {
 		return
 	}
 	f.ended = f.k.gets.mark()
+	f.k.gets.ended(instanceKey(f.req), f.k.clock.Now())
 	f.pursue(cause, partial)
 }
 
@@ -683,7 +714,8 @@ func (f *containerFollow) wait(d time.Duration) bool {
 // opened is the stream of a followed container as it was opened: body where the name still stands for that container. Where another stands there, it is the
 // previous log, where that is the container's, or the line that says of the gap for a stream that resumes; a first open with neither is one to try again. pod
 // is the Pod as it was read after body was opened, where the source is of one Pod. Without it, one is read only where the pod watch does not know the
-// container, or still names it for a stream that is opened again: the watch may be late, also in saying that it exited.
+// container, or still names it for a stream that is opened again (it has a point to resume from, or a stream of it has ended before): the watch may be late, also
+// in saying that it exited. A container that wrote nothing has no point and may leave no previous log to tell by, and the log under its name is the next one's.
 func (f *containerFollow) opened(body io.ReadCloser, pod *corev1.Pod) (io.ReadCloser, error) {
 	f.uid = f.req.pod
 	fate, known := f.seen()
@@ -693,7 +725,7 @@ func (f *containerFollow) opened(body io.ReadCloser, pod *corev1.Pod) (io.ReadCl
 		if told, ok := fateInPod(pod, f.req.target.container); ok {
 			fate, known, read = told, true, true
 		}
-	case !known || f.req.resume != nil && fate.instance == f.req.instance:
+	case !known || fate.instance == f.req.instance && (f.req.resume != nil || f.k.gets.hasEnded(instanceKey(f.req))):
 		// A Pod that cannot be read says nothing of its containers: what the watch has told, or the log by name, is what there is.
 		f.ended = f.k.gets.mark()
 		if told, ok, _ := f.look(); ok {
