@@ -224,6 +224,8 @@ type getter struct {
 	cached discovery.CachedDiscoveryInterface
 	mapper meta.RESTMapper
 	err    error
+	// like has the same discovery.
+	like *getter
 }
 
 func newGetter(config *rest.Config, transport http.RoundTripper, namespace string) *getter {
@@ -233,6 +235,11 @@ func newGetter(config *rest.Config, transport http.RoundTripper, namespace strin
 
 func (g *getter) discover() {
 	g.once.Do(func() {
+		if g.like != nil {
+			g.like.discover()
+			g.cached, g.mapper, g.err = g.like.cached, g.like.mapper, g.like.err
+			return
+		}
 		found, err := discovery.NewDiscoveryClientForConfigAndClient(g.config, g.client)
 		if err != nil {
 			g.err = err
@@ -280,6 +287,7 @@ func newLane(ends context.Context, from way.Looking, namespace string) *lane {
 	out := &lane{gate: g, getter: newGetter(from.Config(), g, namespace)}
 	out.client = helmClient(out.getter)
 	out.plain = newGetter(from.Config(), &gate{base: from.Transport(), ends: ends}, namespace)
+	out.plain.like = out.getter
 	return out
 }
 
