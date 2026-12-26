@@ -5,6 +5,7 @@ package launch
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -41,7 +43,11 @@ func run(socket, id, limit, program string, args []string) int {
 	if err != nil {
 		return 1
 	}
-	told := make(chan struct{})
+	// The time that the computer sleeps does not count, on macOS and Linux.
+	ctx, end := context.WithTimeout(context.Background(), longest)
+	defer end()
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	report := func(byte) {}
 	// Without the plugin at the other end the program runs all the same, up to the limit.
 	if conn, err := net.DialTimeout("unix", socket, 5*time.Second); err == nil {
@@ -49,44 +55,38 @@ func run(socket, id, limit, program string, args []string) int {
 			report = func(what byte) { _, _ = conn.Write([]byte{what}) }
 			go func() {
 				_, _ = conn.Read(make([]byte, 1)) // It says nothing, and closes when the program is to end or when it is gone itself.
-				close(told)
+				end()
 			}()
 		}
 	}
-	cmd := exec.Command(program, args...)
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
 	// The output is copied and not handed on: client-go reads until nobody holds it any more, and a child can hold it for good after the program ended.
-	cmd.Stdout, cmd.WaitDelay = struct{ io.Writer }{os.Stdout}, patience
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, ending...)
-	apart(cmd)
+	cmd.Stdout = struct{ io.Writer }{os.Stdout}
+	// This one process is ended, and nothing that it started: that can be the browser in which a person reads on, and no list tells it from the login.
+	cmd.Cancel = func() error {
+		if cmd.Process.Signal(syscall.SIGTERM) != nil {
+			return cmd.Process.Kill() // Windows can ask no process to end.
+		}
+		return nil
+	}
+	cmd.WaitDelay = patience
 	if err := cmd.Start(); err != nil {
 		var missing *exec.Error
-		if errors.As(err, &missing) || errors.Is(err, fs.ErrNotExist) {
+		switch {
+		case ctx.Err() != nil:
+		case errors.As(err, &missing), errors.Is(err, fs.ErrNotExist):
 			report(notFound)
-		} else {
+		default:
 			report(notRun)
 		}
 		return 1
 	}
-	ended := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(ended)
-	}()
-	// The time that the computer sleeps does not count, on macOS and Linux.
-	over := time.NewTimer(longest)
-	defer over.Stop()
-	select {
-	case <-ended:
-		return codeOf(cmd.ProcessState) // What it left behind, such as a browser, is left alone.
-	case <-told:
-	case <-signals:
-	case <-over.C:
+	_ = cmd.Wait()
+	if status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal())
 	}
-	end(cmd.Process.Pid)
-	<-ended
-	return codeOf(cmd.ProcessState)
+	return cmd.ProcessState.ExitCode()
 }
 
 // ErrNotFound is a program that is not there, and ErrNotRun one that the system does not run.
@@ -127,6 +127,13 @@ func (p *Program) Begin() (done func()) {
 		defer p.mu.Unlock()
 		p.begun, p.ending = false, false
 	}
+}
+
+// Runs says whether the program may be running.
+func (p *Program) Runs() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.begun || p.conn != nil
 }
 
 // End ends the program that runs now, and says whether there is one that may run. It does not wait.

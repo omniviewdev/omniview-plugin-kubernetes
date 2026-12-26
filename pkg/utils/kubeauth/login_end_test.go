@@ -3,6 +3,7 @@
 package kubeauth
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -50,7 +51,7 @@ func TestAStopEndsALoginProgramThatNeverEnds(t *testing.T) {
 		"that waits for a child":            {"echo $$ >> PIDS; sleep 300 & echo $! >> PIDS; wait", 2},
 		"that does not want to end":         {"trap '' TERM; echo $$ >> PIDS; while :; do sleep 0.1; done", 1},
 		"that puts another in its place":    {"echo $$ >> PIDS; exec sleep 300", 1},
-		"whose child holds on to its pipes": {"(trap '' TERM; sleep 300; :) & echo $! >> PIDS; echo $$ >> PIDS; wait", 2},
+		"whose child holds on to its pipes": {"echo $$ >> PIDS; (trap '' TERM; exec sleep 300) & echo $! >> PIDS; wait", 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -84,8 +85,9 @@ func TestAStopEndsALoginProgramThatNeverEnds(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Fatal("the program still runs")
 			}
-			for _, pid := range pids() {
-				require.Eventually(t, func() bool { return !alive(pid) }, 5*time.Second, 10*time.Millisecond)
+			require.False(t, alive(pids()[0]))
+			for _, child := range pids()[1:] {
+				require.True(t, alive(child), "what it started is not known, and stays")
 			}
 			require.Equal(t, 2, server.runs(t))
 		})
@@ -304,23 +306,20 @@ func TestAProgramIsLookedForInThePathOfThePlugin(t *testing.T) {
 	require.NoError(t, list(t.Context(), start(t, server.kubeconfig(t, map[string]any{"exec": user}, "x"), "x").pages.Clientset))
 }
 
-// A person reads on in the browser that the login opened, whichever way it was opened.
+// A person reads on in the browser that the login opened, whichever way it was opened and whatever it is called.
 func TestTheEndOfALoginClosesNoBrowser(t *testing.T) {
-	for name, how := range map[string]string{
-		"by an opener that waits for it": "xdg-open",
-		"by an opener that goes":         "xdg-open-and-go",
-		"by itself":                      "firefox",
+	stays := "sleep 300 & echo $! > PAGE"
+	for name, c := range map[string]struct{ script, lines string }{
+		"by an opener that waits for it": {"xdg-open", stays + "; wait"},
+		"by an opener that goes":         {"open", stays},
+		"by its path":                    {"Google Chrome", "echo $$ > PAGE; while :; do sleep 0.2; done"},
+		"that nobody has heard of":       {"zen", "echo $$ > PAGE; while :; do sleep 0.2; done"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := newSignedIn(t)
 			page := filepath.Join(server.dir, "page")
-			for script, lines := range map[string]string{
-				"xdg-open":        "sleep 300 >/dev/null 2>&1 & echo $! > " + page + "; wait",
-				"xdg-open-and-go": "sleep 300 >/dev/null 2>&1 & echo $! > " + page,
-				"firefox":         "echo $$ > " + page + "; while :; do sleep 0.2; done",
-			} {
-				require.NoError(t, os.WriteFile(filepath.Join(server.dir, script), []byte("#!/bin/sh\n"+lines+"\n"), 0o700))
-			}
+			script := filepath.Join(server.dir, c.script)
+			require.NoError(t, os.WriteFile(script, []byte("#!/bin/sh\n"+strings.ReplaceAll(c.lines, "PAGE", page)+"\n"), 0o700))
 			browser := func() int {
 				text, _ := os.ReadFile(page)
 				pid, _ := strconv.Atoi(strings.TrimSpace(string(text)))
@@ -331,17 +330,15 @@ func TestTheEndOfALoginClosesNoBrowser(t *testing.T) {
 					_ = syscall.Kill(pid, syscall.SIGKILL)
 				}
 			})
-			pids := server.waits(t, filepath.Join(server.dir, how)+" https://login & sleep 300 & echo $$ $! >> PIDS; wait")
+			pids := server.waits(t, "'"+script+"' https://login & echo $$ >> PIDS; wait")
 			path := server.kubeconfig(t, server.byProgram(), "x")
 			c := start(t, path, "x")
 			heard := make(chan error, 1)
 			go func() { heard <- list(t.Context(), c.pages.Clientset) }()
-			require.Eventually(t, func() bool { return len(pids()) == 2 && browser() > 0 }, 20*time.Second, 10*time.Millisecond)
+			require.Eventually(t, func() bool { return len(pids()) == 1 && browser() > 0 }, 20*time.Second, 10*time.Millisecond)
 			EndLogin(path, "x")
 			require.True(t, diag.LoginFailed(<-heard))
-			for _, pid := range pids() {
-				require.Eventually(t, func() bool { return !alive(pid) }, 5*time.Second, 10*time.Millisecond)
-			}
+			require.False(t, alive(pids()[0]))
 			time.Sleep(1500 * time.Millisecond)
 			require.True(t, alive(browser()))
 		})
@@ -375,4 +372,13 @@ func TestAStopAfterTheKubeconfigGotAnotherLogin(t *testing.T) {
 	EndLogin(path, "x")
 	require.True(t, diag.LoginFailed(<-heard))
 	require.False(t, alive(pids()[0]))
+
+	// None is kept that has nothing to end, however often the login changes.
+	require.Eventually(t, func() bool { return c.gate.stillRuns() == nil }, 5*time.Second, 10*time.Millisecond)
+	for i := range 3 {
+		require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(readFile(t, path), `"other`, fmt.Sprintf(`"other%d`, i))), 0o600))
+		_, err := LoadKubeClients(t.Context(), path, "x")
+		require.NoError(t, err)
+		require.Nil(t, start(t, path, "x").gate.before)
+	}
 }
