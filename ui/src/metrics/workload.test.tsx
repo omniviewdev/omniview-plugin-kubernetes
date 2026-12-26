@@ -143,13 +143,43 @@ describe('CPU and memory on the page of a workload', () => {
     expect(usage(sections().get())).toMatchObject({ title: 'Usage now', items: [{ label: 'CPU', pending: true }, { label: 'Memory', pending: true }] });
   });
 
-  it('says in one line that there is no metrics server', () => {
+  // The card is there before anything has answered: what it says at last stands where the numbers would, and moves nothing below it.
+  it('says in the same card that there is no metrics server, so that nothing moves', () => {
     for (const name of ['a', 'b', 'c']) {
       host.current.set(`${name} cpu.usage`, without('unsupported'));
       host.current.set(`${name} memory.working_set`, without('unsupported'));
     }
 
-    expect(section(sections().get(), 'usage')).toMatchObject({ kind: 'kv', rows: [{ cell: { text: 'No metrics server in this cluster.' } }] });
+    expect(usage(sections().get())).toMatchObject({ title: 'Usage now', items: [{ label: 'CPU', note: 'No metrics server in this cluster.' }, { label: 'Memory', note: 'No metrics server in this cluster.' }] });
+  });
+
+  it('keeps the card where none of the Pods that are wanted runs, and has none where none is wanted, not even while reading', () => {
+    host.pods = [];
+    expect(usage(sections().get())).toMatchObject({ title: 'Usage now', items: [{ label: 'CPU', note: 'No Pod is running.' }, { label: 'Memory', note: 'No Pod is running.' }] });
+
+    host.phase = 'reading';
+    const stopped = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web') }, spec: { replicas: 0 }, status: {} }, undefined, 'k8s:apps/deployments');
+    const { result } = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: stopped, record: stopped, target: undefined }));
+    expect(section(result.current.sections, 'usage')).toBeUndefined();
+  });
+
+  // The table of ReplicaSets arrives with the lists: its place is held from the first status, or everything below it moves.
+  it.each([
+    ['one row of a Deployment at rest', { replicas: 3, updatedReplicas: 3, readyReplicas: 3 }, [['web-new', 3], ['web-old', 0]] as const, 1],
+    ['two while a rollout is under way', { replicas: 3, updatedReplicas: 2 }, [['web-new', 2], ['web-old', 1]] as const, 2],
+    ['two where every wanted Pod is new and cannot start beside the old one', { replicas: 2, updatedReplicas: 1, readyReplicas: 1 }, [['web-new', 1], ['web-old', 1]] as const, 2, 1],
+  ])('holds the place of the ReplicaSets while they are read: %s', (_, status, sets, rows, desired = 3) => {
+    const workload = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web'), annotations: { 'deployment.kubernetes.io/revision': '4' } }, spec: { replicas: desired }, status }, undefined, 'k8s:apps/deployments');
+    const table = () => {
+      const { result } = renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined }));
+      return section(result.current.sections, 'replicasets') as { readonly rows: readonly unknown[] } | undefined;
+    };
+    host.phase = 'reading';
+    expect(table()?.rows).toHaveLength(rows);
+
+    host.phase = 'ready';
+    host.sets = sets.map(([name, replicas], at) => set(name, 4 - at, replicas));
+    expect(table()?.rows).toHaveLength(rows);
   });
 
   const t = (minutes: number) => NOW - (10 - minutes) * MINUTE;

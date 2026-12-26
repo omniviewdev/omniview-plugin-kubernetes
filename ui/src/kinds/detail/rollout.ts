@@ -73,18 +73,42 @@ export function rolloutSection(kind: WorkloadKind, workload: HostRecord, pods: r
   };
 }
 
-type SetRow = { readonly key: string; readonly revision: string; readonly name: string; readonly current: boolean; readonly whole: boolean; readonly ready: number; readonly replicas: number; readonly empty: boolean; readonly createdAt: number; readonly to: ReturnType<Resolve> | undefined };
+type SetRow = { readonly reading?: true; readonly key: string; readonly revision: string; readonly name: string; readonly current: boolean; readonly whole: boolean; readonly ready: number; readonly replicas: number; readonly empty: boolean; readonly createdAt: number; readonly to: ReturnType<Resolve> | undefined };
 
 const columns = (): DetailTableSection<SetRow>['columns'] => [
-  { id: 'revision', header: 'Revision', width: 90, cell: ({ revision }) => ({ kind: 'text', text: revision }) },
+  { id: 'revision', header: 'Revision', width: 90, cell: ({ revision, reading }) => (reading ? { kind: 'none' } : { kind: 'text', text: revision }) },
   { id: 'name', header: 'ReplicaSet', cell: ({ name, to }) => (to === undefined ? { kind: 'text', text: name } : { kind: 'ref', text: name, to }) },
-  { id: 'state', header: 'State', width: 120, cell: ({ current, whole }) => (current ? { kind: 'status', label: 'Current', role: whole ? 'healthy' : 'progress' } : { kind: 'text', text: 'Old' }) },
-  { id: 'pods', header: 'Pods ready', width: 110, align: 'end', cell: ({ ready: up, replicas }) => ({ kind: 'text', text: replicas === 0 ? '0' : `${up}/${replicas}` }) },
+  { id: 'state', header: 'State', width: 120, cell: ({ current, whole, reading }) => (reading ? { kind: 'none' } : current ? { kind: 'status', label: 'Current', role: whole ? 'healthy' : 'progress' } : { kind: 'text', text: 'Old' }) },
+  { id: 'pods', header: 'Pods ready', width: 110, align: 'end', cell: ({ ready: up, replicas, reading }) => (reading ? { kind: 'none' } : { kind: 'text', text: replicas === 0 ? '0' : `${up}/${replicas}` }) },
   { id: 'age', header: 'Age', width: 80, align: 'end', cell: ({ createdAt }) => (Number.isFinite(createdAt) ? { kind: 'age', at: createdAt } : { kind: 'none' }) },
 ];
 const COLUMNS = columns();
 
 /** The ReplicaSets of a Deployment, the newest first, with the old ones that have no Pods put away until `all` asks for them. */
+/** The table while the lists are read: as many rows as a Deployment then shows, one at rest and its old set too while a rollout is under way. */
+export function replicaSetsToCome(workload: HostRecord): DetailSection | undefined {
+  const desired = desiredOf('Deployment', workload);
+  if (desired === 0) {
+    return undefined;
+  }
+
+  const status = member(workload.record.body, 'status');
+  const updated = count(member(status, 'updatedReplicas'));
+  // An old set still runs while a new Pod is yet to be made, or beside one that was made and cannot start.
+  const rolling = Number(annotation(workload, REVISION)) > 1 && (updated < desired || count(member(status, 'replicas')) > updated);
+  const row = (key: string, name: string): SetRow => ({ reading: true, key, revision: '', name, current: false, whole: false, ready: 0, replicas: 0, empty: false, createdAt: Number.NaN, to: undefined });
+  const section: DetailTableSection<SetRow> = {
+    id: 'replicasets',
+    kind: 'table',
+    title: 'ReplicaSets',
+    priority: SETS_PRIORITY,
+    columns: COLUMNS,
+    rows: rolling ? [row('reading', 'Reading ReplicaSets'), row('reading-old', '')] : [row('reading', 'Reading ReplicaSets')],
+    getRowKey: ({ key }) => key,
+  };
+  return section;
+}
+
 export function replicaSetsSection(workload: HostRecord, sets: readonly HostRecord[], resolve: Resolve | undefined, all: boolean, onToggle: () => void): DetailSection | undefined {
   if (sets.length === 0) {
     return undefined;

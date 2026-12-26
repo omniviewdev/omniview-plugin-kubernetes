@@ -52,10 +52,12 @@ export function mayDecide(plugin: string, record: HostRecord): boolean {
 }
 
 const ALREADY = 'Omniview is already asking about this request. Answer that question first.';
+/** The errors the host has no notice for: the source did not answer, so no question came. Every other it says itself. */
+const UNANSWERED: ReadonlySet<string> = new Set(['TIMEOUT', 'UNAVAILABLE', 'CONNECTION_ERROR']);
 /** The requests that a question of this window is up for. */
 const asking = new Set<string>();
 
-/** Runs the decision on the request as the person saw it, one question at a time: the host asks first. Answers what the person is told where something went wrong; a No is nothing gone wrong. */
+/** Runs the decision on the request as the person saw it, one question at a time: the host asks first. Answers what the person is told where the host's notices tell nothing; a No is nothing gone wrong. */
 export async function decide(plugin: string, record: HostRecord, verb: 'approve' | 'deny'): Promise<string | undefined> {
   const { route, record: { reference, body } } = record;
   const at = `${route.connection}\n${record.addressKey}`;
@@ -67,7 +69,7 @@ export async function decide(plugin: string, record: HostRecord, verb: 'approve'
   try {
     const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
     const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
-    return outcome.status === 'error' ? `Not ${verb === 'approve' ? 'approved' : 'denied'}: ${outcome.message.replace(/\.$/, '')}` : undefined;
+    return outcome.status === 'error' && UNANSWERED.has(outcome.code) ? `No answer: ${outcome.message.replace(/\.$/, '')}` : undefined;
   } finally {
     asking.delete(at);
   }

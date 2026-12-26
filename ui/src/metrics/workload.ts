@@ -3,7 +3,7 @@ import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useSignalQuery, type HostRecord, type SignalQuery, type SignalResult, type SignalSubjectRequest } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
-import type { WorkloadKind } from '../kinds/detail/rollout';
+import { desiredOf, type WorkloadKind } from '../kinds/detail/rollout';
 import { member, text } from '../kinds/object';
 
 import { podAmount, podUnbounded } from './bounds';
@@ -68,6 +68,9 @@ const kv = (id: string, title: string, label: string, words: string, priority: n
 
 const pendingUsage = (): DetailSection => ({ id: 'usage', kind: 'meters', title: 'Usage now', priority: USAGE_PRIORITY, items: RESOURCES.map(({ id, label, unit }) => ({ id, label, format: (value: number) => amount(value, unit), pending: true })) });
 
+/** The card of a workload none of whose Pods runs: what it is while they are read, so that nothing under it moves. */
+const idleUsage = (): DetailSection => ({ id: 'usage', kind: 'meters', title: 'Usage now', priority: USAGE_PRIORITY, items: RESOURCES.map(({ id, label, unit }) => ({ id, label, format: (value: number) => amount(value, unit), note: 'No Pod is running.' })) });
+
 /** Why a resource of the counted Pods is read against nothing. */
 function unbounded(pods: readonly HostRecord[], resource: 'cpu' | 'memory'): string {
   return pods.every((pod) => podUnbounded(pod, resource) === 'No request or limit.') ? 'No request or limit.' : 'Not every container has a request or limit.';
@@ -77,13 +80,6 @@ function usageNow(pods: readonly HostRecord[], asked: Asked): DetailSection {
   // Off, the last that was read stands in.
   const resultOf = (at: number, signal: string) => asked.result(at, signal) ?? (asked.off ? asked.last(at, signal) : undefined);
   const results = SIGNALS.map((signal) => pods.map((_, at) => resultOf(at, signal)));
-  if (results.every((of) => of.every((result) => result?.status === 'unsupported'))) {
-    return kv('usage', 'Usage now', 'CPU and memory', CURRENT_WORDS.unsupported, USAGE_PRIORITY);
-  }
-  if (results.every((of) => of.every((result) => result?.status === 'denied'))) {
-    return kv('usage', 'Usage now', 'CPU and memory', CURRENT_WORDS.denied, USAGE_PRIORITY);
-  }
-
   const answered = new Set<number>();
   const items = RESOURCES.map(({ id, label, unit }, which): MeterStripItem => {
     let used = 0;
@@ -328,10 +324,13 @@ export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload:
   const alone = useAsked(whole === 'unknown' && ofPods.length <= MAX_PODS_OF_NOW ? ofPods : NONE, SIGNALS, HOUR, HOUR.stepMs);
 
   const of = workload?.addressKey ?? '';
+  // A workload that wants no Pod and has none running has no card, from the first: one that wants some keeps its card.
+  const none = (pods === undefined || pods?.length === 0) && (workload === undefined || desiredOf(kind, workload) === 0);
   const now = pods === null ? kv('usage', 'Usage now', 'CPU and memory', untold, USAGE_PRIORITY)
+    : none ? undefined
     : pods === undefined ? pendingUsage()
     : tooMany ? kv('usage', 'Usage now', 'CPU and memory', `Not totalled: more than ${grouped(MAX_PODS)} Pods.`, USAGE_PRIORITY)
-    : pods.length === 0 ? undefined
+    : pods.length === 0 ? idleUsage()
     : usageNow(pods, current);
   const shown = useHeld<DetailSection | undefined>(of, now, now === undefined || !waitingOnly(now), (a, b) => sameSections(a === undefined ? [] : [a], b === undefined ? [] : [b]));
   const off = range.off || current.off;
