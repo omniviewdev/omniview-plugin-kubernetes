@@ -107,6 +107,15 @@ it('explains an entry when it is opened, and no other one', async () => {
   expect(said()).toContain('Changes nothing');
 });
 
+it('counts what an entry adds, changes and removes', async () => {
+  answers['kustomize.steps'] = { problems: [], steps: [{ field: 'images', index: 0, name: 'redis', state: 'changes', added: [object('Job', 'a'), object('Job', 'b')], removed: [object('Job', 'c'), object('Job', 'd'), object('Job', 'e')], more: 700 }] };
+  await show();
+  await press('Explain all');
+  const row = document.querySelector('[aria-label^="Added"]')!.parentElement!;
+  expect([...row.querySelectorAll('[aria-label^="Added"], [aria-label^="Removed"]')].map(item => item.textContent)).toEqual(['2', '3']);
+  expect(row.textContent).toContain('+700 objects');
+});
+
 it('explains all of them, and stops when a person says so', async () => {
   let go: (() => void) | undefined;
   const steps = answers['kustomize.steps'] as (input: Input) => unknown;
