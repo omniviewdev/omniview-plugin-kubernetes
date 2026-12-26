@@ -40,6 +40,9 @@ type (
 	ChartFile       = operate.File
 	ChartChanges    = operate.Changes
 	ChartChange     = operate.Change
+	ChartOutline    = operate.Outline
+	ChartKind       = operate.OutlineKind
+	ChartSpace      = operate.OutlineSpace
 )
 
 // DescribeChart and CompareCharts open packages as ReadChart does.
@@ -48,6 +51,11 @@ func DescribeChart(ctx context.Context, data []byte) (*ChartPackage, error) {
 }
 func CompareCharts(ctx context.Context, from, to []byte) (*ChartDifference, error) {
 	return operate.CompareCharts(ctx, from, to)
+}
+
+// OutlineChart says what a package makes with its own values, rendered for a version of Kubernetes. No cluster is asked.
+func OutlineChart(ctx context.Context, data []byte, name, version, kube string) (*ChartOutline, error) {
+	return operate.OutlineChart(ctx, data, name, version, kube)
 }
 
 // What can be wrong with an index.

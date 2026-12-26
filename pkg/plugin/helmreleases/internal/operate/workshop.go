@@ -70,6 +70,8 @@ func makes(p program, input []byte) []byte {
 		m.describe()
 	case toDiffer:
 		m.differ()
+	case toOutline:
+		m.outline()
 	case toIndex, toNames:
 		m.index()
 	default:
@@ -134,6 +136,8 @@ type made struct {
 	NotesTold string
 	// Contents is the answer when a chart is only read.
 	Contents Contents
+	// Outline is what a chart makes with its own values.
+	Outline *Outline
 	// About and Difference are the answers when somebody looks into charts.
 	About      *Package
 	Difference *Difference
@@ -474,6 +478,8 @@ func (f *finder) find(ctx context.Context, what lookup) (json.RawMessage, error)
 // end is a limit that the process reached, with how far it was.
 type end struct {
 	text string
+	// why is a word of package confined. It is empty when the program itself ended the work.
+	why string
 	progress
 }
 
@@ -505,7 +511,7 @@ func confineWithin(ctx context.Context, limits confined.Limits, t *task, answers
 		_ = json.Unmarshal(body, &at.progress) // Without it, less is told.
 		return nil, 0, at, nil
 	case errors.As(err, &ended):
-		at := &end{}
+		at := &end{why: ended.Why}
 		_ = json.Unmarshal(ended.Note, &at.progress)
 		at.text = whereEnded(ended.Why, at.Stage)
 		return nil, 0, at, nil

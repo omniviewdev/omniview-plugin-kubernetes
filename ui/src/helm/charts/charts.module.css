@@ -396,6 +396,68 @@
     min-inline-size: 0;
   }
 
+  /* What the chart makes. */
+  .gets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    align-items: start;
+    gap: var(--ov-spacing-16) var(--ov-spacing-24);
+  }
+
+  .objects {
+    margin-block-end: var(--ov-spacing-8);
+    color: var(--ov-fg-muted);
+  }
+
+  .objects b {
+    color: var(--ov-fg);
+    font-size: var(--ov-fs-18);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kinds ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+    gap: var(--ov-spacing-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .kinds li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    padding: var(--ov-spacing-4) var(--ov-spacing-8);
+    border-radius: var(--ov-radius-control);
+    background: var(--ov-bg-feedback);
+  }
+
+  .kinds li a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .facts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  }
+
+  .images {
+    display: grid;
+    justify-items: start;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  .images code {
+    overflow-wrap: anywhere;
+  }
+
   /* Two panes that fill the tab: the values and their fields, or the files and one of them. */
   .panes {
     display: grid;
