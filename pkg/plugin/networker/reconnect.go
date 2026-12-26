@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
-	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
@@ -197,18 +196,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			}
 			if err != nil {
 				last = err
-			}
-			switch {
-			case errors.Is(err, errNoneWanted):
-				l.looksFor(reasonOf(errScaledToZero))
-			case errors.Is(err, errPodStarting):
-				l.looksFor(networker.ReasonTargetStarting)
-			case errors.Is(err, errNoRunningPod):
-				l.looksFor(reasonOf(errNoPodForLong))
-			case errors.Is(err, kubeauth.ErrLoggingIn):
-				l.looksFor(networker.ReasonLoginPending)
-			case err != nil:
-				l.looksFor(reasonOf(err))
+				l.looksFor(lookReason(err))
 			}
 			if errors.Is(err, errNoRunningPod) {
 				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.

@@ -213,7 +213,14 @@ type cluster struct {
 	expired bool
 	// noTunnels: a good login is refused each tunnel, as by a proxy, and is good for all else.
 	noTunnels bool
-	reads     int
+	// replicas is what the Deployment "web" wants now; nil where there is none.
+	replicas *int64
+	// ports are those of the Service "web" now.
+	ports []any
+	// listsRefused says that the pods may be listed once, and not again.
+	listsRefused bool
+	lists        int
+	reads        int
 	// selector is the one that the service has now.
 	selector map[string]string
 	// login is the login command of the kubeconfig, in the place of a token, and token the only one that is taken then.
@@ -318,10 +325,22 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(w, apierrors.NewNotFound(schema.GroupResource{Resource: "services"}, "web"))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Service", "apiVersion": "v1", "metadata": map[string]any{"name": "web", "namespace": "ns"}, "spec": map[string]any{"selector": c.selector}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Service", "apiVersion": "v1", "metadata": map[string]any{"name": "web", "namespace": "ns"}, "spec": map[string]any{"selector": c.selector, "ports": c.ports}})
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/deployments/web") {
+		if c.replicas == nil {
+			refuse(w, apierrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "deployments"}, "web"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(deployment(*c.replicas))
 		return
 	}
 	if name == "" {
+		if c.lists++; c.listsRefused && c.lists > 1 {
+			refuse(w, apierrors.NewForbidden(pods, "", errors.New("no")))
+			return
+		}
 		list := corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}}
 		wanted, err := labels.Parse(r.URL.Query().Get("labelSelector"))
 		for _, pod := range c.pods {
@@ -348,6 +367,20 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // forward opens a forward of the target on a free local port, and is its result and that port.
 func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker.ResourceForwarder, key, name string, data map[string]any) (*networker.ForwarderResult, string) {
+	t.Helper()
+	result, address, err := c.start(t, ctx, forwarder, key, name, data)
+	require.NoError(t, err)
+	return heard(t, result), address
+}
+
+func deployment(replicas int64) map[string]any {
+	return map[string]any{
+		"kind": "Deployment", "apiVersion": "apps/v1", "metadata": map[string]any{"name": "web", "namespace": "ns"},
+		"spec": map[string]any{"replicas": replicas, "selector": map[string]any{"matchLabels": map[string]any{"app": "web"}}},
+	}
+}
+
+func (c *cluster) start(t *testing.T, ctx context.Context, forwarder networker.ResourceForwarder, key, name string, data map[string]any) (*networker.ForwarderResult, string, error) {
 	t.Helper()
 	config := clientcmdapi.NewConfig()
 	config.Clusters["c"] = &clientcmdapi.Cluster{Server: c.URL, CertificateAuthorityData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate().Raw})}
@@ -376,8 +409,7 @@ func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker
 		Resource: networker.PortForwardResourceConnection{ConnectionID: "x", ResourceKey: key, ResourceID: name, ResourceData: taggedFixture(data)},
 		Options:  networker.PortForwardSessionOptions{LocalPort: int32(port), RemotePort: 8080},
 	})
-	require.NoError(t, err)
-	return heard(t, result), address
+	return result, address, err
 }
 
 func next(t *testing.T, from <-chan string) string {
