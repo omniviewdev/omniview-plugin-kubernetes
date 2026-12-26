@@ -12,10 +12,16 @@ import { endOf, titleOf } from './words';
 /** Where an object is said: its kind and name, and its namespace. */
 export const ObjectName = ({ object, open }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined }) => <span className={styles.line}>{open ? <Button size="row" variant="ghost" onClick={open}>{titleOf(object)}</Button> : <Text>{titleOf(object)}</Text>}{object.namespace && <Text tone="muted">{object.namespace}</Text>}{object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
 export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
+type Of = 'from' | 'to';
+/** One side of a field, in a cell of its own. */
+export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
+/** What it shows, for the width of its column. The start of a long value is enough: the rest is in its tip and in the YAML. */
+export const fieldWidth = (field: FieldChange, side: Of) => field.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field[side] ?? '').slice(0, 32), font: 'mono' as const }];
+export const short = (path: string) => path.replace(/^spec\.template\.spec\./, '…');
 const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><code className={styles.path} {...tip(path)}>{endOf(path, 40, '.')}</code>
   <span className={styles.sides}>{hidden ? <><Masked label="Hidden" /><Text tone="muted">Hidden</Text></> : change === 'order' ? <Text tone="muted">Other order</Text> : <><Value value={from} /><Text tone="muted">→</Text><Value value={to} /></>}</span></li>;
 const signs = { added: { icon: 'plus', tone: 'success', label: 'Added' }, removed: { icon: 'minus', tone: 'error', label: 'Removed' }, changed: { icon: 'pencil', tone: 'info', label: 'Changed' } } as const;
-export const Sign = ({ of, count }: { readonly of: keyof typeof signs; readonly count?: number }) => <Badge {...signs[of]} count={count} focusable={false} />;
+export const Sign = ({ of, count, label }: { readonly of: keyof typeof signs; readonly count?: number; readonly label?: string | undefined }) => <Badge {...signs[of]} {...(label ? { label } : {})} count={count} focusable={false} />;
 
 /** How many objects it touches, and how many of them nobody knows. */
 export const Counts = ({ change: { added, changed, removed, unknown, order, more } }: { readonly change: Change }) => <>{([['added', added], ['changed', changed], ['removed', removed]] as const).map(([of, { length }]) => length > 0 && <Sign key={of} of={of} count={length} />)}

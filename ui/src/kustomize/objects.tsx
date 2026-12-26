@@ -1,7 +1,7 @@
 import { Button, CodeEditor, DataTable, DiffEditor, EmptyState, InspectorPanel, LoadingBody, Notice, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
-import { Masked } from '../helm';
+import { Masked, type Subject } from '../helm';
 
 import { useAnswer } from './ask';
 import { objectKey, textIn, type KubeObject } from './facts';
@@ -18,10 +18,12 @@ const columnsOf = (open: (key: string) => void): readonly DataTableColumn<KubeOb
 type Props = { readonly plugin: string; readonly folder: string; readonly path: string; readonly turn: number; readonly items: readonly KubeObject[] | undefined; readonly chosen: string | undefined; readonly choose: (key: string | undefined) => void };
 
 type At = Pick<Props, 'plugin' | 'folder' | 'path' | 'turn'>;
+/** The cluster that an object is read in, and the namespace for those that name none. */
+export type InCluster = { readonly subject: Subject; readonly home?: string | undefined };
 /** The YAML of one object as it is rendered. It is rendered again for this, because nobody keeps a rendered Secret. */
-function useYaml({ plugin, folder, path, turn }: At, object: KubeObject | undefined) {
+function useYaml({ plugin, folder, path, turn }: At, object: KubeObject | undefined, live?: InCluster) {
   const { apiVersion = '', kind = '', namespace, name = '', file, at } = object ?? {};
-  return useAnswer(plugin, 'kustomize.object', object && { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}), ...(at ? { at } : {}) }, textIn, turn);
+  return useAnswer(plugin, live ? 'kustomize.live.object' : 'kustomize.object', object && { folder, path, apiVersion, kind, name, ...(namespace ? { namespace } : {}), ...(file ? { file } : {}), ...(at ? { at } : {}), ...(live?.home ? { home: live.home } : {}) }, textIn, turn, { about: live?.subject.route.connection, subject: live?.subject });
 }
 const Told = ({ hidden, cut }: { readonly hidden: number; readonly cut: boolean }) => (hidden > 0 || cut) && <span className={styles.line}>{hidden > 0 && <><Masked label="Hidden values" count={hidden} /><Text tone="muted">{`${hidden} hidden`}</Text></>}{cut && <Text tone="muted">Cut</Text>}</span>;
 const NotRead = ({ value, fault }: Pick<ReturnType<typeof useYaml>, 'value' | 'fault'>) => <Notice tone="warning" live="status" title={value?.problems[0] ? verdictOf(value.problems[0].code).word : fault ?? 'Not read'} />;
@@ -38,9 +40,9 @@ function Yaml({ object, close, ...at }: At & { readonly object: KubeObject; read
 }
 
 /** One object of two results. A side is left out where the object is not in that one. */
-export function YamlOfBoth({ from, to, before, after, differs, close, ...at }: Omit<At, 'path'> & { /** A value differs that no side tells, so the texts can be the same. */ readonly differs: boolean; readonly from: string; readonly to: string; readonly before?: KubeObject | undefined; readonly after?: KubeObject | undefined; readonly close: () => void }) {
-  const old = useYaml({ ...at, path: from }, before), now = useYaml({ ...at, path: to }, after), sides = [...(before ? [old] : []), ...(after ? [now] : [])], failed = sides.find(side => !side.reading && side.value?.text === undefined);
-  const object = (after ?? before)!, label = `YAML of ${titleOf(object)}`, uri = `kustomize:/${at.folder}/${from}/${to}/${objectKey(object)}`, ready = sides.every(({ value }) => value?.text !== undefined);
+export function YamlOfBoth({ from, to, before, after, differs, live, close, ...at }: Omit<At, 'path'> & { /** A value differs that no side tells, so the texts can be the same. */ readonly differs: boolean; /** The second one is what a cluster has. */ readonly live?: InCluster | undefined; readonly from: string; readonly to: string; readonly before?: KubeObject | undefined; readonly after?: KubeObject | undefined; readonly close: () => void }) {
+  const old = useYaml({ ...at, path: from }, before), now = useYaml({ ...at, path: to }, after, live), sides = [...(before ? [old] : []), ...(after ? [now] : [])], failed = sides.find(side => !side.reading && side.value?.text === undefined);
+  const object = (after ?? before)!, label = `YAML of ${titleOf(object)}`, uri = `kustomize:/${at.folder}/${from}/${live?.subject.route.connection ?? to}/${objectKey(object)}`, ready = sides.every(({ value }) => value?.text !== undefined);
   return <InspectorPanel title={object.name} icon="file-code" meta={[object.kind, object.namespace].filter(Boolean).join(' · ')} onClose={close}>
     <div className={styles.yaml}>
       <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} cut={sides.some(({ value }) => value?.cut)} />

@@ -8,7 +8,7 @@ import { verdictOf } from './says';
 const nowhere = {}, header: SidebarPaneHeaderV1 = { actions: [{ id: 'folders', label: 'Folders', icon: 'folder', page: KUSTOMIZE_PAGE }] };
 /** The folders that the person added. Only an open pane asks for them, and only beside a page that is read in no connection: beside any other the host refuses the question. There stand the ones that were read last. */
 function useTree({ plugin, route: { page, connection } }: PaneContextV1): TreeV1 {
-  const asks = connection === undefined, { value, fault } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, `${useReturns()} ${page}`, !asks), folders = useKnown();
+  const asks = connection === undefined, { value, fault } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, `${useReturns()} ${page}`, { paused: !asks }), folders = useKnown();
   useEffect(() => { if (value) tellFolders(value); }, [value]);
   const failed = fault !== undefined && page === KUSTOMIZE_PAGE, waits = asks && fault === undefined;
   return useMemo((): TreeV1 => folders ? { state: 'ready', nodes: folders.length ? folders.map(({ id, name, problem }) => ({ id, label: name, icon: 'folder', page: KUSTOMIZE_PAGE, params: { folder: id }, status: problem ? { role: verdictOf(problem).role, label: verdictOf(problem).word } : undefined })) : [{ id: 'none', label: 'Add folder…', icon: 'folder-plus', page: KUSTOMIZE_PAGE }] }

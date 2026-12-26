@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -112,6 +113,7 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			result = append(result, rbacPermissionsDescriptor())
 		}
 	case namespaceType:
+		result = append(result, kustomize.LiveActions()...)
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, namespaceSummaryDescriptor(), namespaceLimitsDescriptor())
 		}

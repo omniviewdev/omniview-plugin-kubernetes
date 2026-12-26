@@ -2,7 +2,7 @@ import { callAction, jsonToValue, runAction, valueToJSON } from '@omniviewdev/ru
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { count, textOf, members } from '../fields';
-import { OF_PLUGIN, refusalOf, requestFor } from '../operate';
+import { OF_PLUGIN, refusalOf, requestFor, type Subject } from '../operate';
 
 import { plural } from '../views/words';
 
@@ -30,10 +30,10 @@ export function onSources(listener: () => void) {
 }
 
 const plain = (text: string) => text.replace(/\.$/, '');
-/** A quiet read. */
-export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
+/** A quiet read, of the plugin itself or of a type in a cluster. */
+export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal, subject: Subject = OF_PLUGIN): Promise<Said<T>> {
   try {
-    const value = read(valueToJSON(await callAction({ ...requestFor(plugin, OF_PLUGIN, action, jsonToValue(input)), ...(signal ? { signal } : {}) })));
+    const value = read(valueToJSON(await callAction({ ...requestFor(plugin, subject, action, jsonToValue(input)), ...(signal ? { signal } : {}) })));
     return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };
   } catch (error) {
     if (signal?.aborted) return {};

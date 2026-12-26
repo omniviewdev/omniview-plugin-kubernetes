@@ -219,7 +219,7 @@ func (w *work) served(mapper meta.RESTMapper, entries []manifests.Entry, revisio
 
 // stated is an object as Helm stored it: a manifest leaves out what Helm and the cluster always add.
 func (w *work) stated(info *resource.Info, fields map[string]any) map[string]any {
-	out := w.own(info, normal(fields))
+	out := w.own(info, manifests.Normal(fields))
 	metadata := metadataIn(out)
 	if info.Namespace != "" {
 		metadata["namespace"] = info.Namespace

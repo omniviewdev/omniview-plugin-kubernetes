@@ -75,14 +75,26 @@ func enter(ctx context.Context, r request) (leave func(), err error) {
 
 // run answers a request about a folder.
 func run(ctx context.Context, name string, r request) (map[string]any, error) {
+	return answered(inFolder(ctx, name, r, func(ctx context.Context, s *session, out *made) error { return s.answer(ctx, r, out) }))
+}
+
+func answered(out made, err error) (map[string]any, error) {
+	if err != nil {
+		return nil, err
+	}
+	return native(out)
+}
+
+// inFolder does a work with an open folder, when its turn comes and for as long as the patience lasts.
+func inFolder(ctx context.Context, name string, r request, work func(context.Context, *session, *made) error) (made, error) {
 	out := made{Problems: []Problem{}}
 	leave, err := enter(ctx, r)
 	if err == errWaiting { //nolint:errorlint // It is the one of enter.
 		out.fail(busy, ".")
-		return native(out)
+		return out, nil
 	}
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	defer leave()
 	length := patience
@@ -96,21 +108,21 @@ func run(ctx context.Context, name string, r request) (map[string]any, error) {
 		out.fail(whyNot(err), ".")
 	} else {
 		defer func() { _ = at.root.Close() }()
-		err = (&session{at}).answer(within, r, &out)
+		err = work(within, &session{at}, &out)
 	}
 	switch {
 	case ctx.Err() != nil:
-		return nil, ctx.Err()
+		return out, ctx.Err()
 	case within.Err() != nil && len(out.Problems) == 0:
 		out.fail(outOfTime, ".")
 	case errors.Is(err, confined.ErrReplaced):
-		return nil, resource.NewError("UNAVAILABLE", "The plugin was updated on the disk. Restart Omniview, and try again.")
+		return out, resource.NewError("UNAVAILABLE", "The plugin was updated on the disk. Restart Omniview, and try again.")
 	case errors.Is(err, confined.ErrUnavailable):
-		return nil, resource.NewError("UNAVAILABLE", "Omniview cannot start the separate process that renders a kustomization.")
+		return out, resource.NewError("UNAVAILABLE", "Omniview cannot start the separate process that renders a kustomization.")
 	case err != nil && within.Err() == nil && at != nil:
-		return nil, resource.NewError("INTERNAL", "The separate process gave no answer.")
+		return out, resource.NewError("INTERNAL", "The separate process gave no answer.")
 	}
-	return native(out)
+	return out, nil
 }
 
 func native(out made) (map[string]any, error) {

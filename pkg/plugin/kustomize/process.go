@@ -122,6 +122,7 @@ type made struct {
 	Objects []Object `json:"objects,omitempty"`
 	Object  *Text    `json:"object,omitempty"`
 	Change  *Change  `json:"change,omitempty"`
+	Live    *Live    `json:"live,omitempty"`
 }
 
 func does(p program, input []byte) []byte {
@@ -231,7 +232,7 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 func (w *work) pick(objects []built, wanted Object, k *kustomization, out *made) {
 	var found []built
 	for _, b := range objects {
-		if b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) && (wanted.At == 0 || b.At == wanted.At) {
+		if b.is(wanted) {
 			found = append(found, b)
 		}
 	}

@@ -1,7 +1,7 @@
 import type * as kit from '@omniviewdev/kit';
 import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
+import { callAction, jsonToValue, useResolvedResourceTarget, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
@@ -9,7 +9,7 @@ import { kustomizePages } from '.';
 
 // What a person reads and can do on the page of a folder. The host is a double that keeps what it was asked.
 
-vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn() }));
+vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(), useResolvedResourceTarget: vi.fn() }));
 vi.mock('@omniviewdev/kit', async original => ({ ...await original<typeof kit>(), CodeEditor: ({ value, accessibleLabel }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} />,
   DiffEditor: ({ original, modified, accessibleLabel }: kit.DiffEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={`${original}=>${modified}`} /> }));
 const call = vi.mocked(callAction), { Body } = kustomizePages.kustomize;
@@ -33,10 +33,22 @@ let answers = usual();
 const settle = (time = 20) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
 const open = vi.fn(), pickFolder = vi.fn<(setting: string) => Promise<string>>();
 let settings: object = { open };
+const listeners = new Set<() => void>(), connect = vi.fn();
+let clusters: { readonly connections: readonly object[] } = { connections: [] };
+const cluster = (key: string, state = 'connected', word = 'Connected') => ({ key, name: `kind-${key}`, labels: {}, state, word, role: state === 'connected' ? 'healthy' : 'stopped' });
+const connections = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getSnapshot: () => clusters, connect };
+const tellClusters = async (...next: readonly object[]) => { clusters = { connections: next }; act(() => { for (const listener of listeners) listener(); }); await settle(); };
+const targets = new Map<string, unknown>();
+vi.mocked(useResolvedResourceTarget).mockImplementation((({ route, enabled }: { route: { connection: string }; enabled: boolean }) => {
+  if (!enabled) return {};
+  const { connection } = route;
+  if (!targets.has(connection)) targets.set(connection, { target: { route, provider: 'kubernetes', authority: 'a', type: 'k8s:/namespaces', scope: [] } });
+  return { data: targets.get(connection) };
+}) as never);
 async function show(given: Record<string, string> = { folder: 'f1', path: 'prod' }) {
   const opened: unknown[] = [];
   let params = given;
-  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', settings, route: { page: 'kustomize', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', settings, connections, route: { page: 'kustomize', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
   return { opened, params: () => params };
@@ -53,9 +65,9 @@ beforeAll(() => {
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
 beforeEach(() => {
-  vi.useFakeTimers(); asked = []; answers = usual(); open.mockClear(); pickFolder.mockReset(); settings = { open };
+  vi.useFakeTimers(); asked = []; answers = usual(); open.mockClear(); pickFolder.mockReset(); settings = { open }; clusters = { connections: [] }; connect.mockReset();
   call.mockImplementation(async ({ request: { action, input, route }, signal }) => {
-    expect(route.connection).toBe('');
+    expect(route.connection === '').toBe(!action.startsWith('kustomize.live'));
     const given = valueToJSON(input!) as Input;
     asked.push({ action, input: given, signal });
     const found = answers[action], value: unknown = typeof found === 'function' ? await (found as (input: Input) => unknown)(given) : found;
@@ -484,10 +496,96 @@ it('opens the YAML of a row from the keyboard', async () => {
   expect(of('kustomize.object').at(-1)).toMatchObject({ kind: 'Ingress' });
 });
 
-it('says a hidden value only on the side that has one', async () => {
-  answers['kustomize.compare'] = { problems: [], change: { same: 0, changed: [{ ...object('Service', 'web'), fields: [{ path: 'metadata.annotations.owner', change: 'added', hidden: true }, { path: 'metadata.annotations.note', change: 'removed', hidden: true }] }] } };
-  await show(compare);
-  const cells = (words: string) => [...row(words).querySelectorAll('td')].slice(-2).map(cell => cell.textContent);
-  expect(cells('annotations.owner')).toEqual(['–', 'Hidden']);
-  expect(cells('annotations.note')).toEqual(['Hidden', '–']);
+const inCluster = { folder: 'f1', view: 'compare', path: 'prod', cluster: 'a' };
+const liveOf = (more: object = {}) => ({ problems: [], live: { matches: 4, objects: [
+  { ...object('Service', 'shut'), state: 'denied', fields: [] }, { ...object('Deployment', 'web'), state: 'differs', owner: 'Flux shop', renamed: true, fields: [{ path: 'spec.replicas', change: 'changed', hidden: false, from: '5', to: '3' }, { path: 'data.password', change: 'changed', hidden: true }] },
+  { ...object('Service', 'new'), state: 'absent', fields: [] }, { ...object('ConfigMap', 'settings'), generated: true, state: 'newName', fields: [] }, { ...object('Job', 'odd'), state: 'later-word', fields: [] },
+], ...more } });
+
+it('compares with a cluster that a person chooses, and offers only connected ones', async () => {
+  clusters = { connections: [cluster('a'), cluster('b', 'disconnected', 'Disconnected')] };
+  answers['kustomize.live'] = liveOf();
+  const page = await show({ folder: 'f1', view: 'compare', path: 'prod' }), pick = document.querySelector<HTMLSelectElement>('select[aria-label="With"]')!;
+  expect(pick.textContent).toContain('kind-a');
+  expect(pick.textContent).not.toContain('kind-b');
+  expect(of('kustomize.live')).toEqual([]);
+  fireEvent.change(pick, { target: { value: [...pick.options].find(({ text }) => text === 'kind-a')!.value } });
+  await settle();
+  expect(page.params()).toEqual(inCluster);
+  expect(of('kustomize.live')).toEqual([{ folder: 'f1', path: 'prod' }]);
+  expect(said()).toContain('4 match');
+  expect(row('spec.replicas').textContent).toMatch(/5\s*3$/);
+  expect(said()).toContain('Flux shop');
+  expect(row('data.password').textContent).toMatch(/Hidden.*Hidden/);
+  expect(row('Service/new').textContent).toMatch(/Here\s*Not there$/);
+  expect(row('ConfigMap/settings').textContent).toContain('New name');
+  expect(row('Service/shut').textContent).toMatch(/Here.*Unknown.*No access/);
+  expect(row('Job/odd').textContent).toMatch(/Here.*Unknown/);
+  expect(said()).not.toMatch(/Matches the files|No differences|Removed/);
+});
+
+it('says a match only when all was looked at', async () => {
+  clusters = { connections: [cluster('a')] };
+  answers['kustomize.live'] = liveOf({ objects: [] });
+  await show(inCluster);
+  expect(said()).toContain('Matches the files');
+  cleanup();
+  answers['kustomize.live'] = liveOf({ objects: [], more: 3 });
+  await show(inCluster);
+  expect(said()).toContain('First 4');
+  expect(said()).not.toContain('Matches the files');
+  cleanup();
+  answers['kustomize.live'] = { problems: [{ code: 'remote', file, index: 0 }] };
+  await show(inCluster);
+  expect(said()).toContain('Remote base');
+  expect(said()).not.toMatch(/match/i);
+});
+
+it('never connects by itself, and reads once the person did', async () => {
+  clusters = { connections: [cluster('a', 'disconnected', 'Disconnected')] };
+  answers['kustomize.live'] = liveOf();
+  await show(inCluster);
+  await settle(5000);
+  expect(connect).not.toHaveBeenCalled();
+  expect(of('kustomize.live')).toEqual([]);
+  expect(said()).toMatch(/Disconnected.*Not read/);
+  connect.mockResolvedValue({ ok: true });
+  await press('Connect');
+  expect(connect).toHaveBeenCalledWith('a');
+  await tellClusters(cluster('a'));
+  expect(of('kustomize.live')).toHaveLength(1);
+  // What was read stays with its age, and is read again when the cluster is back.
+  await tellClusters(cluster('a', 'unreachable', 'Not responding'));
+  expect(said()).toMatch(/Not responding.*Read .* ago/);
+  expect(said()).toContain('4 match');
+  await tellClusters(cluster('a'));
+  expect(of('kustomize.live')).toHaveLength(2);
+  expect(said()).not.toContain('ago');
+  // Who lost the login sees nothing of it.
+  await tellClusters(cluster('a', 'unauthorized', 'Needs sign-in'));
+  expect(said()).not.toContain('4 match');
+  await tellClusters();
+  expect(said()).toContain('Cluster not listed');
+});
+
+it('asks for the namespace of objects that name none, and guesses none', async () => {
+  clusters = { connections: [cluster('a')] };
+  answers['kustomize.live'] = ({ home }: Input) => home ? liveOf() : { problems: [], live: { objects: [], matches: 0, homeless: 2, namespaces: ['app', 'shop'] } };
+  const page = await show(inCluster);
+  expect(said()).toContain('Namespace for 2 objects');
+  expect(said()).not.toMatch(/match|No objects/i);
+  fireEvent.change(document.querySelector('select[aria-label="Namespace"]')!, { target: { value: 'shop' } });
+  await settle();
+  expect(page.params()).toEqual({ ...inCluster, home: 'shop' });
+  expect(of('kustomize.live').at(-1)).toEqual({ folder: 'f1', path: 'prod', home: 'shop' });
+  answers['kustomize.object'] = { problems: [], object: { text: 'files', hidden: 0, cut: false } };
+  answers['kustomize.live.object'] = { problems: [], object: { text: 'live', hidden: 0, cut: false } };
+  fireEvent.click(row('spec.replicas').querySelector('td')!);
+  await settle();
+  expect(document.querySelector('textarea')?.value).toBe('files=>live');
+  expect(of('kustomize.live.object')).toMatchObject([{ kind: 'Deployment', home: 'shop' }]);
+  fireEvent.click(row('Service/new').querySelector('td')!);
+  await settle();
+  expect(document.querySelector('textarea')?.value).toBe('files');
+  expect(of('kustomize.live.object')).toHaveLength(1);
 });

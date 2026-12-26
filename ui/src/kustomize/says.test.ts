@@ -16,6 +16,7 @@ const onlyWeDoNot = { remote: 'Remote base', helm: 'Helm chart', function: 'Func
 describe('a code of the engine', () => {
   it.each(Object.entries(kustomizeRefuses))('%s is %s, and broken', (code, word) => { expect(verdictOf(code)).toMatchObject({ word, standing: 'broken', role: 'error' }); });
   it.each(Object.entries(onlyWeDoNot))('%s is %s, and only not rendered', (code, word) => { expect(verdictOf(code)).toMatchObject({ word, standing: 'unrendered', role: 'attention' }); });
+  it.each(Object.entries({ denied: 'No access', noLogin: 'Needs sign-in', unserved: 'Kind not served', unread: 'No answer', absent: 'Not there', newName: 'New name' }))('%s of a cluster is %s, and says nothing of the files', (code, word) => { expect(verdictOf(code)).toMatchObject({ word, standing: 'unknown' }); });
   it.each(['unknown', 'invented', '', 'constructor', '__proto__'])('%j is unknown', code => { expect(verdictOf(code)).toMatchObject({ word: 'Unknown', standing: 'unknown', role: 'attention' }); });
   it('has a word here when the engine has one', () => {
     const dir = resolve(process.cwd(), '../pkg/plugin/kustomize'), said = ['folder.go', 'kustomization.go', 'module.go', 'run.go'].flatMap(file => [...readFileSync(resolve(dir, file), 'utf8').matchAll(/refusal\s*=\s*"(\w+)"/g)].map(([, code]) => code));
