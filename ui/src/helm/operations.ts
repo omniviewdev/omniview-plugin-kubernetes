@@ -241,9 +241,10 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
   if (!id || !plan || !state || !started || !result || !operation || ((operation === 'rollback' || operation === 'upgrade') && !from) || (operation === 'rollback' && !to)) return undefined;
   const nested = members(fields.rollback), rollback = nested && liveRunOf(nested, { id, plan });
   if (nested && rollback?.operation !== 'rollback') return undefined;
+  const look = members(fields.look), lookName = textOf(look?.name);
   const waiting = members(fields.waiting), since = instant(waiting?.since), until = instant(waiting?.until), stop = members(fields.stop), outcome = members(fields.outcome), code = textOf(outcome?.code);
   const run: LiveRun = {
-    source: 'live', id, plan, operation, state, undoing: fields.phase === 'uninstall', text: textOf(fields.text) ?? '', from, to, result, base: amountOf(fields.base), chart: chartName && chartTo ? { name: chartName, from: textOf(chart?.from), to: chartTo } : undefined, rollback, options: optionsOf(fields.options), started, ended: instant(fields.ended), steps: each(fields.steps, stepOf),
+    source: 'live', id, plan, operation, state, undoing: fields.phase === 'uninstall', text: textOf(fields.text) ?? '', from, to, result, base: amountOf(fields.base), chart: chartName && chartTo ? { name: chartName, from: textOf(chart?.from), to: chartTo } : undefined, look: lookName ? { name: lookName, icon: textOf(look?.icon), sources: texts(look?.sources) } : undefined, rollback, options: optionsOf(fields.options), started, ended: instant(fields.ended), steps: each(fields.steps, stepOf),
     waiting: waiting && since && until ? { what: textOf(waiting.what) ?? '', objects: texts(waiting.objects), since, until } : undefined,
     stop: { possible: stop?.possible === true, requested: instant(stop?.requested), reason: textOf(stop?.reason) },
     record: stored && { ...stored, settled: record?.settled === true, previous: storedOf(record?.previous) },

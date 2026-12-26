@@ -15,8 +15,8 @@ export const nameFault = (name: string) => !name ? 'Enter a name' : name.length 
 export const namespaceFault = (name: string) => !name ? 'Enter a namespace' : name.length > 63 ? '63 characters at most' : /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(name) ? undefined : 'Small letters, digits and -';
 /** A name for a release of this chart: the one of the chart, as far as Helm takes it. */
 export const proposedName = ({ source, chart, reference: text }: Choice) => (source === 'oci' ? text.split('/').at(-1) ?? '' : chart).toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 53).replace(/^-+|-+$/g, '');
-/** Who offers this chart: the repository by its name, or the host of the registry. A path can hold what is not to be shown. */
-export const placeOf = ({ source, repository, reference: text }: Choice) => source === 'oci' ? /^oci:\/\/([^\s/@]+)\//.exec(text)?.[1] : source === 'repository' ? repository || undefined : undefined;
+/** Who offers this chart: the repository by its name, or the place in the registry. One host has the charts of many. */
+export const placeOf = ({ source, repository, reference: text }: Choice) => source === 'oci' ? /^oci:\/\/([^\s@]+)\/[^/]*$/.exec(text)?.[1] : source === 'repository' ? repository || undefined : undefined;
 /** Why nothing can be planned with this choice yet. */
 export function lacking({ source, repository, chart, version, reference: text, tag, digest }: Choice): string | undefined {
   if (source === 'release') return undefined;

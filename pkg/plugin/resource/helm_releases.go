@@ -16,6 +16,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -249,6 +250,10 @@ func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) 
 }
 
 // Chart fetches a chart as the Helm client of this machine would.
+func (*helmConnection) Look(icon string, sources []string) (string, []string) {
+	return facts.IconAddress(icon), facts.SourceLocations(sources)
+}
+
 func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	return helm.FetchChart(ctx, ref)
 }

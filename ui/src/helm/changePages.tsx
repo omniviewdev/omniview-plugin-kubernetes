@@ -5,7 +5,7 @@ import { awayFor, optionParams, optionsIn, storageIn, textOf, useChange, useFres
 import type { PodReader } from './contribution';
 import { dropDraft } from './drafts';
 import { feedOf } from './host';
-import { useLastVisual } from './look';
+import { lookOf, useChartVisual, useLastVisual } from './look';
 import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
@@ -82,7 +82,8 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   const done = run?.source === 'live' && run.state === 'succeeded';
   useEffect(() => { if (done) dropDraft(where, release); }, [done, where, release]);
   // An uninstall takes the release away in the middle of a run. What the run did stays to be read.
-  const visual = useLastVisual(read?.visual);
+  // The run itself knows the chart, for a page that is opened when the record is gone.
+  const recorded = useLastVisual(read?.visual), look = (run?.source === 'live' ? run : seen)?.look, told = useChartVisual(recorded ? undefined : lookOf(look?.name, look)), visual = recorded ?? told;
   const facts = read ?? (run?.source === 'live' || seen ? { release, connection, visual } : undefined);
   const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;

@@ -105,6 +105,14 @@ type described struct {
 	Name, Version, AppVersion, KubeVersion string
 	Deprecated                             bool
 	Dependencies                           []dependency
+	// Icon and Sources are as the chart declares them. A page is told what the host lets through (host.Facts).
+	Icon    string
+	Sources []string
+}
+
+// look is what decides how a page shows the chart, also when no record of the release is left.
+func (d described) look() map[string]any {
+	return map[string]any{"name": d.Name, "icon": d.Icon, "sources": manifests.List(d.Sources)}
 }
 
 type identityOfChart struct{ name, version, appVersion string }
@@ -252,7 +260,7 @@ func (s Source) name() string {
 
 func describe(c *chart.Chart) described {
 	m, of := c.Metadata, nameOf(c)
-	out := described{Name: of.name, Version: of.version, AppVersion: of.appVersion, KubeVersion: manifests.Clip(m.KubeVersion, 80), Deprecated: m.Deprecated}
+	out := described{Name: of.name, Version: of.version, AppVersion: of.appVersion, KubeVersion: manifests.Clip(m.KubeVersion, 80), Deprecated: m.Deprecated, Icon: m.Icon, Sources: m.Sources}
 	for _, d := range m.Dependencies {
 		if d == nil || len(out.Dependencies) == maxDefinitions {
 			continue

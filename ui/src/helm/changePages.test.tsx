@@ -1397,6 +1397,14 @@ describe('the run', () => {
     expect(new Set(looked)).toEqual(new Set([own]));
   });
 
+  it('shows the logo that the run knows when it is opened after the record is gone', async () => {
+    looked.length = 0;
+    fake.rows[DETAIL] = [];
+    fake.rows[RUN] = [record('helm:runs', { ...runs.takenOverGone, look: { name: 'web', icon: 'https://icons.test/web.svg', sources: [] } })];
+    await show('helm-run', runs.takenOverGone.metadata);
+    expect(new Set(looked)).toEqual(new Set(['like:kubernetes/helm:releases?{"chart":"web","chartIcon":"https://icons.test/web.svg"}']));
+  });
+
   it('names the object that somebody else has now', async () => {
     await open(runs.objectTaken);
     for (const line of ['ConfigMap/new belongs to release shop/other now', '3/4']) expect(status()).toContain(line);
@@ -2324,6 +2332,15 @@ describe('an upgrade and an install', () => {
     it('says where the chart comes from beside its name', async () => {
       await values(fresh(installs.plan()));
       expect(document.querySelector('header')?.textContent).toContain('northstar');
+
+      cleanup();
+      serve(fresh(installs.plan()));
+      await show('helm-install');
+      await pick('Registry');
+      await field('Reference', 'oci://ghcr.test/evil-corp/charts/cert-manager');
+      await field('Version', '1.0.0');
+      await press('Values');
+      expect(document.querySelector('header')?.textContent).toContain('ghcr.test/evil-corp/charts');
     });
 
     /** Goes to the values with a chart of the repository. */
