@@ -31,6 +31,7 @@ import (
 	"k8s.io/client-go/rest"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -755,4 +756,45 @@ func TestNodeShellRefusesAnOverrideTheSinkRefuses(t *testing.T) {
 	_, image, err = shellOf(t, provider, "b")
 	require.NoError(t, err)
 	assert.Equal(t, debugPodImage, image)
+}
+
+// The yes ran out of time while the terminal looked at the Node. Its action said that nothing was started, and is held to that:
+// the Pod is not made afterwards, though the terminal's own context goes on.
+func TestAPodIsNotMadeForAYesThatIsOver(t *testing.T) {
+	config := nodeShellProvider(t, nil)
+	image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: config}, "kind")
+	key := nodewait.Key{Connection: "kind", Terminal: "over"}
+	pending, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	defer pending.Release()
+	yes, sent := writeoutcome.Watch(t.Context())
+	go confirm(yes, key, nodewait.Start{Image: image, Namespace: namespace})
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+	kube.PrependReactor("get", "nodes", func(clienttesting.Action) (bool, runtime.Object, error) {
+		assert.True(t, resourcev2.IsWriteRefused(sent.Prove(context.DeadlineExceeded, false)), "nothing was sent yet")
+		return false, nil, nil
+	})
+
+	_ = runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, nil, attachedTab(), func() {}) // No terminal is there to hear why.
+
+	assert.Empty(t, changes(kube))
+}
+
+// A Pod that was asked for is of the action that carried the yes.
+func TestThePodOfAShellIsAWriteOfItsYes(t *testing.T) {
+	config := nodeShellProvider(t, nil)
+	image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: config}, "kind")
+	key := nodewait.Key{Connection: "kind", Terminal: "counted"}
+	pending, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	defer pending.Release()
+	yes, sent := writeoutcome.Watch(t.Context())
+	go confirm(yes, key, nodewait.Start{Image: image, Namespace: namespace})
+	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+	kube.PrependReactor("create", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+		assert.False(t, resourcev2.IsWriteRefused(sent.Prove(context.DeadlineExceeded, false)), "the Pod may be made by now")
+		return true, nil, apierrors.NewForbidden(corev1.Resource("pods"), "x", errors.New("no"))
+	})
+
+	require.NoError(t, runNodeShell(t.Context(), &types.PluginContext{Context: t.Context(), PluginConfig: config}, &clients.ClientSet{KubeClient: kube}, "kind", "worker-1", nodeUID, pending, nil, attachedTab(), func() {}))
 }

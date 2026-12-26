@@ -657,8 +657,7 @@ func (n *NodeResourcer) executeDrain(
 	stage, operation = "selecting", "list_pods"
 	pods, err := list(ctx)
 	if err != nil {
-		// Nothing was written yet: the cordon comes after this.
-		return resource.WriteRefused(err)
+		return err
 	}
 	operation = "select_pods"
 	if _, _, refusal, err := choose(pods); err != nil {

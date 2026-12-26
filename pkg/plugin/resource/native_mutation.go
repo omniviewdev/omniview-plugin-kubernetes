@@ -109,8 +109,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		}
 		object, err := resource.Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})
 		if err != nil {
-			// Here and below, to the delete itself: nothing was written yet.
-			return resourcev2.Record{}, resourcev2.WriteRefused(err)
+			return resourcev2.Record{}, err
 		}
 		if request.Reference.Incarnation != nil && string(object.GetUID()) != *request.Reference.Incarnation {
 			return resourcev2.Record{}, resourcev2.NewError("RESET_REQUIRED", "Kubernetes object incarnation changed")
@@ -120,11 +119,11 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		}
 		record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, nil)
 		if err != nil {
-			return resourcev2.Record{}, resourcev2.WriteRefused(err)
+			return resourcev2.Record{}, err
 		}
 		uid, revision := object.GetUID(), object.GetResourceVersion()
 		if uid == "" || revision == "" {
-			return resourcev2.Record{}, resourcev2.WriteRefused(resourcev2.NewError("UNAVAILABLE", "Kubernetes delete requires an observed UID and resource version"))
+			return resourcev2.Record{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes delete requires an observed UID and resource version")
 		}
 		preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &revision}
 		// A request that names the incarnation and no version means this object at whatever version it is by now: a

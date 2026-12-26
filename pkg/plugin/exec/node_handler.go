@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -316,11 +317,15 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 		}
 	}
 
+	// The Pod is a write of the action that carried the yes. One that ended has said that nothing was started, and it stays true.
+	if _, err := writeoutcome.Sending(answered.Asked); err != nil {
+		return tell(outOfTime)
+	}
 	createStarted := time.Now()
 	tried = make(chan struct{})
 	liveShells.Store(debugPodName, tried) // held from before it exists, so that no sweep takes it
 	record()                              // and recorded before it exists, so that a process that dies leaves its name
-	created, err := pods.Create(making, pod, metav1.CreateOptions{})
+	created, err := pods.Create(writeoutcome.Join(making, answered.Asked), pod, metav1.CreateOptions{})
 	if err == nil || !refused(err) { // a refused Create stored nothing, and its name may be another's; any other end may have stored the Pod
 		_ = tell(debugPodName + " · " + namespace + " · " + image) // named once it is there, or may be
 		lost = err != nil

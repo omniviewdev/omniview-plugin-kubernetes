@@ -23,6 +23,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 const (
@@ -298,8 +299,11 @@ func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *
 	r := newRun(o, p)
 	r.sees, r.keep, r.charts = from, from.KeepSource, from
 	o.add(r)
+	// It goes on when its action returns early, so until its end nobody can say that nothing was sent.
+	over, _ := writeoutcome.Sending(ctx)
 	go func() {
 		defer close(r.done)
+		defer over()
 		defer func() { p.next = nil }() // It holds values. What a page reads of a run never comes from it.
 		defer o.release(p.key)
 		defer together.Add(-1)

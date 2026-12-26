@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/util/flowcontrol"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -804,8 +805,7 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 		}
 		header, err := t.gate.pass(request.Context(), t.login, fresh, request.URL.Path)
 		if err != nil {
-			closeBody(request)
-			return nil, err
+			return nil, tie.RefuseRequest(request, err)
 		}
 		if header != "" && request.Header.Get("Authorization") == "" {
 			request = signed(request, header) // client-go asks for no login where there is one.
@@ -814,8 +814,7 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 			request = request.WithContext(context.WithValue(request.Context(), tryKey{}, true))
 		}
 	} else if t.gate.isRefused() && t.login.makes() && request.Context().Value(tryKey{}) == nil {
-		closeBody(request)
-		return nil, errLoginRefused()
+		return nil, tie.RefuseRequest(request, errLoginRefused())
 	}
 	if t.first && t.below {
 		return t.base.RoundTrip(request) // The layer below client-go's hears the answer.
@@ -883,12 +882,6 @@ func (g *loginGate) isRefused() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.belief.login == loginRefused
-}
-
-func closeBody(request *http.Request) {
-	if request.Body != nil {
-		_ = request.Body.Close()
-	}
 }
 
 // repeated says that a request may be sent once more. A write never is.

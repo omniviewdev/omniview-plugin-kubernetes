@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	yamlnode "go.yaml.in/yaml/v3"
 	"helm.sh/helm/v3/pkg/repo"
 	"sigs.k8s.io/yaml"
@@ -177,7 +178,11 @@ func place(path string, before, after []byte) (bool, error) {
 	if !bytes.Equal(now, before) || (now == nil) != (before == nil) {
 		return false, nil
 	}
-	return true, os.Rename(file.Name(), path)
+	if err := os.Rename(file.Name(), path); err != nil {
+		return true, err
+	}
+	writeoutcome.Elsewhere()
+	return true, nil
 }
 
 // readRepositories reads the file as the Helm client does.
