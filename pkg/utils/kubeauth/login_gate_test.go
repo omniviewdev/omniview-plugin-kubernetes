@@ -1,0 +1,410 @@
+package kubeauth
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/omniview/kubernetes/pkg/diag"
+)
+
+// signedIn is an API server that takes one token, with a login program that counts its runs and answers what the test says.
+type signedIn struct {
+	*httptest.Server
+	dir string
+	// takes is the token that the server takes now.
+	takes atomic.Value
+	// refuses is a path that is refused with any login.
+	refuses atomic.Value
+	asked   atomic.Int64
+}
+
+func newSignedIn(t *testing.T) *signedIn {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the login program is a shell script")
+	}
+	s := &signedIn{dir: t.TempDir()}
+	s.takes.Store("one")
+	s.refuses.Store("none")
+	s.Server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.asked.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer "+s.takes.Load().(string) || strings.HasPrefix(r.URL.Path, s.refuses.Load().(string)) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","message":"Unauthorized","code":401}`)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "PodList", "apiVersion": "v1", "metadata": map[string]any{}, "items": []any{}})
+	}))
+	t.Cleanup(s.Close)
+	s.answers(t, "one")
+	return s
+}
+
+// program has the login program do what the lines say, after it counted itself.
+func (s *signedIn) program(t *testing.T, lines string) {
+	t.Helper()
+	path := filepath.Join(s.dir, "login")
+	script := "#!/bin/sh\necho x >> " + filepath.Join(s.dir, "runs") + "\n" + lines + "\n"
+	require.NoError(t, os.WriteFile(path+".new", []byte(script), 0o700))
+	require.NoError(t, os.Rename(path+".new", path))
+}
+
+func (s *signedIn) answers(t *testing.T, token string) {
+	t.Helper()
+	s.program(t, `echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"`+token+`"}}'`)
+}
+
+func (s *signedIn) runs(t *testing.T) int {
+	t.Helper()
+	runs, err := os.ReadFile(filepath.Join(s.dir, "runs"))
+	if !os.IsNotExist(err) {
+		require.NoError(t, err)
+	}
+	return strings.Count(string(runs), "x")
+}
+
+// kubeconfig has a context for each name, whose user is this one.
+func (s *signedIn) kubeconfig(t *testing.T, user map[string]any, names ...string) string {
+	t.Helper()
+	config := map[string]any{"apiVersion": "v1", "kind": "Config", "users": []any{map[string]any{"name": "u", "user": user}},
+		"clusters": []any{map[string]any{"name": "c", "cluster": map[string]any{"server": s.URL, "insecure-skip-tls-verify": true}}}}
+	var contexts []any
+	for _, name := range names {
+		contexts = append(contexts, map[string]any{"name": name, "context": map[string]any{"cluster": "c", "user": "u"}})
+	}
+	config["contexts"] = contexts
+	data, err := json.Marshal(config)
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	return path
+}
+
+func (s *signedIn) byProgram() map[string]any {
+	return map[string]any{"exec": map[string]any{"apiVersion": "client.authentication.k8s.io/v1", "command": filepath.Join(s.dir, "login"), "interactiveMode": "Never"}}
+}
+
+// connection is the clients of one: those of its pages, and those that logs, forwards and shells build beside them.
+type connection struct {
+	pages, beside *KubeClientBundle
+	gate          *loginGate
+	path, name    string
+}
+
+func start(t *testing.T, path, name string) *connection {
+	t.Helper()
+	pages, err := LoadResourceKubeClients(t.Context(), path, name)
+	require.NoError(t, err)
+	beside, err := LoadKubeClients(t.Context(), path, name)
+	require.NoError(t, err)
+	loginGates.mu.Lock()
+	defer loginGates.mu.Unlock()
+	return &connection{pages, beside, loginGates.m[[2]string{path, name}].gate, path, name}
+}
+
+func list(ctx context.Context, clientset *kubernetes.Clientset) error {
+	_, err := clientset.CoreV1().Pods("ns").List(ctx, metav1.ListOptions{})
+	return err
+}
+
+// all asks with every client of the connection, many at a time, and returns what each heard.
+func (c *connection) all(t *testing.T, times int) []error {
+	t.Helper()
+	extra, err := kubernetes.NewForConfig(c.beside.RestConfig) // as a metrics client is built
+	require.NoError(t, err)
+	var wait sync.WaitGroup
+	var mu sync.Mutex
+	var heard []error
+	for range times {
+		for _, clientset := range []*kubernetes.Clientset{c.pages.Clientset, c.pages.StreamingClientset, c.beside.Clientset, extra} {
+			wait.Go(func() {
+				err := list(t.Context(), clientset)
+				mu.Lock()
+				defer mu.Unlock()
+				heard = append(heard, err)
+			})
+		}
+	}
+	wait.Wait()
+	return heard
+}
+
+func (g *loginGate) at(now time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.now = func() time.Time { return now }
+}
+
+func TestARefusedLoginRunsItsProgramTwiceAtMostForEachStart(t *testing.T) {
+	server := newSignedIn(t)
+	server.takes.Store("another")
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	for press := 1; press <= 3; press++ {
+		before := server.runs(t)
+		c := start(t, path, "x")
+		for range 5 {
+			for _, err := range c.all(t, 5) {
+				require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+			}
+		}
+		require.LessOrEqual(t, server.runs(t)-before, 2, "press %d", press)
+		require.Positive(t, server.runs(t)-before)
+		asked := server.asked.Load()
+		c.gate.at(time.Now().Add(24 * time.Hour))
+		for _, err := range c.all(t, 5) {
+			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+		}
+		require.Equal(t, asked, server.asked.Load(), "a closed gate sends nothing")
+		require.LessOrEqual(t, server.runs(t)-before, 2)
+	}
+}
+
+func TestALoginThatRunsOutIsRenewedWithoutAWord(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	for _, token := range []string{"one", "two", "three"} {
+		server.answers(t, token)
+		before := server.runs(t)
+		server.takes.Store(token)
+		for _, err := range c.all(t, 10) {
+			require.NoError(t, err)
+		}
+		require.Equal(t, 1, server.runs(t)-before, "one run for all that asked at once")
+	}
+}
+
+func TestANewStartOpensTheGate(t *testing.T) {
+	server := newSignedIn(t)
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	c := start(t, path, "x")
+	server.takes.Store("two")
+	require.True(t, apierrors.IsUnauthorized(c.all(t, 1)[0]))
+	server.answers(t, "two")
+	require.True(t, apierrors.IsUnauthorized(c.all(t, 1)[0]), "nothing opens it by itself")
+	_, err := LoadKubeClients(t.Context(), path, "x")
+	require.NoError(t, err)
+	require.True(t, apierrors.IsUnauthorized(c.all(t, 1)[0]), "a log or a forward that opens is no start")
+	again := start(t, path, "x")
+	for _, err := range append(again.all(t, 2), c.all(t, 2)...) {
+		require.NoError(t, err)
+	}
+}
+
+func TestAKubeconfigThatWasWrittenOpensTheGate(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	server.takes.Store("two")
+	c.all(t, 1)
+	server.answers(t, "two")
+	data, err := os.ReadFile(c.path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(c.path, append(data, '\n'), 0o600))
+	c.gate.at(time.Now().Add(2 * loginFileLook))
+	for _, err := range c.all(t, 2) {
+		require.NoError(t, err)
+	}
+}
+
+func TestAProgramThatFailsIsTriedAfterEachPauseAndThenNoMore(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, "exit 255")
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	now := time.Now()
+	c.gate.at(now)
+	failing := func(runs int, why string) {
+		t.Helper()
+		for _, err := range c.all(t, 10) {
+			require.ErrorContains(t, err, "getting credentials: exec: executable")
+			require.True(t, diag.LoginFailed(err))
+		}
+		require.Equal(t, runs, server.runs(t), why)
+	}
+	failing(1, "all that ask at once have one run")
+	for i, pause := range []time.Duration{time.Second, 5 * time.Second, 30 * time.Second, 2 * time.Minute} {
+		now = now.Add(pause - time.Millisecond)
+		c.gate.at(now)
+		failing(i+1, "before the pause is over")
+		now = now.Add(time.Millisecond)
+		c.gate.at(now)
+		failing(i+2, "after it")
+	}
+	now = now.Add(24 * time.Hour)
+	c.gate.at(now)
+	failing(5, "none by itself")
+	server.answers(t, "one")
+	for _, err := range start(t, c.path, "x").all(t, 3) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 6, server.runs(t))
+}
+
+func TestAProgramThatWorksAgainIsForgiven(t *testing.T) {
+	server := newSignedIn(t)
+	server.program(t, "exit 1")
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	now := time.Now()
+	c.gate.at(now)
+	c.all(t, 1)
+	server.answers(t, "one")
+	c.gate.at(now.Add(time.Second))
+	for _, err := range c.all(t, 2) {
+		require.NoError(t, err)
+	}
+	require.Zero(t, c.gate.tries)
+}
+
+func TestAllWaitForAPersonWhoSignsIn(t *testing.T) {
+	server := newSignedIn(t)
+	signed := filepath.Join(server.dir, "signed")
+	server.program(t, "while [ ! -e "+signed+` ]; do sleep 0.05; done; echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one"}}'`)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	heard := make(chan []error, 1)
+	go func() { heard <- c.all(t, 5) }()
+	require.Eventually(t, func() bool { return server.runs(t) == 1 }, 5*time.Second, 10*time.Millisecond)
+	gone, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, list(gone, c.pages.Clientset), context.DeadlineExceeded, "one that gives up does not wait")
+	require.Zero(t, server.asked.Load())
+	require.NoError(t, os.WriteFile(signed, nil, 0o600))
+	for _, err := range <-heard {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 1, server.runs(t))
+}
+
+func TestConnectionsSideBySideHaveAGateEach(t *testing.T) {
+	// Two clusters, one program: its token is good for one of them.
+	good, bad := newSignedIn(t), newSignedIn(t)
+	bad.takes.Store("another")
+	open := start(t, good.kubeconfig(t, good.byProgram(), "x"), "x")
+	shut := start(t, bad.kubeconfig(t, good.byProgram(), "x"), "x")
+	for range 5 {
+		for _, err := range open.all(t, 2) {
+			require.NoError(t, err)
+		}
+		for _, err := range shut.all(t, 2) {
+			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+		}
+	}
+	require.LessOrEqual(t, good.runs(t), 3)
+}
+
+func TestTwoContextsOfOneProgramRenewItOnce(t *testing.T) {
+	server := newSignedIn(t)
+	path := server.kubeconfig(t, server.byProgram(), "x", "y")
+	x, y := start(t, path, "x"), start(t, path, "y")
+	x.all(t, 1)
+	y.all(t, 1)
+	server.answers(t, "two")
+	server.takes.Store("two")
+	before := server.runs(t)
+	for _, err := range append(x.all(t, 3), y.all(t, 3)...) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 1, server.runs(t)-before)
+}
+
+func TestAnAPIThatRefusesByItselfClosesNothing(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	server.refuses.Store("/apis/metrics.k8s.io")
+	for range 5 {
+		for _, bundle := range []*KubeClientBundle{c.pages, c.beside} {
+			err := bundle.Clientset.RESTClient().Get().AbsPath("/apis/metrics.k8s.io/v1beta1/nodes").Do(t.Context()).Error()
+			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+		}
+	}
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	require.Equal(t, 1, server.runs(t))
+}
+
+func TestARefusedWriteIsNotSentTwice(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	server.answers(t, "two")
+	server.takes.Store("two")
+	create := func() error {
+		_, err := c.pages.Clientset.CoreV1().Pods("ns").Create(t.Context(), &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p"}}, metav1.CreateOptions{})
+		return err
+	}
+	require.True(t, apierrors.IsUnauthorized(create()))
+	require.NoError(t, create(), "the next one has the login that was renewed")
+	require.Equal(t, 2, server.runs(t))
+}
+
+func TestARefusedTokenOfTheKubeconfigIsNotAStormEither(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, map[string]any{"token": "one"}, "x"), "x")
+	now := time.Now()
+	c.gate.at(now)
+	for _, err := range c.all(t, 2) {
+		require.NoError(t, err)
+	}
+	server.takes.Store("two")
+	c.all(t, 1)
+	asked := server.asked.Load()
+	for range 5 {
+		for _, err := range c.all(t, 5) {
+			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+		}
+	}
+	require.Equal(t, asked, server.asked.Load())
+
+	server.takes.Store("one") // as when what checks tokens was away
+	now = now.Add(24 * time.Hour)
+	c.gate.at(now)
+	require.NoError(t, list(t.Context(), c.pages.Clientset), "it is asked again after a pause")
+	for _, err := range c.all(t, 2) {
+		require.NoError(t, err)
+	}
+	require.Zero(t, server.runs(t))
+}
+
+func TestANewTokenInTheKubeconfigIsNotHeldBackByTheOldOne(t *testing.T) {
+	server := newSignedIn(t)
+	path := server.kubeconfig(t, map[string]any{"token": "old"}, "x")
+	c := start(t, path, "x")
+	require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.pages.Clientset)))
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(data), `"old"`, `"one"`, 1)), 0o600))
+	beside, err := LoadKubeClients(t.Context(), path, "x")
+	require.NoError(t, err)
+	require.NoError(t, list(t.Context(), beside.Clientset))
+}
+
+func TestWhatIsAskedToSeeWhetherALoginIsTaken(t *testing.T) {
+	for path, want := range map[string]string{
+		"/k8s/api/clusters/a/api/v1/pods":                     "/k8s/api/clusters/a/api/v1/pods",
+		"/k8s/api/clusters/a/api/v1/namespaces/ns/pods/p/log": "/k8s/api/clusters/a/api",
+		"/k8s/api/clusters/a/api/v1/nodes/n/proxy/stats":      "/k8s/api/clusters/a/api",
+		"/k8s/api/clusters/a/apis/apps/v1/deployments":        "/k8s/api/clusters/a/api",
+		"/k8s/api/clusters/a/version":                         "/k8s/api/clusters/a/api",
+	} {
+		request := httptest.NewRequest(http.MethodGet, "https://host"+path, nil)
+		server := *request.URL
+		server.Path = "/k8s/api/clusters/a"
+		require.Equal(t, want, (&login{server: &server}).probe(request), path)
+	}
+	require.Equal(t, "/api", (&login{server: &url.URL{Host: "host"}}).probe(httptest.NewRequest(http.MethodPost, "https://host/api/v1/pods", nil)))
+}

@@ -101,7 +101,10 @@ var streamConstructors = map[string]bool{
 
 // allowed is, for each use, the files that may make it and why. A key that ends in a slash is a directory.
 var allowed = map[string]map[string]string{
-	"streams": {streamsFile: "NewTerminalExecutor, NewFiniteExecExecutor, NewPortForwarder"},
+	"streams": {
+		streamsFile:                   "NewTerminalExecutor, NewFiniteExecExecutor, NewPortForwarder",
+		buildersDir + "login_gate.go": "opens no stream: the transport of the one request that asks whether the API server takes the login of the connection",
+	},
 	"clients": {
 		streamsFile:                                "the finite Pod exec upgrade applies the TLS configuration and auth wrappers of the connection",
 		buildersDir:                                buildersWhy,

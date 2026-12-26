@@ -143,12 +143,30 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 		restConfig.RateLimiter = newConnectionRateLimiter()
 		restConfig.UserAgent = userAgent()
 		restConfig.Wrap(diag.Transport)
-		if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
+		eks, signsHere := strategy.(*EKSAuthStrategy)
+		signsHere = signsHere && !eks.useDefault
+		if signsHere {
 			setEKSUserAgent(eks.httpClient)
+			gate, err := gated(restConfig, kubeconfigPath, kubeContext, eks.tokens, eks.httpClient.Transport, false)
+			if err != nil {
+				return nil, err
+			}
+			eks.httpClient.Transport = gate(eks.httpClient.Transport)
+		} else {
+			program := restConfig.ExecProvider != nil
+			gate, err := gated(restConfig, kubeconfigPath, kubeContext, nil, nil, false)
+			switch {
+			case err != nil:
+				return nil, err
+			case gate != nil && !program:
+				restConfig.Wrap(gate)
+			case gate != nil:
+				restConfig.RateLimiter = gatedLimiter{RateLimiter: restConfig.RateLimiter, gate: gate(nil).(*gatedTransport)}
+			}
 		}
 		if wrap := requestWrap(ctx); wrap != nil {
 			restConfig.Wrap(wrap)
-			if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
+			if signsHere {
 				// The clients of EKS are built from this client, and ignore the wrappers of the configuration.
 				eks.httpClient.Transport = wrap(eks.httpClient.Transport)
 			}
