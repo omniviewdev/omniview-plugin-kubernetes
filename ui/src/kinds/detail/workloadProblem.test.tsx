@@ -122,7 +122,7 @@ describe('a broken workload says why', () => {
 
     const rows = problem(sections(deployment({ unavailableReplicas: 2, conditions: [unavailable[0], refused] })))!.rows;
 
-    expect(rows).toMatchObject([{ word: 'FailedCreate', subject: 'ReplicaFailure', detail: refused.message }]);
+    expect(rows).toMatchObject([{ word: 'FailedCreate', subject: 'ReplicaFailure', detail: 'exceeded quota: shop, requested: pods=1', note: refused.message }]);
   });
 
   it('looks for the Pods of a rollout that is stuck beside old Pods that are ready', () => {
@@ -153,9 +153,10 @@ describe('a broken workload says why', () => {
   it('says why a StatefulSet has no Pod to show: what the cluster said of creating it', () => {
     read.heard = [{ id: 'e', at: 2, severity: 'warning', reason: 'FailedCreate', message: 'create Pod web-0 in StatefulSet web failed error: pods "web-0" is forbidden: exceeded quota' }];
 
-    const rows = problem(sections({ definition: statefulSetDefinition, type: 'k8s:apps/statefulsets', spec: { replicas: 1 }, status: { replicas: 0 } }))!.rows;
+    const section = problem(sections({ definition: statefulSetDefinition, type: 'k8s:apps/statefulsets', spec: { replicas: 1 }, status: { replicas: 0 } }))!;
 
-    expect(rows).toMatchObject([{ word: 'FailedCreate', subject: 'StatefulSet', detail: expect.stringContaining('exceeded quota'), at: 2 }]);
+    expect(section.rows).toMatchObject([{ word: 'FailedCreate', subject: 'StatefulSet', detail: 'exceeded quota', at: 2 }]);
+    expect(section.columns[1]).toMatchObject({ header: 'Object' });
   });
 
   it('keeps the verdict of a Job whose Pods are gone', () => {

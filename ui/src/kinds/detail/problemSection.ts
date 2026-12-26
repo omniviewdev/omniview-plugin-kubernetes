@@ -36,6 +36,8 @@ export type ProblemHeadings = {
   readonly of: string;
   /** What its figure or its time says ("Exit", "Since"). */
   readonly figure: string;
+  /** How wide the subjects are drawn, where they are longer than a container's or a condition's name. */
+  readonly ofWidth?: number | undefined;
 };
 
 const figureCell = ({ meta, at }: Problem): Cell =>
@@ -44,13 +46,13 @@ const figureCell = ({ meta, at }: Problem): Cell =>
 // One set of columns for each pair of headings: a table takes new columns for a change of its shape.
 const columnsOf = new Map<string, DetailTableSection<Problem>['columns']>();
 
-function columns({ of, figure }: ProblemHeadings): DetailTableSection<Problem>['columns'] {
-  const key = `${of}\n${figure}`;
+function columns({ of, figure, ofWidth = 200 }: ProblemHeadings): DetailTableSection<Problem>['columns'] {
+  const key = `${of}\n${figure}\n${String(ofWidth)}`;
   let made = columnsOf.get(key);
   if (made === undefined) {
     made = [
       { id: 'reason', header: 'Reason', width: 200, cell: ({ word, role }) => ({ kind: 'status', label: word, role }) },
-      { id: 'of', header: of, width: 200, cell: ({ subject, to }) => (to === undefined ? { kind: 'text', text: subject } : { kind: 'ref', text: subject, to }) },
+      { id: 'of', header: of, width: ofWidth, cell: ({ subject, to }) => (to === undefined ? { kind: 'text', text: subject } : { kind: 'ref', text: subject, to }) },
       { id: 'message', header: 'Message', cell: ({ detail, note }) => ({ kind: 'text', text: detail ?? '', ...(note === undefined ? {} : { tip: note }) }) },
       { id: 'figure', header: figure, width: 180, align: 'end', cell: figureCell },
     ];

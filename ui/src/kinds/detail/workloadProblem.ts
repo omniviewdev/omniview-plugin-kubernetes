@@ -61,6 +61,9 @@ function logOf({ pod, name, found }: Failing): LastLineSubject | undefined {
   return { key: JSON.stringify([metadata.uid, container, stopped.restartCount]), record: pod, name, container, previous };
 }
 
+/** What the cluster refused, without the name of the object it would not make: the reason is at the end of the sentence, where a row cuts it off. The whole sentence is the row's note. */
+const refusal = (message: string | undefined): string | undefined => message?.slice(message.indexOf('is forbidden: ') < 0 ? 0 : message.indexOf('is forbidden: ') + 'is forbidden: '.length);
+
 /** The count of the Pods that are not named, by their reasons. */
 function rest(failing: readonly Failing[]): Problem {
   const words = new Map<string, number>();
@@ -157,10 +160,12 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
           return podRow(each, namespace, (log === undefined ? undefined : lines.get(log.key)) ?? each.problem.detail, resolve);
         }),
         ...rest_,
-        ...(refused === undefined ? [] : [{ key: 'refused', word: refused.reason, role: 'error' as const, subject: kind, detail: refused.message, note: refused.message, at: refused.at }]),
-        ...conditionProblems(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions)),
+        ...(refused === undefined ? [] : [{ key: 'refused', word: refused.reason, role: 'error' as const, subject: kind, detail: refusal(refused.message), note: refused.message, at: refused.at }]),
+        ...conditionProblems(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions)).map((problem) => (problem.word === 'FailedCreate' ? { ...problem, detail: refusal(problem.detail) } : problem)),
       ];
-      const headings = failing.length === 0 ? CONDITION_HEADINGS : { of: problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit' };
+      // A Pod's name is told apart by its end.
+      const headings = failing.length > 0 ? { of: problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit', ofWidth: 300 }
+        : refused === undefined ? CONDITION_HEADINGS : { of: 'Object', figure: 'Since' };
       const section = problemSection(problems, headings);
       return section === undefined ? [] : [section];
     }, [missing, events, status, failing, shownPods, namespace, lines, resolve]);
