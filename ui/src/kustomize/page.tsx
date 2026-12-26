@@ -2,7 +2,7 @@ import { Button, Chip, EmptyState, Link, LoadingBody, MiddleEllipsis, Notice, Pa
 import type { CustomPageContextV1, CustomPageV1, PickFolderResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-import { useAnswer, useReturns } from './ask';
+import { tellFolders, useAnswer, useReturns } from './ask';
 import { Compare } from './compare';
 import { EntryList } from './entries';
 import { entriesIn, entryKey, foldersIn, KUSTOMIZE_PAGE, objectsIn, treeIn, type Entry, type Folder, type Kustomization, type Problem } from './facts';
@@ -112,6 +112,7 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
 function Kustomize({ context }: PageProps) {
   const [added, setAdded] = useState(0), adding = useAdding(context, () => { setAdded(last => last + 1); });
   const { plugin, route: { params: { folder: id } } } = context, { last: folders, fault, reading } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, `${useReturns()} ${added}`), folder = folders?.find(one => one.id === id);
+  useEffect(() => { if (folders) tellFolders(folders); }, [folders]);
   if (!id) return <Folders adding={adding} folders={folders} fault={fault} />;
   if (folder && !folder.problem) return <FolderView key={id} context={context} folder={folder} />;
   return <ViewFrame label="Kustomize" header={<PageHeader title={folder?.name ?? 'Kustomize'} tile={{ icon: 'layers', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { context.openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: folder?.name ?? 'Folder' }]} />}>
