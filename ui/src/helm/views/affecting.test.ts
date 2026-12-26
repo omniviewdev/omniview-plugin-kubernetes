@@ -23,7 +23,7 @@ const draw = (found: Affected) => mapOf(found, plan, 'shop/web');
 describe('what a plan touches', () => {
   it('has a word of at most four for each effect, and says which field no rule knows', () => {
     const effect = (kind: EffectKind): Effect => ({ kind, object: { id: 'web', ref: { group: '', version: 'v1', kind: 'Service', name: 'web', namespace: 'shop' } }, by: ['web'], count: 1, field: 'spec.selector' });
-    expect((['leads', 'entry', 'port', 'host', 'unreached', 'unscaled', 'idle'] as const).map(kind => wordOf(effect(kind)))).toEqual(['Leads to other Pods', 'Other entry', 'Other port', 'Loses a host', 'No longer reached', 'No longer scales', 'No longer runs']);
+    expect((['leads', 'fewer', 'entry', 'port', 'host', 'unreached', 'unscaled', 'idle'] as const).map(kind => wordOf(effect(kind)))).toEqual(['Leads to other Pods', 'Leads to fewer Pods', 'Other entry', 'Other port', 'Loses a host', 'No longer reached', 'No longer scales', 'No longer runs']);
     expect(reasonOf({ id: 'web', why: 'rule', field: 'spec.ports', more: 2 })).toBe('No rule · spec.ports +2');
   });
 

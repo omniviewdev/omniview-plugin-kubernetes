@@ -34,6 +34,7 @@ const (
 	Idle          EffectKind = "idle"      // a CronJob that makes no Job any more
 	NoSpare       EffectKind = "spare"     // for a moment none of its Pods is there
 	Leads         EffectKind = "leads"     // a Service that leads to Pods of somebody else
+	Fewer         EffectKind = "fewer"     // it leads to only some of its Pods
 	OtherPort     EffectKind = "port"      // it leads to another port, or is reached by another one
 	KeepsOld      EffectKind = "old"       // its Pods go on with the variables that they started with
 	MayRestart    EffectKind = "may"       // the same, and its marks ask some program to start it again
@@ -45,7 +46,7 @@ const (
 	VolumesRemain EffectKind = "kept"      // claims that nobody deletes
 )
 
-var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, LosesHost, Unscaled, Idle, Leads, OtherEntry, OtherPort, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
+var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, LosesHost, Unscaled, Idle, Leads, Fewer, OtherEntry, OtherPort, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
 
 // Touched is one object of a change, before and after it. Before is nil for one that is not there, After for one that
 // goes.

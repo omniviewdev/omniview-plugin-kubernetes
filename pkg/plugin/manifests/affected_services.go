@@ -347,7 +347,9 @@ func (a *Affects) stands(s *fronting, pods []livePod, whole bool) {
 				by = append(by, b.id)
 			}
 		}
-		a.effects = append(a.effects, effect{kind: NoSpare, object: s.object, by: by, count: 1, field: "spec.selector"})
+		if !slices.ContainsFunc(a.effects, func(e effect) bool { return e.kind == NoSpare && e.object == s.object }) { // Its port can say so already.
+			a.effects = append(a.effects, effect{kind: NoSpare, object: s.object, by: by, count: 1, field: "spec.selector"})
+		}
 	}
 	// Pods that start again and that it chose only by a label which somebody else gave them.
 	relies := slices.ContainsFunc(pods, func(pod livePod) bool {
@@ -355,8 +357,12 @@ func (a *Affects) stands(s *fronting, pods []livePod, whole bool) {
 		return of != nil && a.moving[of.id] && after.Matches(pod.labels) && !of.after.meets(s.after)
 	})
 	if s.changes && whole && had && has && !relies && !reflect.DeepEqual(s.before, s.after) {
-		if !a.sameBehind(s, pods, owner) {
-			a.effects = append(a.effects, effect{kind: Leads, object: s.object, by: []string{s.object.id}, count: 1, field: "spec.selector"})
+		if same, fewer := a.behindIt(s, pods, owner); !same {
+			kind := Leads
+			if fewer {
+				kind = Fewer
+			}
+			a.effects = append(a.effects, effect{kind: kind, object: s.object, by: []string{s.object.id}, count: 1, field: "spec.selector"})
 			ready := func(pod livePod) bool { return !pod.waits && after.Matches(pod.labels) }
 			if now && !slices.ContainsFunc(pods, ready) {
 				a.effects = append(a.effects, effect{kind: NoSpare, object: s.object, by: []string{s.object.id}, count: 1, field: "spec.selector"})
@@ -425,9 +431,9 @@ func (a *Affects) settle(s *fronting, parts ...string) {
 	}
 }
 
-// sameBehind says that a Service chooses the same workloads and the same Pods of others as before. Where it asks for a
+// behindIt says whether a Service chooses the same workloads and the same Pods of others as before, or only some of them. Where it asks for a
 // label that a template does not have, it can choose one Pod of the workload and not another one, so each counts.
-func (a *Affects) sameBehind(s *fronting, pods []livePod, owner func(livePod) *backing) bool {
+func (a *Affects) behindIt(s *fronting, pods []livePod, owner func(livePod) *backing) (same, fewer bool) {
 	was, is := make(map[string]bool), make(map[string]bool)
 	single := func(b *backing) bool {
 		for _, selector := range []labels.Set{s.before, s.after} {
@@ -462,7 +468,12 @@ func (a *Affects) sameBehind(s *fronting, pods []livePod, owner func(livePod) *b
 			is[name] = true
 		}
 	}
-	return maps.Equal(was, is)
+	for name := range is {
+		if !was[name] {
+			return false, false
+		}
+	}
+	return len(was) == len(is), true
 }
 
 // offers says that a side names a port.
@@ -495,6 +506,15 @@ func (a *Affects) behind(namespace string, selector labels.Set, port map[string]
 	return out, known && len(out) != 0
 }
 
+// answersNow says that a workload behind a port has Pods of now that name where it leads. The Service changes at once, and
+// the next Pods are not ready yet.
+func (a *Affects) answersNow(namespace string, selector labels.Set, port map[string]any) bool {
+	name, number := targetIn(port)
+	return slices.ContainsFunc(a.backings, func(b backing) bool {
+		return b.namespace == namespace && b.before.meets(selector) && (name != "" && b.before.offers(name) || name == "" && b.before.numbers[number])
+	})
+}
+
 // follows goes along each port of a Service that changes, up to the number in a container. It ends at the same one, or at
 // another one that a template names. A port that nobody names stays open: a container can listen there without a word.
 func (a *Affects) follows(t *Touched) {
@@ -510,6 +530,7 @@ func (a *Affects) follows(t *Touched) {
 	before, after := textSet(fieldsAt(t.Before, "spec", "selector")), textSet(fieldsAt(t.After, "spec", "selector"))
 	followed := true
 	var others []string
+	gap := ""
 	each(t.After, func(port map[string]any) {
 		old := was[portOf(port)]
 		at := slices.IndexFunc(old, func(o map[string]any) bool {
@@ -532,6 +553,9 @@ func (a *Affects) follows(t *Touched) {
 			case "targetPort":
 				from, sure := a.behind(t.Namespace, before, one, func(b *backing) *podShape { return b.before })
 				to, named := a.behind(t.Namespace, after, port, func(b *backing) *podShape { return b.after })
+				if named && !a.answersNow(t.Namespace, after, port) {
+					gap = cmp.Or(gap, field+".targetPort")
+				}
 				switch {
 				case sure && named && maps.Equal(from, to):
 				case named:
@@ -551,6 +575,9 @@ func (a *Affects) follows(t *Touched) {
 			}
 		}
 	}, "spec", "ports")
+	if gap != "" {
+		a.effects = append(a.effects, effect{kind: NoSpare, object: told{Object: t.Object, id: t.ID}, by: []string{t.ID}, count: 1, field: gap, unsure: !t.Sure})
+	}
 	if len(others) != 0 {
 		a.effects = append(a.effects, effect{kind: OtherPort, object: told{Object: t.Object, id: t.ID}, by: []string{t.ID}, count: 1, field: others[0], unsure: !t.Sure})
 	}
