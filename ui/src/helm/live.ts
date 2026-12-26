@@ -64,7 +64,7 @@ function liveObject(fields: Fields, gone: boolean): Known<LiveObject> {
     // An absent object with a reason may well have done its work, such as a Job that Kubernetes removes after it.
     case 'absent': return { state: 'absent', reason: reason?.startsWith('It may have finished') ? 'May have finished' : reason, expected: !gone && !reason };
     case 'notServed': return { state: 'unknown', reason: reason ?? 'The cluster does not serve this kind', word: 'Kind not served' };
-    case 'unauthenticated': return { state: 'unknown', reason: reason ?? 'The cluster did not accept the login', word: 'Login not accepted' };
+    case 'unauthenticated': return { state: 'unknown', reason: reason ?? 'The cluster did not accept the login', word: 'Login expired' };
     default: return { state: 'unknown', reason: reason ?? 'The cluster gave no usable answer', word: 'No answer' };
   }
   const created = instant(fields.created), verdict = members(fields.health), word = verdict && healthWords[String(verdict.word)];
@@ -367,8 +367,12 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
   return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), access: accessOf(fields, release, answered), ...rest };
 }
 
+const refused = ({ state }: Fields) => state === 'denied' || state === 'unauthenticated';
+const oldest = (body: unknown, of: (object: Fields) => boolean) => [...each(members(body)?.objects, object => of(object) ? instant(object.at) : undefined)].sort()[0];
 /** Since when nobody looked again at some object, of those that no watch tells about. */
-export const oldestRead = (body: unknown): string | undefined => [...each(members(body)?.objects, object => object.state === 'observed' && object.followed === false ? instant(object.at) : undefined)].sort()[0];
+export const oldestRead = (body: unknown): string | undefined => oldest(body, object => refused(object) || (object.state === 'observed' && object.followed === false));
+/** Since when nobody asked again for something that was refused. */
+export const refusedAt = (body: unknown): string | undefined => oldest(body, refused);
 
 /** The moments of an answer that a page tells an age of. */
 export function momentsOf(body: unknown): readonly (string | undefined)[] {

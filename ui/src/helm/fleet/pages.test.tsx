@@ -847,6 +847,27 @@ it('says Same only where all of both was compared', async () => {
   expect(await read({ with: { namespace: 'shop', name: 'other' } })).toContain('Answer not verified');
 });
 
+it('says that it reads until there is an answer or none will come', () => {
+  // As the host tells a source before its first answer.
+  host.phase = { eu: { phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf: undefined }, us: { phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf: undefined } };
+  host.rows = { eu: [], us: [] };
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-compare', connections.handle, sides);
+  expect(said()).not.toMatch(/No answer|Unknown|Not found|Lost contact/);
+  expect(said()).toContain('Reading');
+  host.phase = { eu: { phase: 'failed', freshness: 'stale', coverage: 'unknown', asOf: undefined } };
+  act(() => { host.rows = { ...host.rows }; for (const told of host.readers) told(); });
+  settle();
+  expect(said()).toContain('No answer');
+});
+
+it('says of a cluster whose login expired that it needs one, and not that a right is missing', () => {
+  host.phase.us = { phase: 'denied', freshness: 'stale', error: { code: 'UNAUTHORIZED', class: 'denied', message: 'x' } };
+  open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+  expect(screen.getByRole('button', { name: '1 needs sign-in' })).toBeTruthy();
+  expect(said()).not.toContain('No access');
+});
+
 it('says which side is not read, and compares nothing with a cluster that is away', async () => {
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'disconnected'));
   open('helm-compare', connections.handle, sides);

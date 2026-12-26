@@ -51,8 +51,9 @@ const Reader = memo(function Reader({ plugin, id, tell }: { readonly plugin: str
     const why = 'needs' in told ? `Needs ${told.needs}` : 'message' in told ? told.message : undefined;
     const base = { rows: shown, at: at ?? read, why, only, partial: partial || state.truncated !== undefined, kube, identity, identified };
     if (kind === 'denied') return { ...base, state: 'denied' };
+    if ('login' in told && told.login) return { ...base, state: 'denied', login: true };
     if (kind === 'failed') return { ...base, state: shown.length ? 'stale' : 'failed' };
-    if (kind === 'loading' || state.phase !== 'ready') return { ...base, state: state.freshness === 'stale' ? 'stale' : 'reading' };
+    if (kind === 'loading' || state.phase !== 'ready') return { ...base, state: read !== undefined && state.freshness === 'stale' ? 'stale' : 'reading' }; // Nobody waits in vain before the first answer: the host says when none will come.
     return { ...base, state: silent || at || state.freshness === 'stale' ? 'stale' : binding && follows(binding) && state.freshness === 'live' ? 'live' : 'read' };
   }, [binding, rows, state, kube, identity, identified]);
   useEffect(() => { tell(id, reading); }, [tell, id, reading]);

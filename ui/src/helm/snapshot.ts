@@ -20,6 +20,9 @@ export function missingOf({ state, complete }: Snapshot, needs: string): Unanswe
   return complete ? absent : unknown('The answer was not complete');
 }
 
+/** Whether only a new login helps. */
+export const isLoginGone = ({ state }: Pick<Snapshot, 'state'>) => state.kind === 'failed' && state.login === true;
+
 /** Which namespaces the list answers for. `narrow` is the one that was read because all of them are refused. */
 export function namespacesOf({ rows, partial }: Pick<Snapshot, 'rows' | 'partial'>, { chosen, narrow, needs }: { readonly chosen: readonly string[]; readonly narrow: string | undefined; readonly needs: string }): ReleaseListFacts['namespaces'] {
   const listed = narrow ? [narrow] : chosen.length ? chosen : undefined;

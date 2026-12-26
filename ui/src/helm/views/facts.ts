@@ -278,7 +278,7 @@ export type ReleaseFacts = {
   /** The key of this release's own visual in the window's store. */
   readonly visual?: string | undefined;
   readonly now: string; readonly reading: Reading;
-  /** When the live state of the objects was read, where that is not followed as the record is. */
+  /** When the live state of the objects was read, where that is not followed as the record is, or when a right to some of it was last refused. */
   readonly observedAt?: string | undefined;
   /** The newest stored revision, and the last one that Helm records as deployed. They differ during and after a failed attempt. */
   readonly head: Revision; readonly deployed?: Revision | undefined;
@@ -412,7 +412,7 @@ export type ReleaseRow = ReleaseName & Origins & {
 export type ReleaseListFacts = {
   readonly connection: Connection; readonly now: string; readonly storage: string;
   /** `failed` with rows means that they are the last ones read. */
-  readonly state: { readonly kind: 'loading' | 'ready' } | { readonly kind: 'failed'; readonly message: string } | { readonly kind: 'denied'; readonly needs: string; readonly message: string };
+  readonly state: { readonly kind: 'loading' | 'ready' } | { readonly kind: 'failed'; readonly message: string; /** Only a new login helps. */ readonly login?: true | undefined } | { readonly kind: 'denied'; readonly needs: string; readonly message: string };
   readonly reading?: Reading | undefined;
   readonly rows: readonly ReleaseRow[];
   /** False while more releases may exist than `rows` holds. */

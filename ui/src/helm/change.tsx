@@ -6,7 +6,7 @@ import { send, useSent, type Planning, type Subject } from './operate';
 import { runOfRelease, withStart } from './operations';
 import type { ReleaseProps } from './pages';
 import { RECOVERY_PAGE, RELEASE_PAGE, releasesNamed, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
-import { missingOf } from './snapshot';
+import { isLoginGone, missingOf } from './snapshot';
 import { useNow, useRun, type Reach } from './source';
 import { copy, listTarget, useRelease, written } from './useRelease';
 import type { AskedText } from './views/compared';
@@ -38,7 +38,7 @@ export function useChangeOf({ context, objectVisual }: ReleaseProps, counting = 
     setParams: (next: Params) => { setParams(written({ ...params, ...next })); },
     readAgain: () => { refresh?.(); readAgain(); followed.refresh(); },
   };
-  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(followed.run, act.openRun)} />
+  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} signIn={isLoginGone(snapshot)} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(followed.run, act.openRun)} />
     : <LoadingBody label="Release" columns={2} />;
   return { ...read, ...followed, plugin, params, release, act, missing };
 }
