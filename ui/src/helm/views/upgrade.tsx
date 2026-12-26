@@ -2,7 +2,7 @@ import { Badge, Chip, DataTable, Disclosure, IconButton, ListRows, SectionCard, 
 import { useMemo, type ReactNode } from 'react';
 
 import { fieldColumn, sideColumn, word, type Side } from './contents';
-import { isCompared, some, signatureWords, type ChangePlan, type Charted, type Definition, type PlannedChart, type UpgradePlan } from './operations';
+import { emptyLine, isCompared, some, signatureWords, type ChangePlan, type Charted, type Definition, type PlannedChart, type UpgradePlan } from './operations';
 import { Unknown } from './parts';
 import { ChangeReview, type ReviewAct, type ReviewProps } from './review';
 import { chartLine } from './standing';
@@ -64,7 +64,7 @@ export function Definitions({ crds, meta }: { readonly crds: readonly Definition
 type UpgradeProps = ReviewProps<UpgradePlan> & { /** The revision that is deployed. */ readonly last: number | undefined; readonly steps: ReactNode; readonly instead?: ReactNode; readonly fix: (id: string) => ReactNode };
 const issues: Readonly<Record<string, string>> = { valuesDropped: 'dropped', valuesType: 'type', valuesUnknown: 'unknown' };
 /** The values that a warning is about. */
-export const valuesAbout = (id: string, { values }: Charted) => issues[id] && values ? some(values.issues.filter(issue => issue.id === issues[id]).map(({ path }) => path)) || undefined : undefined;
+export const valuesAbout = (id: string, { values }: Charted) => id === 'valuesEmpty' ? values && some(values.issues.filter(issue => issue.id === 'empty').map(emptyLine)) : issues[id] && values ? some(values.issues.filter(issue => issue.id === issues[id]).map(({ path }) => path)) || undefined : undefined;
 /** The last step of an upgrade. It is the review of a rollback with what an upgrade has besides: a chart, its definitions, and a rollback of its own. */
 export function UpgradeReview(given: UpgradeProps) {
   const { facts: { release, head }, last, options: asked, standing: { plan, making }, act } = given;

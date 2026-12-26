@@ -105,6 +105,7 @@ type task struct {
 	Source    Source
 	Base      formerRevision
 	Values    string
+	Emptied   [][]string
 	Strategy  string
 	Caps      *common.Capabilities
 	Name      string

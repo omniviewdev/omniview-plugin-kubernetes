@@ -25,5 +25,5 @@ var warningTitles = map[string]string{
 
 	"crds": "Definitions not upgraded", "deprecated": "Deprecated chart", "downgrade": "Older chart version", "drift": "Changed in cluster", "gitops": "Managed by GitOps",
 	"leftBehind": "Left after failure", "noWait": "Does not wait", "notDeployed": "Base not deployed", "otherChart": "Another chart", "reads": "Reads while rendering", "renders": "Renders differently",
-	"rollbackDeletesData": "Rollback deletes data", "valuesDropped": "Values dropped", "valuesType": "Value types differ", "valuesUnknown": "Unknown values",
+	"rollbackDeletesData": "Rollback deletes data", "valuesDropped": "Values dropped", "valuesEmpty": "Empty values", "valuesType": "Value types differ", "valuesUnknown": "Unknown values",
 }

@@ -1,0 +1,373 @@
+{
+ "brackets": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "z",
+    "type": "object",
+    "typed": true
+   }
+  ],
+  "takes": {
+   "\"\": z\n": true,
+   "\"x]y\": z\n": true,
+   "z: text\n": false,
+   "z: {}\n": true
+  }
+ },
+ "choices": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "\"slow\"",
+    "enum": [
+     "\"slow\"",
+     "\"fast\""
+    ],
+    "only": true,
+    "path": "mode",
+    "type": "string",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [
+     "\"a b\"",
+     "\"c\""
+    ],
+    "only": false,
+    "path": "gap",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [
+     "\"only\""
+    ],
+    "only": true,
+    "path": "one",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [
+     "\"on\"",
+     "\"off\""
+    ],
+    "only": true,
+    "path": "onoff",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [
+     "true",
+     "\"auto\""
+    ],
+    "only": false,
+    "path": "truth",
+    "type": "",
+    "typed": false
+   }
+  ],
+  "takes": {
+   "gap: a  b\n": true,
+   "gap: a b\n": false,
+   "mode:\n": true,
+   "mode: \"fast\"\n": true,
+   "mode: fast\n": true,
+   "mode: other\n": false,
+   "one: two\n": false,
+   "onoff: \"on\"\n": true,
+   "onoff: on\n": false,
+   "truth: auto\n": true,
+   "truth: yes\n": true
+  }
+ },
+ "closed": {
+  "closed": [
+   "",
+   "a"
+  ],
+  "fields": [
+   {
+    "default": "1",
+    "enum": [],
+    "only": false,
+    "path": "extra",
+    "type": "integer",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "a[x/y]",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "a.z",
+    "type": "string",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "[a.b]",
+    "type": "string",
+    "typed": true
+   }
+  ],
+  "takes": {
+   "a.b: x\n": true,
+   "a: {b: x}\n": false,
+   "a: {nothing: 1}\n": false,
+   "a: {x/y: 1, z: t}\n": true,
+   "a: {z: {}}\n": false,
+   "extra: {any: 1}\n": true,
+   "global: {a: 1}\n": false,
+   "never: 1\n": false,
+   "other: 1\n": false
+  }
+ },
+ "newer": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "list",
+    "type": "array",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "svc.name",
+    "type": "string",
+    "typed": false
+   }
+  ],
+  "takes": {
+   "list: [a, 1]\n": true,
+   "list: text\n": false,
+   "svc: {name: x, more: 1}\n": false,
+   "svc: {name: x}\n": true
+  }
+ },
+ "numbers": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "1",
+    "enum": [],
+    "only": false,
+    "path": "n",
+    "type": "integer",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [
+     "1000",
+     "2"
+    ],
+    "only": false,
+    "path": "some",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "text",
+    "type": "string",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "x",
+    "type": "number",
+    "typed": true
+   }
+  ],
+  "takes": {
+   "n: \"1\"\n": true,
+   "n: 0755\n": true,
+   "n: 0b11\n": true,
+   "n: 0x1F\n": true,
+   "n: 1.0\n": true,
+   "n: 1_000\n": true,
+   "n: 1e3\n": true,
+   "n: abc\n": true,
+   "some: 1_000\n": true,
+   "some: 3\n": false,
+   "text: !!str 1\n": true,
+   "text: 0o14\n": false,
+   "text: 1\n": false,
+   "text: 1:30\n": true,
+   "text: 1_000\n": false,
+   "text: 2001-01-01\n": true,
+   "text: yes\n": false,
+   "text: |\n  a\n": true,
+   "text: ~\n": false,
+   "x: .5\n": true,
+   "x: .inf\n": false,
+   "x: 1_0.5\n": true
+  }
+ },
+ "references": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "",
+    "enum": [
+     "\"a\""
+    ],
+    "only": false,
+    "path": "enumed",
+    "type": "string",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "plain",
+    "type": "string",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "svc.name",
+    "type": "integer",
+    "typed": false
+   }
+  ],
+  "takes": {
+   "enumed: b\n": true,
+   "plain: x\n": true,
+   "plain: {}\n": false,
+   "svc: {name: x, more: 1}\n": true,
+   "svc: {name: x}\n": true
+  }
+ },
+ "shapes": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "[]",
+    "enum": [],
+    "only": false,
+    "path": "list",
+    "type": "array",
+    "typed": true
+   },
+   {
+    "default": "{}",
+    "enum": [],
+    "only": false,
+    "path": "map",
+    "type": "object",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "all",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "all.a",
+    "type": "string",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "any",
+    "type": "",
+    "typed": false
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "list[].port",
+    "type": "string",
+    "typed": true
+   }
+  ],
+  "takes": {
+   "all: {a: x}\n": true,
+   "all: {a: {}}\n": false,
+   "any: 1\n": false,
+   "any: a\n": true,
+   "list:\n": true,
+   "list: [null]\n": false,
+   "list: [{port: a}]\n": true,
+   "list: [{port: {}}]\n": false,
+   "list: a\n": false,
+   "map: *none\n": false,
+   "map: []\n": false,
+   "one: &one {a: x}\nall:\n  <<: *one\n": true
+  }
+ },
+ "truths": {
+  "closed": [],
+  "fields": [
+   {
+    "default": "false",
+    "enum": [],
+    "only": false,
+    "path": "on",
+    "type": "boolean",
+    "typed": true
+   },
+   {
+    "default": "",
+    "enum": [],
+    "only": false,
+    "path": "either",
+    "type": "boolean | string",
+    "typed": true
+   }
+  ],
+  "takes": {
+   "either: yes\n": true,
+   "on:\n": true,
+   "on: \"yes\"\n": true,
+   "on: 1\n": true,
+   "on: Off\n": true,
+   "on: n\n": true,
+   "on: null\n": true,
+   "on: on\n": true,
+   "on: true\n": true,
+   "on: yes\n": true
+  }
+ }
+}

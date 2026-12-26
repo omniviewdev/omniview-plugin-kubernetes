@@ -62,7 +62,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => {
 // The kit tests its editor. Here it is a field of the same name that says what is typed.
 vi.mock('@omniviewdev/kit', async original => ({
   ...await original<typeof kit>(),
-  CodeEditor: ({ value, onChange, accessibleLabel, readOnly }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly={readOnly} value={value} onChange={({ target }) => { onChange?.(target.value); }} />,
+  CodeEditor: ({ value, onChange, accessibleLabel, readOnly, schema, markers, suggestions }: kit.CodeEditorProps) => <textarea data-suggestions={suggestions} data-markers={JSON.stringify(markers ?? [])} data-schema={schema && JSON.stringify(schema)} aria-label={accessibleLabel} readOnly={readOnly} value={value} onChange={({ target }) => { onChange?.(target.value); }} />,
 }));
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, unchosen: fake.gone, pending: false } : { chosen: { id: 'work' }, named: 'work', pending: false }, useRecordOpen: () => undefined }));
 
@@ -2001,12 +2001,21 @@ describe('an upgrade and an install', () => {
     fake.rows['helm-native-v1'] = items.map(item => ({ ...record('helm:repositories', { ...item, metadata: { ...answers.release, name: item.name } }), key: `row:${item.name}` }));
     fake.rows.charts = ['checkout', 'other'].map(name => ({ ...record('helm:charts', { metadata: { ...answers.release, name: `${items[0]!.name}/${name}` } }), key: `row:${name}` }));
   };
+  const helps = {
+    chart: { name: 'checkout', version: '2.10.0', fields: [
+      { path: 'persistence.storageClass', type: 'string', typed: false, description: 'The class of the disk.', required: false, default: '""', enum: [], line: 3, from: 'values' },
+      { path: 'mode', type: 'string', typed: true, only: true, description: '', required: false, default: '"slow"', enum: ['"slow"', '"fast"'], line: 5, from: 'schema' },
+    ], closed: ['persistence'], remoteSchema: false, trust: { digest: 'sha256:a' } },
+    names: { storageClasses: ['fast-ssd'], ingressClasses: ['nginx'], secrets: ['login'] },
+  };
   /** Plans in turn, and the versions of every chart. */
   function serve(...plans: readonly (object | Error)[]) {
     let at = 0;
     call.mockImplementation(async ({ request }) => {
       if (request.action === 'get-versions') return jsonToValue(upgrades.versions());
       if (request.action === 'list-charts') return jsonToValue(installs.charts());
+      if (request.action === 'helm.charts.read') return jsonToValue(helps.chart);
+      if (request.action === 'helm.release.choices') return jsonToValue(helps.names);
       const next = plans[Math.min(at++, plans.length - 1)]!;
       if (next instanceof Error) throw next;
       return jsonToValue(JSON.parse(JSON.stringify(next)));
@@ -2075,6 +2084,35 @@ describe('an upgrade and an install', () => {
         expect(item?.getAttribute('aria-disabled')).toBe('true');
         expect(document.body.innerHTML).toContain(why);
       }
+    });
+  });
+
+  describe('what the editor offers', () => {
+    const helped = () => JSON.parse(editor().dataset.schema ?? 'null') as unknown;
+    const reads = () => call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'helm.charts.read' || action === 'helm.release.choices').map(({ action, input }) => [action, valueToJSON(input!)]);
+    beforeEach(() => { repositories(upgrades.repository('northstar'), upgrades.repository('registry', 'oci')); });
+
+    it('comes from the chosen chart and the cluster, is read once, and sends nothing that is typed', async () => {
+      serve(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await pick('Repository');
+      await choose('Repository', 'northstar');
+      fireEvent.click([...document.querySelectorAll('button')].find(item => item.textContent.startsWith('2.10.0'))!);
+      await settle();
+      await press('Values');
+      expect(helped()).toMatchObject({ properties: { mode: { type: ['string', 'null'], enum: ['slow', 'fast', null] }, persistence: { additionalProperties: false, properties: { storageClass: { examples: ['', 'fast-ssd'], description: 'The class of the disk.\n\nDefault is of type string · Default: ""' } } } } });
+      expect(editor().dataset.suggestions).toBe('chosen'); // Enter writes no value that nobody chose.
+      await type(TYPED);
+      await goTo('Review');
+      await goTo('Values');
+      expect(reads().map(([action]) => action).sort()).toEqual(['helm.charts.read', 'helm.release.choices']);
+      expect(JSON.stringify(reads())).not.toContain('s3cret');
+    });
+
+    it('is nothing for the chart of the record', async () => {
+      await open(fresh(upgrades.plan()));
+      expect(helped()).toBeNull();
+      expect(reads()).toEqual([]);
     });
   });
 
@@ -2320,6 +2358,17 @@ describe('an upgrade and an install', () => {
       expect(rowsIn('Warnings')).toEqual(['resources.limits.cpuDropped', 'servicestring, not map', 'imageTagUnknown to chart', '+3 more']);
     });
 
+    it('says what an empty value becomes, in the text and beside it', async () => {
+      const issues = [{ id: 'empty', path: 'auth.password', becomes: 'chart' }, { id: 'empty', path: 'color', becomes: 'nothing' }, { id: 'empty', path: 'size', becomes: 'former' }];
+      await open(fresh(upgrades.plan({ values: upgrades.values({ issues }) })));
+      await type('auth:\n  password:\ncolor:\n');
+      await press('Check');
+      expect(rowsIn('Warnings')).toEqual(['auth.passwordEmpty · chart default applies', 'colorEmpty · no value', 'sizeEmpty · former value applies']);
+      expect(JSON.parse(editor().dataset.markers!)).toMatchObject([
+        { severity: 'warning', message: 'Empty · chart default applies', startLineNumber: 2, startColumn: 3 },
+        { severity: 'warning', message: 'Empty · no value', startLineNumber: 3, startColumn: 1 }]);
+    });
+
     it('asks before it leaves with text that was not sent, and goes without a question when there is none', async () => {
       const { opened } = await open(fresh(upgrades.plan()));
       await press('Helm releases');
@@ -2360,6 +2409,14 @@ describe('an upgrade and an install', () => {
     it('says that it rolls back only what was changed', async () => {
       await review(upgrades.plan());
       expect([...document.querySelectorAll('option')].map(item => item.textContent)).toContain('Roll back to r6 if changed');
+    });
+
+    it('says before the press that a password left empty is that of the chart', async () => {
+      const issues = [{ id: 'empty', path: 'auth.password', becomes: 'chart' }, { id: 'empty', path: 'color', becomes: 'nothing' }];
+      await review(upgrades.plan({ values: upgrades.values({ issues }), warnings: [{ id: 'valuesEmpty', title: 'Empty values', text: '2 values left empty', detail: '', objects: [] }] }));
+      expect(said().indexOf('auth.password: chart default')).toBeLessThan(said().indexOf('Changes'));
+      expect(said()).toContain('auth.password: chart default');
+      expect(rowsIn('Checks to look at').join()).toContain('Empty valuesauth.password: chart default and color: no value');
     });
 
     it('claims no digest and no signature of a stored chart', async () => {
@@ -2770,6 +2827,9 @@ describe('an upgrade and an install', () => {
       expect(said()).not.toContain('Choose a repository');
       expect(isOff('Values')).toBe(false);
       await press('Values');
+      const read = call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'helm.charts.read').map(({ input }) => valueToJSON(input!));
+      expect(read).toContainEqual({ source: 'hub:org', name: 'web', version: '2.0.0' });
+      expect(JSON.stringify(read)).not.toContain('repo:org');
       await press('Chart, done');
       await press('Repository');
       expect(isOff('Values')).toBe(true);

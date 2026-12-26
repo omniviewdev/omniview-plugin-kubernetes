@@ -13,6 +13,7 @@ import { useOwnHolds } from './fleet/ownNewer';
 import type { ReleaseProps } from './pages';
 import { knownIn, useSources } from './sources';
 import { useKept, useStored } from './useRelease';
+import { useValueHelp } from './valueHelp';
 import { ChartStep } from './views/chart';
 import { lacking, placeOf, type Choice } from './views/choice';
 import type { Params, ReleaseFacts } from './views/facts';
@@ -41,6 +42,7 @@ export function Upgrade(props: ReleaseProps) {
   const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => mayAsk(choice));
   const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
+  const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, release.namespace);
 
   const options = optionsIn(params, 'upgrade'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
   const input = useMemo(() => storage && chosen ? { ...sourceOf(chosen), values: checked, strategy, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [storage, chosen, checked, strategy, wait, timeout, onFailure]);
@@ -75,7 +77,7 @@ export function Upgrade(props: ReleaseProps) {
         : <Stack gap={16}>
           {/* Another run is told in the review. What a plan says of another text than the one on screen helps nobody. What it refuses in the text stands under the text. */}
           {!isActive(run) && (refused !== undefined || checked === text) && <PlanNotices noun="upgrade" facts={facts} act={ways} standing={standing} instead={instead} told={['values']} />}
-          <ValuesStep release={release} base={{ revision: base, stored: chosen?.source === 'release', strategy, choose }} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} />
+          <ValuesStep release={release} base={{ revision: base, stored: chosen?.source === 'release', strategy, choose }} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help} />
         </Stack>}</div>
     </ViewFrame>
     {question}

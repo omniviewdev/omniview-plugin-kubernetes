@@ -117,6 +117,36 @@ func TestACopyLeavesOutWhatBelongsToItsPlace(t *testing.T) {
 	}
 }
 
+// A place that a person emptied is decided, and it is no value of theirs. The plan says what comes of it, by its name alone.
+func TestACopySaysWhichValuesWereLeftEmpty(t *testing.T) {
+	l := toCopy(t)
+	typed := map[string]any{"name": "web", "values": "password:\nreplicas:\ndb: {password: null, size: null}\n", "leave": []any{"extraEnv", "greeting", "host"}, "leaveUnnamed": true, "createNamespace": true}
+	plan, err := l.copyPlan(planInstall, typed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := plan["copy"].(map[string]any)
+	if left := pathsIn(table, "left"); table["open"] != int64(0) || !slices.Contains(left, "password secret empty") || !slices.Contains(left, "db.password secret empty") {
+		t.Errorf("%q", left)
+	}
+	if over := pathsIn(table, "copied"); !slices.Equal(over, []string{"db.size  empty", "replicas  empty"}) {
+		t.Errorf("%q", over)
+	}
+	var said []string
+	for _, it := range plan["values"].(map[string]any)["issues"].([]any) {
+		if issue := it.(map[string]any); issue["id"] == "empty" {
+			said = append(said, issue["path"].(string)+" "+issue["becomes"].(string))
+		}
+	}
+	slices.Sort(said)
+	if !slices.Equal(said, []string{"db.password nothing", "db.size nothing", "password nothing", "replicas nothing"}) {
+		t.Errorf("%q %v", said, slices.DeleteFunc(plan["checks"].([]any), func(it any) bool { return it.(map[string]any)["state"] == "pass" }))
+	}
+	if text, _ := json.Marshal(plan); strings.Contains(string(text), "canary") {
+		t.Errorf("the plan tells a value: %s", text)
+	}
+}
+
 func TestNothingIsPlannedWhileAValueWaits(t *testing.T) {
 	l := toCopy(t)
 	_, err := l.copyPlan(planInstall, map[string]any{"name": "web", "leave": []any{"db.password", "extraEnv", "greeting"}, "values": "password: a\n"})

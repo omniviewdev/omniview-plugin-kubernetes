@@ -41,6 +41,8 @@ type Arranged struct {
 	Open int
 	// Merged are the values of the new release, as JSON: those that go over with those that were typed on top.
 	Merged string
+	// Emptied are the places that a person left empty, and where the release has a value.
+	Emptied [][]string
 	// Digest is that of the package whose names these are.
 	Digest string
 	// UnnamedDecided says that a person left out what has no name.
@@ -55,6 +57,7 @@ type arranged struct {
 const (
 	decidedTyped   = "typed"
 	decidedDefault = "default"
+	decidedEmpty   = "empty"
 )
 
 func (a *Arranged) Answer() map[string]any {
@@ -125,12 +128,12 @@ func (m *maker) copies() {
 		m.say(check{id: "limits", state: fail, text: "The release has more than " + strconv.Itoa(maxCopied) + " values of its own. Use the Helm client."})
 		return
 	}
-	out := &Arranged{Unnamed: sorted.Unnamed, UnnamedDecided: m.Copy.LeaveUnnamed}
+	out := &Arranged{Unnamed: sorted.Unnamed, UnnamedDecided: m.Copy.LeaveUnnamed, Emptied: emptiedIn(typed, given)}
 	decided := func(v copying.Value) string {
-		switch {
-		case typedAt(typed, v.Path):
-			return decidedTyped
-		case slices.Contains(m.Copy.Leave, v.Told()):
+		if by := typedAt(typed, v.Path); by != "" {
+			return by
+		}
+		if slices.Contains(m.Copy.Leave, v.Told()) {
 			return decidedDefault
 		}
 		return ""
@@ -161,18 +164,32 @@ func (m *maker) copies() {
 	m.Arranged = out
 }
 
-// typedAt says that a person wrote something at a place, or over all of it.
-func typedAt(typed map[string]any, path []string) bool {
+// typedAt says what a person wrote at a place, or over all of it: a value, nothing, or no word of it.
+func typedAt(typed map[string]any, path []string) string {
 	for i := range path {
 		value, ok := typed[path[i]]
 		if !ok {
-			return false
+			return ""
+		}
+		if value == nil {
+			return decidedEmpty
 		}
 		if typed, ok = value.(map[string]any); !ok {
-			return true
+			return decidedTyped
 		}
 	}
-	return true
+	return decidedTyped
+}
+
+// emptiedIn finds the places that were left empty and had a value.
+func emptiedIn(typed, given map[string]any) (out [][]string) {
+	for joined, value := range leavesOf(typed) {
+		path := strings.Split(joined, "\x00")
+		if had, _ := at(given, path); value == nil && !isBlank(had) {
+			out = append(out, path)
+		}
+	}
+	return out
 }
 
 func drop(values map[string]any, path []string) {

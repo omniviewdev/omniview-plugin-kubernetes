@@ -153,7 +153,15 @@ export type Strategy = (typeof strategies)[number];
 export type Setter = 'edit' | 'release' | 'chart' | 'formerChart' | 'none';
 /** A value that the templates get another one for. No plan tells the text of a value. */
 export type ValueChange = { readonly path: string; readonly change: 'added' | 'changes' | 'removed'; readonly before: Setter; readonly after: Setter; readonly beforeType?: string | undefined; readonly afterType?: string | undefined };
-export type ValueIssue = { readonly id: 'dropped' | 'type' | 'unknown'; readonly path: string; readonly is?: string | undefined; readonly wants?: string | undefined };
+/** Under such a name a value can be a password. The name of a Secret is none. */
+const secretName = /pass(word|wd|phrase|code)?$|pwd|token|jwt|cookie|licen[cs]e|webhook[-_.]?ur[il]|secret(?!.*(name|ref)$)|credential|key$|salt$|dsn$|connection[-_]?string/i, secretGroup = /password|secret|credential/i;
+export const isSecretName = (parts: readonly string[]) => secretName.test(parts.at(-1) ?? '') || /(?:^|[-_])pin$|[a-z]Pin$/.test(parts.at(-1) ?? '') || secretGroup.test(parts.slice(0, -1).join('.'));
+/** What Helm takes for a value that was left empty. */
+export const placeWords = { chart: 'chart default', former: 'former value', nothing: 'no value' } as const;
+export const emptyWord = ({ becomes }: ValueIssue) => becomes === 'nothing' ? 'Empty · no value' : becomes ? `Empty · ${placeWords[becomes]} applies` : 'Empty';
+/** `auth.password: chart default` */
+export const emptyLine = ({ path, becomes }: ValueIssue) => becomes ? `${path}: ${placeWords[becomes]}` : path;
+export type ValueIssue = { readonly id: 'dropped' | 'empty' | 'type' | 'unknown'; readonly path: string; /** Of an empty value: what the templates get in its place. */ readonly becomes?: 'chart' | 'former' | 'nothing' | undefined; readonly is?: string | undefined; readonly wants?: string | undefined };
 /** What a strategy does with the same text. The numbers are missing when the package could not be opened. */
 export type StrategyCost = { readonly strategy: Strategy; readonly flag: string; readonly kept?: number | undefined; readonly dropped?: number | undefined; readonly changes?: number | undefined };
 export type PlannedValues = {

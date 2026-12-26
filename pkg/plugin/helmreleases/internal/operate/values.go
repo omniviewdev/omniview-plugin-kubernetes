@@ -58,11 +58,15 @@ type counts struct{ Kept, Dropped, Changes int }
 type valuesReport struct {
 	valuesTold
 	edit, release, former, defaults, config map[string]any
+	// merged is what the templates get.
+	merged map[string]any
 	// formerDefaults are those of the chart of the former revision.
 	formerDefaults map[string]any
 	// fetched says that the defaults are those of a package, so their names are the ones of the chart.
 	fetched  bool
 	strategy string
+	// emptied are the places where the release that this one is a copy of has a value.
+	emptied  [][]string
 	parts    []string // names of subcharts
 	switches []string // paths that turn subcharts on and off
 }
@@ -99,7 +103,7 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 		edit = map[string]any{}
 	}
 	r.edit, r.release, r.strategy, r.fetched = edit, m.Base.Config, m.Strategy, m.Source.Kind != FromRelease
-	r.parts = partsOf(made)
+	r.parts, r.emptied = partsOf(made), m.Emptied
 	if !m.Install {
 		if r.former, err = util.CoalesceValues(m.Base.Chart, m.Base.Config); err != nil {
 			r.former = clones(m.Base.Config)
@@ -301,6 +305,7 @@ func at(values map[string]any, path []string) (any, bool) {
 
 // compare says what the templates get now that those of the former revision did not.
 func (r *valuesReport) compare(merged map[string]any) {
+	r.merged = merged
 	r.differences(leavesOf(merged), func(path []string, change string, was, will any) {
 		if len(r.Fields) == maxValueFields {
 			r.More++
@@ -343,6 +348,7 @@ func (r *valuesReport) issue(id string, path []string, more map[string]any) {
 // judge looks for values that the new chart may not take as they are meant.
 func (r *valuesReport) judge(knows func(path []string) bool) {
 	kept, edited := leavesOf(r.config), leavesOf(r.edit)
+	r.empties(edited)
 	for _, path := range slices.Sorted(maps.Keys(leavesOf(r.release))) {
 		_, stays := kept[path]
 		_, changed := edited[path]
@@ -380,6 +386,41 @@ func (r *valuesReport) judge(knows func(path []string) bool) {
 	walk(nil, r.config, r.defaults)
 }
 
+// empties looks for values that were left empty where the chart has a default, or the release a value. An empty value is null, which takes a
+// value of the release away, and then the default is back. Where the release had none, it takes the default away.
+func (r *valuesReport) empties(edited map[string]any) {
+	for _, joined := range slices.Sorted(maps.Keys(edited)) {
+		path := strings.Split(joined, "\x00")
+		wanted, _ := at(r.defaults, path)
+		had, _ := at(r.release, path)
+		copied := slices.ContainsFunc(r.emptied, func(it []string) bool { return slices.Equal(it, path) })
+		if edited[joined] != nil || isBlank(wanted) && isBlank(had) && !copied {
+			continue
+		}
+		becomes := "nothing"
+		if value, ok := at(r.merged, path); ok && !isBlank(value) {
+			if becomes = "chart"; r.strategy == Reuse {
+				becomes = "former"
+			}
+		}
+		r.issue("empty", path, map[string]any{"becomes": becomes})
+	}
+}
+
+func isBlank(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
+}
+
 func (r *valuesReport) worked(path []string, wanted any) bool {
 	before, ok := at(r.formerDefaults, path)
 	return ok && typeOf(before) == typeOf(wanted)
@@ -388,6 +429,7 @@ func (r *valuesReport) worked(path []string, wanted any) bool {
 func (r *valuesTold) warn(say func(id, text, detail string, objects ...string)) {
 	for _, it := range []struct{ id, warning, text, detail string }{
 		{"dropped", "valuesDropped", " of the release not kept", "This file does not have them, so the default of the chart applies, or nothing: "},
+		{"empty", "valuesEmpty", " left empty", "Empty is null for Helm, which takes a value away. The default of the chart comes in its place, or nothing: "},
 		{"type", "valuesType", " of another type than the chart expects", "A template can fail or pass over them: "},
 		{"unknown", "valuesUnknown", " that the chart does not name", "Perhaps nothing reads them: "},
 	} {
