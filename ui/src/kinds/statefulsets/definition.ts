@@ -12,6 +12,7 @@ import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { statefulSetOverview, statefulSetPodCounts } from './detail';
 import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
+import { workloadSections } from '../detail/useWorkloadSections';
 
 // The StatefulSet definition, as the mock's `PRINTER.StatefulSet` has it (MOCK k8s-resource-definitions.js:759-763; ch17 K60.3): after the name, Status, Ready, Service and Age. The wide set (Images)
 // and the Columns chooser's wait for the list page to have them. The mock keeps no tail on a StatefulSet's name: its Pods carry the ordinals, not it.
@@ -114,7 +115,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
     // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
-    useSections: workloadProblem({ kind: 'StatefulSet', wanted: replicasWanted, broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec), faults: () => undefined }),
+    useSections: workloadSections('StatefulSet', workloadProblem({ kind: 'StatefulSet', wanted: replicasWanted, broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec), faults: () => undefined })),
     useSessions: workloadSessions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
   },
 };
