@@ -19,6 +19,7 @@ import (
 var (
 	chartName   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,249}$`)
 	versionText = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+-]{0,127}$`)
+	releaseText = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
 	digestText  = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 	registryID  = regexp.MustCompile(`^oci:[a-z0-9.-]{1,253}(:[0-9]{1,5})?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){0,16}$`)
 	// maskedID is the id of a registry in whose path a part can be a token. The hash tells two apart that are shown alike.

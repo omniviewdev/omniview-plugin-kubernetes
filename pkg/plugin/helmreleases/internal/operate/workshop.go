@@ -96,7 +96,10 @@ type task struct {
 	// Package is the fetched chart. Without one, the chart of Base is taken.
 	Package []byte
 	// Former is another version of it, when two are compared.
-	Former    []byte
+	Former        []byte
+	FormerVersion string
+	// Both compares also with the name of the chart as that of the release.
+	Both      bool
 	Source    Source
 	Base      formerRevision
 	Values    string
@@ -108,6 +111,8 @@ type task struct {
 	// Install is set for a new release, which has no Base.
 	Install  bool
 	SkipCRDs bool
+	// Again renders the chart of an install as for a release that is there already.
+	Again bool
 }
 
 type formerRevision struct {
@@ -136,8 +141,10 @@ type made struct {
 	NotesTold string
 	// Contents is the answer when a chart is only read.
 	Contents Contents
-	// Outline is what a chart makes with its own values.
-	Outline *Outline
+	// Outline is what a chart makes with its own values, Change what the upgrade from its former version does, and Own the
+	// same for a release that has the name of the chart, where that differs.
+	Outline     *Outline
+	Change, Own *OutlineChange
 	// About and Difference are the answers when somebody looks into charts.
 	About      *Package
 	Difference *Difference
@@ -178,6 +185,9 @@ type maker struct {
 	looked  map[lookup]json.RawMessage
 	// refused is why a template got no answer to what it looked up.
 	refused string
+	// had are the objects that a template finds when no cluster is asked, and asks what it did not find among them.
+	had  []present
+	asks []lookup
 	// later is how far ahead the clock of the templates is.
 	later time.Duration
 }
@@ -321,6 +331,9 @@ type found struct {
 // same answer in both renderings.
 func (m *maker) lookup(apiVersion, kind, namespace, name string) (map[string]any, error) {
 	what := lookup{apiVersion, kind, namespace, name}
+	if m.Do == toOutline {
+		return m.supposed(what), nil
+	}
 	body, known := m.looked[what]
 	if !known {
 		answer, err := m.ask(what)

@@ -31,6 +31,8 @@ type (
 	chartOutline    = helmreleases.ChartOutline
 	chartKind       = helmreleases.ChartKind
 	chartSpace      = helmreleases.ChartSpace
+	chartLoss       = helmreleases.ChartLoss
+	chartUpgrade    = helmreleases.ChartUpgrade
 )
 
 const (
@@ -138,7 +140,17 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		if err != nil {
 			return nil, err
 		}
-		return m.outlines.of(ctx, found, cluster())
+		var former *opened
+		if text("from") != "" {
+			if former, err = m.open(ctx, ref{Source: asked.Source, Mark: asked.Mark, Name: asked.Name, Version: text("from")}); err != nil {
+				return nil, err
+			}
+		}
+		release := helmreleases.OutlineRelease{Name: text("release"), Namespace: text("namespace")}
+		if release != (helmreleases.OutlineRelease{}) && (!releaseText.MatchString(release.Name) || !releaseText.MatchString(release.Namespace) || len(release.Name) > 53 || len(release.Namespace) > 63) {
+			return nil, refused("INVALID_INPUT", "release", "Name a release and its namespace.")
+		}
+		return m.outlines.answer(ctx, former, found, cluster(), release)
 	case compareAction:
 		return m.compare(ctx, asked, text("from"), text("to"))
 	case hubAction:
@@ -242,7 +254,8 @@ func descriptors(scope sdkaction.Scope) []sdkaction.Descriptor {
 			"version": text("One exact version."), "digest": text("The digest that the package has to have."), "path": text("The path in the package."),
 		})),
 		read(renderAction, "Render a chart", "Say what one version of a chart makes with its own values", 170, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
-			"version": text("One exact version."), "digest": text("The digest that the package has to have."),
+			"version": text("One exact version."), "digest": text("The digest that the package has to have."), "from": text("The version of a release that is upgraded to it."),
+			"release": text("The name of that release, where it is known."), "namespace": text("The namespace of that release."),
 		})),
 		read(compareAction, "Compare versions", "Say what changed between two versions of a chart", 140, true, []string{"source", "name", "from", "to"}, named(map[string]sdkaction.SchemaProperty{
 			"from": text("The version to compare with."), "to": text("The version that is looked at."),

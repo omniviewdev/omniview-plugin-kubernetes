@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import type { ObjectVisual } from '../contribution';
 import { glyphOf } from '../views/objects';
 import { some } from '../views/operations';
+import type { ReleaseName } from '../views/facts';
 import { Unknown } from '../views/parts';
 import { Reach } from '../views/reach';
 import { plural } from '../views/words';
@@ -25,7 +26,7 @@ export function sizeOf(bytes: number): string {
 const askOf = (cpu: number, memory: number) => [cpu > 0 && `${cpu % 1000 ? `${cpu}m` : cpu / 1000} CPU`, memory > 0 && sizeOf(memory)].filter(Boolean).join(' · ');
 
 const elsewhere = { existing: 'Needs a claim', server: 'On a server', node: 'On the node' } as const;
-function Data({ data: { places, claims, bytes, unsized, kept } }: Pick<Outline, 'data'>) {
+export function Data({ data: { places, claims, bytes, unsized, kept } }: Pick<Outline, 'data'>) {
   if (!places.length) return <Text tone="muted">None</Text>;
   // A scratch folder beside other data says nothing of that.
   const lost = places.every(place => place === 'temporary');
@@ -37,7 +38,7 @@ function Data({ data: { places, claims, bytes, unsized, kept } }: Pick<Outline, 
     {lost && <Text tone="muted">Not kept</Text>}
   </span>;
 }
-function Requests({ requests: { cpu, memory, nodeCpu, nodeMemory, containers, bare, jobs } }: Pick<Outline, 'requests'>) {
+export function Requests({ requests: { cpu, memory, nodeCpu, nodeMemory, containers, bare, jobs } }: Pick<Outline, 'requests'>) {
   if (!containers) return <Text tone="muted">{jobs ? 'Only Jobs' : 'No Pods'}</Text>;
   const all = askOf(cpu, memory), node = askOf(nodeCpu, nodeMemory);
   if (!all && !node) return <Status role="attention">Not set</Status>;
@@ -45,7 +46,7 @@ function Requests({ requests: { cpu, memory, nodeCpu, nodeMemory, containers, ba
 }
 
 /** How far the objects reach. What is not known is said, and nothing here is a good mark: with other values it can be more. */
-function Reaches({ outline: { cluster, others, grants, unknown, strange } }: { readonly outline: Outline }) {
+export function Reaches({ outline: { cluster, others, grants, unknown, strange } }: { readonly outline: Outline }) {
   const why = [strange.length && `Not known where ${some(strange, 4)} ${strange.length === 1 ? 'reaches' : 'reach'}`, unknown && 'A role of the cluster is not read'].filter(Boolean).join('. ');
   return <span className={styles.facts}>
     {others.slice(0, 2).map(({ name, count }) => <Chip key={name} size="small" tone="warning">{`+${count} in ${name}`}</Chip>)}
@@ -78,13 +79,17 @@ function Gets({ outline, asking: { chart, version }, objectVisual }: { readonly 
 /** The state of a chart that is not rendered. */
 export const whyNot = ({ state, limit }: Outline) => state === 'needsValues' ? 'Needs values' : limit === 'size' ? 'Too large to render' : limit === 'time' ? 'Took too long' : 'Not rendered';
 
+/** What one version makes. `from`: for a release that has this version, and what the upgrade does. `release`: that one, where it is known. */
+export function useOutline({ plugin, charts, chart: { source, mark, name }, version, digest }: Asking, from?: string, release?: ReleaseName) {
+  return useAnswer(plugin, charts, 'helm.charts.render', useMemo(() => ({ source, name, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}), ...(from ? { from } : {}), ...(release ? { release: release.name, namespace: release.namespace } : {}) }), [source, name, version, mark, digest, from, release?.name, release?.namespace]), outlineOf);
+}
+
 /** The card of a chart above its readme. Nothing waits for it. */
 export function WhatYouGet({ asking, objectVisual }: { readonly asking: Asking; readonly objectVisual: ObjectVisual }) {
-  const { plugin, charts, chart, version, digest } = asking, { source, mark, name } = chart;
-  const { answer, again } = useAnswer(plugin, charts, 'helm.charts.render', useMemo(() => ({ source, name, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}) }), [source, name, version, mark, digest]), outlineOf);
+  const { chart, version } = asking, { source } = chart, { answer, again } = useOutline(asking);
   const outline = answer?.state === 'ready' ? answer.value : undefined, retry = <IconButton icon="refresh" size="row" label="Render again" onClick={again} />;
   const at = outline?.where && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: outline.where })}>{outline.where}</Link>;
-  return <SectionCard title="What you get" meta={outline?.state === 'ready' ? `Default values · Kubernetes ${outline.kube.replace(/^v/, '')}` : undefined} pad>
+  return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
     {answer?.state === 'failed' ? <Fault refused={answer.refused} source={source} retry={again} />
       : !outline ? <LoadingBody label="What you get" columns={2} />
       : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectVisual={objectVisual} />

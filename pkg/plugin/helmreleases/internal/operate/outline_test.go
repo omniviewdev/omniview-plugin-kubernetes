@@ -13,13 +13,17 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
-func outlined(t *testing.T, chart string, files map[string]string, kube string) *Outline {
-	t.Helper()
+func inWeb(chart string, files map[string]string) []byte {
 	all := map[string]string{"web/Chart.yaml": "apiVersion: v2\nname: web\nversion: 1.0.0\n" + chart}
 	for name, text := range files {
 		all["web/"+name] = text
 	}
-	out, err := OutlineChart(t.Context(), packed(all), "web", "1.0.0", kube)
+	return packed(all)
+}
+
+func outlined(t *testing.T, chart string, files map[string]string, kube string) *Outline {
+	t.Helper()
+	out, err := OutlineChart(t.Context(), inWeb(chart, files), "web", "1.0.0", kube)
 	if err != nil {
 		t.Fatal(err)
 	}
