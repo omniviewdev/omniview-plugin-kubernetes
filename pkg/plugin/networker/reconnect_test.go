@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 	"github.com/stretchr/testify/assert"
@@ -270,7 +272,7 @@ func TestLineCountWriterRetainsNoContent(t *testing.T) {
 	assert.Equal(t, 1, w.Lines())
 }
 
-// lookups makes a loop find what each step says: "" no pod, "none" none that is wanted, "starting" one that does not run yet, "away" no answer, and else the pod of that name.
+// lookups makes a loop find what each step says: "" no pod, "none" none that is wanted, "starting" one that does not run yet, "away" no answer, "login" one that is made again in a while, and else the pod of that name.
 func lookups(loop *reconnectLoop, steps []string) *int {
 	at := new(int)
 	loop.resolve = func(ctx context.Context) (string, error) {
@@ -285,6 +287,8 @@ func lookups(loop *reconnectLoop, steps []string) *int {
 			return resolveBackingPod(ctx, fake.NewClientset(livePod("web", "web", corev1.PodPending)), "ns", "app=web")
 		case "away":
 			return "", errors.New("connection refused")
+		case "login":
+			return "", &url.Error{Op: "Get", URL: "https://cluster.test", Err: kubeauth.ErrLoggingIn}
 		default:
 			return step, nil
 		}

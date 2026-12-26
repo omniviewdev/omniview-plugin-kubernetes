@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
@@ -204,6 +205,8 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 				l.looksFor(networker.ReasonTargetStarting)
 			case errors.Is(err, errNoRunningPod):
 				l.looksFor(reasonOf(errNoPodForLong))
+			case errors.Is(err, kubeauth.ErrLoggingIn):
+				l.looksFor(networker.ReasonLoginPending)
 			case err != nil:
 				l.looksFor(networker.ReasonUnspecified)
 			}
