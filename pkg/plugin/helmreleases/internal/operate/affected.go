@@ -112,7 +112,9 @@ var errWhole = errors.New("the first answer is whole")
 
 // users answers the objects of one kind in one namespace: of a watch that somebody holds, else of one list.
 func users(ctx context.Context, from cluster.Reader, client dynamic.Interface, q cluster.Query) manifests.Listed {
-	if from.Holds(q) {
+	// What a watch of a kind that nobody judges holds can be its metadata alone.
+	gateway := q.Group == "gateway.networking.k8s.io"
+	if !gateway && from.Holds(q) {
 		held := make(map[string]unstructured.Unstructured)
 		err := from.Join(ctx, q, func(event cluster.Event) error {
 			switch {
@@ -133,13 +135,24 @@ func users(ctx context.Context, from cluster.Reader, client dynamic.Interface, q
 			return out
 		}
 	}
-	version := "v1"
-	if q.Group == "autoscaling" {
-		version = "v2" // Without it an autoscaler of the first version is what the cluster has, and both have what is read here.
+	versions := []string{"v1"}
+	switch { // An older version has what is read here too.
+	case gateway:
+		versions = []string{"v1", "v1beta1"}
+	case q.Group == "autoscaling":
+		versions = []string{"v2", "v1"}
 	}
-	kind := schema.GroupVersionResource{Group: q.Group, Version: version, Resource: q.Resource}
-	found, err := client.Resource(kind).Namespace(q.Namespace).List(ctx, metav1.ListOptions{Limit: maxUsers})
+	var found *unstructured.UnstructuredList
+	var err error
+	for _, version := range versions {
+		found, err = client.Resource(schema.GroupVersionResource{Group: q.Group, Version: version, Resource: q.Resource}).Namespace(q.Namespace).List(ctx, metav1.ListOptions{Limit: maxUsers})
+		if !apierrors.IsNotFound(err) {
+			break
+		}
+	}
 	switch {
+	case gateway && apierrors.IsNotFound(err): // Nobody can have one.
+		return manifests.Listed{}
 	case err == nil && found.GetContinue() != "":
 		return manifests.Listed{Objects: found.Items, Unread: "There are more than " + strconv.Itoa(maxUsers) + "."}
 	case err == nil:

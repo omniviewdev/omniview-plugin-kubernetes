@@ -62,6 +62,7 @@ type template struct {
 	// led are the Services that a text led to while somebody looked. One of them that goes away is missing, and no word like any other.
 	led       map[Key]bool
 	variables []variable
+	files     map[string][]mounted // of each volume, by its name
 	// Claims that each Pod has of its own: the name of the one of a StatefulSet begins, and that of an ephemeral volume ends, with the volume.
 	claims, ephemeral []placedClaim
 }
@@ -76,6 +77,56 @@ type placedClaim struct{ name, field string }
 // variable is what a container reads once, when it starts: one item of a ConfigMap or a Secret, or all of them.
 type variable struct {
 	kind, name, item, field string
+}
+
+// mounted is a ConfigMap or a Secret in a volume. paths are the files that its items are, and empty when each is one.
+type mounted struct {
+	kind, name string
+	paths      map[string]string
+}
+
+func (t *template) mounts(volume, kind string, source map[string]any, name string) {
+	if name = textAt(source, name); name == "" {
+		return
+	}
+	file := mounted{kind: kind, name: name}
+	each(source, func(item map[string]any) {
+		if file.paths == nil {
+			file.paths = make(map[string]string)
+		}
+		file.paths[textAt(item, "key")] = textAt(item, "path")
+	}, "items")
+	if t.files == nil {
+		t.files = make(map[string][]mounted)
+	}
+	t.files[volume] = append(t.files[volume], file)
+}
+
+// single notes a file that is mounted alone. Kubernetes never renews it, so a container has it like a variable.
+func (t *template) single(mount map[string]any, field string) {
+	path, some := textAt(mount, "subPath"), fieldsAt(mount)["subPathExpr"] != nil
+	if path == "" && !some {
+		return
+	}
+	for _, file := range t.files[textAt(mount, "name")] {
+		note := func(item string) {
+			if len(t.variables) < maxNamed {
+				t.variables = append(t.variables, variable{file.kind, file.name, item, field})
+			}
+		}
+		switch {
+		case some:
+			note("")
+		case file.paths == nil:
+			first, _, _ := strings.Cut(path, "/")
+			note(first)
+		}
+		for key, at := range file.paths {
+			if !some && (at == path || strings.HasPrefix(at, path+"/")) {
+				note(key)
+			}
+		}
+	}
 }
 
 func (t *template) add(next Use) {
@@ -173,6 +224,9 @@ func (t *template) volume(v map[string]any) {
 	at := place("volumes", v)
 	t.from("PersistentVolumeClaim", fieldsAt(v, "persistentVolumeClaim"), "claimName", at)
 	t.from("ConfigMap", fieldsAt(v, "configMap"), "name", at)
+	volume := textAt(v, "name")
+	t.mounts(volume, "ConfigMap", fieldsAt(v, "configMap"), "name")
+	t.mounts(volume, "Secret", fieldsAt(v, "secret"), "secretName")
 	for _, login := range volumeLogins {
 		source := fieldsAt(v, login[0])
 		if reference := fieldsAt(source, login[1]); reference != nil {
@@ -187,10 +241,13 @@ func (t *template) volume(v map[string]any) {
 	each(v, func(s map[string]any) {
 		t.from("ConfigMap", fieldsAt(s, "configMap"), "name", at)
 		t.from("Secret", fieldsAt(s, "secret"), "name", at)
+		t.mounts(volume, "ConfigMap", fieldsAt(s, "configMap"), "name")
+		t.mounts(volume, "Secret", fieldsAt(s, "secret"), "name")
 	}, "projected", "sources")
 }
 
 func (t *template) container(container string, c map[string]any) {
+	each(c, func(m map[string]any) { t.single(m, container+"."+place("volumeMounts", m)+".subPath") }, "volumeMounts")
 	each(c, func(v map[string]any) {
 		t.from("ConfigMap", fieldsAt(v, "configMapRef"), "name", container+".envFrom")
 		t.from("Secret", fieldsAt(v, "secretRef"), "name", container+".envFrom")
