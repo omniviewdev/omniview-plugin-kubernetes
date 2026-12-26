@@ -43,17 +43,17 @@ func (p *provider) FindSources(ctx context.Context, request sdksignals.FindSourc
 	noOtherWay := known && !slices.ContainsFunc(groups, leadsIn)
 	var found sdksignals.FoundSources
 	err := p.sets(ctx, resourcev2.AccessRoute{Connection: request.Connection}, func(_ context.Context, set *clients.ClientSet) error {
-		services, servicesHeld := set.HeldObjects(servicesGVR)
-		ingresses, ingressesHeld := set.HeldObjects(ingressesGVR)
+		services, servicesHeld, allServices := set.HeldObjects(servicesGVR)
+		ingresses, ingressesHeld, allIngresses := set.HeldObjects(ingressesGVR)
 		if !servicesHeld && !ingressesHeld {
 			return errors.New("neither the services nor the ingresses of the connection are read")
 		}
 		found = sourcesAmong(services, ingresses, func(namespace string) bool { return noOtherWay && set.Holds(namespace, ingressesGVR) })
 		// A host keeps what it was told of a kind that an answer does not name as read, so a kind of which only some namespaces are held is not named.
-		if set.Holds("", servicesGVR) {
+		if allServices {
 			found.ReadKinds = append(found.ReadKinds, kindService)
 		}
-		if set.Holds("", ingressesGVR) {
+		if allIngresses {
 			found.ReadKinds = append(found.ReadKinds, kindIngress)
 		}
 		// A source says its kind only where the kind is named.
