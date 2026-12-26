@@ -127,6 +127,11 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		}
 		return m.search(ctx, q, installs())
 	case versionsAction:
+		if only, _ := in["releasesOnly"].(bool); only {
+			held := installs()
+			releases, _ := held.of(asked.Name)
+			return map[string]any{"installs": held.state(), "releases": releases}, nil
+		}
 		return m.versions(ctx, asked.Source, asked.Mark, asked.Name, cluster(), installs())
 	case readAction:
 		found, err := m.open(ctx, asked)
@@ -252,7 +257,9 @@ func descriptors(scope sdkaction.Scope) []sdkaction.Descriptor {
 			"offset":      {Type: sdkaction.SchemaInteger, Description: "How many to leave out.", Minimum: sdkaction.Number("0")},
 			"limit":       {Type: sdkaction.SchemaInteger, Description: "How many to list.", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("200")},
 		}),
-		read(versionsAction, "List versions", "List the versions of a chart, from the index on this machine or from its registry", 110, true, []string{"source", "name"}, named(map[string]sdkaction.SchemaProperty{})),
+		read(versionsAction, "List versions", "List the versions of a chart, from the index on this machine or from its registry", 110, true, []string{"source", "name"}, named(map[string]sdkaction.SchemaProperty{
+			"releasesOnly": {Type: sdkaction.SchemaBoolean, Description: "Answer only which releases have a chart of this name, as far as they are read. No source is asked."},
+		})),
 		read(readAction, "Read a chart", "Read what is in one version of a chart", 120, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
 			"version": text("One exact version."), "digest": text("The digest that the package has to have."),
 		})),

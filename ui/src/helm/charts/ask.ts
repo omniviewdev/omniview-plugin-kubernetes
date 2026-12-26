@@ -11,7 +11,10 @@ import { catalogOf, CHART_TYPE, fileTextOf, type CatalogChart, type CatalogPage,
 
 export type Refused = { readonly code: string; readonly message: string; readonly field?: string | undefined };
 /** What came of a question. */
-export type Answer<T> = { readonly state: 'reading' } | { readonly state: 'failed'; readonly refused: Refused } | { readonly state: 'ready'; readonly value: T };
+export type Answer<T> = { readonly state: 'reading' } | { readonly state: 'failed'; readonly refused: Refused } | { readonly state: 'ready'; readonly value: T; readonly turn: number };
+let turns = 0;
+/** Grows with every question. Of two answers the one that was asked for later is the newer one, whichever comes first. */
+export const nextTurn = () => ++turns;
 const reading = { state: 'reading' } as const;
 export const readyIn = <T>(answer: Answer<T> | undefined) => answer?.state === 'ready' ? answer.value : undefined;
 
@@ -45,11 +48,11 @@ export function useAnswer<T>(plugin: string, { subject }: Charts, action: string
   const [held, setHeld] = useState<{ readonly asked: object; readonly answer: Answer<T> }>(), going = useRef<AbortController>(undefined);
   useEffect(() => {
     if (!asked) return;
-    const controller = new AbortController(), { signal } = controller;
+    const controller = new AbortController(), { signal } = controller, turn = nextTurn();
     going.current = controller;
     const hold = (answer: Answer<T>) => { if (!signal.aborted) setHeld({ asked, answer }); };
     ask(plugin, asked.subject, action, JSON.parse(asked.key) as Input, signal).then(
-      body => { const value = read(body); hold(value === undefined ? { state: 'failed', refused: unverified } : { state: 'ready', value }); },
+      body => { const value = read(body); hold(value === undefined ? { state: 'failed', refused: unverified } : { state: 'ready', value, turn }); },
       (error: unknown) => { hold({ state: 'failed', refused: refusedOf(error) }); });
     return () => { controller.abort(); };
   }, [plugin, action, asked, read]);

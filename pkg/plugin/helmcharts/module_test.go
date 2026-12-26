@@ -270,6 +270,15 @@ func TestARegistryTellsTheVersionsOfOneChartOrWhyNot(t *testing.T) {
 	require.Equal(t, "ready", found["state"])
 	l.must(versionsAction, in("web"))
 	require.Equal(t, 2, asked, "a page that opens again asks no registry again")
+	// Who asks only for the releases asks no registry, whatever anybody knows of the chart.
+	l.installs = Installs{Known: true, Releases: []helmreleases.Installed{{Namespace: "shop", Name: "front", Chart: "never-seen", Version: "1.0.0"}, {Namespace: "shop", Name: "other", Chart: "web", Version: "1.0.0"}}}
+	only := in("never-seen")
+	only["releasesOnly"] = true
+	told := l.must(versionsAction, only)
+	require.Equal(t, 2, asked)
+	require.Equal(t, "partial", told["installs"])
+	require.Equal(t, []string{"front 1.0.0"}, column(told["releases"], "name", "version"))
+	require.NotContains(t, told, "versions")
 	for i, want := range []struct {
 		code  int
 		state string

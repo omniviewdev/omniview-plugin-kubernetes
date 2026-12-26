@@ -41,6 +41,19 @@ func (i Installs) state() string {
 	return "known"
 }
 
+// of lists the releases with a chart of this name, and counts them by its version.
+func (i Installs) of(name string) (releases []any, counts map[string]int64) {
+	releases, counts = make([]any, 0), make(map[string]int64)
+	for _, r := range i.Releases {
+		if r.Chart != name {
+			continue
+		}
+		counts[r.Version]++
+		releases = append(releases, map[string]any{"namespace": r.Namespace, "name": r.Name, "version": r.Version, "appVersion": r.App, "revision": int64(r.Revision), "firstDeployed": r.First, "from": map[string]any{"source": r.From.ID, "mark": r.From.Mark}})
+	}
+	return releases, counts
+}
+
 type query struct {
 	// kube is the Kubernetes of the cluster, or nothing.
 	kube               string
@@ -369,15 +382,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 			list = append(list, version{text: text})
 		}
 	}
-	counts := make(map[string]int64)
-	releases := make([]any, 0)
-	for _, r := range installs.Releases {
-		if r.Chart != name {
-			continue
-		}
-		counts[r.Version]++
-		releases = append(releases, map[string]any{"namespace": r.Namespace, "name": r.Name, "version": r.Version, "appVersion": r.App, "revision": int64(r.Revision), "firstDeployed": r.First, "from": map[string]any{"source": r.From.ID, "mark": r.From.Mark}})
-	}
+	releases, counts := installs.of(name)
 	told := make([]any, 0, min(len(list), maxVersions))
 	for _, v := range list[:min(len(list), maxVersions)] {
 		one := map[string]any{"version": v.text, "appVersion": v.app, "kubeVersion": v.kube, "fits": fits(v.kube, cluster, known), "created": instant(v.created), "deprecated": v.deprecated, "installed": counts[v.text]}
