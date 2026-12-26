@@ -80,7 +80,8 @@ export type ClusterRow = {
 
 export type OverviewModel = {
   /** The header's chip: the connection's state. */
-  readonly state: PageHeaderState;
+  /** Absent for a cluster that does not answer. */
+  readonly state?: PageHeaderState;
   /** The header's facts: which cluster this is. */
   readonly facts: readonly PageHeaderFact[];
   readonly attention: Attention;
@@ -110,6 +111,8 @@ export type Inputs = {
   /** The recent warnings (`warnings.ts`). */
   readonly warnings?: Warnings;
   readonly facts: Facts;
+  /** A read's server does not answer. */
+  readonly unanswered?: boolean;
 };
 
 const NOT_REPORTED = 'Not reported by the server';
@@ -388,9 +391,9 @@ function clusterOf({ nodes, nodesReady, usage = [], namespaces, facts }: Inputs)
 
 // --- the header ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** A fact that is current and a word, in the words a person reads. */
-function wordOf(fact: Fact, words: (text: string) => string): string | undefined {
-  const text = fact.state === 'current' ? textOf(fact.value) : undefined;
+/** A fact that is current and a word, in the words a person reads; while the server does not answer, the last that was. */
+function wordOf(fact: Fact, words: (text: string) => string, unanswered: boolean): string | undefined {
+  const text = fact.state === 'current' || unanswered && fact.state === 'stale' ? textOf(fact.value) : undefined;
   return text === undefined ? undefined : words(text);
 }
 
@@ -398,16 +401,16 @@ function wordOf(fact: Fact, words: (text: string) => string): string | undefined
  * Which cluster this is (the mock's `identityOf`, k8s-cluster.js:244): the platform or distribution, and the version of the server. Only facts that are current: the header is the cluster's identity, and a fact that
  * is not current would be drawn as if it were (the Cluster section says when one is stale).
  */
-function factsOf(facts: Facts): readonly PageHeaderFact[] {
-  const platform = wordOf(facts.platform, platformWords);
-  const distribution = wordOf(facts.distribution, distributionWords);
-  const version = wordOf(facts.version, (text) => versionText(text).text);
+function factsOf(facts: Facts, unanswered: boolean): readonly PageHeaderFact[] {
+  const platform = wordOf(facts.platform, platformWords, unanswered);
+  const distribution = wordOf(facts.distribution, distributionWords, unanswered);
+  const version = wordOf(facts.version, (text) => versionText(text).text, unanswered);
   return [platform, distribution === platform ? undefined : distribution, version].filter((text): text is string => text !== undefined).map((text) => ({ text }));
 }
 
 /**
- * The overview, from what each kind's read says and what the connection's facts say. The page is only drawn for a connection that is connected, so the chip says so; the connection's other states are the page's own
- * state (`state.ts`), which replaces the body.
+ * The overview, from what each kind's read says and what the connection's facts say. The page is only drawn for a connection that is connected, so the chip says so, but for one whose server does not answer, where
+ * the header says since when what is shown is old; the connection's other states are the page's own state (`state.ts`), which replaces the body.
  */
 export function overviewModel(inputs: Inputs): OverviewModel {
   const { pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, facts, podStates, warnings } = inputs;
@@ -416,8 +419,8 @@ export function overviewModel(inputs: Inputs): OverviewModel {
   const ranked = [...table, claims, nodes];
   const attention = attentionOf(ranked, facts.groups);
   return {
-    state: { role: 'healthy', label: 'Connected' },
-    facts: factsOf(facts),
+    ...(inputs.unanswered === true ? {} : { state: { role: 'healthy' as const, label: 'Connected' } }),
+    facts: factsOf(facts, inputs.unanswered === true),
     attention,
     workloads: workloadsOf(table),
     cluster: clusterOf(inputs),

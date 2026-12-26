@@ -17,13 +17,13 @@ import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
 import { useClusterUsage } from '../metrics/cluster';
-import { ALL_NAMESPACES } from '../sidebar/scope';
+import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
 import { claimRule, daemonSetRule, jobRule, nodeRule, podRule, workloadRule, type Rule } from '../kinds/verdicts';
 import { failingOf, nextStuck, observe, type KindWords, type Observation } from './assess';
 import { readFacts } from './facts';
-import { overviewModel } from './model';
+import { overviewModel, type ClusterRow } from './model';
 import { podStatesOf, stateCounts } from './podStates';
 import { pageState } from './state';
 import { useNow } from './useNow';
@@ -51,14 +51,43 @@ const WAITING: DetailState = { kind: 'loading' };
 const NO_CONNECTIONS: DetailState = { kind: 'failed', message: NO_CONNECTIONS_TEXT };
 const READY: DetailState = { kind: 'ready' };
 
+/** Whether the server behind a read does not answer. */
+const silent = <TRow extends KindRow>({ failure, state }: KindView<TRow>): boolean => failure?.kind === 'unreachable' || state.kind === 'unreachable';
+
+/** What was last read whole of a connection and its namespaces. */
+type Held<T> = { readonly key: string; readonly value: T } | undefined;
+
 /**
  * What one kind says, for the page: what failed in its rows, kept between renders (the rows are the one thing that grows with the cluster, and the page renders again for every read that answers), and the rest of
- * what its read says. A hook, so that it is called as written below, for each kind and in the same order.
+ * what its read says. A hook, so that it is called as written below, for each kind and in the same order. While its server does not answer, or what was read is being read again, the page says what it last read
+ * whole (of this connection and these namespaces, `key`): nothing was taken back, and the header says since when it is old. A kind that was never read whole says what its read says, and a refusal takes all back.
  */
-function useObservation<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number): Observation {
+function useObservation<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, key: string): Observation {
   const { rows } = view;
   const failing = useMemo(() => failingOf(rows, rule, now), [rows, rule, now]);
-  return observe(kind, view, rule, now, failing);
+  const observed = observe(kind, view, rule, now, failing);
+  const whole = observed.problem === undefined && observed.complete;
+  const [held, hold] = useState<Held<Pick<Observation, 'loaded' | 'failing'>>>(undefined);
+  const last = held?.key === key ? held.value : undefined;
+  if (whole && (last?.loaded !== observed.loaded || last.failing !== failing)) {
+    hold({ key, value: { loaded: observed.loaded, failing } });
+  } else if (observed.problem?.denied === true && held !== undefined) {
+    hold(undefined);
+  }
+
+  const old = !whole && observed.problem?.denied !== true && (silent(view) || view.refreshing);
+  return old && last !== undefined ? { ...observed, ...last, complete: true, problem: undefined } : observed;
+}
+
+/** The CPU and memory rows as they were last said of all the Nodes, while the server does not answer for them. */
+function useLastUsage(usage: readonly ClusterRow[], whole: boolean, unanswered: boolean, key: string): readonly ClusterRow[] {
+  const figures = whole && usage.every((row) => row.value.kind !== 'loading') ? JSON.stringify(usage) : undefined;
+  const [held, hold] = useState<Held<string>>(undefined);
+  if (figures !== undefined && (held?.key !== key || held.value !== figures)) {
+    hold({ key, value: figures });
+  }
+
+  return useMemo(() => (unanswered && !whole && held?.key === key ? (JSON.parse(held.value) as readonly ClusterRow[]) : usage), [unanswered, whole, held, key, usage]);
 }
 
 export function useOverviewPage({ plugin, route, scope: selection }: ContextV1): DetailPageViewV1 {
@@ -90,20 +119,22 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
 
   // A claim is failing when it has waited long enough, and nothing in the data says when that is: the page looks again at the instant the first one that waits will have.
   const now = useNow((at) => nextStuck(claims.rows, at));
+  const read = `${connectionID ?? ''}\n${scopeKey(narrowed ?? ALL_NAMESPACES)}`;
   const inputs = {
-    pods: useObservation(podDefinition, pods, podRule, now),
-    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now),
-    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now),
-    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now),
-    jobs: useObservation(jobDefinition, jobs, jobRule, now),
-    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now),
-    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now),
-    nodes: useObservation(nodeDefinition, nodes, nodeRule, now),
-    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now),
+    pods: useObservation(podDefinition, pods, podRule, now, read),
+    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now, read),
+    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now, read),
+    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now, read),
+    jobs: useObservation(jobDefinition, jobs, jobRule, now, read),
+    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now, read),
+    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now, read),
+    nodes: useObservation(nodeDefinition, nodes, nodeRule, now, read),
+    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now, read),
   };
   const nodeRows = nodes.rows;
   const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
-  const usage = useClusterUsage(plugin, nodes);
+  const unanswered = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, namespaces].some(silent);
+  const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes.complete, unanswered, read);
   // The connection whose rows of Needs attention the person asked to see all of.
   const [allOf, setAllOf] = useState<string | undefined>(undefined);
   const counts = useMemo(() => stateCounts(pods.rows), [pods.rows]);
@@ -150,7 +181,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
     state,
     view: state.kind === 'ready'
       ? {
-          ...overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata) }), placement, {
+          ...overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata), unanswered }), placement, {
             all: allOf === connectionID,
             toggle: () => {
               setAllOf((held) => (held === connectionID ? undefined : connectionID));
