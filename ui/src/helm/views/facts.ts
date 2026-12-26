@@ -1,4 +1,5 @@
 import type { LinkTarget } from '@omniviewdev/kit';
+import type { ReactNode } from 'react';
 
 import { amount, healthFace, lastSeen, managers, plural, type Face, type HealthFact, type HelmStatus, type HookStatus } from './words';
 
@@ -289,6 +290,8 @@ export type ReleaseAct = {
   readonly logs?: ((member: Member) => void) | undefined;
   readonly restart?: ((member: Member) => void) | undefined;
   readonly working?: 'logs' | 'restart' | undefined;
+  /** Draws the keys of a Secret of the release. */
+  readonly secret?: ((member: Member) => ReactNode) | undefined;
   readonly compareLive?: (() => void) | undefined;
   /** Opens the review of an upgrade, with this version filled in. */
   readonly upgrade?: ((to?: Newer) => void) | undefined;

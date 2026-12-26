@@ -8,6 +8,7 @@ export { isLandingPage } from '../landing/entry';
 export { useRecordOpen } from '../landing/organization/recent';
 export { bytesOf, readRecordDocument } from '../landing/organization/schema';
 export { changeIn, useStored, type Kind } from '../landing/organization/store';
+export type { SecretKeysProps } from '../kinds/secrets/SecretKeys';
 export type { WorkloadTaskProps } from '../kinds/workloadTask';
 export type { PodEvidenceOptions, PodEvidenceRead } from '../pod/logs/evidence';
 export { feedOf } from '../pod/logs/excerpt';
