@@ -1,6 +1,6 @@
 import { ResourceGlyph } from '@omniviewdev/kit';
 import * as host from '@omniviewdev/runtime/ui/v2';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 
 import { PROVIDER } from './host';
 import { RELEASE_TYPE } from './releases';
@@ -25,15 +25,6 @@ const keyOf = typeof host.describedVisualKey === 'function' ? ({ name, icon, sou
 export function lookOf(name: string | undefined, ...answers: readonly (Omit<ChartLook, 'name'> | undefined)[]): ChartLook | undefined {
   const said = answers.filter(answer => answer !== undefined), best = said.find(({ icon }) => icon) ?? said[0];
   return name && best ? { name, icon: best.icon, sources: best.sources } : undefined;
-}
-
-/** Follows the visual of a release that may be gone from the cluster, so that it keeps the last one that was known. */
-export function useLastVisual(now: string | undefined): string | undefined {
-  const [last, keep] = useState(now);
-  if (now !== undefined && now !== last) keep(now);
-  const key = now ?? last;
-  host.useWatchedVisual(key);
-  return key;
 }
 
 /** The key of the visual of a chart, which the store follows while this is mounted. */

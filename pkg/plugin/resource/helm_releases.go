@@ -249,11 +249,11 @@ func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) 
 	return facts.Derive(release, c.provider.nativeKinds(c.connection))
 }
 
-// Chart fetches a chart as the Helm client of this machine would.
 func (*helmConnection) Look(icon string, sources []string) (string, []string) {
 	return facts.IconAddress(icon), facts.SourceLocations(sources)
 }
 
+// Chart fetches a chart as the Helm client of this machine would.
 func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	return helm.FetchChart(ctx, ref)
 }
