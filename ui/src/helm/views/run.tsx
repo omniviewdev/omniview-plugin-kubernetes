@@ -1,6 +1,7 @@
-import { Badge, Button, EmptyState, ListRows, LoadingBody, Notice, ProgressBar, SectionCard, Status, Text, tip, ViewFrame, type PageHeaderCommand, type PageHeaderState } from '@omniviewdev/kit';
-import type { ReactNode } from 'react';
+import { Badge, Button, ConfirmDialog, EmptyState, ListRows, LoadingBody, Notice, ProgressBar, SectionCard, Status, Text, tip, ViewFrame, type PageHeaderCommand, type PageHeaderState } from '@omniviewdev/kit';
+import { useState, type ReactNode } from 'react';
 
+import { useBegun } from '../press';
 import { valueOf, type ChangeFacts } from './facts';
 import { isWorkload } from './objects';
 import { appliedIn, brief, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, pastCause, pastFace, refIn, restOf, revStep, runFace, some, spent, stepFace, storedOf, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type PastRun, type Run, type RunStep, type Sent, type StoredRun } from './operations';
@@ -10,7 +11,7 @@ import { notReadyIn, triesIn, type RolloutAct } from './rollout';
 import { headFace, isRunning, recoveryAt } from './standing';
 import { Explorer } from './steps';
 import styles from './views.module.css';
-import { accessRequest, age, clock, helmFace, rev, statusProps, when, type Face } from './words';
+import { accessRequest, age, clock, helmFace, plural, rev, statusProps, when, type Face } from './words';
 
 export type RunAct = Pick<ChangeAct, 'copy' | 'openReleases' | 'recover'> & {
   readonly openRelease: () => void;
@@ -72,7 +73,7 @@ function Waits({ run, now }: { readonly run: LiveRun; readonly now: string }) {
 /** What came of the request to stop. The run itself says when it stops. */
 function stopFace({ stop }: LiveRun, sent: Sent | undefined): Face | undefined {
   if (stop.requested) return { role: 'progress', label: 'Stop requested', motion: 'still' };
-  if (sent?.state === 'asked') return { role: 'progress', label: 'Waiting for approval', motion: 'still' };
+  if (sent?.state === 'asked') return { role: 'progress', label: 'Stopping', motion: 'still' };
   switch (sent?.outcome.status) {
     case undefined: return undefined;
     case 'unsent': return { role: 'attention', label: `Not stopped: ${unsentWhy(sent.outcome.reason)}` };
@@ -82,7 +83,16 @@ function stopFace({ stop }: LiveRun, sent: Sent | undefined): Face | undefined {
     case 'error': return { role: 'attention', label: `Stop unconfirmed: ${brief(sent.outcome.message)}` };
   }
 }
-function Working({ run, facts: { sent, now }, act }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct }) {
+/** What a stop leaves behind, or nothing while the run only looked at the cluster. A stopped change is not taken back. */
+export function leftByStop(run: LiveRun): string | undefined {
+  const at = run.rollback ?? run, { applied, total } = appliedIn(at), away = run.operation === 'uninstall';
+  if (!run.rollback && run.steps.every(({ kind, state }) => kind === 'check' || state === 'queued')) return undefined;
+  const done = `${applied} of ${plural(total, 'object')} ${away ? 'deleted' : 'applied'}`;
+  return `${done}, and ${away ? 'they stay deleted' : run.rollback ? 'the rollback stays unfinished' : run.operation === 'install' ? 'nothing is uninstalled' : 'nothing is rolled back'}`;
+}
+function Working({ run, facts: { sent, now }, act, connection, release }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct } & Pick<ChangeFacts, 'connection' | 'release'>) {
+  const [asking, ask] = useState(false), leaves = leftByStop(run);
+  const end = useBegun(asking ? run.id : undefined, () => { ask(false); act.stop(); });
   // After a failure the work goes on in the rollback. There is one stop for both.
   const at = run.rollback ?? run, active = at.steps.find(({ state }) => state === 'active');
   const tries = active?.kind === 'hook' ? triesIn(at.rollout, active.object) : undefined;
@@ -91,10 +101,12 @@ function Working({ run, facts: { sent, now }, act }: { readonly run: LiveRun; re
   const { stop, operation } = run, rest = restOf(sent, now), asked = stopFace(run, sent), ended = sent?.state === 'over' && sent.outcome.status === 'ok';
   return <>
     <Line actions={<>{asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger"
-      disabledReason={sent?.state === 'asked' ? 'Waiting for approval' : stop.requested || ended ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={act.stop}>{`Stop ${operation}…`}</Button></>}>
+      disabledReason={sent?.state === 'asked' ? 'Already requested' : stop.requested || ended ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (leaves) ask(true); else act.stop(); }}>{leaves ? `Stop ${operation}…` : `Stop ${operation}`}</Button></>}>
       <State face={runFace(at)}>{`${run.rollback ? `${nounOf(run.rollback)}: ` : ''}${active ? nameOfStep(active, at) : runFace(at).label}`}</State>
       {active?.started && !at.waiting && <span className={styles.time}>{spent(active.started, now)}</span>}{tries && <Status role="attention">{tries}</Status>}<Waits run={at} now={now} /></Line>
     {problem && <Line live><State face={problem.face}>{`${nameOfStep(problem.step, problem.part)}: ${brief(problem.step.text ?? problem.face.label)}`}</State>{problems.length > 1 && <Text tone="muted">{`+${problems.length - 1} more`}</Text>}</Line>}
+    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
+      onCancel={() => { ask(false); }} onConfirm={end} />}
   </>;
 }
 
@@ -215,7 +227,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
         : <section className={styles.status} aria-label="Run status">
           {lost && shown && !isOver(shown) ? <Line live><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
             : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} now={now} act={act} /> : <><OnlyStored run={run} facts={facts} now={now} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
-            : isActive(shown) ? <Working run={shown} facts={read} act={act} /> : shown && <Finished run={shown} facts={facts} act={act} />}
+            : isActive(shown) ? <Working run={shown} facts={read} act={act} connection={connection} release={release} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
       {shown && !blind && <LeftOver run={shown} act={act} />}
       {shown && <Explorer key={shown.id} run={shown} release={release} connection={connection} now={now} lost={blind} act={act} aside={unlisted > 0 && <Badge icon="circle-help" label="Objects not listed" count={unlisted} />} />}

@@ -88,3 +88,35 @@ func TestKindUpgradeGoesBackOverWhatIsNotOurs(t *testing.T) {
 	require.Equal(t, "succeeded", last["outcome"].(map[string]any)["rolledBack"], mustJSON(t, last["outcome"]))
 	require.Equal(t, []string{uid, "red", ""}, []string{l.uidOf("web-old"), l.color(), l.in("get", "configmap", "web-new", "--ignore-not-found")})
 }
+
+// A yes is for the objects that the plan named. Somebody makes one of them anew, with the same content.
+func TestKindAYesIsForOneObjectOnly(t *testing.T) {
+	l := newRollbackLab(t, "yes")
+	l.two("helm")
+	l.unmark("web-config")
+	anew := func() {
+		body := l.in("get", "configmap", "web-config", "-o", "jsonpath={.data.color}")
+		l.in("delete", "configmap", "web-config")
+		l.in("create", "configmap", "web-config", "--from-literal=color="+body)
+	}
+	without := l.plan(1, nil)
+	yes := map[string]any{"accept": yesesOf(without, []any{"unmarked"})}
+	plan := l.plan(1, yes)
+	require.Equal(t, true, plan["ready"], mustJSON(t, plan["checks"]))
+	anew()
+	uid := l.uidOf("web-config")
+	run := l.follow()
+	require.Error(t, <-l.start(plan))
+	last := l.ends(run, "refused", "planDiffers")
+	require.Contains(t, last["outcome"].(map[string]any)["text"], "changed since the plan was made")
+	require.Equal(t, []string{uid, "blue", ""}, []string{l.uidOf("web-config"), l.color(), l.markOf("web-config")})
+
+	plan = l.plan(1, yes)
+	require.Equal(t, false, plan["ready"], "the yes was for another object")
+	require.Contains(t, checkOf(plan, "unmarked"), "fail: ConfigMap/web-config")
+	plan = l.plan(1, map[string]any{"accept": []any{"unmarked"}})
+	run = l.follow()
+	require.NoError(t, <-l.start(plan))
+	l.ends(run, "succeeded", "deployed")
+	require.Equal(t, []string{uid, "red", "web"}, []string{l.uidOf("web-config"), l.color(), l.markOf("web-config")})
+}

@@ -304,9 +304,30 @@ func (x *execution) fence(ctx context.Context) (differs string, err error) {
 		return "", err
 	}
 	if !lost.same(p.lost) {
-		return "Other data goes with this than when the plan was made.", nil
+		return dataChanged, nil
 	}
 	return "", nil
+}
+
+// losesTheSame looks once more at the data that goes, when hooks ran since the last look: they can take minutes.
+func (x *execution) losesTheSame() error {
+	if !x.hooked || len(x.plan.risks) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(x.until, readFor)
+	defer cancel()
+	lost, err := losses(ctx, x.reads.plain, x.Key, x.plan.risks)
+	switch {
+	case x.wakes() != nil:
+		return x.wakes()
+	case err != nil:
+		x.failure = outcome{code: "clusterLost", text: because(explain(err, "the volume claims"), "nobody could look at the data that goes with this")}
+		return err
+	case !lost.within(x.plan.lost):
+		x.failure = outcome{code: "planDiffers", text: dataChanged}
+		return errOthers
+	}
+	return nil
 }
 
 const notInPlan = " would be sent, and the plan does not name it so."
@@ -840,6 +861,9 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 			told := explain(err, x.store.resource()+" in "+x.Key.Namespace)
 			x.failure = outcome{code: "clusterLost", text: because(told, "the release could not be checked before the first change")}
 		}
+		return all, err
+	}
+	if err := x.losesTheSame(); err != nil {
 		return all, err
 	}
 	for _, info := range target {

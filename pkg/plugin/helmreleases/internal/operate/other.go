@@ -86,6 +86,7 @@ func (w *work) theirsAway() (map[string]bool, error) {
 		return named, nil
 	}
 	c.text += " What it names is left."
+	var unread []string
 	of := b.marks[:1:1]
 	if at := slices.IndexFunc(b.marks, func(m mark) bool { return m.status == common.StatusDeployed.String() }); at > 0 {
 		of = append(of, b.marks[at])
@@ -101,7 +102,7 @@ func (w *work) theirsAway() (map[string]bool, error) {
 		}
 		if it := show(manifest); err != nil || it.odd || it.large != "" {
 			c.state, c.text = unknown, "Revision "+strconv.Itoa(m.revision)+" of this name in the "+b.name()+" cannot be read. Nobody knows what it names."
-			w.needsYes(&c, "Revision "+strconv.Itoa(m.revision)+" of this name in the "+b.name()+" could not be read")
+			unread = append(unread, "Revision "+strconv.Itoa(m.revision)+" of this name in the "+b.name()+" could not be read")
 			continue
 		}
 		texts := []string{r.Manifest}
@@ -118,22 +119,85 @@ func (w *work) theirsAway() (map[string]bool, error) {
 			}
 		}
 	}
+	if len(unread) != 0 {
+		w.needsYes(&c, strings.Join(unread, ", "))
+	}
 	return named, nil
 }
 
 // anyGroup is a place without the API group: one object can be served in two of them.
 func anyGroup(kind, namespace, name string) string { return kind + "/" + namespace + "/" + name }
 
-// needsYes has a check block until the person accepts it by its id. asked is what the question then names.
+// needsYes has a check block until the person accepts it for these very objects. asked is what the question then names.
 func (w *work) needsYes(c *check, asked string) {
-	c.accept, c.blocks, c.insists = c.id, true, true
-	if w.agreed == nil && slices.Contains(w.Accept, c.id) || w.agreed != nil && w.agreed.covers(w, c) {
+	c.blocks, c.insists = true, true
+	if w.namedAnew(c, "cannot be tried here. Set a fixed name in the values, or use the helm command.") {
+		return
+	}
+	if w.gives(c, asked) {
 		c.blocks = false
 		if !slices.Contains(w.accepted, asked) {
 			w.accepted = append(w.accepted, asked)
 		}
 	}
 }
+
+// namedAnew says whether a check is about objects that get another name in each plan. A yes names its objects, so it would
+// be asked for again and again. The check then blocks, and says why and what a person can do. An object that is there
+// already has its uid, and a yes can hold for that.
+func (w *work) namedAnew(c *check, why string) bool {
+	if w.upgrade == nil || w.agreed != nil {
+		return false
+	}
+	var of []*object
+	add := func(o *object) {
+		if o.who.uid == "" && w.upgrade.renamed[o.id] && slices.Contains(c.objects, o.id) && !slices.Contains(c.anew, o.id) {
+			c.anew, of = append(c.anew, o.id), append(of, o)
+		}
+	}
+	for _, o := range w.objects {
+		add(o)
+	}
+	for _, h := range w.hooks {
+		add(h.object)
+	}
+	if len(of) == 0 {
+		return false
+	}
+	c.text = list(names(of)) + number(len(of), " gets a new name each time and ", " get new names each time and ") + why
+	return true
+}
+
+// gives says whether a check has its yes. The yes is a digest of what it is for, with the uids, so that it does not count
+// for another object of the same name, nor on another connection. Nobody can make one that no plan asked for.
+func (w *work) gives(c *check, about ...any) bool {
+	uids := make(map[string][]string)
+	if len(c.objects) != 0 {
+		all := slices.Concat(w.objects, w.strange)
+		for _, h := range w.hooks {
+			all = append(all, h.object)
+		}
+		for _, o := range all {
+			if slices.Contains(c.objects, o.id) && !slices.Contains(uids[o.id], o.who.uid) {
+				uids[o.id] = append(uids[o.id], o.who.uid)
+			}
+		}
+	}
+	for _, of := range uids {
+		slices.Sort(of)
+	}
+	ids := slices.Clone(c.objects)
+	slices.Sort(ids)
+	c.about = yesOf.sum([]any{w.key, w.op.name, c.id, slices.Compact(ids), uids, about})
+	c.accept = c.id + "@" + yesOf.sum([]any{w.from.Session(), c.about})
+	if w.agreed != nil {
+		return w.agreed.covers(w, c)
+	}
+	return slices.Contains(w.Accept, c.accept)
+}
+
+// yesOf has the secret of the digests of what a person accepts.
+var yesOf = New()
 
 // agreement is what an upgrade named under each check that was accepted: the ids of the objects and their uids.
 type agreement map[string]map[string]string
@@ -145,8 +209,8 @@ func (a agreement) has(id string, o *object) bool {
 
 // covers says whether a rollback after a failure needs no other yes than the one of its upgrade.
 func (a agreement) covers(w *work, c *check) bool {
-	if len(c.objects) == 0 {
-		return slices.Contains(w.Accept, c.id)
+	if _, given := a[c.id]; len(c.objects) == 0 || c.id == "deletesData" {
+		return given // What data goes was looked at before.
 	}
 	return !slices.ContainsFunc(c.objects, func(id string) bool {
 		same := func(o *object) bool { return o.id == id && a.has(c.id, o) }

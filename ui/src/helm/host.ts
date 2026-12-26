@@ -3,6 +3,7 @@
 
 export { connectionName, homeIn, useChosenConnection } from '../connection';
 export { PROVIDER } from '../kinds/definition';
+export { lacksPermission } from '../kinds/saveOutcome';
 export { isLandingPage } from '../landing/entry';
 export { useRecordOpen } from '../landing/organization/recent';
 export { bytesOf, readRecordDocument } from '../landing/organization/schema';

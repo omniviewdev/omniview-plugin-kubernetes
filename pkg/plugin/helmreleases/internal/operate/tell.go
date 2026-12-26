@@ -23,7 +23,8 @@ import (
 type told struct {
 	text string
 	// immutable says that a field cannot change, and untried that the answer says nothing about the real request.
-	immutable, untried bool
+	// own says of the latter that only what Helm does with its own fields could not be tried, which is no risk.
+	immutable, untried, own bool
 	// denied says that the login lacks a permission, and away that the cluster did not answer.
 	denied, away bool
 }
@@ -107,7 +108,7 @@ func conflict(details *metav1.StatusDetails, manager string) told {
 			}
 		}
 		if manager == kube.ManagedFieldsManager {
-			return told{text: "Helm takes over its own fields first, which a dry run cannot show.", untried: true}
+			return told{text: "Helm takes over its own fields first, which a dry run cannot show.", untried: true, own: true}
 		}
 	}
 	return told{text: manager + " manages what would change" + places(details, others) + "."}

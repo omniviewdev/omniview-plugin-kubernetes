@@ -48,7 +48,7 @@ export function InstallReview(given: InstallProps) {
   const way = (id: string) => id === 'name' ? <>{plan?.taken && <TakenWay taken={plan.taken} act={act} />}{toValues}</>
     : id === 'namespace' ? plan?.space === 'missing' ? <Button size="compact" icon="plus" onClick={() => { act.change({ createNamespace: true }); }}>Create namespace</Button> : toValues : fix(id === 'crds' || id === 'served' ? 'chart' : id);
   const stays = plan?.fallback?.stays ?? [];
-  return <ChangeReview {...given} fix={way} about={aboutIn(plan)} words={{ noun: 'install', title: `Install ${release.name}`, crumb: 'Install', icon: 'plus', start: 'Install…' }}
+  return <ChangeReview {...given} fix={way} about={aboutIn(plan)} words={{ noun: 'install', title: `Install ${release.name}`, crumb: 'Install', icon: 'plus', start: 'Install' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'uninstall', label: 'Uninstall' }]}
     more={<>
       {(plan ? plan.space === 'missing' : options.createNamespace) && <Field label="Create namespace" layout="line"><Toggle checked={options.createNamespace === true} onCheckedChange={createNamespace => { act.change({ createNamespace }); }} /></Field>}

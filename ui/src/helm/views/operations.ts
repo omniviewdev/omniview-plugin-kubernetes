@@ -42,8 +42,10 @@ export type Check = {
   readonly places?: readonly { readonly path: string; readonly text: string }[] | undefined;
   /** Where the text of the values is no YAML, counted from 1. */
   readonly line?: number | undefined;
-  /** What a yes to it is called. Without one it cannot be accepted. */
+  /** What a yes to it is, for these very objects: another object of the same name needs another yes. It goes back as it is. Without one the check cannot be accepted. */
   readonly accept?: string | undefined;
+  /** The objects that get another name in each plan, so that no yes can hold for them. */
+  readonly anew?: readonly ObjectId[] | undefined;
   /** From when on it passes by itself. */
   readonly until?: string | undefined;
 };
@@ -68,6 +70,8 @@ export type PlannedObject = {
   /** The API server answered a dry run of it. Otherwise only the text of the target is known. */
   readonly tried: boolean;
   readonly fields: readonly PlannedField[]; readonly more: number; readonly reason?: string | undefined;
+  /** The kind that a definition brings. */
+  readonly defines?: string | undefined;
   /** The templates give another text for it each time. */
   readonly unsteady?: boolean | undefined;
   /** What will be stored of an object that no revision has yet, with its values hidden. */
@@ -263,21 +267,23 @@ export const isActive = (run: Run | undefined): run is LiveRun => run?.source ==
 /** What came of a call. `reading`: no answer yet. */
 export type Refusal = { readonly code: string; readonly message: string; /** The field of the input that it is about: `/version`. */ readonly field?: string | undefined };
 /** Why a call never began, although nobody declined it. The same plan or the same stop can be sent again. */
-const unsent = { window: 'needs the desktop app', questions: 'too many open questions', calls: 'too many running actions', runs: 'too many running changes', host: 'needs a newer Omniview' } as const;
+const unsent = { forbidden: 'not allowed', ending: 'Omniview or the connection was closing', window: 'needs the desktop app', questions: 'too many open questions', calls: 'too many running actions', runs: 'too many running changes', host: 'needs a newer Omniview' } as const;
 export type Unsent = keyof typeof unsent;
 export const unsentWhy = (reason: Unsent) => unsent[reason];
 /** What a person was asked and how that ended. The outcome says only that the call ended: the run record says what happened. */
 export type Sent = { readonly state: 'asked' } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok' | 'cancelled' } | { readonly status: 'denied'; /** For how many seconds the host asks nobody about the same. */ readonly wait: number } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
 /** After a no the host answers the same request as declined for this long, and asks nobody. Another plan is another request. */
 export const DECLINED_FOR = 30;
-/** How many seconds are left of that. */
-export const restOf = (sent: Sent | undefined, now: string) => sent?.state === 'over' && sent.outcome.status === 'denied' ? Math.max(0, sent.outcome.wait - Math.floor((Date.parse(now) - Date.parse(sent.at)) / 1000)) : 0;
+/** How many seconds are left of that. The clock of a page can be a moment behind the answer. */
+export const restOf = (sent: Sent | undefined, now: string) => sent?.state === 'over' && sent.outcome.status === 'denied' ? Math.max(0, sent.outcome.wait - Math.max(0, Math.floor((Date.parse(now) - Date.parse(sent.at)) / 1000))) : 0;
 
 /** The plugin or the host refused the call, so nothing began. Every other error leaves that open. */
 export const isRefusal = (code: string) => ['CONFLICT', 'INVALID_INPUT', 'INVALID_REQUEST'].includes(code);
 /** Whether the call reached the plugin, or can have reached it. */
 export const isUsed = (sent: Sent | undefined): sent is Extract<Sent, { state: 'over' }> => sent?.state === 'over' && sent.outcome.status !== 'denied' && sent.outcome.status !== 'unsent';
 /** A plan as it stands on a page. */
+/** A plan that took the place of another one. `open`: nobody looked at it yet. */
+export type News<T> = { readonly from: T; readonly said: readonly string[]; readonly open: boolean; readonly look: () => void };
 export type Standing<T> = {
   readonly plan?: T | undefined; readonly making: boolean; readonly refused?: Refusal | undefined; readonly before?: T | undefined; readonly again: () => void;
   /** What came of the last time that this very plan was sent. */
@@ -286,15 +292,17 @@ export type Standing<T> = {
   readonly run?: Run | undefined;
   /** The release changed after the plan was made. */
   readonly moved?: string | undefined;
+  /** What the plan says that the one a person looked at did not. Nothing starts until they looked at it. */
+  readonly news?: News<T> | undefined;
   /** Why the host would not take a call now. */
   readonly away?: string | undefined;
   readonly now: string;
 };
-type Stop = { readonly face: PageHeaderState; readonly reason: string };
+type Stop = { /** Absent where the reason alone says it: a header shows the reason too. */ readonly face?: PageHeaderState | undefined; readonly reason: string };
 const attention = (label: string, reason: string): Stop => ({ face: { role: 'attention', label }, reason });
 /** Why the plan cannot start now. One reason at a time: the first that a person has to deal with. */
-export function stopOf({ plan, making, refused, sent, moved, away, now }: Standing<Pick<Planned, 'ready' | 'expires' | 'checks'>>): Stop | undefined {
-  if (sent?.state === 'asked') return { face: { role: 'progress', label: 'Waiting for approval', motion: 'still' }, reason: 'Answer the open question' };
+export function stopOf({ plan, making, refused, sent, moved, news, away, now }: Standing<Pick<Planned, 'ready' | 'expires' | 'checks'>>): Stop | undefined {
+  if (sent?.state === 'asked') return { face: { role: 'progress', label: 'Starting', motion: 'still' }, reason: 'Already started' };
   if (refused) return attention('No plan', 'Plan again first');
   if (away) return attention(away, 'Connect first');
   if (making || !plan) return { face: { role: 'progress', label: 'Planning', motion: 'auto' }, reason: 'Plan not ready' };
@@ -303,9 +311,10 @@ export function stopOf({ plan, making, refused, sent, moved, away, now }: Standi
   if (isUsed(sent)) return attention(sent.outcome.status === 'error' && isRefusal(sent.outcome.code) ? 'Refused' : 'Result unknown', 'Plan again first');
   if (moved) return attention('Out of date', 'Plan again first');
   if (Date.parse(now) >= Date.parse(plan.expires)) return attention('Expired', 'Plan again first');
+  if (news?.open) return attention('Plan changed', 'Look at the change first');
   const [first] = blockers(plan.checks);
-  if (first?.id === LOSS) return attention(first.state === 'unknown' ? 'May delete data' : 'Deletes data', 'Accept data loss first');
-  if (first?.accept) return attention('Blocked', 'Accept the risk first');
+  // What a tick can solve comes last, so nothing else blocks here.
+  if (first?.accept !== undefined) return { reason: 'Needs your yes' };
   if (first || !plan.ready) return attention('Blocked', 'Resolve the block first');
   const rest = restOf(sent, now);
   return rest ? { face: { role: 'info', label: 'Not approved' }, reason: `Ask again in ${rest} s` } : undefined;
@@ -418,7 +427,7 @@ const roles: readonly StatusRole[] = ['error', 'attention', 'stopped', 'healthy'
 export const byWeight = (checks: readonly Check[]) => [...checks].sort((a, b) => roles.indexOf(checkFace(a).role) - roles.indexOf(checkFace(b).role));
 /** The check that is in the way until a person accepts that data is deleted, or can be. */
 export const LOSS = 'deletesData';
-const urgency = ({ id, accept }: Check) => id === 'access' ? 0 : id === LOSS ? 3 : accept ? 2 : 1;
+const urgency = ({ id, accept }: Check) => id === 'access' ? 0 : !accept ? 1 : id === LOSS ? 3 : 2;
 /** A missing permission comes first: the API server refuses the dry run for the same reason. What a person can accept comes last, and the loss of data after all: a yes helps only when nothing else blocks. */
 export const blockers = (checks: readonly Check[]) => checks.filter(({ state, blocks }) => state !== 'pass' && blocks).sort((a, b) => urgency(a) - urgency(b));
 /** What a change does to data. `sure`: it deletes the objects. Otherwise nobody can tell all that goes, and the objects are where to look. `later`: what only the rollback after a failed upgrade deletes. */
@@ -437,14 +446,6 @@ export function leftIn(plan: RollbackPlan): readonly { readonly title: string; r
   return plan.left.filter(item => !(item.kind === 'data' && loss?.sure && item.id !== undefined && loss.objects.includes(item.id)))
     .map(item => ({ title: item.name.replace('/', ' '), meta: item.kind === 'hook' ? `Ran for ${rev(item.revision)}` : item.kind === 'data' ? 'Data' : 'Kept by policy' }));
 }
-/** What of a loss goes beyond the one that a person accepted, in a few words. */
-export function beyondIn({ objects, later, sure }: Loss, accepted: Loss | undefined, operation: Operation): string | undefined {
-  const more = objects.filter(id => !accepted?.objects.includes(id)), then = later.filter(id => !accepted?.later.includes(id));
-  if (more.length) return `${sure ? 'Also deletes' : 'May also delete'} ${some(more.map(titleIn), 1)}`;
-  if (then.length) return `${capital(undoOf(operation))} also deletes ${some(then.map(titleIn), 1)}`;
-  return sure || accepted?.sure === false ? undefined : 'May delete more data than accepted';
-}
-
 /** The checks that a person accepted in this plan. */
 export const acceptedIn = ({ checks, options }: Pick<Planned, 'checks'> & { readonly options: Options }) => checks.filter(({ accept }) => accept !== undefined && options.accept?.includes(accept));
 /** What a check is about, beside its title: its objects, its place, or the template that failed. */
@@ -454,10 +455,14 @@ export function aboutOf({ id, objects, line, places = [], text, until }: Check):
   if (id === 'values') return line ? `line ${line}` : places.length ? plural(places.length, 'problem') : undefined;
   return id === 'render' ? /[\w./-]+\.(?:ya?ml|tpl|txt)(?:(?:, line |:)\d+)?/.exec(text)?.[0] : id === 'kubeVersion' ? /[<>=~^]+ ?v?[\d.]+\S*/.exec(text)?.[0].replace(/,$/, '') : undefined;
 }
+/** `Job web` for `Job/web`. */
+const spaced = (text: string) => text.replace(/\b([A-Z]\w+)\/(?=[a-z0-9])/g, '$1 ');
 /** What blocks, and why, in one line. `about`: what the page knows of it beside the check, which then says enough. `needs`: every permission that lacks. */
 export function blockLine(check: Check, needs: readonly string[], about: string | undefined): { readonly title: string; readonly why?: string | undefined } {
   if (check.needs.length) return { title: `Needs ${some(needs, 1)}` };
-  const why = about ? '' : brief(check.text).replace(/\b([A-Z]\w+)\/(?=[a-z0-9])/g, '$1 '), known = about ?? (check.until || check.places?.length || !why ? aboutOf(check) : undefined);
+  // Both sentences count: why no yes can hold, and what a person can do.
+  if (check.anew?.length) { const text = spaced(check.text), title = brief(text); return { title, why: text.slice(title.length + 1).trim().replace(/\.$/, '') || undefined }; }
+  const why = about ? '' : spaced(brief(check.text)), known = about ?? (check.until || check.places?.length || !why ? aboutOf(check) : undefined);
   return { title: [check.title, known].filter(Boolean).join(' · '), why: why || undefined };
 }
 
@@ -466,13 +471,28 @@ const first = ['record', 'target', 'name', 'namespace', 'crds', 'served', 'base'
 export const isCompared = ({ checks }: Pick<Planned, 'checks'>) => !checks.some(({ id, state }) => state === 'fail' && first.includes(id));
 
 const key = (object: { readonly ref: ObjectRef }) => idOf(object.ref);
-/** What differs between two plans of one change, in a few words each. Values that are hidden have no text, so a basis can differ where nothing else does. What a chart renders differently each time is no change by itself. Undefined: only the yes to the loss of data differs, which the page says elsewhere. */
+/** The objects that a plan does something else with than the one before it. */
+export function newIn(old: ChangePlan, now: ChangePlan): readonly PlannedObject[] {
+  const before = new Map(old.objects.map(item => [key(item), JSON.stringify(item)]));
+  return now.objects.filter(item => !item.unsteady && before.get(key(item)) !== JSON.stringify(item));
+}
+/** What differs between two recoveries of one record. */
+export function movedRecord(old: RecoveryPlan, now: RecoveryPlan): readonly string[] {
+  if (old.digest === now.digest) return [];
+  const said = [
+    old.record.revision !== now.record.revision ? `${rev(old.record.revision)} → ${rev(now.record.revision)}` : old.record.status !== now.record.status && `${rev(now.record.revision)} ${now.record.status.toLowerCase()}`,
+    old.lastWrite !== now.lastWrite && 'last write', old.writer !== now.writer && 'client', JSON.stringify(old.hooks) !== JSON.stringify(now.hooks) && 'hooks',
+  ].filter(text => typeof text === 'string');
+  return said.length ? said : ['record'];
+}
+/** What differs between two plans of one change, in a few words each. Values that are hidden have no text, so a basis can differ where nothing else does. What a chart renders differently each time is no change by itself. Undefined: only what a person chose or accepted differs, which the page says elsewhere. */
 export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[] | undefined {
-  if (old.basis === now.basis) return [];
+  // The same yes for other objects is another one, also where they have the same names.
+  const yeses = new Map(old.checks.map(({ id, accept }) => [id, accept])), other = now.checks.filter(({ id, accept }) => accept !== undefined && (yeses.get(id) ?? accept) !== accept);
   const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  if (old.basis === now.basis) return same(old.options, now.options) ? [] : undefined;
   const steady = <T extends { readonly unsteady?: boolean | undefined }>(items: readonly T[]) => items.filter(({ unsteady }) => !unsteady);
-  const before = new Map(old.objects.map(item => [key(item), item])), after = new Set(now.objects.map(key));
-  const objects = [...steady(now.objects).filter(item => !same(item, before.get(key(item)))), ...steady(old.objects).filter(item => !after.has(key(item)))];
+  const after = new Set(now.objects.map(key)), objects = [...newIn(old, now), ...steady(old.objects).filter(item => !after.has(key(item)))];
   const states = new Map(old.checks.map(({ id, state }) => [id, state]));
   const said = [
     old.head && now.head && (now.head.revision !== old.head.revision ? `${rev(old.head.revision)} → ${rev(now.head.revision)}` : now.head.status !== old.head.status && `${rev(now.head.revision)} ${now.head.status.toLowerCase()}`),
@@ -487,9 +507,8 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
     ...(old.operation === 'install' && now.operation === 'install' ? [old.space !== now.space && 'namespace'] : []),
     ...(old.operation !== 'uninstall' && now.operation !== 'uninstall' ? [!same(old.reach, now.reach) && 'rights'] : []),
     ...(old.operation === 'uninstall' && now.operation === 'uninstall' ? [old.revisions !== now.revisions && 'revisions'] : []),
-    ...now.checks.filter(({ id, state }) => id !== LOSS && states.get(id) !== state).map(({ title }) => title.toLowerCase()),
+    ...now.checks.filter(check => other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
   ].filter(text => typeof text === 'string');
-  if (!said.length && (old.options.deletesData !== now.options.deletesData || !same(old.options.accept, now.options.accept))) return undefined;
   return said.length ? said : ['a hidden value'];
 }
 

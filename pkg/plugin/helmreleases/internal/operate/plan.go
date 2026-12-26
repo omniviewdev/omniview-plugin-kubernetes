@@ -23,6 +23,7 @@ import (
 	authentication "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/resource"
 	logins "k8s.io/client-go/kubernetes/typed/authentication/v1"
@@ -64,9 +65,8 @@ type Options struct {
 	Timeout         time.Duration
 	// Storage chooses a store when both hold a release of the name.
 	Storage string
-	// DeletesData says that the person accepts the loss of what the plan names.
-	DeletesData bool
-	// Accept are the ids of other checks whose risk the person accepts.
+	// Accept are the yeses of the person, as the checks of a plan ask for them. Each names what it was for: the objects by
+	// their uids, and the data that goes. It holds for nothing else.
 	Accept []string
 	// Strategy is what an upgrade does with the values of the release.
 	Strategy string
@@ -78,9 +78,9 @@ type Options struct {
 
 func (o Options) answer() map[string]any {
 	if o.Away != nil {
-		return map[string]any{"keepHistory": o.Away.KeepHistory, "skipHooks": o.Away.SkipHooks, "timeoutSeconds": int64(o.Timeout / time.Second), "deletesData": o.DeletesData, "accept": manifests.List(o.Accept)}
+		return map[string]any{"keepHistory": o.Away.KeepHistory, "skipHooks": o.Away.SkipHooks, "timeoutSeconds": int64(o.Timeout / time.Second), "accept": manifests.List(o.Accept)}
 	}
-	out := map[string]any{"wait": o.Wait, "timeoutSeconds": int64(o.Timeout / time.Second), "onFailure": o.OnFailure, "deletesData": o.DeletesData, "accept": manifests.List(o.Accept)}
+	out := map[string]any{"wait": o.Wait, "timeoutSeconds": int64(o.Timeout / time.Second), "onFailure": o.OnFailure, "accept": manifests.List(o.Accept)}
 	if o.Strategy != "" {
 		out["strategy"] = o.Strategy
 	}
@@ -207,8 +207,12 @@ type check struct {
 	blocks          bool
 	// insists says that this blocks although it is only not known.
 	insists bool
-	// accept is the id by which a person can accept it.
-	accept         string
+	// anew are the objects that get another name in each plan, so that no yes can hold for them.
+	anew []string
+	// accept is what a person sends to accept it.
+	accept string
+	// about is what that yes is for, whatever connection it was given on.
+	about          string
 	needs, objects []string
 	// places are the values that a schema refuses, and line is where the text of them is no YAML.
 	places []any
@@ -231,6 +235,9 @@ func (c check) answer() map[string]any {
 	}
 	if c.accept != "" {
 		out["accept"] = c.accept
+	}
+	if len(c.anew) != 0 {
+		out["anew"] = manifests.List(c.anew)
 	}
 	if len(c.places) != 0 {
 		out["places"] = c.places
@@ -295,9 +302,13 @@ type work struct {
 	checks           []check
 	warnings         []warning
 	refused, untried []*object
-	immutable        []*object
-	risks            []risk
-	lost, undone     loss
+	// blind are those of untried for which the cluster gave no dry run. The others wait for what this change makes first.
+	blind []*object
+	// blindHooks are the hooks of which the same is true.
+	blindHooks   []*object
+	immutable    []*object
+	risks        []risk
+	lost, undone loss
 	// who is a digest of the login that made this.
 	who   string
 	shape coverage
@@ -777,7 +788,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			o.reason = refusals[i].text
 			switch {
 			case refusals[i].untried:
-				w.untried = append(w.untried, o)
+				w.notTried(o, refusals[i])
 			case refusals[i].immutable:
 				w.immutable = append(w.immutable, o)
 			default:
@@ -947,11 +958,57 @@ func (w *work) saysOfDry() {
 		fixed.state, fixed.text, fixed.objects = unknown, "Nobody could check whether "+list(names(w.untried))+" can change in place.", dry.objects
 	}
 	w.refusedBy(&dry)
+	w.asksOfDry(&dry)
 	if len(w.immutable) != 0 {
 		fixed.state, fixed.text, fixed.objects = fail, list(names(w.immutable))+" cannot be changed in place. "+number(len(w.immutable), "It has", "They have")+" to be deleted and made again.", idsFrom(w.immutable)
 	}
 	w.say(dry)
 	w.say(fixed)
+}
+
+func (w *work) notTried(o *object, why told) {
+	w.untried = append(w.untried, o)
+	if !why.own {
+		w.blind = append(w.blind, o)
+	}
+}
+
+// asksOfDry asks for a yes to what nobody could try. The rollback after a failure needs none: it is what the person chose
+// for the case that something goes wrong.
+func (w *work) asksOfDry(dry *check) {
+	if len(w.blind) != 0 && len(w.refused) == 0 && w.agreed == nil {
+		w.needsYes(dry, "No dry run of "+strings.Join(names(w.blind), ", "))
+	}
+}
+
+// asksOfHooks asks the same of the hooks.
+func (w *work) asksOfHooks(state *check) {
+	if len(w.blindHooks) != 0 && state.state != fail && w.agreed == nil {
+		state.objects = idsFrom(w.blindHooks)
+		w.needsYes(state, "Runs without a dry run "+strings.Join(names(w.blindHooks), ", "))
+	}
+}
+
+func (w *work) blindHook(h *hook) {
+	if !slices.ContainsFunc(w.blindHooks, func(o *object) bool { return o.id == h.id }) {
+		w.blindHooks = append(w.blindHooks, h.object)
+	}
+}
+
+// triesBeside asks for a dry run of a hook whose name is taken, under another name. Only that the cluster gives none counts:
+// what it says of another name can be wrong for this one.
+func (w *work) triesBeside(h *hook) {
+	body, ok := h.target.Object.DeepCopyObject().(*unstructured.Unstructured)
+	if !ok {
+		return
+	}
+	it := *h.target
+	it.Name = strings.TrimRight(h.Name[:min(len(h.Name), 50)], "-.") + "-dry-run"
+	body.SetName(it.Name)
+	it.Object = body
+	if _, err := w.dry.client.Create(kube.ResourceList{&it}, kube.ClientCreateOptionServerSideApply(w.onServer, false)); err != nil && explain(err, whereIs(h.object)).untried {
+		w.blindHook(h)
+	}
 }
 
 // refusedBy has the check of the dry run name what was refused.
@@ -1042,6 +1099,7 @@ func (w *work) plannedHooks() error {
 			case event == w.op.post && slices.ContainsFunc(w.objects, func(o *object) bool { return o.place() == it.place() && o.action == remove }):
 				untried++ // The object is deleted first, and the hook makes its own then.
 				it.held = identityOf(live).uid
+				w.triesBeside(it)
 			case err == nil:
 				it.exists, it.is, it.who = true, live, identityOf(live)
 				it.held = it.who.uid
@@ -1059,10 +1117,12 @@ func (w *work) plannedHooks() error {
 				case !w.provesHook(it):
 					w.strangeHook(it)
 				}
+				w.triesBeside(it)
 			case apierrors.IsNotFound(err):
 				if _, err := w.dry.client.Create(kube.ResourceList{info}, kube.ClientCreateOptionServerSideApply(w.onServer, false)); err != nil {
 					if told := explain(err, whereIs(it.object)); told.untried {
 						untried++
+						w.blindHook(it)
 					} else {
 						state.state, state.text = fail, "The hook "+it.name()+" is refused. "+told.text
 						state.objects = append(state.objects, it.id)
@@ -1070,6 +1130,7 @@ func (w *work) plannedHooks() error {
 				}
 			default:
 				untried++
+				w.blindHook(it)
 			}
 			w.hooks = append(w.hooks, it)
 		}
@@ -1080,6 +1141,7 @@ func (w *work) plannedHooks() error {
 			state.state, state.text = unknown, count(untried, "hook")+" could not be tried. None ran."
 		}
 	}
+	w.asksOfHooks(&state)
 	w.say(state)
 	w.say(w.shape.check())
 	return w.ctx.Err()
@@ -1339,6 +1401,15 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 			"id": it.id, "apiVersion": it.APIVersion, "kind": it.Kind, "name": it.Name, "namespace": it.Namespace, "action": it.action, "after": after,
 			"drift": it.fields.Drifted, "fields": it.fields.List(), "moreFields": int64(it.fields.More), "reason": it.reason,
 		}
+		if it.Kind == definition { // Every object of the kind goes with it.
+			from := it.is
+			if from == nil {
+				from = it.after
+			}
+			if of, _ := kindOf(from); of.Kind != "" {
+				objects[i].(map[string]any)["defines"] = of.Kind
+			}
+		}
 		if it.revision != 0 {
 			objects[i].(map[string]any)["revision"] = int64(it.revision)
 		}
@@ -1371,6 +1442,8 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	if w.onServer {
 		apply = "server"
 	}
+	chosen := w.answer()
+	chosen["deletesData"] = slices.ContainsFunc(w.checks, func(c check) bool { return c.id == "deletesData" && c.accept != "" && !c.blocks })
 	summary := w.summary(counts)
 	if w.upgrade != nil {
 		w.texts(objects, hooks)
@@ -1386,10 +1459,7 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	if w.upgrade != nil {
 		parts = append(parts, w.upgrade.asked, w.upgrade.chart.digest)
 	}
-	basis := ""
-	if w.upgrade != nil {
-		basis = o.sum(w.basis(objects, hooks))
-	}
+	basis := o.sum(w.basis(objects, hooks))
 	var left []any
 	var more int
 	if w.op == rollbacks {
@@ -1403,12 +1473,11 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 		h.target, h.is, h.manifest = nil, nil, ""
 	}
 	p.digest = o.sum(parts)
-	basis = cmp.Or(basis, p.digest) // Without templates the same change is the same plan.
 	answer := map[string]any{
 		"operation": w.op.name, "plan": p.id, "digest": p.digest, "basis": basis, "made": stamp(now), "expires": stamp(p.expires.Until()),
 		"release": map[string]any{"namespace": w.key.Namespace, "name": w.key.Name}, "storage": w.store.kind, "apply": apply,
 		"head": revisionAnswer(w.headMark, w.head), "deployed": revisionAnswer(w.deployedMark, w.deployed), "result": int64(p.result()),
-		"options": w.answer(), "ready": ready, "summary": summary, "counts": tally, "objects": objects, "hooks": hooks, "limits": w.limits(), "warnings": warnings, "checks": checks,
+		"options": chosen, "ready": ready, "summary": summary, "counts": tally, "objects": objects, "hooks": hooks, "limits": w.limits(), "warnings": warnings, "checks": checks,
 	}
 	if w.op != uninstalls {
 		if w.reach == nil {
