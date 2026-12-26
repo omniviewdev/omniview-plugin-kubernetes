@@ -1,6 +1,6 @@
 import { Button, Chip, EmptyState, ErrorBody, FileButton, Notice, SearchField } from '@omniviewdev/kit';
 import { ErrorTypes, parseAppError, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { InspectedSheet } from '../../certs/InspectedSheet';
 import { secretReader } from '../../podspec/reveal';
@@ -27,6 +27,7 @@ import {
   setLanguage,
   setValue,
   standingOf,
+  withoutWritten,
   type Draft,
   type Problem,
 } from './draft';
@@ -139,6 +140,17 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
       lifetime.current = new AbortController();
     };
   }, []);
+
+  // A save whose answer did not say may have been written: what the record shows as it was sent is saved.
+  useLayoutEffect(() => {
+    if (draft === undefined || data === undefined) return;
+    const rest = withoutWritten(draft, data);
+    if (rest === draft) return;
+    store.write(rest);
+    if (!isDirty(rest)) {
+      store.writeSave({ kind: 'saved' });
+    }
+  }, [draft, data, store]);
 
   const entries = data?.entries;
   const rows = useMemo(
@@ -387,6 +399,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
             {`${String(came.keys)} ${came.keys === 1 ? 'key' : 'keys'} marked`}
           </Notice>
         ) : null}
+        {came?.kind === 'retired' ? <Notice tone="warning" live="alert" title="Your edit was for the old object and is gone." dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
         {came?.kind === 'failed' ? <Notice tone={came.failure.kind === 'unconfirmed' ? 'warning' : 'error'} live="alert" title={came.failure.message} dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
         {unread === undefined ? null : <Notice tone="warning" live="alert" title={unread} dismiss={{ label: 'Dismiss', onDismiss: () => { setUnread(undefined); } }} />}
       </div>
@@ -400,9 +413,10 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
               row={row}
               standing={saving || row.item === undefined || draft === undefined ? 'clean' : standingOf(row.item, draft, data, incarnation)}
               problems={problems}
-              editing={editing.has(row.id)}
+              editing={row.item !== undefined && editing.has(row.id)}
               busy={reading.has(row.id)}
               locked={locked}
+              saving={saving}
               covered={covered}
               secret={link}
               target={target}

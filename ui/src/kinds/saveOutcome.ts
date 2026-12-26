@@ -2,7 +2,7 @@ import type { ActionOutcome } from '@omniviewdev/runtime/ui/v2';
 
 // What a save that did not go well says, the same for every save of this plugin (the YAML editor's and the data tab's).
 
-const NOTHING_WRITTEN: Readonly<Record<string, true>> = { CONFLICT: true, DECLINED: true, FORBIDDEN: true, INVALID_REQUEST: true, NOT_FOUND: true, RESOURCE_LIMIT: true, UNAUTHORIZED: true, UNSUPPORTED: true };
+const NOTHING_WRITTEN: Readonly<Record<string, true>> = { CONFIRMATION_UNAVAILABLE: true, CONFLICT: true, DECLINED: true, FORBIDDEN: true, INVALID_REQUEST: true, NOT_FOUND: true, RESOURCE_LIMIT: true, UNAUTHORIZED: true, UNSUPPORTED: true };
 
 /** Whether an `error` outcome of this class says that nothing was written. Of any other class, what the cluster holds is not known. */
 export const saysNothingWritten = (code: string): boolean => Object.hasOwn(NOTHING_WRITTEN, code);

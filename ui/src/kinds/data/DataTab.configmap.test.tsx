@@ -443,6 +443,26 @@ describe('the review and the save', () => {
     expect(store.dirty()).toBe(true);
   });
 
+  it('says saved, and nothing of a change in the cluster, when the record shows what a save with a lost answer had sent', async () => {
+    const { store, again } = await edited();
+    run.mockResolvedValue({ status: 'error', code: 'PROVIDER_ERROR', message: 'lost' });
+    press('Save');
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('Save not confirmed.'); });
+    again(configMapRecord({ data: { ...DATA, greeting: 'bonjour' }, binaryData: BINARY, version: '8' }));
+    expect(screen.getByText('Saved')).toBeInTheDocument();
+    expect(screen.queryByText('Changed in the cluster')).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(store.dirty()).toBe(false);
+  });
+
+  it('says what the host says, and not that it may have been saved, when nobody could be asked', async () => {
+    await edited();
+    run.mockResolvedValue({ status: 'error', code: 'CONFIRMATION_UNAVAILABLE', message: 'The question could not be shown.' });
+    press('Save');
+    await waitFor(() => { expect(screen.getByRole('alert')).toHaveTextContent('The question could not be shown.'); });
+    expect(screen.queryByText(/may have been saved/u)).not.toBeInTheDocument();
+  });
+
   it('says the person may not update this when nobody was asked because permission was refused', async () => {
     await edited();
     run.mockResolvedValue({ status: 'denied', code: 'FORBIDDEN' } as unknown as runtime.ActionOutcome);

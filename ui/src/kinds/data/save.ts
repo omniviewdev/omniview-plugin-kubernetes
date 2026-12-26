@@ -6,7 +6,7 @@ import { lacksPermission, MAY_BE_SAVED, NOT_CONFIRMED, NOT_PERMITTED, saysNothin
 
 import { base64Of } from './bytes';
 import { bytesOfContent, textOfContent, type Content } from './content';
-import { changesOf, encodingOf, markConflicts, type Change, type Draft } from './draft';
+import { changesOf, encodingOf, markConflicts, markSent, type Change, type Draft } from './draft';
 import type { ObjectData } from './entries';
 import type { DraftStore } from './store';
 
@@ -153,25 +153,33 @@ export async function saveData(store: DraftStore, update: DataActions['update'],
     result = { status: 'failed', failure: failureOf(error) };
   }
 
+  // A draft that was retired while the save was out (access lost, object gone) is not brought back, and one begun for another object is not touched.
+  const now = store.read();
+  const held = now?.incarnation === draft.incarnation ? now : undefined;
   if (result.status === 'saved') {
-    store.write(undefined);
+    if (held !== undefined) {
+      store.write(undefined);
+    }
+
     store.writeSave({ kind: 'saved' });
     return true;
   }
 
   if (result.status === 'failed') {
     // Not approved, refused, failed or unknown: the draft is kept, and nothing here asks again. A save over a write that did land is refused by the cluster.
+    if (held !== undefined && result.failure.kind === 'unconfirmed') {
+      store.write(markSent(held));
+    }
+
     store.writeSave({ kind: 'failed', failure: result.failure });
     return false;
   }
 
-  // A draft that was retired while the save was out (access lost, object gone) is not brought back.
-  const now = store.read();
-  if (now !== undefined) {
-    store.write(markConflicts(now, result.keys, result.version));
+  if (held !== undefined) {
+    store.write(markConflicts(held, result.keys, result.version));
   }
 
-  store.writeSave(now === undefined ? undefined : { kind: 'conflict', keys: result.keys.length });
+  store.writeSave(held === undefined ? undefined : { kind: 'conflict', keys: result.keys.length });
   return false;
 }
 

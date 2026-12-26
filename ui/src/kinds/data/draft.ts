@@ -24,6 +24,8 @@ export type Working = {
   readonly forced: boolean;
   /** The cluster refused the key at a save, because it holds something else, and the person has not answered. */
   readonly conflict: boolean;
+  /** This change was sent by a save that did not say whether it was written. A further change of the key is not that one. */
+  readonly sent?: boolean;
   /** The language the person chose for the key, over the one its content says. */
   readonly language: ContentType | undefined;
   /** The name of the file the value was read from, when the person uploaded one: the value is a file's, and it is replaced by another file and not typed over. */
@@ -69,7 +71,7 @@ export function addKey(draft: Draft, key = '', value: Content = textContent(''),
 
 function change(draft: Draft, id: string, update: Partial<Working>): Draft {
   const item = draft.items.get(id);
-  return item === undefined ? draft : withItem(draft, { ...item, ...update });
+  return item === undefined ? draft : withItem(draft, { ...item, sent: false, ...update });
 }
 
 // Typing is no answer to a refusal. A key the person added is refused only for its name, so another name is one.
@@ -85,7 +87,7 @@ export function removeKey(draft: Draft, key: string, seen: Content | undefined):
     return withoutItem(draft, key);
   }
 
-  return withItem(draft, { ...(existing ?? { id: key, origin: key, base: seen, key, value: seen, forced: false, conflict: false, language: undefined, file: undefined }), removed: true });
+  return withItem(draft, { ...(existing ?? { id: key, origin: key, base: seen, key, value: seen, forced: false, conflict: false, language: undefined, file: undefined }), removed: true, sent: false });
 }
 
 /** Puts back what the person had removed. */
@@ -107,6 +109,36 @@ export function markConflicts(draft: Draft, keys: readonly string[], version: st
   }
 
   return { ...draft, version, items };
+}
+
+/** Marks what a save sent and did not hear of: the cluster may hold it already. */
+export function markSent(draft: Draft): Draft {
+  return { ...draft, items: new Map([...draft.items].map(([id, item]) => [id, isChanged(item) ? { ...item, sent: true } : item])) };
+}
+
+/** Whether the record shows the change as made. A value the record does not hold (a Secret's) cannot be told; its removal can. */
+function written(item: Working, now: ObjectData): boolean {
+  if (item.origin !== undefined && (item.removed || item.key !== item.origin) && now.entries.some((entry) => entry.key === item.origin)) {
+    return false;
+  }
+
+  if (item.removed) {
+    return true;
+  }
+
+  const entry = now.entries.find((one) => one.key === item.key);
+  const current = entry === undefined ? undefined : storedContent(entry.stored);
+  return current !== undefined && item.value !== undefined && sameContent(current, item.value);
+}
+
+/** The draft without what a save sent, did not hear of, and the record shows as written: the draft itself when there is nothing of that, and none when nothing is left. */
+export function withoutWritten(draft: Draft, now: ObjectData): Draft | undefined {
+  const items = [...draft.items].filter(([, item]) => item.sent !== true || !written(item, now));
+  if (items.length === draft.items.size) {
+    return draft;
+  }
+
+  return items.length === 0 ? undefined : { ...draft, items: new Map(items) };
 }
 
 /** Whether the key differs from what the cluster has: removed, renamed, a new value, or a key that is new. */

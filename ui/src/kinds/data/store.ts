@@ -20,6 +20,8 @@ export type DraftStore = {
 export type SaveState =
   | { readonly kind: 'saving' }
   | { readonly kind: 'saved' }
+  /** The object was deleted or made again under its name, and the draft went with it. */
+  | { readonly kind: 'retired' }
   | { readonly kind: 'conflict'; readonly keys: number }
   | { readonly kind: 'failed'; readonly failure: Failure };
 

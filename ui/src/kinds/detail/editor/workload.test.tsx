@@ -659,6 +659,7 @@ it.each<[string, () => void, string, string]>([
   ['an outcome of an unknown status', () => hostSupport.runAction.mockResolvedValue({ status: 'later' }), 'Save not confirmed', NOT_CONFIRMED],
   ['no outcome at all', () => hostSupport.runAction.mockResolvedValue(null), 'Save not confirmed', NOT_CONFIRMED],
   ['an invalid request', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'INVALID_REQUEST', message: 'The edit is not valid.' }), 'The edit is not valid.', 'The edit is not valid.'],
+  ['nobody to ask', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'CONFIRMATION_UNAVAILABLE', message: 'The question could not be shown.' }), 'The question could not be shown.', 'The question could not be shown.'],
   ['an unsupported host', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'UNSUPPORTED', message: 'This confirmation window cannot show what an apply changes.' }),
     'Saving is not available here', 'This confirmation window cannot show what an apply changes.'],
 ])('prints what came of %s, keeps the draft and can save again', async (_name, answer, label, detail) => {

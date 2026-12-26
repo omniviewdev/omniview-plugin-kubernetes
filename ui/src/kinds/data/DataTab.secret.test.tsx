@@ -347,6 +347,20 @@ describe('editing a key', () => {
     expect(updates()).toHaveLength(1);
   });
 
+  it('keeps what was typed in the masked field through a save that is refused', async () => {
+    const answer = Promise.withResolvers<runtime.ActionOutcome>();
+    open();
+    await settled();
+    await press('Replace password without reading it', card('password'));
+    typeInto(within(card('password')).getByRole('textbox', { name: 'Value of password' }), 'typed-new-value');
+    const field = within(card('password')).getByRole('textbox', { name: 'Value of password' });
+    run.mockReturnValue(answer.promise);
+    await press('Save');
+    expect(field).toBeInTheDocument();
+    await act(async () => { answer.resolve({ status: 'error', code: 'FORBIDDEN', message: 'no' }); });
+    expect(within(card('password')).getByRole('textbox', { name: 'Value of password' })).toBe(field);
+  });
+
   it('says in the changes that a refused key changed, offers to reveal it, and prints no value', async () => {
     const { again } = open();
     await settled();

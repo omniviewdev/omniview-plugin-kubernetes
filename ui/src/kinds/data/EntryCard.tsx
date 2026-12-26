@@ -72,6 +72,8 @@ export type EntryCardProps = {
   readonly busy: boolean;
   /** Why nothing can be changed: the object is immutable, the person may not update it, or a save is running. */
   readonly locked: string | undefined;
+  /** A save is out: what is open for editing stays as it is, or a field that keeps no copy of its text would come back empty. */
+  readonly saving: boolean;
   /** The record holds no value: it is covered until asked for. */
   readonly covered: boolean;
   readonly secret: SecretLink | undefined;
@@ -167,7 +169,7 @@ function Marks({ row, standing, detection }: { readonly row: Row; readonly stand
   );
 }
 
-export function EntryCard({ row, standing, problems, editing, busy, locked, covered, secret, target, ops, download, inspect }: EntryCardProps) {
+export function EntryCard({ row, standing, problems, editing, busy, locked, saving, covered, secret, target, ops, download, inspect }: EntryCardProps) {
   const { entry, item, id } = row;
   const content = useContent(row);
   const key = item?.key ?? entry?.key ?? '';
@@ -187,7 +189,7 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, cove
   const conflicted = standing !== 'clean' || item?.conflict === true;
   const state = removed ? 'removed' : conflicted ? 'conflict' : item === undefined || !changed ? undefined : item.origin === undefined ? 'new' : 'edited';
   const size = content === undefined ? (entry?.size ?? 0) : sizeOfContent(content);
-  const editable = locked === undefined && !removed;
+  const editable = (locked === undefined || saving) && !removed;
   // A refused key is not said again in words: its mark and its two answers say it.
   const reasons = problems.filter((problem) => problem.id === id && problem.kind !== 'conflict');
   // Keep mine answers a refusal, which names the version it holds for. Before one, the person can only take the cluster's.
