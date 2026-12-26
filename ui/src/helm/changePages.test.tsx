@@ -32,7 +32,7 @@ const visuals: kit.VisualSource = {
   get: key => logos.get(key.startsWith('res:') ? (fake.rows[DETAIL] as readonly unknown[] | undefined)?.length ? 'res:' : '' : key),
   subscribe: (_, listener) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; },
 };
-const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
+const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   const { useMemo, useSyncExternalStore } = await import('react');
   const follow = (listener: () => void) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; };
@@ -62,7 +62,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => {
 // The kit tests its editor. Here it is a field of the same name that says what is typed.
 vi.mock('@omniviewdev/kit', async original => ({
   ...await original<typeof kit>(),
-  CodeEditor: ({ value, onChange, accessibleLabel, readOnly, schema, markers, suggestions }: kit.CodeEditorProps) => <textarea data-suggestions={suggestions} data-markers={JSON.stringify(markers ?? [])} data-schema={schema && JSON.stringify(schema)} aria-label={accessibleLabel} readOnly={readOnly} value={value} onChange={({ target }) => { onChange?.(target.value); }} />,
+  CodeEditor: Object.defineProperty(({ value, onChange, accessibleLabel, readOnly, schema, markers, suggestions }: kit.CodeEditorProps) => <textarea data-suggestions={suggestions} data-markers={JSON.stringify(markers ?? [])} data-schema={schema && JSON.stringify(schema)} aria-label={accessibleLabel} readOnly={readOnly} value={value} onChange={({ target }) => { onChange?.(target.value); }} />, 'supportsChosenSuggestions', { get: () => fake.old ? undefined : true }),
 }));
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, unchosen: fake.gone, pending: false } : { chosen: { id: 'work' }, named: 'work', pending: false }, useRecordOpen: () => undefined }));
 
@@ -186,7 +186,7 @@ let serial = 0;
 const fresh = (body: { readonly execute?: unknown }) => { const plan = `PLAN-${++serial}`, execute = body.execute as { readonly action: string; readonly input: object } | undefined; return { ...body, plan, ...(execute ? { execute: { ...execute, input: { ...execute.input, plan } } } : {}) }; };
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-23T19:10:10Z') });
-  call.mockReset(); start.mockReset(); logos.clear();
+  call.mockReset(); start.mockReset(); logos.clear(); fake.old = false;
   // The page keeps for a while what a person declined in a cluster, so each test has one of its own.
   fake.cluster += 1;
   fake.pod = undefined;
@@ -2149,6 +2149,19 @@ describe('an upgrade and an install', () => {
       await goTo('Values');
       expect(reads().map(([action]) => action).sort()).toEqual(['helm.charts.read', 'helm.release.choices']);
       expect(JSON.stringify(reads())).not.toContain('s3cret');
+    });
+
+    it('is nothing in a host whose editor would write a value that nobody chose', async () => {
+      fake.old = true;
+      serve(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await pick('Repository');
+      await choose('Repository', 'northstar');
+      fireEvent.click([...document.querySelectorAll('button')].find(item => item.textContent.startsWith('2.10.0'))!);
+      await settle();
+      await press('Values');
+      expect(helped()).toBeNull();
+      expect(reads()).toEqual([]);
     });
 
     it('is nothing for the chart of the record', async () => {

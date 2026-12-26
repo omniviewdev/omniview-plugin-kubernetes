@@ -1,4 +1,4 @@
-import type { CodeEditorProps } from '@omniviewdev/kit';
+import { CodeEditor, type CodeEditorProps } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { readyIn, useAnswer, useCharts, type Charts } from './charts/ask';
@@ -89,9 +89,9 @@ const namesOf = (body: unknown): Names | undefined => {
   return fields && { storageClasses: texts(fields.storageClasses), ingressClasses: texts(fields.ingressClasses), secrets: texts(fields.secrets) };
 };
 const none: Charts = {};
-/** What the editor offers for this chart. The chart and the names are read once for a chart and a namespace. Without an answer the editor is a plain one, and so it is where the connection cannot be reached: a page of a connection asks the plugin by way of it alone. The record of a release holds no comments and no package, so its own chart gets no help. */
+/** What the editor offers for this chart. The chart and the names are read once for a chart and a namespace. Without an answer the editor is a plain one, and so it is where the connection cannot be reached: a page of a connection asks the plugin by way of it alone. The record of a release holds no comments and no package, so its own chart gets no help. Nor is there any in an older host: its editor marks the first row, and Enter would write a value that nobody chose. */
 export function useValueHelp(plugin: string, connection: string | undefined, choice: Choice | undefined, namespace: string) {
-  const asked = choice && choice.source !== 'release' ? choice : undefined, charts = useCharts(plugin, { id: connection, pending: !asked });
+  const asked = CodeEditor.supportsChosenSuggestions === true && choice && choice.source !== 'release' ? choice : undefined, charts = useCharts(plugin, { id: connection, pending: !asked });
   const input = useMemo(() => {
     if (!asked) return undefined;
     const { source, repository, mark, chart, version, reference, tag, digest } = asked;
