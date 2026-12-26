@@ -28,6 +28,7 @@ const (
 
 var (
 	serviceKind    = cluster.Kind{Resource: "services"}
+	namespaceKind  = cluster.Kind{Resource: "namespaces"}
 	sliceKind      = cluster.Kind{Group: "discovery.k8s.io", Resource: "endpointslices"}
 	ingressKind    = cluster.Kind{Group: "networking.k8s.io", Resource: "ingresses"}
 	budgetKind     = cluster.Kind{Group: "policy", Resource: "poddisruptionbudgets"}
