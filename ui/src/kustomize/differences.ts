@@ -14,12 +14,12 @@ const placeOf = ({ namespace, name }: KubeObject) => [namespace, name].filter(Bo
 const NAMESPACE = 'metadata.namespace', placed = ({ fields }: ChangedObject) => fields.find(({ path, hidden }) => path === NAMESPACE && !hidden);
 export type Moved = { readonly from?: string | undefined; readonly to?: string | undefined; /** So many objects are in the other namespace. */ readonly count: number };
 /**
- * The one namespace for another one that all objects have which both sides have. It is said once then, and not at each of them. One object that is the same, or goes
- * elsewhere, or is not in the list, and it is said at each: that one is what a person looks for. An object without a namespace on both sides has none to change.
+ * The one namespace for another one that all objects have which name one on both sides. It is said once then, and not at each of them. One object that is the same, or goes
+ * elsewhere, or is not in the list, and it is said at each: that one is what a person looks for. An object that names none on either side, such as a definition, has none to change.
  */
-function movedIn({ changed, same, more }: Change): Moved | undefined {
+function movedIn({ changed, samePlaced, more }: Change): Moved | undefined {
   const objects = changed.filter(object => object.namespace || object.was?.namespace), first = objects[0] && placed(objects[0]);
-  return first && objects.length > 1 && !same && !more && objects.every(object => { const field = placed(object); return field?.from === first.from && field?.to === first.to; }) ? { from: first.from, to: first.to, count: objects.length } : undefined;
+  return first && objects.length > 1 && !samePlaced && !more && first.from !== undefined && first.to !== undefined && objects.every(object => { const field = placed(object); return field?.from === first.from && field?.to === first.to; }) ? { from: first.from, to: first.to, count: objects.length } : undefined;
 }
 /** Nothing else differs in it: not its name, not a generated name in it, and no field, told or not. */
 const onlyMoved = (object: ChangedObject) => object.fields.length === 1 && !object.more && !object.renamed && (!object.was || (object.was.name === object.name && object.was.apiVersion === object.apiVersion && object.was.kind === object.kind && object.was.generated === object.generated));

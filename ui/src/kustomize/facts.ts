@@ -42,11 +42,11 @@ export const textIn = (body: unknown): ObjectText | undefined => { const fields 
 export type FieldChange = { readonly path: string; readonly change: string; readonly hidden: boolean; readonly from?: string | undefined; readonly to?: string | undefined };
 export type ChangedObject = KubeObject & { readonly was?: KubeObject | undefined; readonly fields: readonly FieldChange[]; readonly more: number; /** Only a generated name in it is another one. */ readonly renamed: boolean };
 /** `unknown`: nobody can say whether these are among the others, so they are none of them. */
-export type Change = { readonly added: readonly KubeObject[]; readonly removed: readonly KubeObject[]; readonly changed: readonly ChangedObject[]; readonly unknown: readonly (KubeObject & { readonly after: boolean })[]; readonly order: boolean; readonly more: number; readonly same: number };
+export type Change = { readonly added: readonly KubeObject[]; readonly removed: readonly KubeObject[]; readonly changed: readonly ChangedObject[]; readonly unknown: readonly (KubeObject & { readonly after: boolean })[]; readonly order: boolean; readonly more: number; readonly same: number; /** Those of them that name a namespace. */ readonly samePlaced: number };
 const valueText = (value: unknown) => value === undefined ? undefined : typeof value === 'string' ? value : JSON.stringify(value);
 const fieldIn = (item: Fields): FieldChange | undefined => { const path = textOf(item.path), change = textOf(item.change); return path && change ? { path, change, hidden: item.hidden === true, from: valueText(item.from), to: valueText(item.to) } : undefined; };
 export const changeIn = (fields: Fields): Change => ({
-  added: each(fields.added, objectIn), removed: each(fields.removed, objectIn), order: fields.order === true, more: count(fields.more), same: count(fields.same),
+  added: each(fields.added, objectIn), removed: each(fields.removed, objectIn), order: fields.order === true, more: count(fields.more), same: count(fields.same), samePlaced: count(fields.samePlaced),
   changed: each(fields.changed, item => { const object = objectIn(item), was = members(item.was); return object && { ...object, was: was && objectIn(was), fields: each(item.fields, fieldIn), more: count(item.more), renamed: item.renamed === true }; }),
   unknown: each(fields.unknown, item => { const object = objectIn(item); return object && { ...object, after: item.side === 'after' }; }),
 });
