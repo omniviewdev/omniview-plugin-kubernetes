@@ -230,16 +230,38 @@ func TestAServiceThatIsANameHasNoEndpoints(t *testing.T) {
 	})
 }
 
+// The name of a variable can say that its text is a host. Only a Service that is there makes a connection of it.
+func TestAVariableThatIsCalledAHostNamesAService(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		two := fields{"containers": []any{
+			fields{"name": "app", "env": []any{variable("DB_HOST", "db"), variable("OTHER_HOST", "not-there"), variable("SELF_HOST", "web"), variable("SMTP_SERVER_LOGIN", "admin"), variable("ADMIN", "admin")}},
+			fields{"name": "side", "env": []any{variable("DB_ADDR", "db:80"), variable("CACHE_HOST", "cache")}},
+		}}
+		p.put("Deployment", "web", "", deployment("web", two))
+		p.put("Service", "web", "", service("web"))
+		for _, name := range []string{"db", "cache", "admin"} {
+			p.put("Service", name, "data/other", service(name))
+		}
+		p.open(t.Context())
+		defer p.session.Close()
+		got := p.says(t, `"uses":{"items":[{"field":"containers[app].env[DB_HOST]","kind":"Service","name":"db","named":true,"namespace":"shop"},{"field":"containers[side].env[CACHE_HOST]","kind":"Service","name":"cache","named":true,"namespace":"shop"}],"more":0,"unreadClaims":0,"unreadServices":0}`)
+		if strings.Contains(got, "not-there") || strings.Contains(got, `"name":"admin"`) {
+			t.Error(got)
+		}
+	})
+}
+
 // Without a Service of its own a release follows none, and says so where a text names one.
 func TestAnAddressThatNobodyCanLookForIsUnread(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPath(t, "")
-		p.put("Deployment", "worker", "", deployment("worker", container(variable("DB", "http://db:80"))))
+		p.put("Deployment", "worker", "", deployment("worker", container(variable("DB", "http://db:80"), variable("CACHE_HOST", "cache"), variable("ROLE", "worker"))))
 		p.put("Service", "db", "data/postgres", service("db"))
 		p.put("StatefulSet", "queue", "", fields{"spec": fields{"replicas": 1, "volumeClaimTemplates": []any{fields{"metadata": fields{"name": "data"}}}}})
 		p.open(t.Context())
 		defer p.session.Close()
-		if got := p.says(t, `"unreadClaims":0,"unreadServices":1`, `"unreadClaims":1,"unreadServices":0`); strings.Contains(got, `"db"`) {
+		if got := p.says(t, `"unreadClaims":0,"unreadServices":2`, `"unreadClaims":1,"unreadServices":0`); strings.Contains(got, `"db"`) {
 			t.Error(got)
 		}
 	})

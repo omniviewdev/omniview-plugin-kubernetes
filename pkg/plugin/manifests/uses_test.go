@@ -14,7 +14,7 @@ func TestOnlyATextThatIsAnAddressGivesOne(t *testing.T) {
 		"db-0.db.data.svc.cluster.local:9092,db-1.db.data.svc:9092": "db/data/9092 full db/data/9092 full", // Pods of one Service
 		"http://api/v1": "api//0 sure", "jdbc:postgresql://user:canary@db:5432/x?password=canary": "db//5432 sure", "mongodb://u:p@a:27017,b:27017/x": "a//27017 sure b//27017 sure",
 		"PLAINTEXT://a:9092,PLAINTEXT://b:9092": "a//9092 sure b//9092 sure", "https://hooks.example.com:443/a": "",
-		// A word is none, whatever its variable is called.
+		// A word is none by itself: only the name of its variable can say so.
 		"db": "", "admin": "", "db.data": "", "1.2": "", "1.2.3": "",
 		// Another cluster, this machine, a number.
 		"gone.shop.svc.clusterset.local": "", "db.shop.svc.cluster-two.example.com": "", "x.svc.cluster.local": "", "http://localhost:80": "", "10.0.0.1:80": "", "http://[::1]:80": "",
@@ -48,6 +48,24 @@ func TestTheNameOfAVariableTellsThatNobodyMayLook(t *testing.T) {
 	for _, name := range []string{"DB_HOST", "AUTH_SERVICE_URL", "KEYCLOAK_URL", "COMPASS_ADDR", "MONKEY_HOST", "", "_"} {
 		if looksSecret(name) {
 			t.Errorf("%s is not looked at", name)
+		}
+	}
+}
+
+func TestAWordIsAHostOnlyWhereItsVariableEndsSo(t *testing.T) {
+	for _, c := range []struct{ variable, text, want string }{
+		{"DB_HOST", "postgres", "postgres"}, {"db_hostname", "postgres", "postgres"}, {"CACHE_ADDR", "redis", "redis"}, {"X_ADDRESS", "a", "a"}, {"X_ENDPOINT", "a", "a"}, {"SMTP_SERVER", "mail", "mail"}, {"API_SERVICE", "api", "api"}, {"HOST", "api", "api"},
+		{"SMTP_SERVER_LOGIN", "admin", ""}, {"ADMIN", "admin", ""}, {"SERVER_ROLE", "worker", ""}, {"SERVER_NAME", "web", ""}, {"GHOST", "a", ""}, {"DBHOST", "a", ""}, {"DB_HOSTS", "a", ""}, {"SECRET_HOST", "a", ""},
+		{"DB_HOST", "localhost", ""}, {"DB_HOST", "10", ""}, {"USE_SERVER", "true", ""}, {"DB_HOST", "a.b", ""}, {"DB_HOST", "a b", ""}, {"DB_HOST", "", ""}, {"DB_HOST", "a,b", ""}, {"DB_HOST", "Postgres", ""},
+	} {
+		o := workloadOf(t, `{}`)
+		o.body["spec"].(map[string]any)["template"].(map[string]any)["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "env": []any{map[string]any{"name": c.variable, "value": c.text}}}}}
+		got := ""
+		for _, a := range templateOf(o).addresses {
+			got += a.name
+		}
+		if got != c.want {
+			t.Errorf("%s=%s: %q, want %q", c.variable, c.text, got, c.want)
 		}
 	}
 }

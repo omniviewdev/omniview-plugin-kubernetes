@@ -189,6 +189,9 @@ func (t *template) container(container string, c map[string]any) {
 	for _, v := range order {
 		name := textAt(v, "name")
 		found := addressesIn(plain[name])
+		if word := plain[name]; found == nil && namesHost(name) && canBeService(word) {
+			found = []address{{name: word, sure: true}} // `DB_HOST=postgres`, as most charts write it.
+		}
 		if len(found) == 0 || looksSecret(name) || strings.Contains(strings.ToLower(name), "image") { // `redis:7` reads like an address.
 			continue
 		}
@@ -222,12 +225,24 @@ func looksSecret(name string) bool {
 	return slices.ContainsFunc(words, func(word string) bool { return slices.Contains(secretWords, word) }) || len(words) != 0 && words[len(words)-1] == "auth"
 }
 
+// hostWords are the ends of a variable's name that say that its text is a host.
+var hostWords = []string{"HOST", "HOSTNAME", "ADDR", "ADDRESS", "ENDPOINT", "SERVER", "SERVICE"}
+
+func namesHost(variable string) bool {
+	return slices.Contains(hostWords, strings.ToUpper(variable[strings.LastIndexByte(variable, '_')+1:]))
+}
+
+// canBeService says that one word can be the name of a Service: it begins with a letter, and says no yes or no.
+func canBeService(word string) bool {
+	return serviceName.MatchString(word) && word[0] >= 'a' && !slices.Contains([]string{"localhost", "true", "false"}, word)
+}
+
 // address is a host that can be a Service. It is compared with the names of Services.
 type address struct {
 	name, namespace string
 	// full says that it is a name that only the DNS of this cluster gives: name.namespace.svc.
 	full bool
-	// sure says that the text is a URL. Without that its port has to be one of the Service.
+	// sure says that the text is a URL, or that the name of its variable says that it is a host. Without that its port has to be one of the Service.
 	sure bool
 	port int64
 }
@@ -336,7 +351,8 @@ func (a address) public() bool {
 }
 
 // service answers the Service that an address leads to. unread says that nobody can tell whether there is one.
-func (b *board) service(found address, home string) (_ Use, is, unread bool) {
+// The own Service of the Pods is no need of theirs.
+func (b *board) service(found address, home string, own labels.Set) (_ Use, is, unread bool) {
 	out := Use{Kind: "Service", Name: found.name, Namespace: cmp.Or(found.namespace, home), Named: true}
 	service, there, g := b.find(serviceKind, Key{out.Namespace, out.Name})
 	switch {
@@ -345,6 +361,8 @@ func (b *board) service(found address, home string) (_ Use, is, unread bool) {
 	case !there:
 		out.Missing = true
 		return out, found.full, false
+	case out.Namespace == home && selects(service, own):
+		return out, false, false
 	case found.sure || found.full:
 		return out, true, false
 	}
@@ -354,13 +372,19 @@ func (b *board) service(found address, home string) (_ Use, is, unread bool) {
 	}), false
 }
 
+// selects says that a Service leads to Pods with these labels.
+func selects(service seen, marked labels.Set) bool {
+	stated := textSet(fieldsAt(service.object.Object, "spec", "selector"))
+	return len(stated) != 0 && labels.SelectorFromSet(stated).Matches(marked)
+}
+
 // uses answers what the Pods of a workload need, from what is held of it already.
 func (o *LiveObject) uses(b *board, t *template) (items []Use, more int, unread Unread) {
 	unread.Services = t.unlooked
 	items = make([]Use, 0, len(t.items)+len(t.addresses))
 	named := make(map[Key]bool, len(t.addresses))
 	for _, a := range t.addresses {
-		use, is, lost := b.service(a.address, o.Namespace)
+		use, is, lost := b.service(a.address, o.Namespace, t.labels)
 		if k := (Key{use.Namespace, use.Name}); !named[k] && (is || lost) {
 			named[k] = true
 			if lost {
