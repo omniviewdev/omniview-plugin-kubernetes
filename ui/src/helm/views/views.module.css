@@ -176,6 +176,15 @@
     font-weight: 600;
   }
 
+  /* Two images and the arrow between them. Each gives way in front of its name. */
+  .images {
+    composes: code;
+    display: grid;
+    grid-template-columns: minmax(0, max-content) auto minmax(0, max-content);
+    justify-content: start;
+    gap: var(--ov-spacing-6);
+  }
+
   .path {
     composes: code;
     overflow: hidden;

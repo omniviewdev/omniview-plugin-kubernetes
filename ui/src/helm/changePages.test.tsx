@@ -203,6 +203,152 @@ afterEach(() => {
   expect(found).toEqual([]);
 });
 
+describe('the comparison with the cluster', () => {
+  const now = '2026-12-23T19:10:00.000Z';
+  const place = (path: string, stored: string, live: string, more: object = {}) => ({ path, change: 'changes', stored, live, after: stored, hidden: false, ...more });
+  const object = (kind: string, state: string, more: object = {}) => ({ id: `apps/${kind}//checkout`, apiVersion: 'apps/v1', kind, name: 'checkout', namespace: 'shop', state, dry: 'tried', reason: '', needs: '', fields: [], moreFields: 0, ...more });
+  const counts = { same: 3, differs: 0, missing: 0, taken: 0, unknown: 0, unsure: 0, untried: 0 };
+  const diff = (more: object = {}) => ({ revision: 7, at: now, counts, held: [], repair: '', byCluster: 0, cluster: [], objects: [], moreObjects: 0, ...more });
+  const asked = () => call.mock.calls.filter(([{ request }]) => request.action === 'helm.release.compare-live');
+  const open = (tab?: string) => { fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))]; return show('helm-release', tab ? { tab } : {}); };
+
+  it('asks on a press alone, and says who changed what', async () => {
+    answerPlans(diff({ counts: { ...counts, differs: 2, missing: 1, unknown: 1, untried: 1 }, moreObjects: 4, objects: [
+      object('Deployment', 'differs', { moreFields: 2, fields: [place('spec.template.spec.containers[app].image', '1.7', '1.7-h1', { by: 'kubectl-edit', at: new Date(Date.parse(now) - 2 * 86_400_000).toISOString() }), place('spec.template.spec.containers[app].args', 's3cret', 's3cret', { hidden: true })] }),
+      object('StatefulSet', 'differs', { dry: 'untried', reason: 'This login may not patch it.', needs: 'patch statefulsets.apps in shop', fields: [place('spec.replicas', '2', '5')] }),
+      object('DaemonSet', 'missing', { dry: '' }), object('Widget', 'unknown', { dry: '', reason: 'The cluster does not serve it.' }),
+    ] }));
+    const { opened } = await open('history');
+    expect(asked()).toEqual([]);
+    await press('Compare r7 with live');
+    expect(asked().map(([{ request }]) => valueToJSON(request.input!))).toEqual([{ revision: 7, storage: 'secret' }]);
+    for (const text of ['r7 vs live', '2 changed · 1 missing · 1 unknown · 1 not tried', 'containers[app].image1.71.7-h1kubectl-edit · 2', 'spec.replicas25', 'Not tried', '+2 more', '+4 more', 'PresentMissing', 'Unknown']) expect(said()).toContain(text);
+    expect(document.body.innerHTML).not.toContain('s3cret');
+    expect(buttons('Copy request')).toHaveLength(1);
+    await press('Repair…');
+    expect(opened).toEqual([{ page: 'helm-rollback', params: { ...answers.release, to: 'r7', repair: '1' } }]);
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it('tells what was added, and that a rollback leaves it', async () => {
+    answerPlans(diff({ repair: 'nothing', counts: { ...counts, differs: 1 }, objects: [object('Deployment', 'differs', { dry: '', fields: [place('spec.template.spec.hostNetwork', undefined, 'true', { change: 'added', by: 'kubectl-edit' })] })] }));
+    const { opened } = await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('hostNetworkAddedtruekubectl-edit');
+    await press('Repair…');
+    expect(opened).toEqual([]);
+    expect(document.body.innerHTML).toContain('Rollback changes nothing here');
+    await press('Open Deployment checkout');
+    expect(opened).toMatchObject([{ page: 'deployment' }]);
+  });
+
+  it('says of a kind without told fields that it changed', async () => {
+    const whole = (id: string, change: string) => object(id, 'differs', { dry: '', fields: [place('*', undefined, undefined, { change, whole: true, hidden: true })] });
+    answerPlans(diff({ repair: 'nothing', counts: { ...counts, differs: 2 }, objects: [whole('Widget', 'drift'), whole('Quota', 'added')] }));
+    await open('history');
+    await press('Compare r7 with live');
+    for (const text of ['2 changed', 'Widget checkoutChangedFields not shown', 'Quota checkoutAddedFields not shown']) expect(said()).toContain(text);
+    expect(said()).not.toContain('Same as');
+    expect(document.body.innerHTML).toContain('Rollback changes nothing here');
+    expect(document.querySelector('[aria-label="Not recorded"]')).not.toBeNull();
+  });
+
+  it.each(['changes', ''])('leads to the review when the dry run says %o of what was only added', async repair => {
+    answerPlans(diff({ repair, counts: { ...counts, differs: 1 }, objects: [object('NetworkPolicy', 'differs', { fields: [place('*', undefined, undefined, { change: 'drift', whole: true, hidden: true })] })] }));
+    const { opened } = await open('history');
+    await press('Compare r7 with live');
+    await press('Repair…');
+    expect(opened).toMatchObject([{ page: 'helm-rollback', params: { to: 'r7', repair: '1' } }]);
+  });
+
+  it('names who owns a field instead of a review that cannot start', async () => {
+    answerPlans(diff({ held: ['kubectl-edit'], counts: { ...counts, differs: 1 }, objects: [object('Deployment', 'differs', { dry: 'owned', holder: 'kubectl-edit', fields: [place('spec.paused', 'false', 'true', { by: 'kubectl-edit' })] })] }));
+    const { opened } = await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('Owned by kubectl-edit');
+    await press('Repair…');
+    expect(opened).toEqual([]);
+  });
+
+  it('says that nobody knows what was added, and never that it is the same', async () => {
+    answerPlans(diff({ counts: { ...counts, unsure: 1 }, objects: [object('Deployment', 'unsure', { dry: '', unexplained: true })] }));
+    await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('Additions not known');
+    expect(said()).not.toContain('Same as r7');
+  });
+
+  it.each(['omniview', 'omniview-kubernetes'])('says Omniview for %s', async by => {
+    answerPlans(diff({ counts: { ...counts, differs: 1 }, objects: [object('ConfigMap', 'differs', { fields: [place('data.color', undefined, undefined, { by, hidden: true })] })] }));
+    await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('Omniview');
+    expect(said()).not.toContain('omniview');
+  });
+
+  it('counts what the cluster changed, and opens it', async () => {
+    answerPlans(diff({ byCluster: 1, cluster: [{ id: 'apps/Deployment//checkout', fields: [place('spec.replicas', '2', '7', { by: 'kube-controller-manager' })] }] }));
+    await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('Same as r7');
+    expect(said()).not.toContain('spec.replicas');
+    await press('1 by the cluster');
+    expect(said()).toContain('spec.replicas27Cluster · kube-controller-manager');
+  });
+
+  it('belongs to the revision that was deployed when it was made', async () => {
+    answerPlans(diff({ counts: { ...counts, differs: 1 }, objects: [object('Deployment', 'differs', { fields: [place('spec.replicas', '2', '5')] })] }));
+    await open('history');
+    await press('Compare r7 with live');
+    expect(buttons('Repair…')).toHaveLength(1);
+    fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'deployed'], [7, 'superseded']))];
+    await act(async () => { deliver(); });
+    await settle();
+    expect(said()).toContain('r7, no longer deployed');
+    expect(buttons('Repair…')).toHaveLength(0);
+    expect(buttons('Compare again')).toHaveLength(0);
+  });
+
+  it('has the plugin refuse a repair of what is not deployed any more', async () => {
+    answerPlans(diff());
+    fake.rows[DETAIL] = [record('helm:releases', answers.detail([8, 'deployed'], [7, 'superseded']))];
+    await show('helm-rollback', { to: 'r7', repair: '1' });
+    expect(call.mock.calls.filter(([{ request }]) => request.action === 'helm.release.rollback.plan').map(([{ request }]) => valueToJSON(request.input!))).toMatchObject([{ to: 7, repair: true }]);
+  });
+
+  it('offers no repair where nothing differs, and compares again on another press', async () => {
+    answerPlans(diff());
+    await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('Same as r7 · ');
+    expect(buttons('Repair…')).toHaveLength(0);
+    await press('Compare again');
+    expect(asked()).toHaveLength(2);
+  });
+
+  it('leads from the release to the history, and says why there is no answer', async () => {
+    call.mockRejectedValue(rejection('UNSUPPORTED', 'The records of this release are kept elsewhere.'));
+    const page = await open();
+    await act(async () => { fireEvent.click(document.querySelector('header button[aria-haspopup="menu"]:last-of-type')!); });
+    const entry = [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Compare with live'));
+    await act(async () => { fireEvent.click(entry!); });
+    await settle();
+    expect(page.params()).toMatchObject({ tab: 'history' });
+    expect(said()).toContain('Not compared');
+    expect(said()).toContain('The records of this release are kept elsewhere.');
+  });
+
+  it('takes its question back when the page closes', async () => {
+    let signal: AbortSignal | undefined;
+    call.mockImplementation(({ signal: given }) => { signal = given; return new Promise(() => undefined); });
+    await open('history');
+    await press('Compare r7 with live');
+    expect(said()).toContain('Loading…');
+    cleanup();
+    expect(signal?.aborted).toBe(true);
+  });
+});
+
 it.each(Object.entries(pages).filter(([, { scope }]) => scope !== 'plugin').map(([page]) => page as keyof typeof pages))('opens %s without a question to the plugin itself', async page => {
   call.mockRejectedValue(rejection('UNAVAILABLE', 'Not now.'));
   for (const step of [{}, { step: 'values' }, { step: 'review' }]) {
@@ -345,17 +491,54 @@ describe('the review', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it('shows stored, live and after of each field, and says of a hidden one that it is withheld', async () => {
+  it('is a repair when it leads to what is deployed, from what is there now', async () => {
+    fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
+    const change = (path: string, stored: string, live: string) => ({ path, change: 'changes', stored, live, after: stored, hidden: false }), at = 'spec.template.spec.containers[app].';
+    const own = { ...answers.plan().head, status: 'deployed' }, plan = answers.plan({ head: own, deployed: own, target: own });
+    answerPlans({ ...plan, objects: [{ ...plan.objects[0], moreFields: 0, fields: [change(`${at}resources.limits.memory`, '64Mi', '128Mi'), change(`${at}image`, 'registry.example.com/shop/pause:3.10', 'registry.example.com/shop/pause:3.9'), change(`${at}sidecar.image`, 'a.example/x:1', 'b.example/x:2')] }] });
+    await show('helm-rollback', { to: 'r7' });
+    for (const text of ['Repair checkout', 'r7 again as r8', 'Live → r7', '128Mi → 64Mi', 'pause:3.9→pause:3.10', 'b.example/x:2→a.example/x:1']) expect(said()).toContain(text);
+    expect(said()).not.toMatch(/Roll back checkout|r7 → r8|Stored/);
+    expect(buttons('Repair')).toHaveLength(1);
+  });
+
+  it('names what a repair leaves, before what it changes and among the checks', async () => {
+    fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
+    const own = { ...answers.plan().head, status: 'deployed' }, plan = answers.plan({ head: own, deployed: own, target: own }), pod = 'spec.template.spec.containers[debug]';
+    const stays = (path: string, live: string | undefined, root = path) => ({ path, root, change: 'added', live, hidden: live === undefined, by: 'kubectl-edit' });
+    answerPlans({ ...plan, warnings: [{ id: 'added', title: 'Stays', text: 'Leaves what was added', detail: '', objects: [plan.objects[0].id] }], objects: [
+      { ...plan.objects[0], moreFields: 0, fields: [{ path: 'spec.replicas', change: 'changes', stored: '2', live: '5', after: '2', hidden: false }], stays: [stays(`${pod}.image`, 'busybox', pod), stays(`${pod}.securityContext.privileged`, 'true', pod)], moreStays: 0 },
+      { ...plan.objects[4], id: '/ConfigMap//flags', kind: 'ConfigMap', name: 'flags', action: 'same', stays: [stays('data.more', undefined)], moreStays: 0 }] });
+    const { opened } = await show('helm-rollback', { to: 'r7' });
+    const rows = [...document.querySelectorAll('tbody tr')].map(row => row.textContent);
+    expect(rows).toEqual([expect.stringContaining('checkout'), 'containers[debug].imageStays busybox', 'containers[debug].securityContext.privilegedStays true', 'spec.replicas5 → 2', expect.stringContaining('flags'), 'data.moreStays']);
+    expect(said()).toContain('Stayscontainers[debug] and data.more');
+    await press('Open Deployment checkout');
+    expect(opened).toMatchObject([{ page: 'deployment' }]);
+  });
+
+  it('names a custom object that a repair leaves as somebody changed it', async () => {
+    fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
+    const own = { ...answers.plan().head, status: 'deployed' }, plan = answers.plan({ head: own, deployed: own, target: own });
+    answerPlans({ ...plan, warnings: [{ id: 'added', title: 'Stays', text: 'Leaves it', detail: '', objects: ['x.test/Widget//one'] }], objects: [
+      { ...plan.objects[0], moreFields: 0, fields: [{ path: 'spec.replicas', change: 'changes', stored: '2', live: '5', after: '2', hidden: false }] },
+      { ...plan.objects[4], id: 'x.test/Widget//one', apiVersion: 'x.test/v1', kind: 'Widget', name: 'one', action: 'same', drift: true, fields: [{ path: '*', change: 'drift', whole: true, hidden: true }] }] });
+    await show('helm-rollback', { to: 'r7' });
+    expect([...document.querySelectorAll('tbody tr')].map(row => row.textContent)).toContainEqual(expect.stringContaining('FieldsStays, not shown'));
+    expect(said()).toContain('StaysWidget one');
+  });
+
+  it('begins each step at what is there now, and says of a hidden one that it is withheld', async () => {
     answerPlans(answers.plan());
     await show('helm-rollback', { to: 'r3' });
     const drawn = [...document.querySelectorAll('tbody tr')], rows = drawn.map(row => [...row.children].map(cell => cell.textContent));
     const cells = (path: string) => rows.find(([first]) => first?.includes(path))?.slice(1, 3);
     const named = (path: string) => [...drawn.find(row => row.textContent.includes(path))!.querySelectorAll('[role="img"]')].map(item => item.getAttribute('aria-label'));
-    expect(cells('spec.replicas')).toEqual(['3 → 2', '5']);
+    expect(cells('spec.replicas')).toEqual(['5 → 2', '3']);
     expect(cells('env[TOKEN]')).toEqual(['', '']);
     expect(named('env[TOKEN]')).toEqual(['Changed, value withheld']);
     expect(cells('args')).toEqual(['Reordered', '']);
-    expect(cells('minReadySeconds')).toEqual(['Kept', '10']);
+    expect(cells('minReadySeconds')).toEqual(['Kept 10', '6']);
     // Each object once, with its fields under it.
     expect(rows.map(([first]) => first)).toEqual([expect.stringMatching(/Service.*checkout-new/), expect.stringMatching(/Deployment.*checkout/),
       'spec.replicas', expect.stringContaining('env[TOKEN]'), expect.stringContaining('args'), 'spec.minReadySeconds', '+3 more', expect.stringMatching(/ConfigMap.*checkout-old/), expect.stringMatching(/PersistentVolumeClaim.*data/)]);

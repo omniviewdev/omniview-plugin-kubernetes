@@ -60,6 +60,8 @@ export function isStuck({ status, health, traces }: { readonly status: HelmStatu
 export const standingFace = (status: HelmStatus, stuck: boolean): Face => { const work = workOf(status); return !work ? helmFace(status) : stuck ? face('attention', status) : { role: 'progress', label: work.doing, motion: 'auto' }; };
 /** An attempt that did not deploy, in half a line beside the revision that did: `r43 pending`. */
 export const attemptWord = (status: HelmStatus) => status.startsWith('Pending') ? 'pending' : status.toLowerCase();
+/** The program that wrote a field, as the cluster keeps its name. Each way of Omniview to change an object has a name of its own. */
+export const writerWord = (name: string) => name === 'omniview' || name === 'omniview-kubernetes' ? 'Omniview' : name;
 /** The client that stored a revision, by the name that it gave itself. Those that everybody knows have their own. */
 export const makerWord = (manager: string) => ({ 'helm-controller': 'Flux', helm: 'Helm' } as Partial<Record<string, string>>)[manager] ?? manager;
 /** `r42`, everywhere. */

@@ -72,8 +72,8 @@ type Planned = {
   readonly checks: readonly Check[]; readonly warnings: readonly Warning[];
 };
 
-/** What happens to one field. `drift`: it differs from what Helm stored, and the change leaves it so. `order`: the same items in another order, and no side is told. */
-export type PlannedField = { readonly path: string; readonly change: 'changes' | 'drift' | 'order'; readonly stored?: Shown | undefined; readonly live?: Shown | undefined; readonly after?: Shown | undefined };
+/** What happens to one field. `drift`: it differs from what Helm stored, and the change leaves it so. `order`: the same items in another order, and no side is told. `stays`: somebody added it and Helm never stored it, so a repair leaves it; `root` is what was added, such as a whole container. */
+export type PlannedField = { readonly path: string; readonly change: 'changes' | 'drift' | 'order' | 'stays'; readonly root?: string | undefined; /** A group of fields of which nothing but the difference is told. */ readonly whole?: boolean | undefined; readonly stored?: Shown | undefined; readonly live?: Shown | undefined; readonly after?: Shown | undefined };
 /** `exists`: an install would make it, and it is there already. `notOurs`: an uninstall leaves it, because it belongs to something else. */
 export type PlannedAction = 'create' | 'change' | 'same' | 'delete' | 'keep' | 'gone' | 'exists' | 'notOurs' | 'unknown';
 export type PlannedObject = {
@@ -346,6 +346,10 @@ export function refIn(id: ObjectId): ObjectRef | undefined {
   return kind && name && !rest.length ? { group: group ?? '', kind, name, ...(namespace ? { namespace } : {}) } : undefined;
 }
 export const titleIn = (id: ObjectId) => { const ref = refIn(id); return ref ? titleOf(ref) : id; };
+/** What a repair leaves, each once: the field, or the object where nothing is told of its fields. */
+export const leftBy = ({ objects }: ChangePlan) => [...new Set(objects.flatMap(({ ref, fields }) => fields.flatMap(({ change, path, root = path }) => change !== 'stays' && change !== 'drift' ? [] : root === '*' ? titleOf(ref) : root.replace('spec.template.spec.', ''))))]
+  // A container can do the most, and only the first ones have room.
+  .sort((a, b) => Number(b.startsWith('containers[')) - Number(a.startsWith('containers[')));
 /** `a, b and 3 more`. */
 export function some(names: readonly string[], most = 3) {
   const shown = names.slice(0, most), more = names.length - shown.length;

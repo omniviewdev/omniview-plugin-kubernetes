@@ -138,7 +138,7 @@ func changeActions() []sdkaction.Descriptor {
 		ID: planRollback, Group: "inspection", Order: 110, Label: "Plan a rollback", Description: "Say what a rollback would change. Nothing is changed, and values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"to"}, map[string]sdkaction.SchemaProperty{
-			"to": number("The stored revision to go back to."), "wait": choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
+			"to": number("The stored revision to go back to."), "repair": {Type: sdkaction.SchemaBoolean, Description: "Refuse any revision but the deployed one."}, "wait": choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when applying fails.", operate.Leave, operate.RemoveCreated), "storage": storage,
 			"accept": accept,
@@ -343,6 +343,7 @@ func changeRelease(ctx context.Context, c *Client, k releases.Key, action string
 		options.Strategy = ""
 		to, _ := given["to"].(int64)
 		options.To = int(to)
+		options.Repair, _ = given["repair"].(bool)
 		return c.operations.Plan(ctx, c.from, k, options)
 	case planUninstall:
 		options, _ := chosen(given)

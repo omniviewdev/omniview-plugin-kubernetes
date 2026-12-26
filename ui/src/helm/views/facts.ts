@@ -337,7 +337,8 @@ export type ReleaseAct = {
   readonly compareLive?: (() => void) | undefined;
   /** Opens the review of an upgrade, with this version filled in. */
   readonly upgrade?: ((to?: Newer) => void) | undefined;
-  readonly rollback?: ((to: number) => void) | undefined;
+  /** `repair`: only while this revision is the deployed one. */
+  readonly rollback?: ((to: number, repair?: boolean) => void) | undefined;
   /** Opens the review of the recovery of an operation that has no result. */
   readonly recover?: (() => void) | undefined;
   readonly install?: (() => void) | undefined;
@@ -392,7 +393,7 @@ export type ReleaseListFacts = {
   };
 };
 /** What a change of a release is about. Before an install and after an uninstall only the name is there. */
-export type ChangeFacts = Pick<ReleaseFacts, 'release' | 'connection'> & Partial<Pick<ReleaseFacts, 'visual' | 'head' | 'record' | 'pending' | 'revisions'>>;
+export type ChangeFacts = Pick<ReleaseFacts, 'release' | 'connection'> & Partial<Pick<ReleaseFacts, 'visual' | 'head' | 'deployed' | 'record' | 'pending' | 'revisions'>>;
 export type ReleaseListAct = {
   readonly link: (release: ReleaseRow) => LinkTarget;
   readonly open: (release: ReleaseRow, tab?: ReleaseTab) => void;

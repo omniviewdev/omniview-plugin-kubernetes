@@ -19,7 +19,7 @@ var warningTitles = map[string]string{
 
 	"otherNamespaces": "Other namespaces", "notJudged": "Rights not judged",
 
-	"notOurs": "Not this release's", "stays": "Left in place", "hooksSkipped": "Hooks skipped",
+	"notOurs": "Not this release's", "stays": "Left in place", "added": "Stays", "additions": "Additions not known", "hooksSkipped": "Hooks skipped",
 
 	"deletesData": "Deletes data", "becomesHook": "Becomes a hook", "hookObjects": "Replaces existing objects", "hooks": "Hooks", "noDeployed": "Nothing deployed",
 
