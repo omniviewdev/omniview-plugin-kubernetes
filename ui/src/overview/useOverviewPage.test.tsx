@@ -30,14 +30,14 @@ import { useOverviewPage } from './useOverviewPage';
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 // What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
-const signals = vi.hoisted(() => ({ off: false, last: false, asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
+const signals = vi.hoisted(() => ({ off: false, last: false, loading: false, asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
   const useSignalQuery = (options: SignalQueryOptions): SignalQuery => {
     signals.asked.push(options);
     return {
-      phase: signals.off ? 'idle' : 'ready',
+      phase: signals.off ? 'idle' : signals.loading ? 'loading' : 'ready',
       error: undefined,
       stale: false,
       off: signals.off,
@@ -45,7 +45,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
       // With `last`, what was read of a Node a moment ago is current.
       lastOf: () => (signals.last ? { result: { status: 'ok', message: undefined, truncated: false, series: [{ labels: [], unit: undefined, display: undefined, times: [1], values: [1] }] }, readAt: Date.now(), old: false } : undefined),
       resultOf: (subject, signal) => {
-        if (signals.off) {
+        if (signals.off || signals.loading) {
           return undefined;
         }
 
@@ -915,6 +915,81 @@ describe('the CPU and memory of the cluster', () => {
     signals.of = measured;
     signals.off = false;
     signals.last = false;
+    signals.loading = false;
+  });
+
+  /** The page with its totals said, and how to draw it again as the host does on any change. */
+  const totalled = () => {
+    const view = mount();
+    facts();
+    answer({ [nodeDefinition.type]: records(nodeDefinition.type, THREE) });
+    return { ...view, before: usage(view.result.current), redraw: () => view.rerender(CONTEXT) };
+  };
+  const readsOf = (type: string) => fake.reads.filter((read) => read.type === type && read.collection && read.state === 'answered');
+  const fails = (type: string, error: unknown) => {
+    act(() => {
+      for (const read of readsOf(type)) {
+        fake.degrade(read, error);
+      }
+    });
+  };
+
+  it.each([['the Nodes', nodeDefinition.type], ['another kind', podDefinition.type]])(
+    'keeps the totals through a cluster that refuses connections, which %s tells of after the metrics have failed', (_name, type) => {
+      const { result, before, redraw } = totalled();
+      // The metrics are asked again before the loss is noticed, with the Nodes still whole.
+      signals.of = () => ({ status: 'failed' });
+      redraw();
+      expect(usage(result.current)).toEqual(['Could not be read.', 'Could not be read.']);
+
+      fails(type, UNAVAILABLE);
+
+      expect(usage(result.current)).toEqual(before);
+    });
+
+  it('keeps what was said of a cluster with no metrics server', () => {
+    signals.of = () => ({ status: 'unsupported' });
+    const { result, before } = totalled();
+
+    fails(nodeDefinition.type, UNAVAILABLE);
+
+    expect(usage(result.current)).toEqual(before);
+  });
+
+  it('keeps the totals while the Nodes are read again and while the metrics are on their way', () => {
+    const { result, before, redraw } = totalled();
+    act(() => {
+      for (const read of readsOf(nodeDefinition.type)) {
+        fake.reread(read);
+      }
+    });
+    expect(usage(result.current)).toEqual(before);
+
+    act(() => {
+      for (const read of readsOf(nodeDefinition.type)) {
+        read.again = false;
+      }
+    });
+    signals.loading = true;
+    redraw();
+    expect(usage(result.current)).toEqual(before);
+
+    signals.loading = false;
+    signals.of = (_node, signal) => ({ status: 'ok', value: signal === 'cpu.usage' ? 0.1 : 1024 ** 3 });
+    redraw();
+    expect(usage(result.current)).not.toEqual(before);
+  });
+
+  it.each([
+    ['the metrics', () => { signals.of = () => ({ status: 'denied' }); }],
+    ['the Nodes', () => { fails(nodeDefinition.type, FORBIDDEN); }],
+  ])('takes the totals back where the person may no longer read %s, also while another read is not answered', (_name, refuses) => {
+    const { result, before, redraw } = totalled();
+    fails(podDefinition.type, UNAVAILABLE);
+    refuses();
+    redraw();
+
+    expect(usage(result.current)).not.toEqual(before);
   });
 
   it('says live metrics are off, and totals what a person just asked for', () => {

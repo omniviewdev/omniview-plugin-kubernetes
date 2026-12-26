@@ -11,12 +11,13 @@ import { deploymentDefinition } from '../kinds/deployments/definition';
 import { jobDefinition } from '../kinds/jobs/definition';
 import { namespaceDefinition } from '../kinds/namespaces/definition';
 import { nodeDefinition } from '../kinds/nodes/definition';
-import { nodeIsReady } from '../kinds/nodes/row';
+import { nodeIsReady, type NodeRow } from '../kinds/nodes/row';
 import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims/definition';
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
 import { useClusterUsage } from '../metrics/cluster';
+import { CURRENT_WORDS, UNREAD } from '../metrics/words';
 import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
@@ -80,15 +81,23 @@ function useObservation<TRow extends KindRow>(kind: KindWords, view: KindView<TR
   return old && last !== undefined ? { ...observed, ...last, loaded: last.rows.length, complete: true, problem: undefined } : { ...observed, rows };
 }
 
-/** The CPU and memory rows as they were last said of all the Nodes, while the server does not answer for them. */
-function useLastUsage(usage: readonly ClusterRow[], whole: boolean, unanswered: boolean, key: string): readonly ClusterRow[] {
-  const figures = whole && usage.every((row) => row.value.kind !== 'loading') ? JSON.stringify(usage) : undefined;
+/**
+ * The CPU and memory rows as they were last answered, until they are answered again: while the server does not answer, and while the Nodes or their usage are read again. An answer is a total, or why there is none,
+ * of all the Nodes: never the words of a read that failed. A person who may no longer read one of the two is shown nothing of what was.
+ */
+function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, unanswered: boolean, key: string): readonly ClusterRow[] {
+  const answer = nodes.complete && usage.length > 0 && usage.every(({ value }) => value.kind === 'ratio' || value.kind === 'words' && value.text !== UNREAD) ? JSON.stringify(usage) : undefined;
+  const refused = nodes.state.kind === 'denied' || nodes.failure?.kind === 'denied' || usage.some(({ value }) => value.kind === 'words' && value.text === CURRENT_WORDS.denied);
   const [held, hold] = useState<Held<string>>(undefined);
-  if (figures !== undefined && (held?.key !== key || held.value !== figures)) {
-    hold({ key, value: figures });
+  if (answer !== undefined && !refused && (held?.key !== key || held.value !== answer)) {
+    hold({ key, value: answer });
+  } else if (refused && held !== undefined) {
+    hold(undefined);
   }
 
-  return useMemo(() => (unanswered && !whole && held?.key === key ? (JSON.parse(held.value) as readonly ClusterRow[]) : usage), [unanswered, whole, held, key, usage]);
+  const waiting = unanswered || nodes.refreshing || (usage.length > 0 && usage.every(({ value }) => value.kind === 'loading'));
+  const kept = waiting && !refused && answer === undefined && held?.key === key ? held.value : undefined;
+  return useMemo(() => (kept === undefined ? usage : (JSON.parse(kept) as readonly ClusterRow[])), [kept, usage]);
 }
 
 export function useOverviewPage({ plugin, route, scope: selection }: ContextV1): DetailPageViewV1 {
@@ -139,7 +148,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   };
   const nodeRows = nodesSaid.rows;
   const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
-  const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes.complete, unanswered, cluster);
+  const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes, unanswered, cluster);
   // The connection whose rows of Needs attention the person asked to see all of.
   const [allOf, setAllOf] = useState<string | undefined>(undefined);
   const podRows = podsSaid.rows;

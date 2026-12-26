@@ -52,6 +52,8 @@ export type FakeRead = {
   error: unknown;
   /** The first rows a binding's read was told while its snapshot is still read (`fake.page`): some of the rows, in the order the source gave them. */
   early: readonly HostRecord[] | undefined;
+  /** The host reads an answered snapshot again (`fake.reread`). */
+  again?: boolean;
 };
 
 const NAME = { name: 'name', allowEmpty: false };
@@ -338,7 +340,7 @@ function heldBy(read: FakeRead | undefined): { readonly data: readonly HostRecor
   if (read.state === 'answered') {
     const records = read.page?.records ?? NO_RECORDS;
     return read.error === undefined || read.error === null
-      ? { data: records, state: dataStates.ready({ asOf, live: false }) }
+      ? { data: records, state: read.again === true ? dataStates.resync(asOf) : dataStates.ready({ asOf, live: false }) }
       : { data: records, state: failureState(read.error, asOf) };
   }
 
@@ -581,6 +583,12 @@ export const fake = {
     }
 
     read.error = error;
+    notify();
+  },
+
+  /** The host reads the snapshot again, as for a Refresh, over the rows the reader holds. Call it inside `act`. */
+  reread(read: FakeRead): void {
+    read.again = true;
     notify();
   },
 
