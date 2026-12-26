@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -373,6 +374,58 @@ func TestWhatNobodyFollowsIsReadAgain(t *testing.T) {
 		// Somebody opens the page.
 		p.session.Recheck()
 		p.says(t, absent("beside"))
+	})
+}
+
+// Nobody tells when a right comes back. What was refused is asked for again when somebody opens the page, and not by itself.
+func TestARightThatCameBackIsSeenWhenThePageIsOpened(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		var allowed atomic.Bool
+		p.server.Deny = func(request string) bool {
+			return !allowed.Load() && (strings.Contains(request, "services") || strings.Contains(request, "configmaps"))
+		}
+		p.put("Deployment", "web", "", deployment("web", container()))
+		p.put("Service", "web", "", service("web"))
+		p.put("ConfigMap", "settings", "", fields{})
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"needs":"get services/web in shop"`, `"needs":"get configmaps/settings in shop"`, `"services":{"needs":"get services/web in shop","state":"denied"}`)
+		allowed.Store(true)
+		p.server.Requests()
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		if counts, _ := p.server.Requests(); len(counts) != 0 {
+			t.Errorf("nobody looked, and it asked %v", counts)
+		}
+		p.session.Recheck()
+		if got := p.says(t, `"kind":"Service","name":"web"`, `"endpoints"`); strings.Contains(got, "needs\":\"") {
+			t.Errorf("still refused: %s", got)
+		}
+	})
+}
+
+// A right that did not come back costs one question for each thing, at each opening and not more often than every second.
+func TestWhatStaysRefusedIsAskedForOnceAtEachOpening(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "services")
+		p.put("Deployment", "web", "", deployment("web", container()))
+		p.put("Service", "web", "", service("web"))
+		p.server.Deny = func(request string) bool { return strings.Contains(request, "services") }
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"services":{"needs":"get services/web in shop","state":"denied"}`)
+		time.Sleep(11 * time.Second)
+		p.server.Requests()
+		for range 5 {
+			p.session.Recheck()
+			p.read(t.Context())
+			synctest.Wait()
+		}
+		counts, _ := p.server.Requests()
+		if counts["list services in shop"] != 1 || counts["get services/web in shop metadata"] != 1 || len(counts) != 2 {
+			t.Errorf("five openings asked %v", counts)
+		}
 	})
 }
 

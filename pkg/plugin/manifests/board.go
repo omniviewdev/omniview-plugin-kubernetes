@@ -71,6 +71,9 @@ type table struct {
 	stop  context.CancelFunc
 	state tableState
 	since time.Time
+	// asking says that a follow of it runs, and answered when the last one said something.
+	asking   bool
+	answered time.Time
 	// held is nil while no watch answers.
 	held *shelf
 }
@@ -97,9 +100,24 @@ func (b *board) open(q cluster.Query) {
 		return
 	}
 	ctx, stop := context.WithCancel(b.ctx)
-	t := &table{query: q, once: b.once, stop: stop, since: time.Now()}
+	t := &table{query: q, once: b.once, stop: stop, since: time.Now(), asking: true}
 	b.tables[q] = t
 	go b.follow(ctx, q, t)
+}
+
+// retry asks again for what was refused that long ago. Nobody tells when a right or a login comes back.
+func (b *board) retry(age time.Duration) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for q, t := range b.tables {
+		if t.asking || t.state != tableDenied && t.state != tableLogin || time.Since(t.answered) < age {
+			continue
+		}
+		t.stop()
+		ctx, stop := context.WithCancel(b.ctx)
+		t.stop, t.asking = stop, true
+		go b.follow(ctx, q, t)
+	}
 }
 
 func (b *board) drop(q cluster.Query) {
@@ -156,6 +174,7 @@ func (b *board) follow(ctx context.Context, q cluster.Query, t *table) {
 		b.mu.Lock()
 		t.held = nil
 		b.turn(t, state)
+		t.asking, t.answered = state == tableLost, time.Now()
 		b.mu.Unlock()
 		if state != tableLost {
 			return
