@@ -277,3 +277,18 @@ func exchanged(value any, place string, names []string, visit func(string, any))
 		}
 	}
 }
+
+func TestADigestInsideATextIsShortenedAsAnotherOne(t *testing.T) {
+	c := newCutter([]built{{Full: "cfg-kmtkmtkmtk", Fields: map[string]any{"a": "reg/cfg-bcdfgh2456:1"}}})
+	for text, want := range map[string]string{
+		"reg/cfg-2456789bcd:1": "reg/cfg-<other digest>:1", "cfg-2456789bcd.shop.svc/x:1": "cfg-<other digest>.shop.svc/x:1", "reg/cfg-2456789bcd.v1:1": "reg/cfg-<other digest>.v1:1",
+		"reg/my-cfg-2456789bcd:1": "reg/my-cfg-<other digest>:1", "reg/cfg-2456789bcd-x:1": "reg/cfg-<other digest>-x:1", "cfg-2456789bcd,cfg-2456789bcd": "cfg-<other digest>,cfg-<other digest>",
+		"reg/cfg-kmtkmtkmtk:1": "reg/cfg-<digest>:1", "cfg-2456789bcd": "cfg-<digest>",
+		// A longer word is no digest, that of another name is about none of these objects, and the last one is what the files say.
+		"reg/cfg-2456789bcdx:1": "reg/cfg-2456789bcdx:1", "reg/web-2456789bcd:1": "reg/web-2456789bcd:1", "reg/cfg-bcdfgh2456:1": "reg/cfg-bcdfgh2456:1",
+	} {
+		if got, _ := c.cut(map[string]any{"a": text}, false); got["a"] != want {
+			t.Errorf("%s: %s", text, got["a"])
+		}
+	}
+}
