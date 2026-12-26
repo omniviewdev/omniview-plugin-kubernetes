@@ -24,7 +24,7 @@ import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 import { claimRule, daemonSetRule, jobRule, nodeRule, podRule, workloadRule, type Rule } from '../kinds/verdicts';
 import { failingOf, nextStuck, observe, type KindWords, type Observation } from './assess';
 import { readFacts } from './facts';
-import { answered, forget, keep, readAt, recall } from './held';
+import { forget, keep, loginOf, recall } from './held';
 import { NOT_READ_YET, overviewModel, type ClusterRow } from './model';
 import { podStatesOf, stateCounts } from './podStates';
 import { pageState } from './state';
@@ -61,33 +61,60 @@ const silent = <TRow extends KindRow>({ failure, state }: KindView<TRow>): boole
 const USAGE = 'usage';
 const WARNINGS = 'warnings\n';
 
+/** How many of the Nodes are ready. */
+const readyOf = (rows: readonly NodeRow[]): number => rows.filter(nodeIsReady).length;
+const nothingElse = (): undefined => undefined;
+
 /** What was last read whole of a connection and its namespaces. */
 type Held<T> = { readonly key: string; readonly value: T } | undefined;
 
-/** The connection a thing is read of, and its login: what is held of another is nothing. `unanswered`: a read's server does not answer; `outage`: and no read of the page is answered. */
-type Of = { readonly connection: string; readonly login: string; readonly unanswered: boolean; readonly outage: boolean };
+/**
+ * The connection a thing is read of, and its login: what is held of another is nothing. `unanswered`: a read's server does not answer; `outage`: and no read of the page is answered; `told`: a read holds rows of a
+ * server that does not answer, for which the host says since when in the header.
+ */
+type Of = { readonly connection: string; readonly login: string; readonly unanswered: boolean; readonly outage: boolean; readonly told: boolean };
 
-type LastRead<TRow extends KindRow> = { readonly rows: readonly TRow[]; readonly failing: Observation['failing'] };
+/** What is kept of one kind: its counts and what fails, and what else the page says of its rows. */
+type LastRead<X> = { readonly loaded: number; readonly failing: Observation['failing']; readonly extra: X };
+
+/** What is said of one kind, with `extra` of its rows, and `at` where the page has to say when it was read. */
+type Said<X> = Observation & { readonly extra: X; readonly at?: number | undefined };
+
+/**
+ * Whether `value` was read of the connection and login that `key` names: what was there as they changed was read of the old ones, and only what arrives after is of the new. A key of nothing says of no connection.
+ */
+function useArrived(key: string, value: unknown): boolean {
+  const [seen, see] = useState<{ readonly key: string; readonly old: unknown }>({ key, old: undefined });
+  if (seen.key !== key) {
+    see({ key, old: seen.key === '' ? undefined : value });
+    return false;
+  }
+
+  return seen.old === undefined || seen.old !== value;
+}
 
 /**
  * What one kind says, for the page: what failed in its rows, kept between renders (the rows are the one thing that grows with the cluster, and the page renders again for every read that answers), and the rest of
- * what its read says. A hook, so that it is called as written below, for each kind and in the same order. While its server does not answer, or what was read is being read again, the page says what it last read
- * whole (of this connection and, for a kind that lives in one, these namespaces: `scope`), also a page that is opened again (`held.ts`): nothing was taken back, and the header says since when it is old. A kind of
- * which nothing is held is said to be not read yet, never as a part of itself, and a refusal takes all back. `rows` are those of what is said, for what else the page counts from them.
+ * what its read says, with `summary` of the rows. A hook, so that it is called as written below, for each kind and in the same order. While its server does not answer, or what was read is being read again, the page
+ * says what it last read whole (of this connection and, for a kind that lives in one, these namespaces: `scope`), also a page that is opened again (`held.ts`): nothing was taken back. A kind of which nothing is held
+ * is said to be not read yet, never as a part of itself, and a refusal takes all back.
  */
-function useObservation<TRow extends KindRow>(
-  kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, { connection, login, unanswered, outage }: Of, scope: string,
-): Observation & { readonly rows: readonly TRow[] } {
+function useObservation<TRow extends KindRow, X>(
+  kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, { connection, login, unanswered, outage, told }: Of, scope: string, summary: (rows: readonly TRow[]) => X,
+): Said<X> {
   const { rows } = view;
   const failing = useMemo(() => failingOf(rows, rule, now), [rows, rule, now]);
+  const extra = useMemo(() => summary(rows), [rows, summary]);
   const observed = observe(kind, view, rule, now, failing);
-  const whole = observed.problem === undefined && observed.complete;
+  const { loaded } = observed;
+  const arrived = useArrived(connection === '' ? '' : `${connection}\n${login}`, rows);
+  const whole = observed.problem === undefined && observed.complete && arrived;
   const refused = observed.problem?.denied === true;
   const key = `${connection}\n${login}\n${scope}`;
   const thing = `${kind.type}\n${scope}`;
-  const [held, hold] = useState<Held<LastRead<TRow>>>(undefined);
-  if (whole && (held?.key !== key || held.value.rows !== rows || held.value.failing !== failing)) {
-    hold({ key, value: { rows, failing } });
+  const [held, hold] = useState<Held<LastRead<X>>>(undefined);
+  if (whole && (held?.key !== key || held.value.loaded !== loaded || held.value.failing !== failing || held.value.extra !== extra)) {
+    hold({ key, value: { loaded, failing, extra } });
   } else if (refused && held !== undefined) {
     hold(undefined);
   }
@@ -96,40 +123,43 @@ function useObservation<TRow extends KindRow>(
     if (refused) {
       forget(connection, `${kind.type}\n`);
     } else if (whole && !unanswered) {
-      keep(connection, login, thing, { rows, failing });
+      keep(connection, login, thing, { loaded, failing, extra });
     }
-  }, [refused, whole, unanswered, connection, login, kind.type, thing, rows, failing]);
+  }, [refused, whole, unanswered, connection, login, kind.type, thing, loaded, failing, extra]);
 
-  if (whole || refused || !(unanswered || view.refreshing)) {
-    return { ...observed, rows };
+  if ((observed.problem === undefined && observed.complete) || refused || !(unanswered || view.refreshing)) {
+    return { ...observed, extra };
   }
 
   // What another page kept is for a cluster that does not answer, and nothing else.
-  let last = held?.key === key ? held.value : undefined;
-  if (last === undefined && unanswered) {
-    last = recall<LastRead<TRow>>(connection, login, thing);
-  }
-
+  const mine = held?.key === key ? held.value : undefined;
+  const stored = unanswered ? recall<LastRead<X>>(connection, login, thing) : undefined;
+  const last = mine ?? stored?.value;
   if (last !== undefined) {
-    return { ...observed, rows: last.rows, failing: last.failing, loaded: last.rows.length, complete: true, problem: undefined };
+    // Of what this page read itself the header says since when, where it can.
+    return { ...observed, ...last, complete: true, problem: undefined, at: mine !== undefined && told ? undefined : stored?.at };
   }
 
   // Of a cluster that does not answer, a part of a set says nothing of the set. One kind that cannot be read of a cluster that answers is a kind that failed.
   return outage && (silent(view) || rows.length > 0)
-    ? { ...observed, rows: [], failing: [], loaded: 0, complete: false, problem: undefined, unread: true }
-    : { ...observed, rows };
+    ? { ...observed, extra: summary([]), failing: [], loaded: 0, complete: false, problem: undefined, unread: true }
+    : { ...observed, extra };
 }
+
+/** The CPU and memory rows, and when they were read where the page has to say it. */
+type Usage = { readonly rows: readonly ClusterRow[]; readonly at?: number | undefined };
 
 /**
  * The CPU and memory rows as they were last answered, until they are answered again: while the server does not answer, and while the Nodes or their usage are read again. An answer is a total, or why there is none,
  * of all the Nodes: never the words of a read that failed. A person who may no longer read one of the two is shown nothing of what was.
  */
-function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { connection, login, unanswered, outage }: Of): readonly ClusterRow[] {
+function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { connection, login, unanswered, outage, told }: Of): Usage {
   const answer = nodes.complete && usage.length > 0 && usage.every(({ value }) => value.kind === 'ratio' || value.kind === 'words' && value.text !== UNREAD) ? JSON.stringify(usage) : undefined;
   const refused = nodes.state.kind === 'denied' || nodes.failure?.kind === 'denied' || usage.some(({ value }) => value.kind === 'words' && value.text === CURRENT_WORDS.denied);
+  const arrived = useArrived(connection === '' ? '' : `${connection}\n${login}`, answer);
   const key = `${connection}\n${login}`;
   const [held, hold] = useState<Held<string>>(undefined);
-  if (answer !== undefined && !refused && (held?.key !== key || held.value !== answer)) {
+  if (answer !== undefined && arrived && !refused && (held?.key !== key || held.value !== answer)) {
     hold({ key, value: answer });
   } else if (refused && held !== undefined) {
     hold(undefined);
@@ -138,46 +168,50 @@ function useLastUsage(usage: readonly ClusterRow[], nodes: KindView<NodeRow>, { 
   useEffect(() => {
     if (refused) {
       forget(connection, USAGE);
-    } else if (answer !== undefined && !unanswered) {
+    } else if (answer !== undefined && arrived && !unanswered) {
       keep(connection, login, USAGE, answer);
     }
-  }, [refused, answer, unanswered, connection, login]);
+  }, [refused, answer, arrived, unanswered, connection, login]);
 
   const waiting = unanswered || nodes.refreshing || (usage.length > 0 && usage.every(({ value }) => value.kind === 'loading'));
-  const kept = held?.key === key ? held.value : unanswered ? recall<string>(connection, login, USAGE) : undefined;
-  const last = !waiting || refused || answer !== undefined ? undefined : kept;
-  return useMemo(() => {
+  const mine = held?.key === key ? held.value : undefined;
+  const stored = unanswered ? recall<string>(connection, login, USAGE) : undefined;
+  const last = !waiting || refused || answer !== undefined ? undefined : mine ?? stored?.value;
+  const at = last === undefined || (mine !== undefined && told) ? undefined : stored?.at;
+  const rows = useMemo(() => {
     if (last !== undefined) {
       return JSON.parse(last) as readonly ClusterRow[];
     }
 
     return outage && answer === undefined && !refused ? usage.map((row) => ({ ...row, value: { kind: 'words' as const, text: NOT_READ_YET } })) : usage;
   }, [last, outage, answer, refused, usage]);
+  return { rows, at };
 }
 
-/** The recent warnings as they were last read, while the cluster does not answer. */
-function useLastWarnings(warnings: Warnings, { connection, login, unanswered, outage }: Of, scope: string): Warnings {
+/** The recent warnings as they were last read, while the cluster does not answer and those that are read now are not whole. */
+function useLastWarnings(warnings: Warnings, { connection, login, unanswered, outage }: Of, scope: string): Warnings & { readonly at?: number | undefined } {
   const whole = warnings.note === undefined || warnings.note === NO_WARNINGS;
   const refused = warnings.note !== undefined && warnings.note.startsWith('You do not have permission');
   const thing = `${WARNINGS}${scope}`;
   const { title, rows, note } = warnings;
+  const arrived = useArrived(connection === '' ? '' : `${connection}\n${login}`, rows);
   useEffect(() => {
     if (refused) {
       forget(connection, WARNINGS);
-    } else if (whole && !unanswered) {
+    } else if (whole && arrived && !unanswered) {
       keep(connection, login, thing, { title, rows, note });
     }
-  }, [refused, whole, unanswered, connection, login, thing, title, rows, note]);
-  if (!unanswered || refused) {
+  }, [refused, whole, arrived, unanswered, connection, login, thing, title, rows, note]);
+  if (!unanswered || refused || whole) {
     return warnings;
   }
 
   const last = recall<Pick<Warnings, 'title' | 'rows' | 'note'>>(connection, login, thing);
   if (last !== undefined) {
-    return { ...last, retry: undefined };
+    return { ...last.value, retry: undefined, at: last.at };
   }
 
-  return whole || !outage ? warnings : { title: warnings.title, rows: [], note: 'Warnings were not read yet.', retry: undefined };
+  return !outage ? warnings : { title: warnings.title, rows: [], note: 'Warnings were not read yet.', retry: undefined };
 }
 
 export function useOverviewPage({ plugin, route, scope: selection }: ContextV1): DetailPageViewV1 {
@@ -213,37 +247,32 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const chosen = scopeKey(narrowed ?? ALL_NAMESPACES);
   const views = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, namespaces];
   const unanswered = views.some(silent);
-  const of = { connection: connectionID ?? '', login: JSON.stringify(connection.chosen?.data ?? {}), unanswered, outage: unanswered && !views.some(({ complete }) => complete) };
+  const told = views.some((view) => silent(view) && view.rows.length > 0);
+  const of = { connection: connectionID ?? '', login: loginOf(connection.chosen), unanswered, outage: unanswered && !views.some(({ complete }) => complete), told };
   useForgetWhenStopped(connectionID, phase);
-  // Until the cluster stops answering, or the page goes, what is held of it was current.
-  useEffect(() => (unanswered || connectionID === undefined ? undefined : () => answered(connectionID)), [unanswered, connectionID]);
-  const podsSaid = useObservation(podDefinition, pods, podRule, now, of, chosen);
-  const nodesSaid = useObservation(nodeDefinition, nodes, nodeRule, now, of, '');
+  const podsSaid = useObservation(podDefinition, pods, podRule, now, of, chosen, stateCounts);
+  const nodesSaid = useObservation(nodeDefinition, nodes, nodeRule, now, of, '', readyOf);
   const inputs = {
     pods: podsSaid,
-    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now, of, chosen),
-    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now, of, chosen),
-    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now, of, chosen),
-    jobs: useObservation(jobDefinition, jobs, jobRule, now, of, chosen),
-    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now, of, chosen),
-    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now, of, chosen),
+    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now, of, chosen, nothingElse),
+    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now, of, chosen, nothingElse),
+    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now, of, chosen, nothingElse),
+    jobs: useObservation(jobDefinition, jobs, jobRule, now, of, chosen, nothingElse),
+    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now, of, chosen, nothingElse),
+    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now, of, chosen, nothingElse),
     nodes: nodesSaid,
-    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now, of, ''),
+    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now, of, '', nothingElse),
   };
-  const nodeRows = nodesSaid.rows;
-  const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
+  const nodesReady = nodesSaid.extra;
   const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes, of);
   // The connection whose rows of Needs attention the person asked to see all of.
   const [allOf, setAllOf] = useState<string | undefined>(undefined);
-  const podRows = podsSaid.rows;
-  const counts = useMemo(() => stateCounts(podRows), [podRows]);
-  const podStates = podStatesOf(inputs.pods, counts);
+  const podStates = podStatesOf(inputs.pods, podsSaid.extra);
   const recent = useRecentWarnings(plugin, connectionID, connected, narrowed);
   const warnings = { ...useLastWarnings(recent, of, chosen), hold: recent.hold };
-  // The host says since when in the header while a read under the page holds rows of the silent server. A page that holds none says it itself, of what it kept.
-  const toldByHost = views.some((view) => silent(view) && view.rows.length > 0);
-  const at = readAt(of.connection);
-  const asOf = unanswered && !toldByHost && at !== undefined ? `As of ${readWhen(at).replace(/^at /, '')}` : undefined;
+  // The page is as old as the oldest thing on it that it has to date itself.
+  const dates = [...Object.values(inputs).map(({ at }) => at), usage.at, warnings.at].filter((at) => at !== undefined);
+  const asOf = unanswered && dates.length > 0 ? `As of ${readWhen(Math.min(...dates)).replace(/^at /, '')}` : undefined;
 
   // The state is the connection's: a connection that is not ready replaces the body, and a read that failed is a row of Needs attention, because one kind that cannot be listed is not a page that cannot be drawn.
   const retryConnection = () => {
@@ -285,7 +314,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
     state,
     view: state.kind === 'ready'
       ? {
-          ...overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata), unanswered, asOf }), placement, {
+          ...overviewView(overviewModel({ ...inputs, nodesReady, usage: usage.rows, podStates, warnings, facts: readFacts(metadata), unanswered, asOf }), placement, {
             all: allOf === connectionID,
             toggle: () => {
               setAllOf((held) => (held === connectionID ? undefined : connectionID));
