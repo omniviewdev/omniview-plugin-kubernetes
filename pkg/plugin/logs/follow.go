@@ -757,8 +757,9 @@ func (f *containerFollow) opened(body io.ReadCloser, pod *corev1.Pod) (io.ReadCl
 		f.k.gets.hold(holdKey(f.req), f.k.clock.Now())
 	}
 	// A container that has told its log, does not run and will be started again has nothing more to give. The kubelet serves the next one's under its name
-	// before the status names it, so the name is not followed: the pod watch opens the next container when it tells of it.
-	if read && fate.instance == f.req.instance && !fate.running && fate.restarts && f.k.gets.hasEnded(instanceKey(f.req)) {
+	// before the status names it, so the name is not followed: the pod watch opens the next container when it tells of it. What the watch told says so as
+	// well as a read of the Pod, where the role may not read one.
+	if known && fate.instance == f.req.instance && !fate.running && fate.restarts && f.k.gets.hasEnded(instanceKey(f.req)) {
 		// It is remembered for as long as it is asked for: a back-off lasts as long as a hold.
 		f.k.gets.ended(instanceKey(f.req), f.k.clock.Now())
 		_ = body.Close()

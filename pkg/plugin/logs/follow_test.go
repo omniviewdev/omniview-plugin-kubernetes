@@ -866,3 +866,36 @@ func TestARunThatNobodyReadIsSaidToBeMissing(t *testing.T) {
 	got := strings.Join(r.h.Texts(id), "\n")
 	assert.Equal(t, 1, strings.Count(got, "some lines may be missing"), "%s", got)
 }
+
+// Without the right to get pods, what the pod watch told is what says that a container whose stream has ended does not run: its name is not followed then either.
+func TestWithoutGetPodsAnEndedContainerThatDoesNotRunIsNotFollowedByItsNameAgain(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	id := idOf("web-1", "app")
+	r.api.mu.Lock()
+	r.api.getErr["pods"] = apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "web-1", nil)
+	r.api.mu.Unlock()
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	r.h.WaitState(id, logsv2.StateStreaming)
+
+	// The watch tells that the container, which wrote nothing, is over and waits to be started again; the kubelet then serves the next one's log.
+	pods.Modify(webPod("web-1", crashLooping("app", "OOMKilled", 137)))
+	r.h.WaitUntil("the source to wait", func() bool { return r.h.Source(id).Labels["waiting"] == "CrashLoopBackOff" })
+	first := c.current
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	first.end()
+	reads := len(r.reads("web-1"))
+	r.advances("the old container to be opened again", func() bool {
+		return r.h.State(id) == logsv2.StateReconnecting && len(r.reads("web-1")) > reads+1 || strings.Contains(strings.Join(r.h.Texts(id), "\n"), "second")
+	})
+	assert.NotContains(t, strings.Join(r.h.Texts(id), "\n"), "second", "the next container is not told as the old one")
+
+	pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137)))
+	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 3 })
+	r.h.Advance(time.Minute)
+	got := r.h.Texts(id)
+	require.Len(t, got, 3, "%q", got)
+	assert.Contains(t, got[0], "restarted: OOMKilled")
+}
