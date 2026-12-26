@@ -24,6 +24,7 @@ const (
 	certificateApproveAction = "kubernetes.certificate-request-approve.v1"
 	certificateDenyAction    = "kubernetes.certificate-request-deny.v1"
 	certificateAccessAction  = "kubernetes.certificate-request-access.v1"
+	certificateFactsAction   = "kubernetes.certificate-request-facts.v1"
 )
 
 func certificateApprovalDescriptors() []sdkaction.Descriptor {
@@ -33,9 +34,15 @@ func certificateApprovalDescriptors() []sdkaction.Descriptor {
 			Group: "access", Order: order, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
 			Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 			Confirmation: &sdkaction.Confirmation{Title: title, Message: message, Label: label},
+			ParamsSchema: decisionParams(),
 		}
 	}
 	return []sdkaction.Descriptor{
+		{
+			ID: certificateFactsAction, Label: "Read the certificate request", Description: "Reads whom the requested certificate is for.", Icon: "file-search",
+			Group: "access", Order: 80, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Hidden: true,
+			Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
+		},
 		decide(certificateApproveAction, "Approve", "check", 50, "Approve certificate request {name}?", "The certificate can then be issued."),
 		decide(certificateDenyAction, "Deny", "close", 60, "Deny certificate request {name}?", "It cannot be approved afterwards."),
 		{
@@ -43,6 +50,19 @@ func certificateApprovalDescriptors() []sdkaction.Descriptor {
 			Group: "access", Order: 70, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead,
 			Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 		},
+	}
+}
+
+// decisionParams are what a decision is given: the version the person saw, and what the request asks for, which the host's question lists under these names.
+func decisionParams() *sdkaction.Schema {
+	text := func(title string) sdkaction.SchemaProperty {
+		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Title: title}
+	}
+	return &sdkaction.Schema{
+		Properties: map[string]sdkaction.SchemaProperty{
+			"resourceVersion": text("Version read"), "subject": text("Subject (CN)"), "groups": text("Groups (O)"), "names": text("Alternative names"), "requestor": text("Requested by"), "warning": text("Warning"),
+		},
+		Required: []string{"resourceVersion", "subject", "groups", "names", "requestor"}, AdditionalProperties: ptr.To(false),
 	}
 }
 
@@ -131,7 +151,13 @@ func signingRequestDecision(ctx context.Context, client *clients.ClientSet, requ
 		}
 		return resourcev2.ValueFromNative(map[string]any{"approve": write && sign})
 	}
+	if request.Action == certificateFactsAction {
+		return factsValue(signingRequestFacts(current))
+	}
 	if err = observed(request, current); err != nil {
+		return resourcev2.Value{}, err
+	}
+	if err = saidFacts(request, signingRequestFacts(current)); err != nil {
 		return resourcev2.Value{}, err
 	}
 	if len(current.Status.Certificate) != 0 || slices.ContainsFunc(current.Status.Conditions, func(existing certificatesv1.CertificateSigningRequestCondition) bool {
@@ -156,8 +182,14 @@ func issuerRequestDecision(ctx context.Context, client *clients.ClientSet, bindi
 	if err != nil {
 		return resourcev2.Value{}, err
 	}
+	if request.Action == certificateFactsAction {
+		return factsValue(issuerRequestFacts(current))
+	}
 	if request.Action != certificateAccessAction {
 		if err = observed(request, current); err != nil {
+			return resourcev2.Value{}, err
+		}
+		if err = saidFacts(request, issuerRequestFacts(current)); err != nil {
 			return resourcev2.Value{}, err
 		}
 	}

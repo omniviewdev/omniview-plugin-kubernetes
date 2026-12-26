@@ -1,0 +1,149 @@
+package resource
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/base64"
+	"encoding/pem"
+	"net"
+	"testing"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/stretchr/testify/require"
+	certificatesv1 "k8s.io/api/certificates/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
+)
+
+const certificateFacts = "kubernetes.certificate-request-facts.v1"
+
+func certificateRequestPEM(t *testing.T, template x509.CertificateRequest) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.CreateCertificateRequest(rand.Reader, &template, key)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
+}
+
+func signingRequestOf(spec certificatesv1.CertificateSigningRequestSpec) (nativeType, *clients.ClientSet, *fake.Clientset) {
+	kube := fake.NewSimpleClientset(&certificatesv1.CertificateSigningRequest{ObjectMeta: metav1.ObjectMeta{Name: "csr", ResourceVersion: "7"}, Spec: spec})
+	return editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false), &clients.ClientSet{KubeClient: kube}, kube
+}
+
+func factsOf(t *testing.T, spec certificatesv1.CertificateSigningRequestSpec) map[string]string {
+	t.Helper()
+	binding, client, _ := signingRequestOf(spec)
+	result, err := askCertificate(t, client, binding, certificateFacts, "csr", nil, map[string]any{})
+	require.NoError(t, err)
+	out := map[string]string{}
+	for name, value := range result.Map {
+		out[name] = value.String
+	}
+	return out
+}
+
+func TestWhatACertificateRequestAsksFor(t *testing.T) {
+	t.Run("everything the request names, and whom it is for", func(t *testing.T) {
+		require.Equal(t, map[string]string{
+			"subject": "jane", "groups": "dev, ops", "names": "DNS api.example.com, IP 10.0.0.1, email jane@example.com",
+			"usages": "client auth", "requestor": "kubernetes-admin", "duration": "1 day",
+		}, factsOf(t, certificatesv1.CertificateSigningRequestSpec{
+			Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane", Organization: []string{"dev", "ops"}}, DNSNames: []string{"api.example.com"}, IPAddresses: []net.IP{net.ParseIP("10.0.0.1")}, EmailAddresses: []string{"jane@example.com"}}),
+			Usages:  []certificatesv1.KeyUsage{"client auth"}, Username: "kubernetes-admin", ExpirationSeconds: new(int32(86400)),
+		}))
+	})
+
+	for name, tc := range map[string]struct {
+		subject pkix.Name
+		warning string
+	}{
+		"system:masters":           {pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}, "system:masters: full control of the cluster, which no role can take away"},
+		"kubeadm's admins":         {pkix.Name{CommonName: "jane", Organization: []string{"kubeadm:cluster-admins"}}, "kubeadm:cluster-admins: full control of the cluster"},
+		"a node":                   {pkix.Name{CommonName: "system:node:worker-1", Organization: []string{"system:nodes"}}, "The identity of a node"},
+		"the controller manager":   {pkix.Name{CommonName: "system:kube-controller-manager"}, "The identity of a control plane component"},
+		"a second name that rules": {pkix.Name{CommonName: "jane", ExtraNames: []pkix.AttributeTypeAndValue{{Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "jane"}, {Type: asn1.ObjectIdentifier{2, 5, 4, 3}, Value: "system:kube-scheduler"}}}, "The identity of a control plane component"},
+	} {
+		t.Run("warns of "+name, func(t *testing.T) {
+			require.Equal(t, tc.warning, factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: tc.subject})})["warning"])
+		})
+	}
+
+	t.Run("a name of a kind that is not read is said to be there", func(t *testing.T) {
+		other, err := asn1.Marshal([]asn1.RawValue{{Class: asn1.ClassContextSpecific, Tag: 8, Bytes: []byte{0x2a, 0x03}}})
+		require.NoError(t, err)
+		facts := factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: other}}})})
+		require.Equal(t, "names of another kind", facts["names"])
+		require.Equal(t, "None", facts["subject"])
+	})
+
+	t.Run("a request that cannot be parsed says so", func(t *testing.T) {
+		facts := factsOf(t, certificatesv1.CertificateSigningRequestSpec{Request: []byte("-----BEGIN CERTIFICATE REQUEST-----\nbm90\n-----END CERTIFICATE REQUEST-----\n"), Username: "kubernetes-admin"})
+		for _, name := range []string{"subject", "groups", "names"} {
+			require.Equal(t, "Cannot be read: not a certificate signing request", facts[name], name)
+		}
+		require.Equal(t, "kubernetes-admin", facts["requestor"])
+		require.Equal(t, "The signer's default", facts["duration"])
+	})
+
+	t.Run("cert-manager's, which may ask to be an authority", func(t *testing.T) {
+		binding, client, dynamic, _ := certificateRequestFixture(t)
+		object, err := dynamic.Resource(binding.GVR).Namespace("team").Get(context.Background(), "tls-1", metav1.GetOptions{})
+		require.NoError(t, err)
+		require.NoError(t, unstructured.SetNestedField(object.Object, base64.StdEncoding.EncodeToString(certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "ca"}})), "spec", "request"))
+		require.NoError(t, unstructured.SetNestedField(object.Object, true, "spec", "isCA"))
+		require.NoError(t, unstructured.SetNestedField(object.Object, "2160h", "spec", "duration"))
+		require.NoError(t, unstructured.SetNestedField(object.Object, "system:serviceaccount:team:app", "spec", "username"))
+		_, err = dynamic.Resource(binding.GVR).Namespace("team").Update(context.Background(), object, metav1.UpdateOptions{})
+		require.NoError(t, err)
+
+		result, err := askCertificate(t, client, binding, certificateFacts, "tls-1", teamScope, map[string]any{})
+		require.NoError(t, err)
+		require.Equal(t, "ca", result.Map["subject"].String)
+		require.Equal(t, "digital signature, key encipherment (default), certificate authority", result.Map["usages"].String)
+		require.Equal(t, "2160h", result.Map["duration"].String)
+		require.Equal(t, "system:serviceaccount:team:app", result.Map["requestor"].String)
+	})
+}
+
+// The host's question lists what an action was given: the decision takes what the request asks for, and refuses anything else than it reads itself.
+func TestACertificateDecisionIsOfWhatItsQuestionSaid(t *testing.T) {
+	spec := certificatesv1.CertificateSigningRequestSpec{Request: certificateRequestPEM(t, x509.CertificateRequest{Subject: pkix.Name{CommonName: "jane", Organization: []string{"system:masters"}}}), Username: "kubernetes-admin"}
+	said := map[string]any{"resourceVersion": "7", "subject": "jane", "groups": "system:masters", "names": "None", "requestor": "kubernetes-admin", "warning": "system:masters: full control of the cluster, which no role can take away"}
+
+	binding, client, kube := signingRequestOf(spec)
+	for name, wrong := range map[string]any{"subject": "john", "groups": "dev", "names": "DNS a", "requestor": "someone", "warning": nil} {
+		input := map[string]any{}
+		for key, value := range said {
+			input[key] = value
+		}
+		if input[name] = wrong; wrong == nil {
+			delete(input, name)
+		}
+		_, err := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, input)
+		require.ErrorContains(t, err, "changed", name)
+	}
+	for _, action := range kube.Actions() {
+		require.NotEqual(t, "update", action.GetVerb())
+	}
+
+	_, err := askCertificate(t, client, binding, certificateApproveAction, "csr", nil, said)
+	require.NoError(t, err)
+	require.IsType(t, clienttesting.UpdateActionImpl{}, kube.Actions()[len(kube.Actions())-1])
+
+	for _, descriptor := range certificateApprovalDescriptors() {
+		if descriptor.ID != certificateApproveAction && descriptor.ID != certificateDenyAction {
+			continue
+		}
+		require.NotNil(t, descriptor.ParamsSchema, descriptor.ID)
+		require.Subset(t, descriptor.ParamsSchema.Required, []string{"subject", "groups", "requestor"}, descriptor.ID)
+		require.Equal(t, "Requested by", descriptor.ParamsSchema.Properties["requestor"].Title, descriptor.ID)
+	}
+}

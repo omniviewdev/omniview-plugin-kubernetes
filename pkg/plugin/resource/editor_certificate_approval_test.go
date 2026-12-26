@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -46,7 +47,19 @@ func certificateRequestFixture(t *testing.T, conditions ...any) (nativeType, *cl
 
 func askCertificate(t *testing.T, client *clients.ClientSet, binding nativeType, action, name string, scope []resourcev2.ScopeEntry, input map[string]any) (resourcev2.Value, error) {
 	t.Helper()
-	return editorAction(context.Background(), client, binding, resourcev2.ActionRequest{Action: action, Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: name, Scope: scope}}, Input: editorTestValue(t, input)})
+	reference := resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: name, Scope: scope}}
+	// A decision that is given the version alone is given what the request asks for as the page reads it, just before.
+	if (action == certificateApproveAction || action == certificateDenyAction) && len(input) == 1 {
+		facts, err := editorAction(context.Background(), client, binding, resourcev2.ActionRequest{Action: certificateFactsAction, Reference: reference, Input: editorTestValue(t, map[string]any{})})
+		require.NoError(t, err)
+		for _, fact := range decidedFacts {
+			if said, ok := facts.Map[fact]; ok {
+				input = maps.Clone(input)
+				input[fact] = said.String
+			}
+		}
+	}
+	return editorAction(context.Background(), client, binding, resourcev2.ActionRequest{Action: action, Reference: reference, Input: editorTestValue(t, input)})
 }
 
 var teamScope = []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "team"}}
