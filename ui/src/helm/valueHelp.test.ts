@@ -34,7 +34,7 @@ describe('the schema of the values of a chart', () => {
     expect(told).not.toContain('changeme');
   });
 
-  it.each([['database.url', '"postgres://u:changeme@db/x"'], ['config', '{"auth":{"password":"changeme"}}'], ['urls', '["redis://:changeme@r"]'], ['password', '"changeme and more…'], ['url', '"postgres://admin:changeme-and-mo…'], ['config', '"server:\\n  password: changeme"'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"}]'], ['args', '["--requirepass","changeme"]'], ['args', '["--password=changeme"]']])('tells no default of %s, which holds a login', (path, value) => {
+  it.each([['database.url', '"postgres://u:changeme@db/x"'], ['config', '{"auth":{"password":"changeme"}}'], ['urls', '["redis://:changeme@r"]'], ['password', '"changeme and more…'], ['url', '"postgres://admin:changeme-and-mo…'], ['config', '"server:\\n  password: changeme"'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"}]'], ['args', '["--requirepass","changeme"]'], ['args', '["--password=changeme"]'], ['env', '[{"name":"DB_PASSWORD","value":"changeme"},{"na…'], ['settings', '{"a":"changeme","b…'], ['command', '["sh","-c","redis-server --requirepass changeme"]']])('tells no default of %s, which holds a login', (path, value) => {
     const told = JSON.stringify(only(field(path, { value })));
     expect(told).toContain('Default set');
     expect(told).not.toContain('changeme');
@@ -48,7 +48,7 @@ describe('the schema of the values of a chart', () => {
     }
   });
 
-  it.each([['shipping', '"fast"', 'fast'], ['args', '["--port","8080"]', '8080'], ['env', '[{"name":"MODE","value":"fast"}]', 'fast'], ['url', '"http://web:8080/a…', 'web:8080'], ['auth.password', '""', 'Default: '], ['automountServiceAccountToken', 'true', 'Default: true'], ['tokenTTL', '3600', 'Default: 3600'], ['home', '"https://example.com/a@b"', 'example.com'], ['tls.secretName', '"web-tls"', 'web-tls'], ['image.tag', '"1.2"', '1.2']])('tells the default of %s, which is no password', (path, value, text) => {
+  it.each([['shipping', '"fast"', 'fast'], ['args', '["--port","8080"]', '8080'], ['command', '["sh","-c","serve --port 8080"]', '8080'], ['about', '"a long text that was cut…', 'was cut'], ['env', '[{"name":"MODE","value":"fast"}]', 'fast'], ['url', '"http://web:8080/a…', 'web:8080'], ['auth.password', '""', 'Default: '], ['automountServiceAccountToken', 'true', 'Default: true'], ['tokenTTL', '3600', 'Default: 3600'], ['home', '"https://example.com/a@b"', 'example.com'], ['tls.secretName', '"web-tls"', 'web-tls'], ['image.tag', '"1.2"', '1.2']])('tells the default of %s, which is no password', (path, value, text) => {
     expect(JSON.stringify(only(field(path, { type: 'string', value })))).toContain(text);
   });
 
