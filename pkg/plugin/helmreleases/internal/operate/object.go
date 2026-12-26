@@ -38,8 +38,6 @@ const (
 	managedBy        = "app.kubernetes.io/managed-by"
 	releaseName      = "meta.helm.sh/release-name"
 	releaseNamespace = "meta.helm.sh/release-namespace"
-	lastApplied      = "kubectl.kubernetes.io/last-applied-configuration"
-	rolloutRevision  = "deployment.kubernetes.io/revision"
 )
 
 // object is one object that a rollback touches, as the plan knows it.
@@ -171,6 +169,16 @@ func read(info *resource.Info) (map[string]any, error) {
 	return plain(found)
 }
 
+// own is manifests.Own for an object of a kind that the cluster serves. Only where a kind has its status apart, as all built-in ones have,
+// the API server drops it from what somebody writes. Elsewhere it is a field like any other, and a manifest can state it.
+func (w *work) own(info *resource.Info, fields map[string]any) map[string]any {
+	out := manifests.Own(fields)
+	if status, ok := fields["status"]; ok && w.keepsStatus(info.Mapping.GroupVersionKind) {
+		out["status"] = status
+	}
+	return out
+}
+
 func plain(object runtime.Object) (map[string]any, error) {
 	body, err := json.Marshal(object)
 	if err != nil {
@@ -184,39 +192,6 @@ func numbers(body []byte) (map[string]any, error) {
 	decoder.UseNumber()
 	var out map[string]any
 	return out, decoder.Decode(&out)
-}
-
-// own answers an object without what the cluster writes itself, so that two states compare by what somebody asked for.
-func own(fields map[string]any) map[string]any {
-	if fields == nil {
-		return nil
-	}
-	out := maps.Clone(fields)
-	delete(out, "status")
-	if metadata, ok := out["metadata"].(map[string]any); ok {
-		metadata = maps.Clone(metadata)
-		for _, name := range []string{"managedFields", "resourceVersion", "generation", "uid", "creationTimestamp", "selfLink"} {
-			delete(metadata, name)
-		}
-		if notes, ok := metadata["annotations"].(map[string]any); ok {
-			notes = maps.Clone(notes)
-			delete(notes, lastApplied)
-			delete(notes, rolloutRevision)
-			metadata["annotations"] = notes
-		}
-		out["metadata"] = metadata
-	}
-	return out
-}
-
-// own does the same for an object of a kind that the cluster serves. Only where a kind has its status apart, as all built-in ones have,
-// the API server drops it from what somebody writes. Elsewhere it is a field like any other, and a manifest can state it.
-func (w *work) own(info *resource.Info, fields map[string]any) map[string]any {
-	out := own(fields)
-	if status, ok := fields["status"]; ok && w.keepsStatus(info.Mapping.GroupVersionKind) {
-		out["status"] = status
-	}
-	return out
 }
 
 func compiledIn(kind schema.GroupVersionKind) bool { return scheme.Scheme.Recognizes(kind) }
@@ -233,72 +208,6 @@ func (w *work) keepsStatus(kind schema.GroupVersionKind) bool {
 	return err == nil && !slices.ContainsFunc(served.APIResources, func(r metav1.APIResource) bool {
 		return r.Kind == kind.Kind && strings.HasSuffix(r.Name, "/status")
 	})
-}
-
-// normal writes an object of a manifest as the API server would: 1000m is 1 there, and stringData is data. An
-// object of a kind that is not built in stays as it is.
-func normal(fields map[string]any) map[string]any {
-	body, err := json.Marshal(fields)
-	if err != nil {
-		return fields
-	}
-	version, _ := fields["apiVersion"].(string)
-	kind, _ := fields["kind"].(string)
-	typed, err := scheme.Scheme.New(schema.FromAPIVersionAndKind(version, kind))
-	if err != nil || json.Unmarshal(body, typed) != nil {
-		return fields
-	}
-	out, err := plain(typed)
-	if err != nil {
-		return fields
-	}
-	out, _ = only(out, fields).(map[string]any)
-	out["apiVersion"], out["kind"] = fields["apiVersion"], fields["kind"]
-	if texts, ok := out["stringData"].(map[string]any); ok && kind == "Secret" {
-		data, _ := out["data"].(map[string]any)
-		data = maps.Clone(data)
-		if data == nil {
-			data = make(map[string]any)
-		}
-		for name, value := range texts {
-			text, _ := value.(string)
-			encoded, _ := json.Marshal([]byte(text)) // Bytes are base64 in JSON.
-			data[name] = strings.Trim(string(encoded), `"`)
-		}
-		delete(out, "stringData")
-		out["data"] = data
-	}
-	return own(out)
-}
-
-// only answers a value without the places that another one does not have. A typed object writes some fields that nobody
-// stated, such as a target port of 0.
-func only(value, stated any) any {
-	switch want := stated.(type) {
-	case map[string]any:
-		have, ok := value.(map[string]any)
-		if !ok {
-			return value
-		}
-		out := make(map[string]any, len(want))
-		for name := range want {
-			if inner, ok := have[name]; ok {
-				out[name] = only(inner, want[name])
-			}
-		}
-		return out
-	case []any:
-		have, ok := value.([]any)
-		if !ok || len(have) != len(want) {
-			return value
-		}
-		out := make([]any, len(want))
-		for i := range want {
-			out[i] = only(have[i], want[i])
-		}
-		return out
-	}
-	return value
 }
 
 // guess answers what an object becomes when nobody could ask the API server: what is live, with what the target
@@ -389,7 +298,7 @@ func (s *shape) seen(live map[string]any) [sha256.Size]byte {
 	}
 	metadata, _ := live["metadata"].(map[string]any)
 	notes, _ := metadata["annotations"].(map[string]any)
-	fields := own(live)
+	fields := manifests.Own(live)
 	if status, ok := live["status"]; ok && s.status {
 		fields["status"] = status
 	}

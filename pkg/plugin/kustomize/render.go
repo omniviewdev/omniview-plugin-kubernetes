@@ -49,6 +49,13 @@ type built struct {
 	// Hashed says that Kustomize put a digest behind the name.
 	Hashed bool
 	Fields map[string]any
+	// Full is the name with the digest that was cut from it. A cluster is asked for this one, and no page gets it.
+	Full string
+}
+
+// is says whether the page means this object.
+func (b built) is(wanted Object) bool {
+	return b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) && (wanted.At == 0 || b.At == wanted.At)
 }
 
 func (b built) entry() manifests.Entry { return manifests.Entry{Object: b.id(), Fields: b.Fields} }
@@ -146,7 +153,7 @@ func hideDigests(objects []built) {
 			continue
 		}
 		pairs = append(pairs, b.Name, name)
-		b.Name = name
+		b.Full, b.Name = b.Name, name
 	}
 	if len(pairs) == 0 {
 		return

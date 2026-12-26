@@ -14,6 +14,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
 	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -517,6 +518,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		}
 		if request.Action == rbacPermissionsAction {
 			return p.rbacPermissionsAction(ctx, client, binding, request)
+		}
+		if kustomize.IsAction(request.Action) {
+			return p.kustomizeAction(ctx, client, request)
 		}
 		if request.Action == namespaceSummaryAction {
 			return p.namespaceSummaryAction(ctx, client, binding, request)

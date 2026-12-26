@@ -1077,7 +1077,7 @@ func (c *client) look(former, target *resource.Info, attempt *attempt, options [
 			was.Object = former.Object.DeepCopyObject()
 		}
 		again.Object = info.Object.DeepCopyObject()
-		if after, err := c.x.reads.try(was, again, options); err != nil || !equal(own(live), own(after)) {
+		if after, err := c.x.reads.try(was, again, options); err != nil || !equal(manifests.Own(live), manifests.Own(after)) {
 			return ""
 		}
 		if attempt.missing {

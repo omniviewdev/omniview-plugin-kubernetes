@@ -55,6 +55,19 @@ export const changeIn = (fields: Fields): Change => ({
 export type Comparison = { readonly change?: Change | undefined; readonly problems: readonly Problem[] };
 export const comparisonIn = (body: unknown): Comparison | undefined => { const fields = members(body), change = members(fields?.change), problems = fields && problemsIn(fields); return problems && (change || problems.length) ? { problems, change: problems.length ? undefined : change && changeIn(change) } : undefined; };
 
+/** An object of the files, and how the cluster has it. A state that this page does not know is no difference and no match. */
+export type LiveObject = ChangedObject & { readonly state: string; readonly owner?: string | undefined };
+/** `matches`: so many have all that the files say. `more` were not looked at. `homeless` need a namespace that nobody named, and until then nothing was read. */
+export type Live = { readonly objects: readonly LiveObject[]; readonly matches: number; readonly more: number; readonly homeless: number; readonly namespaces: readonly string[]; readonly at: string };
+export type LiveAnswer = { readonly live?: Live | undefined; readonly problems: readonly Problem[] };
+export const liveIn = (body: unknown): LiveAnswer | undefined => {
+  const fields = members(body), live = members(fields?.live), problems = fields && problemsIn(fields);
+  return problems && (live || problems.length) ? { problems, live: problems.length || !live ? undefined : {
+    matches: count(live.matches), more: count(live.more), homeless: count(live.homeless), namespaces: texts(live.namespaces), at: new Date().toISOString(),
+    objects: each(live.objects, item => { const object = objectIn(item); return object && { ...object, state: textOf(item.state) ?? '', owner: textOf(item.owner), fields: each(item.fields, fieldIn), more: count(item.more), renamed: item.renamed === true }; }),
+  } } : undefined;
+};
+
 const states = ['changes', 'nothing', 'with', 'failed', 'alone', 'unknown'] as const;
 /** What one entry does. A state that this page does not know is unknown. */
 export type Step = Entry & { readonly state: (typeof states)[number]; readonly before: boolean; readonly with?: Entry | undefined; readonly change: Change };

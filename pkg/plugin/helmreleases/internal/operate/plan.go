@@ -810,7 +810,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		marked(o.target, w.key.Name, w.key.Namespace)
 		var before map[string]any
 		if o.former != nil {
-			before = w.own(o.former, normal(stated[o]))
+			before = w.own(o.former, manifests.Normal(stated[o]))
 		}
 		wanted, err := plain(o.target.Object)
 		if err != nil {
@@ -824,7 +824,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		after, err := w.dry.tryFirst(from, o.target, updateOptions(w.onServer, w.takesFields()))
 		if o.tried = err == nil; !o.tried {
 			refusals[i] = explain(err, w.where(o))
-			after, _ = guess(w.own(o.target, live), before, w.own(o.target, normal(wanted))).(map[string]any)
+			after, _ = guess(w.own(o.target, live), before, w.own(o.target, manifests.Normal(wanted))).(map[string]any)
 		}
 		afters[i] = w.own(o.target, after)
 		o.after, o.before = afters[i], w.statable(o, before)
@@ -908,7 +908,7 @@ func (w *work) statable(o *object, before map[string]any) map[string]any {
 	if err != nil {
 		return before
 	}
-	out, _ := only(before, alone).(map[string]any)
+	out, _ := manifests.Only(before, alone).(map[string]any)
 	return out
 }
 

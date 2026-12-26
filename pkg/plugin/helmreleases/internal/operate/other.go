@@ -298,7 +298,7 @@ func (w *work) provesHook(h *hook) bool {
 			e := entries[0]
 			kind := gvkOf(e.APIVersion, e.Kind).GroupKind()
 			at := h.place()
-			return (at == place(kind, e.Namespace, e.Name) || e.Namespace == "" && at == place(kind, w.key.Namespace, e.Name)) && manifests.Holds(normal(h.is), normal(e.Fields))
+			return (at == place(kind, e.Namespace, e.Name) || e.Namespace == "" && at == place(kind, w.key.Namespace, e.Name)) && manifests.Holds(manifests.Normal(h.is), manifests.Normal(e.Fields))
 		})
 	})
 }

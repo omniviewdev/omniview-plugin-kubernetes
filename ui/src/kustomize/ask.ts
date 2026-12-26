@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
-import { askPlugin, members } from '../helm';
+import { askPlugin, members, type Subject } from '../helm';
 
 import type { Folder } from './facts';
 
@@ -11,25 +11,25 @@ const PAUSE = 1500;
 const paused = (signal: AbortSignal) => new Promise<void>(go => { const timer = setTimeout(go, PAUSE); signal.addEventListener('abort', () => { clearTimeout(timer); go(); }, { once: true }); });
 const isBusy = (body: unknown) => { const problems = members(body)?.problems; return Array.isArray(problems) && problems.some(problem => members(problem)?.code === 'busy'); };
 
-/** Asks the plugin itself. When others are before it, it asks again until somebody stops it: that is no answer. */
-export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal: AbortSignal): Promise<Answer<T>> {
+/** Asks the plugin itself, or what it knows of a cluster. When others are before it, it asks again until somebody stops it: that is no answer. */
+export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal: AbortSignal, subject?: Subject): Promise<Answer<T>> {
   for (;;) {
     let busy = false, value: T | undefined;
-    const { fault } = await askPlugin(plugin, action, input, body => { busy = isBusy(body); value = busy ? undefined : read(body); return true; }, signal);
+    const { fault } = await askPlugin(plugin, action, input, body => { busy = isBusy(body); value = busy ? undefined : read(body); return true; }, signal, subject);
     if (signal.aborted) return {};
     if (!busy) return { value, fault: fault?.text ?? (value === undefined ? 'Answer not verified' : undefined) };
     await paused(signal);
   }
 }
 /** The answer to one question. The one before stays while a person has it asked again (`turn`), and goes with another question. While it is `paused` nothing is asked. */
-export function useAnswer<T>(plugin: string, action: string, input: Input | undefined, read: (body: unknown) => T | undefined, turn: unknown, paused = false): Answer<T> & { readonly reading: boolean; /** The newest answer to it that there was, also when a later try fails. */ readonly last?: T | undefined } {
-  const key = input && JSON.stringify(input), asked = useMemo(() => key ? { key, turn } : undefined, [key, turn]), [held, hold] = useState<{ readonly of: { readonly key: string }; readonly answer: Answer<T>; readonly last?: T | undefined }>();
+export function useAnswer<T>(plugin: string, action: string, input: Input | undefined, read: (body: unknown) => T | undefined, turn: unknown, { paused = false, about, subject }: { /** What tells it from the same question to another one. */ readonly about?: string | undefined; readonly paused?: boolean; /** Of whom it is asked, where that is a cluster. The same object while it is the same one. */ readonly subject?: Subject | undefined } = {}): Answer<T> & { readonly reading: boolean; /** The newest answer to it that there was, also when a later try fails. */ readonly last?: T | undefined } {
+  const key = input && JSON.stringify([about, input]), asked = useMemo(() => key ? { key, turn } : undefined, [key, turn]), [held, hold] = useState<{ readonly of: { readonly key: string }; readonly answer: Answer<T>; readonly last?: T | undefined }>();
   useEffect(() => {
     if (!asked || paused) return;
     const controller = new AbortController(), { signal } = controller;
-    void ask(plugin, action, JSON.parse(asked.key) as Input, read, signal).then(answer => { if (!signal.aborted) hold(before => ({ of: asked, answer, last: answer.value ?? (before?.of.key === asked.key ? before.last : undefined) })); });
+    void ask(plugin, action, (JSON.parse(asked.key) as [unknown, Input])[1], read, signal, subject).then(answer => { if (!signal.aborted) hold(before => ({ of: asked, answer, last: answer.value ?? (before?.of.key === asked.key ? before.last : undefined) })); });
     return () => { controller.abort(); };
-  }, [plugin, action, asked, read, paused]);
+  }, [plugin, action, asked, read, paused, subject]);
   return { ...(held && held.of.key === key ? held.answer : undefined), last: held && held.of.key === key ? held.last : undefined, reading: !paused && asked !== undefined && held?.of !== asked };
 }
 /** A number that grows when a person comes back to the window: the settings are in another one. */

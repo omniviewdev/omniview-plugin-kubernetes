@@ -7,6 +7,8 @@ type Tone = 'error' | 'attention';
 /** `broken`: Kustomize refuses it too. `unrendered`: only this page does not render it, as it asks no server, runs nothing of a folder, reads nothing outside of it and has limits. */
 export type Standing = 'broken' | 'unrendered' | 'unknown';
 const refused = (word: string) => ({ word, standing: 'broken' }) as const, ours = (word: string, retry = false) => ({ word, standing: 'unrendered', retry }) as const;
+/** What a cluster did not tell. It says nothing of the files. */
+const silent = (word: string, retry = false) => ({ word, standing: 'unknown', retry }) as const;
 type Verdict = { readonly word: string; readonly standing: Standing; /** A second try can end otherwise. */ readonly retry?: boolean };
 const codes: Readonly<Record<string, Verdict>> = {
   missing: refused('Missing'), unreadable: refused('No access'), restricted: refused('Outside its kustomization'),
@@ -14,6 +16,7 @@ const codes: Readonly<Record<string, Verdict>> = {
   target: refused('No match'), duplicate: refused('Added twice'), build: refused('Does not build'),
   remote: ours('Remote base'), helm: ours('Helm chart'), function: ours('Function'), outside: ours('Outside the folder'), large: ours('Too large'), wide: ours('Too wide'), deep: ours('Too many levels'), objects: ours('Too many objects'), output: ours('Too much output'),
   time: ours('Took too long', true), memory: ours('Too much memory', true), crash: ours('Stopped', true), busy: ours('Others first', true),
+  denied: silent('No access'), noLogin: silent('Needs sign-in'), unserved: silent('Kind not served'), unread: silent('No answer', true), absent: silent('Not there'), newName: silent('New name'),
 };
 const unknown: Verdict = { word: 'Unknown', standing: 'unknown', retry: true };
 export const standingFaces = { broken: { role: 'error', label: 'Broken' }, unrendered: { role: 'attention', label: 'Not rendered' }, unknown: { role: 'attention', label: 'Unknown' } } as const satisfies Record<Standing, { readonly role: Tone; readonly label: string }>;
