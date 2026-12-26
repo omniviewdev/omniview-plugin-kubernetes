@@ -7,6 +7,7 @@ import { podSpecOf } from '../../podspec/object';
 import type { TemplateSubject } from '../../podspec/subject';
 import type { KindDetail, KindSessionInput, KindSessions } from '../definition';
 import { jobOverview } from '../jobs/detail';
+import { connectionState } from '../state';
 import { hostRecord } from '../testing';
 
 import type { KindOverview } from './overview';
@@ -319,6 +320,15 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   it('keeps the object beside a failure that came after it', () => {
     const after = state({ failure: { kind: 'unreachable' } });
     expect(after).toEqual({ kind: 'failed', message: 'The cluster did not answer.', retry: expect.any(Function) });
+  });
+
+  it('says why a connection did not start, with a Retry', () => {
+    const failed = connectionState('error', 'kubelogin not found.');
+    if (failed === undefined) {
+      throw new Error('a state expected');
+    }
+
+    expect(state({ state: failed, record: undefined })).toEqual({ kind: 'failed', message: 'kubelogin not found.', retry: expect.any(Function) });
   });
 
   it('says of a silent server what the list says: the runtime\'s sentence, which names it and says since when', () => {

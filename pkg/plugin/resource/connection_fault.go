@@ -85,11 +85,13 @@ func startFault(err error) error {
 		return nil
 	}
 	var program *kubeauth.NotStarted
-	if errors.As(err, &program) { // no code of a login: there is none that a person could make
+	if errors.As(err, &program) {
+		said := program.Name + " can't be run."
 		if program.Missing {
-			return &resourcev2.ResourceOperationError{Code: "NOT_FOUND", Message: program.Name + " not found.", Err: err}
+			said = program.Name + " not found."
 		}
-		return &resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: program.Name + " can't be run.", Err: err}
+		// Neither the code of a login, since no person could make one, nor NOT_FOUND: that is a connection that is gone, and its pages offer no Retry.
+		return &resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: said, Err: err}
 	}
 	if diag.LoginFailed(err) {
 		return &resourcev2.ResourceOperationError{Code: "UNAUTHORIZED", Message: signInAgain, Err: err}

@@ -249,7 +249,7 @@ func TestAStartNamesTheLoginProgramThatCannotBeStarted(t *testing.T) {
 		require.ErrorAs(t, f.start(t.Context()), &said)
 		return resourcev2.ResourceOperationError{Code: said.Code, Message: said.Message}
 	}
-	require.Equal(t, resourcev2.ResourceOperationError{Code: "NOT_FOUND", Message: "kubelogin not found."}, fault())
+	require.Equal(t, resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: "kubelogin not found."}, fault())
 	require.NoError(t, os.WriteFile(program, []byte("#!/bin/sh\necho 'words of the program' >&2; exit 1\n"), 0o600))
 	require.Equal(t, resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: "kubelogin can't be run."}, fault())
 	require.NoError(t, os.Chmod(program, 0o700))
