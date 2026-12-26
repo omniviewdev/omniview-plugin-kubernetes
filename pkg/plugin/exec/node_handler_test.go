@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	osexec "os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -210,16 +212,16 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 	require.Regexp(t, "^omniview-node-shell-[0-9a-f]{8}$", sent.Name)
 	body, err := json.Marshal(sent)
 	require.NoError(t, err)
-	assert.JSONEq(t, strings.Replace(`{"metadata": {"name": "NAME",
+	assert.JSONEq(t, strings.Replace(strings.Replace(`{"metadata": {"name": "NAME",
 		"labels": {"app.kubernetes.io/managed-by": "omniview", "omniview/node-shell": "true"}},
 		"spec": {"nodeName": "worker-1", "hostPID": true, "hostNetwork": true, "restartPolicy": "Never",
 			"automountServiceAccountToken": false, "enableServiceLinks": false, "activeDeadlineSeconds": 14400,
 			"terminationGracePeriodSeconds": 0, "tolerations": [{"operator": "Exists"}],
 			"containers": [{"name": "debug", "image": "alpine:3.22", "imagePullPolicy": "IfNotPresent", "stdin": true, "tty": true,
 				"terminationMessagePolicy": "FallbackToLogsOnError",
-				"command": ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash"],
+				"command": ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash", "-c", WAITS],
 				"securityContext": {"privileged": true}, "resources": {}}]},
-		"status": {}}`, "NAME", sent.Name, 1), string(body))
+		"status": {}}`, "NAME", sent.Name, 1), "WAITS", strconv.Quote(nodeShellWaits(nodeShellMark(sent.Name), 300)), 1), string(body))
 	assert.Equal(t, []string{"delete omniview-shell", "create omniview-shell", "delete omniview-shell"}, changes(kube)) // the ended Pod, then this shell's own
 	assert.ElementsMatch(t, []string{running, elsewhere}, podNames(t, kube))
 	assert.Equal(t, []error{nil, nil}, done, "a delete ran on a context that was already done")
@@ -870,30 +872,113 @@ func TestAPodThatIsMadeAfterItsCreateWasGivenUpIsDeleted(t *testing.T) {
 	}
 }
 
-// Nobody waits for ever. A Pod that never came leaves its record, and the next connection looks for it again.
-func TestALostPodThatNeverComesIsLeftToTheNextConnection(t *testing.T) {
-	defer func(pause, last time.Duration) { lostPodPause, lostPodFor = pause, last }(lostPodPause, lostPodFor)
-	lostPodPause, lostPodFor = time.Millisecond, 20*time.Millisecond
-	records(t)
-	var name string
-	kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
-	kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
-		name = action.(clienttesting.CreateAction).GetObject().(*corev1.Pod).Name
-		return true, nil, errors.New("EOF")
-	})
-	lines, err := told(t, &clients.ClientSet{KubeClient: kube}, nil, false)
-	require.NoError(t, err)
-	assert.Equal(t, "May have started · "+name+" · kube-system", lines[0])
-	FinishNodeShells(t.Context())
-	left := recordedNames(t)
-	require.Len(t, left, 1)
+// After some minutes the person is told that a Pod may be left. The search goes on while the connection does, and takes the word back.
+func TestALostPodIsToldAfterAWhileAndTheAlertGoesWithIt(t *testing.T) {
+	for name, tc := range map[string]struct{ comes, stopped, stopsInACall bool }{
+		"it comes late": {comes: true}, "it never comes": {}, "the connection stops": {stopped: true}, "the connection stops during a delete": {stopped: true, stopsInACall: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			defer func(pause, told, last time.Duration) { lostPodPause, lostPodFor, lostRecordFor = pause, told, last }(lostPodPause, lostPodFor, lostRecordFor)
+			lostPodPause, lostPodFor, lostRecordFor = time.Millisecond, 5*time.Millisecond, 100*time.Millisecond
+			records(t)
+			late := make(chan *corev1.Pod, 1)
+			kube := fake.NewSimpleClientset(workerNode(corev1.ConditionTrue))
+			native := &clients.ClientSet{KubeClient: kube}
+			lease, end := context.WithCancel(t.Context()) // it ends with the shell, and the connection stays
+			defer end()
+			var told atomic.Bool
+			said, before := &raised{onAlert: func() {
+				<-lease.Done()
+				told.Store(true)
+				if tc.comes {
+					assert.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), <-late, "omniview-shell"))
+				}
+			}}, alerts
+			alerts = said
+			defer func() { alerts = before }()
+			kube.PrependReactor("create", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				late <- action.(clienttesting.CreateAction).GetObject().(*corev1.Pod)
+				if tc.stopped && !tc.stopsInACall {
+					native.ShutdownInformers()
+					end()
+				}
+				return true, nil, errors.New("EOF")
+			})
+			var after atomic.Int32 // the deletes that began after the person was told
+			kube.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+				if told.Load() && after.Add(1) == 1 && tc.stopsInACall {
+					native.ShutdownInformers()
+				}
+				return false, nil, nil
+			})
+			key := nodewait.Key{Connection: "kind", Terminal: "late-" + name}
+			pending, ok := nodewait.Expect(key)
+			require.True(t, ok)
+			defer pending.Release()
+			go func() {
+				_, _ = nodewait.Confirm(t.Context(), key, nodewait.Start{Image: "alpine:3.22", Namespace: "omniview-shell"})
+			}()
+			_, w, err := os.Pipe()
+			require.NoError(t, err)
+			defer func() { _ = w.Close() }()
 
-	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
-	assert.Equal(t, left, recordedNames(t), "it was asked for a moment ago, so not there is not never")
-	require.NoError(t, kube.Tracker().Create(corev1.SchemeGroupVersion.WithResource("pods"), runningPod(strings.TrimPrefix(name, debugPodPrefix), "u1"), "kube-system"))
-	require.NoError(t, sweepLeft(t.Context(), "kind", kube.CoreV1()))
-	assert.Empty(t, podNames(t, kube))
-	assert.Empty(t, recordedNames(t))
+			require.NoError(t, runNodeShell(lease, &types.PluginContext{Context: t.Context(), PluginConfig: nodeShellProvider(t, customShell)}, native, "kind", "worker-1", nodeUID, pending, w, attachedTab(), func() {}))
+			end()
+			FinishNodeShells(t.Context())
+
+			liveShells.Range(func(name, _ any) bool { t.Errorf("%v is still looked for", name); return true })
+			require.Len(t, said.alerts, 1)
+			assert.Equal(t, "Node shell Pod may be left on node worker-1", said.alerts[0].Presentation.Title)
+			assert.Empty(t, podNames(t, kube))
+			if tc.stopped {
+				assert.Len(t, recordedNames(t), 1, "the next connect looks again")
+				assert.Empty(t, said.resolved)
+				assert.Equal(t, map[bool]int32{false: 0, true: 1}[tc.stopsInACall], after.Load(), "it stops with the connection")
+				return
+			}
+			assert.Empty(t, recordedNames(t))
+			assert.Equal(t, []string{said.alerts[0].Key}, said.resolved)
+		})
+	}
+}
+
+// The Pod ends itself where no shell came, and the shell says that it is there before anything else.
+func TestTheShellMarksItsPodSoThatItDoesNotEnd(t *testing.T) {
+	if _, err := osexec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	mark := filepath.Join(t.TempDir(), "mark")
+	bash, err := osexec.LookPath("bash")
+	require.NoError(t, err)
+	waits := func(mark string) *osexec.Cmd {
+		run := osexec.Command(bash, "-c", strings.ReplaceAll(nodeShellWaits(mark, 1), "exec /bin/bash", "exec echo stays"))
+		run.Env = []string{"PATH=/of/the/image"}
+		return run
+	}
+	out, err := waits(mark).CombinedOutput()
+	require.NoError(t, err)
+	assert.Empty(t, string(out), "nobody came")
+
+	argv := nodeShellArgv(mark)
+	argv[2] = strings.Replace(argv[2], podShellScript, "echo opened", 1)
+	out, err = osexec.Command(argv[0], argv[1:]...).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "opened\n", string(out))
+	out, err = waits(mark).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "stays\n", string(out))
+	assert.NoFileExists(t, mark)
+
+	// A node that lets nobody write there has its shell as before, and the Pod does not end itself.
+	nowhere := filepath.Join(t.TempDir(), "no folder", "mark")
+	argv = nodeShellArgv(nowhere)
+	argv[2] = strings.Replace(argv[2], podShellScript, "echo opened", 1)
+	out, err = osexec.Command(argv[0], argv[1:]...).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "opened\n", string(out))
+	out, err = waits(nowhere).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "stays\n", string(out))
 }
 
 // A server that gave up on its store answers 500, and the store can still take the Pod after that.
@@ -930,8 +1015,8 @@ func TestAPodThatIsStoredAfterA500IsDeleted(t *testing.T) {
 func TestALostPodThatMayNotBeDeletedIsCalledLeftOnceItIsThere(t *testing.T) {
 	for _, comes := range []bool{false, true} {
 		t.Run(strconv.FormatBool(comes), func(t *testing.T) {
-			defer func(pause, last time.Duration) { lostPodPause, lostPodFor = pause, last }(lostPodPause, lostPodFor)
-			lostPodPause, lostPodFor = time.Millisecond, 50*time.Millisecond
+			defer func(pause, told, last time.Duration) { lostPodPause, lostPodFor, lostRecordFor = pause, told, last }(lostPodPause, lostPodFor, lostRecordFor)
+			lostPodPause, lostPodFor, lostRecordFor = time.Millisecond, 50*time.Millisecond, 60*time.Millisecond
 			records(t)
 			said, before := &raised{}, alerts
 			alerts = said
@@ -954,8 +1039,9 @@ func TestALostPodThatMayNotBeDeletedIsCalledLeftOnceItIsThere(t *testing.T) {
 			assert.NotContains(t, strings.Join(lines, "\n"), "left running")
 			assert.Contains(t, lines[1], "Not known whether a Pod is left on worker-1 · remove it with: kubectl delete pod "+late.Name)
 			FinishNodeShells(t.Context())
-			assert.Len(t, said.alerts, map[bool]int{false: 0, true: 1}[comes])
-			assert.Len(t, recordedNames(t), 1)
+			require.Len(t, said.alerts, 1)
+			assert.Equal(t, map[bool]string{false: "Node shell Pod may be left on node worker-1", true: "Privileged Pod left on node worker-1"}[comes], said.alerts[0].Presentation.Title)
+			assert.Len(t, recordedNames(t), map[bool]int{false: 0, true: 1}[comes], "one that never came is no Pod to remember")
 		})
 	}
 }
