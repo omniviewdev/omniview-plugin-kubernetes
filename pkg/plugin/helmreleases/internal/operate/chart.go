@@ -165,7 +165,7 @@ func (w *work) fetch() ([]byte, bool, error) {
 		return nil, true, nil
 	}
 	asked := u.Source.ChartRef
-	asked.Hub = u.Source.Kind == FromHub
+	asked.Hub, asked.Digest = u.Source.Kind == FromHub, u.Source.Digest
 	found, err := u.charts.Chart(w.ctx, asked)
 	if err != nil {
 		return nil, false, err

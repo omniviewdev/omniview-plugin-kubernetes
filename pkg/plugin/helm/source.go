@@ -63,7 +63,7 @@ func FetchChart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 		return host.Package{}, chartRefusal("CONFLICT", "repository", "Source changed")
 	}
 	if registry.IsOCI(entry.URL) {
-		return fetchFromRegistry(ctx, file, entry, nil, strings.TrimSuffix(entry.URL, "/")+"/"+ref.Chart, ref.Version, ref.Repository)
+		return fetchFromRegistry(ctx, file, entry, nil, strings.TrimSuffix(entry.URL, "/")+"/"+ref.Chart, ref.Version, Origin(sourceList.Title(entry), entry.URL))
 	}
 	index, configured, err := loadConfiguredIndex(ctx, ref.Repository)
 	if err != nil {
@@ -100,7 +100,7 @@ func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref h
 		if sourceList.Stranger(entry) {
 			index = nobody
 		}
-		return fetchFromRegistry(ctx, file, nil, index, reference, ref.Version, ref.Repository)
+		return fetchFromRegistry(ctx, file, nil, index, reference, ref.Version, Origin(sourceList.Title(entry), entry.URL))
 	}
 	if digest == "" && strings.HasPrefix(strings.ToLower(entry.URL), "https:") && strings.HasPrefix(strings.ToLower(address), "http:") {
 		return host.Package{}, resource.NewError("UNSUPPORTED", "The index names this package over http without a digest, so nobody can tell whether it is the right one. Nothing was fetched.")
@@ -109,11 +109,19 @@ func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref h
 	if err != nil {
 		return host.Package{}, err
 	}
-	out.Origin = sourceList.Title(entry)
+	out.Origin = Origin(sourceList.Title(entry), entry.URL)
 	if digest = strings.TrimPrefix(strings.ToLower(digest), "sha256:"); digest != "" {
 		out.Digest = "sha256:" + digest
 	}
 	return out, nil
+}
+
+// Origin says where a chart is from: the name of its source and the host behind it, because anybody can choose a name.
+func Origin(name, address string) string {
+	if at, err := neturl.Parse(address); err == nil && at.Host != "" {
+		return name + " · " + strings.ToLower(at.Host)
+	}
+	return name
 }
 
 func chartRefusal(code, field, text string) error {

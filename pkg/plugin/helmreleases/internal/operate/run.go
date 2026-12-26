@@ -545,7 +545,7 @@ func (r *Run) Object() map[string]any {
 	switch p.op {
 	case upgrades:
 		out["base"], out["rollback"] = int64(p.base.revision), nil
-		out["chart"] = map[string]any{"name": p.chart.Name, "from": p.chart.from.version, "to": p.chart.Version}
+		out["chart"] = map[string]any{"name": p.chart.Name, "from": p.chart.from.version, "to": p.chart.Version, "origin": p.chart.origin}
 		if r.undo != nil {
 			out["rollback"] = r.undo.Object()
 		}

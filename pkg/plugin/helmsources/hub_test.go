@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -24,8 +25,11 @@ func hubWorld(t *testing.T) (w *world, chosen *[]string) {
 	server := repository(t, false)
 	to, err := neturl.Parse(server.URL)
 	require.NoError(t, err)
+	var mu sync.Mutex
 	w.m.options.Client = func(_ *repo.Entry, by *neturl.URL) (*http.Client, error) {
+		mu.Lock()
 		*chosen = append(*chosen, by.String())
+		mu.Unlock()
 		return &http.Client{Transport: steered{to}}, nil
 	}
 	return w, chosen
@@ -177,7 +181,12 @@ func TestWithoutItsFileNoAddressIsTrusted(t *testing.T) {
 func TestARegistryIsAskedForTheChartsThatWereKept(t *testing.T) {
 	w, _ := hubWorld(t)
 	listed := []string{}
-	w.m.options.Listed = func(_ context.Context, reference string) { listed = append(listed, reference) }
+	var mu sync.Mutex
+	w.m.options.Listed = func(_ context.Context, reference string) {
+		mu.Lock()
+		defer mu.Unlock()
+		listed = append(listed, reference)
+	}
 	for _, chart := range []string{"web", "db", "web"} {
 		id, err := w.m.Keep("org-"+chart, "oci://ghcr.test/org", chart)
 		require.NoError(t, err)
@@ -187,9 +196,11 @@ func TestARegistryIsAskedForTheChartsThatWereKept(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.m.refreshAll(t.Context(), nil)
 	require.NoError(t, err)
-	require.Equal(t, []string{"oci://ghcr.test/org/web", "oci://ghcr.test/org/db"}, listed)
+	require.ElementsMatch(t, []string{"oci://ghcr.test/org/web", "oci://ghcr.test/org/db"}, listed)
 	require.Equal(t, "org", w.sources()["oci:ghcr.test/org"]["name"])
 	require.False(t, w.m.Access("oci://ghcr.test/org/web").Login, "what Artifact Hub lists is public")
+	require.True(t, w.m.Access("oci://ghcr.test/org/private").Login, "a chart that a person names beside it keeps the login")
+	require.False(t, w.m.Access("oci://ghcr.test/org/private").Stranger)
 }
 
 // A version of the plugin that knows nothing of Artifact Hub writes the list as it knows it.

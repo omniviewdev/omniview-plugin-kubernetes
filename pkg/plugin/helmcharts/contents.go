@@ -1,6 +1,7 @@
 package helmcharts
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -100,8 +101,9 @@ func (m *Module) find(ctx context.Context, r ref) (place, error) {
 }
 
 // get answers a package that is held, or fetches it: once for the page of a chart, its values and the plans with it.
-// What the page needs besides is read in a process of its own, for one that describes.
-func (m *Module) get(ctx context.Context, is place, describes bool) (*opened, error) {
+// What the page needs besides is read in a process of its own, for one that describes. current has a package fetched again
+// when its source states no digest and it is not the one of this digest: another one can have the same version by now.
+func (m *Module) get(ctx context.Context, is place, describes, current bool, digest string) (*opened, error) {
 	s := m.packages.slot(is)
 	select {
 	case s.busy <- struct{}{}:
@@ -112,11 +114,12 @@ func (m *Module) get(ctx context.Context, is place, describes bool) (*opened, er
 	m.packages.mu.Lock()
 	held := s.opened
 	m.packages.mu.Unlock()
-	if held != nil && time.Since(held.at) <= packageFor && (held.what != nil || !describes) {
+	usable := held != nil && time.Since(held.at) <= packageFor && (!current || is.digest != "" || digest != "" && (digest == held.sum || digest == held.ManifestDigest))
+	if usable && (held.what != nil || !describes) {
 		return held, nil
 	}
 	next := &opened{}
-	if held != nil && time.Since(held.at) <= packageFor {
+	if usable {
 		*next = *held
 	} else {
 		found, err := m.fetch(ctx, is)
@@ -160,7 +163,7 @@ func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
 	if err != nil {
 		return nil, err
 	}
-	held, err := m.get(ctx, is, true)
+	held, err := m.get(ctx, is, true, false, "")
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +177,7 @@ func (m *Module) open(ctx context.Context, r ref) (*opened, error) {
 }
 
 // Chart answers a package for a plan, which compares the digests itself. It is the one that the page of the chart shows,
-// as long as that is held.
+// as long as that is held and the plan or the source names its digest.
 func (m *Module) Chart(ctx context.Context, r host.ChartRef) (host.Package, error) {
 	if r.Hub {
 		return m.hubChart(ctx, r)
@@ -187,7 +190,7 @@ func (m *Module) Chart(ctx context.Context, r host.ChartRef) (host.Package, erro
 	if err != nil {
 		return helm.FetchChart(ctx, r) // It says why there is none in the words of a plan.
 	}
-	held, err := m.get(ctx, is, false)
+	held, err := m.get(ctx, is, false, true, r.Digest)
 	if err != nil {
 		return host.Package{}, err
 	}
@@ -247,7 +250,7 @@ func (o *opened) answer(cluster string) map[string]any {
 		"files": each(p.Files, func(f chartFile) map[string]any {
 			return map[string]any{"path": f.Path, "kind": f.Kind, "size": int64(f.Size), "state": f.State}
 		}),
-		"more": more, "address": o.Address,
+		"more": more, "address": o.Address, "host": hostOf(cmp.Or(o.Repository, o.Address)),
 		"trust": map[string]any{"digest": o.sum, "stated": stated, "manifestDigest": o.ManifestDigest, "provenance": o.Signature},
 	}
 }

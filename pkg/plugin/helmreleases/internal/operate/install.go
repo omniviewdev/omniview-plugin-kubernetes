@@ -736,6 +736,9 @@ func (w *work) installAnswer(p *plan, answer map[string]any) {
 func (w *work) installInput(p *plan) {
 	delete(p.input, "from")
 	p.input["chart"], p.input["package"] = p.chart.title(), p.chart.digest
+	if p.chart.origin != "" {
+		p.input["source"] = p.chart.origin
+	}
 	var parts []string
 	if n := len(slices.DeleteFunc(slices.Clone(p.definitions), func(c *crd) bool { return c.action != create })); n != 0 {
 		parts = append(parts, count(n, "definition"))

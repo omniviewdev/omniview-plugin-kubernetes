@@ -171,7 +171,7 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "from", "result", "chart", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "from": number("The newest revision now."),
-			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "package": text("The digest of the package."), "summary": text("What the plan does."),
+			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."),
 			"deletesData": text("What holds data and is deleted."), "onFailure": text("What a rollback after a failure deletes."), "rights": text("What the release can do more than before."),
 			"accepted": accepted,
 		}),
@@ -202,7 +202,7 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "result", "chart", "package", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "result": number("The revision that is stored."),
-			"chart": text("The chart and its version."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
+			"chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
 			"clusterWide": text("What acts outside of the namespace."), "onFailure": text("What happens after a failure."), "accepted": accepted,
 		}),
 	}, {

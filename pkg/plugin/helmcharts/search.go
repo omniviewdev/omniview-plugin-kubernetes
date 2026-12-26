@@ -68,7 +68,7 @@ type searched struct {
 }
 
 func (s searched) answer() map[string]any {
-	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "mark": s.mark, "state": s.state, "charts": int64(0)}
+	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "host": hostOf(s.address), "mark": s.mark, "state": s.state, "charts": int64(0)}
 	if s.index != nil {
 		out["charts"], out["fetched"] = int64(len(s.index.charts)), s.index.at.Format(time.RFC3339)
 	}

@@ -294,6 +294,12 @@ func (m *Manager) Whole(reference string) (whole string, ok bool) {
 	return "", false
 }
 
+// speaksFor says whether a chart below the address of a registry is one of this source. Artifact Hub names a registry by the
+// charts that were installed from it, and what a person has beside them is not of its choice.
+func (c configured) speaksFor(chart string) bool {
+	return !c.stranger || len(c.charts) == 0 || len(c.charts) >= maxCharts || slices.Contains(c.charts, chart)
+}
+
 // Access is how a chart in a registry is fetched.
 type Access struct {
 	// Entry has the certificates of the closest source above it. It is nil when no source has it.
@@ -328,7 +334,7 @@ func (m *Manager) Access(reference string) Access {
 	longest := -1
 	for _, source := range list {
 		place := source.place()
-		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest {
+		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest || !source.speaksFor(strings.TrimPrefix(wanted.place(), place+"/")) {
 			continue
 		}
 		found := source.entry

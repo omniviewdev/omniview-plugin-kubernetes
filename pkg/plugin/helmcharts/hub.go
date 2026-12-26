@@ -575,7 +575,7 @@ func (m *Module) hubChart(ctx context.Context, r host.ChartRef) (host.Package, e
 	if err != nil {
 		return host.Package{}, err
 	}
-	found, err := m.get(ctx, is, false)
+	found, err := m.get(ctx, is, false, true, r.Digest)
 	if err != nil {
 		return host.Package{}, err
 	}
@@ -583,10 +583,7 @@ func (m *Module) hubChart(ctx context.Context, r host.ChartRef) (host.Package, e
 		return host.Package{}, resource.NewError("UNSUPPORTED", "The address of this chart cannot be kept as a source, so nothing is installed from it.")
 	}
 	out := found.Package
-	out.Origin = r.Repository // The name that a publisher gives itself is none to trust, so its address is beside this one.
-	if host := hostOf(cmp.Or(out.Repository, out.Address)); host != "" {
-		out.Origin += " · " + host
-	}
+	out.Origin = helm.Origin(r.Repository, cmp.Or(out.Repository, out.Address)) // Not the name that a publisher gives itself.
 	return out, nil
 }
 

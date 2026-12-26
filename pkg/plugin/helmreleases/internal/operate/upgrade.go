@@ -451,6 +451,9 @@ func (w *work) upgradeAnswer(p *plan, answer map[string]any) {
 
 func (w *work) upgradeInput(p *plan) {
 	p.input["chart"] = p.chart.title()
+	if p.chart.origin != "" {
+		p.input["source"] = p.chart.origin
+	}
 	if p.chart.digest != "" {
 		p.input["package"] = p.chart.digest
 	}

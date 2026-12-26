@@ -52,6 +52,8 @@ type ChartRef struct {
 	Repository, Chart, Reference, Version string
 	// Mark tells which address the repository had when it was chosen. Another repository can take the name.
 	Mark string
+	// Digest is what the package has to be, when a person states it or looked at it. The plan compares it.
+	Digest string
 	// Hub says that Repository is the name of one on Artifact Hub.
 	Hub bool
 }

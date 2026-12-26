@@ -408,7 +408,7 @@ func TestOnePackageServesThePageAndThePlans(t *testing.T) {
 		all.Go(func() {
 			found, err := l.module.Chart(t.Context(), plan)
 			assert.NoError(t, err)
-			assert.Equal(t, []any{data, "lab", digestOf(data)}, []any{found.Data, found.Origin, found.Digest})
+			assert.Equal(t, []any{data, "lab · " + strings.TrimPrefix(server.URL, "http://"), digestOf(data)}, []any{found.Data, found.Origin, found.Digest})
 		})
 		all.Go(func() { _, err := l.ask(readAction, in); assert.NoError(t, err) })
 	}
@@ -428,6 +428,44 @@ func TestOnePackageServesThePageAndThePlans(t *testing.T) {
 
 	_, err := l.module.Chart(t.Context(), host.ChartRef{Repository: "lab", Chart: "web", Version: "9.0.0"})
 	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
+}
+
+// A chart that is built and pushed again under the same version is another one. A source that states no digest does not say so.
+func TestAPlanGetsWhatTheSourceHasNow(t *testing.T) {
+	first, second := packed(t, "web", "1.0.0", "", map[string]string{"values.yaml": "a: 1\n"}), packed(t, "web", "1.0.0", "", map[string]string{"values.yaml": "a: 2\n"})
+	var asked atomic.Int64
+	var served atomic.Pointer[[]byte]
+	served.Store(&first)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/web-1.0.0.tgz" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		asked.Add(1)
+		_, _ = w.Write(*served.Load())
+	}))
+	defer server.Close()
+	l := newLab(t)
+	l.source("lab", server.URL, meta("web", "1.0.0"))
+	plan := host.ChartRef{Repository: "lab", Chart: "web", Version: "1.0.0", Mark: helmsources.AddressMark(server.URL)}
+	digest := func(ref host.ChartRef) string {
+		found, err := l.module.Chart(t.Context(), ref)
+		require.NoError(t, err)
+		return digestOf(found.Data)
+	}
+	in := map[string]any{"source": "repo:lab", "name": "web", "version": "1.0.0"}
+	require.Equal(t, digestOf(first), l.must(readAction, in)["trust"].(map[string]any)["digest"])
+	named := plan
+	named.Digest = digestOf(first)
+	require.Equal(t, digestOf(first), digest(named))
+	require.EqualValues(t, 1, asked.Load(), "the page showed the package that the plan names")
+
+	served.Store(&second)
+	require.Equal(t, digestOf(first), digest(named), "what a person looked at is what the plan is of")
+	require.Equal(t, digestOf(second), digest(plan))
+	require.Equal(t, digestOf(second), l.must(readAction, in)["trust"].(map[string]any)["digest"])
+	require.EqualValues(t, 2, asked.Load())
+	require.Equal(t, digestOf(second), digest(named), "the plan refuses it by its digest")
 }
 
 func TestPackagesAreHeldWithinABound(t *testing.T) {

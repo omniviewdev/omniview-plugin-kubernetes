@@ -114,6 +114,7 @@ func TestAnInstallDoesWhatItsPlanSays(t *testing.T) {
 			expect(t, l.wrote(), []string(nil))
 			expect(t, plan["counts"], map[string]any{create: int64(3), existing: int64(0), unknown: int64(0)})
 			expect(t, plan["summary"], "Installs web 2.0.0 as web in shop. Creates 3, runs 2 hooks.")
+			expect(t, plan["execute"].(map[string]any)["input"].(map[string]any)["source"], "lab")
 			expect(t, plan["notes"], "Open it at <hidden>.")
 			expect(t, []any{plan["head"], plan["base"], plan["taken"], plan["result"]}, []any{nil, nil, nil, int64(1)})
 			l.ends("Complete")
