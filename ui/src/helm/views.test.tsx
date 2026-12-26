@@ -11,7 +11,7 @@ import mixedAnswer from './answers/mixed';
 import brokenAnswer from './answers/pull-broken.json';
 import storefrontAnswer from './answers/storefront.json';
 import { helmPages } from './contribution';
-import type { WorkloadTaskProps } from './host';
+import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { useNow } from './source';
@@ -53,7 +53,7 @@ vi.mock('./host', async original => ({
   useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }),
   useRecordOpen: () => undefined, useServerVersion: () => 'v1.34.0',
 }));
-const tasks: WorkloadTaskProps[] = [];
+const tasks: ObjectTaskProps[] = [];
 const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null, task => { tasks.push(task); return null; });
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
@@ -1013,6 +1013,59 @@ it('does one press on a workload at a time, says what kept it from being done, a
   press('Dismiss');
   expect(said()).not.toContain('Deployment storefront not found');
   expect(tasks).toHaveLength(before);
+});
+
+describe('the card of the addresses', () => {
+  const row = (id: number) => ({ id: `${id}`, address: `web-${id}:80`, to: 'ClusterIP', copies: `web-${id}.shop.svc:80`, forward: { namespace: 'shop', name: `web-${id}`, port: 80 } });
+  const base = () => factsFrom(storefront) as ReleaseFacts;
+  const draw = (access: ReleaseFacts['access'], more: Partial<ReleaseAct> = {}) => show(<Overview facts={{ ...base(), access }} act={{ ...way, ...more }} params={{}} />);
+
+  it('forwards the port of the row that was pressed, and not on facts that nobody vouches for', () => {
+    const forward = vi.fn(), value = { ways: [row(1), row(2)], more: 0 };
+    draw(known(value), { forward });
+    act(() => { document.querySelector<HTMLButtonElement>('button[aria-label^="Forward web-1"]')!.click(); });
+    expect(forward).toHaveBeenCalledExactlyOnceWith({ namespace: 'shop', name: 'web-1', port: 80 });
+    draw({ state: 'stale', value, since: now }, { forward });
+    expect(said()).toContain('web-1:80');
+    act(() => { for (const button of document.querySelectorAll<HTMLButtonElement>('button[aria-label^="Forward"]')) button.click(); });
+    expect(forward).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the paths of an Ingress at the press alone, copies the only address, and lists several', async () => {
+    const list = (items: readonly object[]) => ({ state: 'known', value: { items, more: 0 } });
+    const live = { ...storefrontAnswer.live, objects: [...storefrontAnswer.live.objects, { id: 'networking.k8s.io/Ingress//front', kind: 'Ingress', name: 'front', namespace: 'shop', state: 'observed', owner: 'release' }], services: list([]), ingresses: list([{ name: 'front', namespace: 'shop', manifest: true, points: [], rules: [{ host: 'shop.example', service: 'web', port: 80, secure: true, there: true, paths: 2 }] }]) };
+    host.answer = binding => ({ state: { phase: 'ready' }, data: [stored('shop', 'storefront', (binding as ReleaseBinding).representation === 'helm.release.live' ? live : storefront)] });
+    const write = vi.fn(async () => undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } });
+    tasks.length = 0;
+    show(<release.Body context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront' } }, setParams() {}, openPage() {} } as never} />);
+    expect(said()).toContain('2 paths');
+    expect(said()).not.toContain('+2 paths');
+    expect(tasks).toEqual([]);
+    const answer = async (paths: readonly string[]) => {
+      act(() => { document.querySelector<HTMLButtonElement>('button[aria-label="Copy shop.example"]')!.click(); });
+      const task = tasks.at(-1)!;
+      if (task.task !== 'paths') throw new Error(task.task);
+      expect(task).toMatchObject({ kind: 'Ingress', name: 'front', entry: { host: 'shop.example', service: 'web', port: '80' } });
+      await act(async () => { task.found(paths); task.done(); });
+    };
+    await answer(['/hook/one', '/cart']);
+    expect(write).not.toHaveBeenCalled();
+    expect(said()).toContain('https://shop.example/hook/one');
+    act(() => { document.querySelector<HTMLButtonElement>('dialog button[aria-label^="Close"]')!.click(); });
+    expect(said()).not.toContain('/hook/one');
+    await answer(['/cart']);
+    expect(write).toHaveBeenCalledExactlyOnceWith('https://shop.example/cart');
+    vi.unstubAllGlobals();
+  });
+
+  it('is not there without an address, and names the right that is missing', () => {
+    draw(known({ ways: [], more: 0 }));
+    expect(said()).not.toContain('Access');
+    draw(denied('list services in shop'));
+    expect(said()).toContain('Access');
+    expect(said()).toContain('Copy request');
+  });
 });
 
 it('asks for a newer chart by way of the connection of the page, once, and not of what was uninstalled', async () => {

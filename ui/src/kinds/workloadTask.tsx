@@ -1,4 +1,3 @@
-import type { PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { jsonToValue, runAction, type HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useRef } from 'react';
 
@@ -17,6 +16,7 @@ import { replicaSetDefinition } from './replicasets/definition';
 import { replicaSetPodCounts } from './replicasets/detail';
 import { statefulSetDefinition } from './statefulsets/definition';
 import { statefulSetPodCounts } from './statefulsets/detail';
+import { lostWords, usePatience, type TaskProps } from './taskProps';
 
 // One press on a page that is not the workload's own: its Logs or its restart. The page holds no record of the workload, and both need the one that the host has now, so it is read at the press, for as long as the press takes.
 
@@ -28,22 +28,13 @@ const kinds = {
 } as const;
 
 /** The restart that the page of a workload has too: Activity follows its rollout. `rollout-restart` tells of none. */
-const RESTART = 'restart', PATIENCE = 15_000;
+const RESTART = 'restart';
 
-export type WorkloadTaskProps = {
-  readonly plugin: string;
-  readonly connection: string;
+export type WorkloadTaskProps = TaskProps & {
   /** What the frame calls the connection. */
   readonly scope: string;
-  readonly panel: PanelHostV1 | undefined;
   readonly task: 'logs' | 'restart';
   readonly kind: keyof typeof kinds;
-  readonly namespace: string;
-  readonly name: string;
-  /** Whose the workload is, when it is not of who asks. It is asked of the record that the press acts on. */
-  readonly stranger?: ((body: unknown) => string | undefined) | undefined;
-  /** The press is over. `why`: what kept it from being done. */
-  readonly done: (why?: string) => void;
 };
 
 /** Does one task on the workload as it is now, and tells that it is over. It draws nothing. */
@@ -51,10 +42,7 @@ export function WorkloadTask({ plugin, connection, scope, panel, task, kind, nam
   const definition = kinds[kind];
   const { state, failure, currentRecord, readableRecord } = useKindObject(definition, { pluginID: plugin, connectionID: connection, namespace, name });
   const record = currentRecord ?? readableRecord, began = useRef(false);
-  const lost = record !== undefined ? undefined
-    : state.kind === 'empty' ? `${kind} ${name} not found`
-    : state.kind === 'denied' ? `No access to ${kind} ${name}`
-    : failure !== undefined || ['failed', 'unsupported', 'unreachable', 'not-found', 'needs-sign-in', 'disconnected'].includes(state.kind) ? `${kind} ${name} could not be read` : undefined;
+  const lost = record === undefined ? lostWords(kind, name, state, failure !== undefined) : undefined;
   useEffect(() => {
     if (began.current || (record === undefined && lost === undefined)) return;
     began.current = true;
@@ -77,10 +65,6 @@ export function WorkloadTask({ plugin, connection, scope, panel, task, kind, nam
       return outcome.status === 'error' ? `${kind} ${name} not restarted: ${outcome.message.replace(/\.$/, '')}` : undefined;
     }
   }, [record, lost, task, plugin, panel, definition, namespace, name, scope, connection, kind, stranger, done]);
-  // A read that never ends would hold every other press.
-  useEffect(() => {
-    const late = setTimeout(() => { if (!began.current) { began.current = true; done(`${kind} ${name} did not answer`); } }, PATIENCE);
-    return () => { clearTimeout(late); };
-  }, [kind, name, done]);
+  usePatience(began, kind, name, done);
   return null;
 }

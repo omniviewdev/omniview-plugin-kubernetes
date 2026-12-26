@@ -341,10 +341,11 @@ func (b *board) unserved(k Key) []any {
 			break
 		}
 	}
-	each(service.object.Object, func(port map[string]any) {
+	for i, value := range listAt(service.object.Object, "spec", "ports") {
+		port, _ := value.(map[string]any)
 		target := textAt(port, "targetPort")
 		if target == "" || len(out) == maxHosts {
-			return
+			continue
 		}
 		var without []string
 		for name, has := range pods {
@@ -354,9 +355,9 @@ func (b *board) unserved(k Key) []any {
 		}
 		if len(without) != 0 {
 			slices.Sort(without)
-			out = append(out, map[string]any{"port": Clip(target, maxName), "pods": int64(len(without)), "of": int64(len(pods)), "names": List(without[:min(len(without), maxHosts)])})
+			out = append(out, map[string]any{"port": Clip(target, maxName), "at": int64(i), "pods": int64(len(without)), "of": int64(len(pods)), "names": List(without[:min(len(without), maxHosts)])})
 		}
-	}, "spec", "ports")
+	}
 	return out
 }
 

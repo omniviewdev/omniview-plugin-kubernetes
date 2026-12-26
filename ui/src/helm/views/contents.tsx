@@ -26,7 +26,7 @@ export const resourceColumn = (act: ReleaseAct, connection: Connection): DataTab
 export const stateColumn = (members: readonly Member[]): DataTableColumn<Member> => ({
   id: 'state', header: 'Status', fit: 'fixed', width: stateWidth(members, 196), sortKey: member => stateOf(member).label,
   // Present, Minimum 2 or an address are facts without a verdict. A glyph on them would say nothing.
-  cell: member => { const face = stateOf(member); return face.role === 'info' ? face.label : <Word face={face} />; },
+  cell: member => { const face = stateOf(member); return face.role === 'info' ? <MiddleEllipsis tail={0}>{face.label}</MiddleEllipsis> : <Word face={face} />; },
 });
 
 /** The object of a row of differences, and the place in it. */
