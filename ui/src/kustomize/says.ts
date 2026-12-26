@@ -57,8 +57,7 @@ export function liveSaid({ change, hidden, to, by }: Pick<FieldChange, 'change' 
   switch (change) {
     case 'goes': return 'Removed by apply';
     case 'kept': return by ? `Kept · applied by ${by}` : 'Kept';
-    case 'more': return 'Has more';
-    case 'onlyLive': return hidden || to === undefined ? 'Only in the cluster' : `Only here: ${to}`;
+    case 'more': case 'onlyLive': return hidden || to === undefined ? 'Only in the cluster' : `Only in the cluster: ${to}`;
     case 'unknown': return 'Unknown field';
   }
 }

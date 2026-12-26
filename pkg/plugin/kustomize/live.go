@@ -58,7 +58,6 @@ type standing string
 
 const (
 	matches  standing = "matches"  // It has all that the files say, and nothing else but what the server writes.
-	hasMore  standing = "more"     // It has all that the files say, and something that they do not.
 	differs  standing = "differs"  // A field of the files is another one there.
 	absent   standing = "absent"   // The cluster says that it is not there.
 	newName  standing = "newName"  // The same, and its name is made of its content, so an earlier one can be there.
@@ -288,13 +287,15 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	}
 	extra := extras(tells, b, stated, is, applied, manifests.WritersOf(found.Object), l.defaultsOf(ctx, b))
 	slips, unlisted, checked := l.slips(ctx, b, stated, live)
+	if len(out.Fields)+out.More+len(extra.fields)+extra.more == 0 && !manifests.Explained(b.id(), stated, is, l.defaultsOf(ctx, b)) {
+		// Nobody can say what it is, so it is no match.
+		extra.fields = append(extra.fields, map[string]any{"path": "*", "change": manifests.HasMore, "hidden": true})
+	}
 	switch {
-	case len(slips)+len(out.Fields)+out.More != 0 || out.Renamed || extra.goes:
+	case len(slips)+len(out.Fields)+out.More+len(extra.fields)+extra.more != 0 || out.Renamed:
 		out.State = differs
 	case !checked:
 		out.State = noSchema
-	case len(extra.fields)+extra.more != 0:
-		out.State = hasMore
 	default:
 		out.State = matches
 	}
@@ -305,8 +306,6 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 type fieldsFound struct {
 	fields []any
 	more   int
-	// goes says that an apply takes something away.
-	goes bool
 }
 
 // differences are the places of the files that the cluster has otherwise. What only the cluster has is none.
@@ -356,7 +355,6 @@ func foundIn(list manifests.ThreeList) fieldsFound {
 		if f.Unsure {
 			field["unsure"] = true
 		}
-		out.goes = out.goes || f.Change == manifests.Goes
 		if f.By != "" {
 			field["by"] = f.By
 		}

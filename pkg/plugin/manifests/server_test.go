@@ -107,6 +107,10 @@ func TestWhatOnlyLooksLikeTheServerIsSaid(t *testing.T) {
 		"a Pod that stays on a lost node":   {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {}", "spec: {tolerations: [{key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute}]}", "", "spec.tolerations onlyLive"},
 		"a secret with the name of a token": {Object{APIVersion: "v1", Kind: "ServiceAccount", Name: "sa"}, "{}", "secrets: [{name: sa-token-x}]", "", "secrets[sa-token-x] onlyLive"},
 		"a selector of nothing":             {Object{APIVersion: "v1", Kind: "ReplicationController"}, "spec: {template: {metadata: {labels: {a: b}}}}", "spec: {selector: {}, template: {metadata: {labels: {a: b}}}}", "", "spec.selector onlyLive"},
+		"a second peer":                     {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {ingress: [{from: [{podSelector: {}}]}]}", "spec: {ingress: [{from: [{podSelector: {}}, {namespaceSelector: {}}]}]}", "", "spec.ingress[0].from[1].namespaceSelector onlyLive"},
+		"a rule that allows all":            {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {ingress: [{from: [{podSelector: {}}]}]}", "spec: {ingress: [{from: [{podSelector: {}}]}, {}]}", "", "spec.ingress[1] onlyLive"},
+		"a second port":                     {Object{APIVersion: "networking.k8s.io/v1", Kind: "NetworkPolicy"}, "spec: {ingress: [{ports: [{port: 80}]}]}", "spec: {ingress: [{ports: [{port: 80, protocol: TCP}, {port: 22, protocol: TCP}]}]}", "", "spec.ingress[0].ports[1].port onlyLive"},
+		"a right to everything":             {Object{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role"}, "rules: [{apiGroups: [''], resources: [pods], verbs: [get]}]", "rules: [{apiGroups: [''], resources: [pods], verbs: [get]}, {apiGroups: ['*'], resources: ['*'], verbs: ['*']}]", "", "rules[1] onlyLive"},
 		"another value":                     {Object{APIVersion: "apps/v1", Kind: "Deployment"}, oneContainer, "spec: {revisionHistoryLimit: 3, template: {spec: {hostNetwork: true, dnsPolicy: Default, containers: [{name: web, image: nginx, imagePullPolicy: Never, tty: true}]}}}", "", "spec.revisionHistoryLimit onlyLive\nspec.template.spec.containers[web].imagePullPolicy onlyLive\nspec.template.spec.containers[web].tty onlyLive\nspec.template.spec.dnsPolicy onlyLive\nspec.template.spec.hostNetwork onlyLive"},
 	} {
 		if got := moreIn(t, c.object, c.stated, c.live, c.applied, nil); got != c.want {
@@ -115,15 +119,18 @@ func TestWhatOnlyLooksLikeTheServerIsSaid(t *testing.T) {
 	}
 }
 
-func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
+type serverCase struct {
+	object       Object
+	stated, live string
+}
+
+// serverCases are objects of files, and what a server makes of each.
+func serverCases() map[string]serverCase {
 	const uid, token = "1b4e28ba-2fa1-11d2-883f-0016d3cca427", "{name: kube-api-access-abcde, projected: {defaultMode: 420, sources: [{serviceAccountToken: {path: token, expirationSeconds: 3607}}, {configMap: {name: kube-root-ca.crt, items: [{key: ca.crt, path: ca.crt}]}}, {downwardAPI: {items: [{path: namespace, fieldRef: {apiVersion: v1, fieldPath: metadata.namespace}}]}}]}}"
 	const container = "{name: web, image: nginx, imagePullPolicy: Always, terminationMessagePath: /dev/termination-log, terminationMessagePolicy: File, resources: {limits: {cpu: '1', memory: 1Gi}, requests: {cpu: '1', memory: 1Gi}}, livenessProbe: {httpGet: {path: /, port: 80, scheme: HTTP}, timeoutSeconds: 1, periodSeconds: 10, successThreshold: 1, failureThreshold: 3}, env: [{name: A, valueFrom: {fieldRef: {apiVersion: v1, fieldPath: a}}}]"
 	const asked = "{name: web, image: nginx, resources: {limits: {cpu: '1', memory: 1Gi}, requests: {cpu: '1'}}, livenessProbe: {httpGet: {port: 80}}, env: [{name: A, valueFrom: {fieldRef: {fieldPath: a}}}]}"
 	const pod = "restartPolicy: Always, dnsPolicy: ClusterFirst, schedulerName: default-scheduler, terminationGracePeriodSeconds: 30, securityContext: {}, serviceAccountName: x, serviceAccount: x"
-	for name, c := range map[string]struct {
-		object       Object
-		stated, live string
-	}{
+	return map[string]serverCase{
 		"Pod": {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {serviceAccountName: x, containers: [" + asked + "]}",
 			"spec: {" + pod + ", nodeName: n, enableServiceLinks: true, priority: 0, preemptionPolicy: PreemptLowerPriority, tolerations: [{key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 300}], volumes: [" + token + "], containers: [" + container + ", volumeMounts: [{name: kube-api-access-abcde, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}]}]}"},
 		"Deployment": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {serviceAccountName: x, volumes: [{name: c, configMap: {name: c}}], containers: [" + asked + "]}}}",
@@ -143,6 +150,13 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 		"empty places": {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {volumes: [{name: h, hostPath: {path: /x}}], containers: [{name: a}]}}}",
 			"metadata: {annotations: {}}\nspec: {template: {metadata: {creationTimestamp: null}, spec: {securityContext: {}, volumes: [{name: h, hostPath: {path: /x, type: ''}}], containers: [{name: a, resources: {}}]}}}"},
 		"webhook":                            {Object{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingWebhookConfiguration"}, "webhooks: [{name: a.test}]", "webhooks: [{name: a.test, failurePolicy: Fail, matchPolicy: Equivalent, timeoutSeconds: 10, namespaceSelector: {}, objectSelector: {}}]"},
+		"StatefulSet without a service":      {Object{APIVersion: "apps/v1", Kind: "StatefulSet"}, "spec: {}", "spec: {serviceName: ''}"},
+		"volume without a source":            {Object{APIVersion: "apps/v1", Kind: "Deployment"}, "spec: {template: {spec: {volumes: [{name: tmp}]}}}", "spec: {template: {spec: {volumes: [{name: tmp, emptyDir: {}}]}}}"},
+		"disk of a node":                     {Object{APIVersion: "v1", Kind: "PersistentVolume"}, "spec: {hostPath: {path: /x}}", "spec: {hostPath: {path: /x, type: ''}}"},
+		"probe by grpc":                      {Object{APIVersion: "v1", Kind: "Pod"}, "spec: {containers: [{name: a, startupProbe: {grpc: {port: 1}}}]}", "spec: {containers: [{name: a, startupProbe: {grpc: {port: 1, service: ''}}}]}"},
+		"EndpointSlice":                      {Object{APIVersion: "discovery.k8s.io/v1", Kind: "EndpointSlice"}, "ports: [{port: 80}]", "ports: [{port: 80, name: '', protocol: TCP}]"},
+		"Event":                              {Object{APIVersion: "v1", Kind: "Event"}, "reason: x", "{reason: x, reportingComponent: '', reportingInstance: '', source: {}}"},
+		"binding of a policy":                {Object{APIVersion: "admissionregistration.k8s.io/v1", Kind: "MutatingAdmissionPolicyBinding"}, "spec: {matchResources: {resourceRules: [{resources: [pods]}]}}", "spec: {matchResources: {matchPolicy: Equivalent, namespaceSelector: {}, objectSelector: {}, resourceRules: [{resources: [pods], scope: '*'}]}}"},
 		"scaling down":                       {Object{APIVersion: "autoscaling/v2", Kind: "HorizontalPodAutoscaler"}, "spec: {behavior: {scaleDown: {selectPolicy: Max}}}", "spec: {behavior: {scaleDown: {selectPolicy: Max, policies: [{type: Percent, value: 100, periodSeconds: 15}]}}}"},
 		"VolumeAttributesClass":              {Object{APIVersion: "storage.k8s.io/v1", Kind: "VolumeAttributesClass"}, "driverName: x", "metadata: {finalizers: [kubernetes.io/vac-protection]}\ndriverName: x"},
 		"Service whose files gave a port up": {Object{APIVersion: "v1", Kind: "Service"}, "spec: {type: NodePort, ports: [{port: 80}]}", "spec: {type: NodePort, ports: [{port: 80, protocol: TCP, nodePort: 30080}]}"},
@@ -160,7 +174,11 @@ func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
 		"ResourceClaimTemplate":     {Object{APIVersion: "resource.k8s.io/v1", Kind: "ResourceClaimTemplate"}, "spec: {spec: {devices: {requests: [{name: a, exactly: {deviceClassName: x}}]}}}", "spec: {spec: {devices: {requests: [{name: a, exactly: {deviceClassName: x, allocationMode: ExactCount, count: 1}}]}}}"},
 		"CustomResourceDefinition":  {Object{APIVersion: "apiextensions.k8s.io/v1", Kind: "CustomResourceDefinition"}, "spec: {names: {kind: Thing, plural: things}}", "spec: {conversion: {strategy: None}, names: {kind: Thing, plural: things, listKind: ThingList, singular: thing}}"},
 		"marks of a tool":           {Object{APIVersion: "v1", Kind: "ConfigMap"}, "{}", "metadata: {labels: {kustomize.toolkit.fluxcd.io/name: a, kustomize.toolkit.fluxcd.io/namespace: b}, annotations: {argocd.argoproj.io/tracking-id: x}}"},
-	} {
+	}
+}
+
+func TestWhatTheServerWritesIsNotSaid(t *testing.T) {
+	for name, c := range serverCases() {
 		if got := moreIn(t, c.object, c.stated, c.live, c.live, nil); got != "" {
 			t.Errorf("%s:\n%s", name, got)
 		}
@@ -210,5 +228,5 @@ func TestAKeyOfStringDataStays(t *testing.T) {
 // choices are what stays in the text of those kinds where the server, a controller or a tool chose something.
 var choices = map[string]string{
 	"Pod": "nodeName", "Job": "controller-uid", "HorizontalPodAutoscaler v1": "conditions", "Service": "nodePort", "Service without a selector": "ipFamilies", "Service whose files gave a port up": "nodePort", "Secret of an account": "token",
-	"Namespace": "finalizers", "PersistentVolume": "claimRef", "PersistentVolumeClaim": "storageClassName", "StatefulSet": "Pending", "marks of a tool": "tracking-id", "VolumeAttributesClass": "vac-protection", "a Pod in the network of its node": "1000",
+	"Namespace": "finalizers", "PersistentVolume": "claimRef", "PersistentVolumeClaim": "storageClassName", "marks of a tool": "tracking-id", "VolumeAttributesClass": "vac-protection", "a Pod in the network of its node": "1000",
 }
