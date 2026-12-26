@@ -38,7 +38,7 @@ type touching struct {
 
 // affects notes what a plan touches, before its objects let go of what they hold.
 func (o *Operations) affects(w *work, p *plan) {
-	if w.op == installs || len(w.objects) == 0 {
+	if w.op == installs || len(w.objects)+len(w.hooks) == 0 {
 		return
 	}
 	all := make([]manifests.Touched, len(w.objects))
@@ -59,6 +59,9 @@ func (o *Operations) affects(w *work, p *plan) {
 		all[i] = t
 	}
 	next := &touching{plan: p.id, key: p.key, expires: p.expires, what: manifests.AffectsOf(all)}
+	for _, h := range w.hooks {
+		next.what.Hook(h.id)
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.touches = append(slices.DeleteFunc(o.touches, func(t *touching) bool { return t.expires.Over() }), next)

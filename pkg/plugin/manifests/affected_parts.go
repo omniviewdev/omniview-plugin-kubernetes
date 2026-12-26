@@ -1,0 +1,461 @@
+package manifests
+
+import (
+	"encoding/json"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Every part of a change begins as not judged: an object that comes or goes, and each field of one that is changed.
+// Only a rule that has looked at exactly that part takes it off this list, with an effect or without one. So a kind or
+// a field that no rule knows is told, and never silent.
+
+// Parts of an object that comes and of one that goes. Every other part is the place of a field, as `spec/replicas`,
+// `data/color` or `annotations/example.com/note`.
+const (
+	partNew   = "+"
+	partGone  = "-"
+	partTried = "?" // The API server did not try it, so what it will be is a guess.
+	partHook  = "hook"
+)
+
+// Reasons why a part is not judged, the strongest first.
+const (
+	byRule   = "rule"   // no rule has looked at it
+	byHook   = "hook"   // a hook can do anything
+	byTrial  = "tried"  // the API server did not try it
+	byList   = "list"   // a list is missing or cut
+	byBeyond = "beyond" // somebody can name it where nobody looks
+)
+
+var reasonOrder = []string{byRule, byHook, byTrial, byList, byBeyond}
+
+// ledger is what nobody has judged yet: of each changed object the parts, with the reason.
+type ledger map[string]map[string]string
+
+func (l ledger) clone() ledger {
+	out := make(ledger, len(l))
+	for id, parts := range l {
+		out[id] = maps.Clone(parts)
+	}
+	return out
+}
+
+// settle takes parts off the list: a rule has looked at them. One that ends with `/` is everything below it.
+func (l ledger) settle(id string, parts ...string) {
+	for _, part := range parts {
+		if strings.HasSuffix(part, "/") {
+			maps.DeleteFunc(l[id], func(at, _ string) bool { return strings.HasPrefix(at, part) })
+		} else {
+			delete(l[id], part)
+		}
+	}
+	if len(l[id]) == 0 {
+		delete(l, id)
+	}
+}
+
+func (l ledger) leave(id, part, why string) {
+	if id == "" {
+		return
+	}
+	if l[id] == nil {
+		l[id] = make(map[string]string)
+	}
+	if at := slices.Index(reasonOrder, l[id][part]); at < 0 || slices.Index(reasonOrder, why) < at {
+		l[id][part] = why
+	}
+}
+
+// lacks says that a list is missing which could tell more of a part.
+func (l ledger) lacks(id, part string) {
+	if l[id] == nil {
+		l[id] = make(map[string]string)
+	}
+	l[id][part] = byList
+}
+
+// felt says that an object has an effect. What a list or another namespace could add to it is told beside it, and does
+// not make it less judged. A part without a rule stays.
+func (l ledger) felt(id string) {
+	maps.DeleteFunc(l[id], func(_, why string) bool { return why == byList || why == byBeyond || why == byTrial })
+	if len(l[id]) == 0 {
+		delete(l, id)
+	}
+}
+
+func (l ledger) fields() (out []any, more int) {
+	ids := slices.Sorted(maps.Keys(l))
+	out = make([]any, min(len(ids), maxEffects))
+	for i := range out {
+		parts := slices.Sorted(maps.Keys(l[ids[i]]))
+		first := slices.MinFunc(parts, func(a, b string) int {
+			return slices.Index(reasonOrder, l[ids[i]][a]) - slices.Index(reasonOrder, l[ids[i]][b])
+		})
+		item := map[string]any{"id": ids[i], "why": l[ids[i]][first], "more": int64(len(parts) - 1)}
+		if len(first) > 1 && first != partHook {
+			item["field"] = Clip(strings.ReplaceAll(first, "/", "."), maxName)
+		}
+		out[i] = item
+	}
+	return out, len(ids) - len(out)
+}
+
+// Fields that are looked at as one: what is in them does not matter, or a rule looks at all of it.
+var closedFields = []string{"spec/template", "spec/jobTemplate", "spec/strategy", "spec/updateStrategy", "spec/selector"}
+
+// partsOf answers what is different of an object that is changed.
+func partsOf(before, after map[string]any) (out []string) {
+	for _, marks := range []string{"labels", "annotations"} {
+		was, is := fieldsAt(before, "metadata", marks), fieldsAt(after, "metadata", marks)
+		for name := range differs(was, is) {
+			out = append(out, marks+"/"+name)
+		}
+	}
+	for name := range differs(bodyOf(before), bodyOf(after)) {
+		out = append(out, changedIn(before[name], after[name], name)...)
+	}
+	return out
+}
+
+func differs(before, after map[string]any) map[string]bool {
+	out := make(map[string]bool)
+	for name, value := range before {
+		if other, ok := after[name]; !ok || !reflect.DeepEqual(value, other) {
+			out[name] = true
+		}
+	}
+	for name := range after {
+		if _, ok := before[name]; !ok {
+			out[name] = true
+		}
+	}
+	return out
+}
+
+func changedIn(before, after any, at string) (out []string) {
+	was, one := before.(map[string]any)
+	is, two := after.(map[string]any)
+	if !one || !two || slices.Contains(closedFields, at) || strings.Count(at, "/") > 2 {
+		return []string{at}
+	}
+	for name := range differs(was, is) {
+		out = append(out, changedIn(was[name], is[name], at+"/"+name)...)
+	}
+	return out
+}
+
+// Marks that say which chart and version an object is from, and marks of Helm, kubectl and a controller for themselves.
+// Nothing else reads them, whatever the kind is.
+var ownMarks = []string{
+	"labels/helm.sh/chart", "labels/chart", "labels/heritage", "labels/app.kubernetes.io/version", "labels/app.kubernetes.io/managed-by",
+	"annotations/meta.helm.sh/release-name", "annotations/meta.helm.sh/release-namespace", "annotations/kubectl.kubernetes.io/last-applied-configuration", "annotations/deployment.kubernetes.io/revision",
+}
+
+// begins puts every part of a change on the list, and takes off what the rules for one object alone look at. What a
+// Service, a reader or a route decides is taken off where that is looked at.
+func (l ledger) begins(t *Touched) {
+	switch {
+	case !t.Changes || t.Unread:
+		return
+	case t.Before == nil:
+		l.leave(t.ID, partNew, byRule)
+	case t.After == nil:
+		l.leave(t.ID, partGone, byRule)
+	default:
+		for _, part := range partsOf(t.Before, t.After) {
+			l.leave(t.ID, part, byRule)
+		}
+	}
+	if !t.Sure && t.After != nil {
+		l.leave(t.ID, partTried, byTrial)
+	}
+	l.settle(t.ID, ownMarks...)
+	switch {
+	case t.lasts(): // Its Pods are looked at, and whether they are replaced.
+		l.settle(t.ID, partNew, partGone, "spec/replicas", "spec/template", "spec/paused", "spec/strategy", "spec/updateStrategy", "spec/minReadySeconds", "spec/progressDeadlineSeconds", "spec/revisionHistoryLimit")
+	case t.is("batch", "Job"), t.is("", "Pod"):
+		l.settle(t.ID, partNew, partGone)
+	case t.is("batch", "CronJob"): // The next run is made from what is there then.
+		l.settle(t.ID, partNew, "spec/jobTemplate", "spec/schedule", "spec/successfulJobsHistoryLimit", "spec/failedJobsHistoryLimit")
+	case t.is("policy", "PodDisruptionBudget"): // A rollout does not ask it.
+		l.settle(t.ID, partNew, partGone, "spec/minAvailable", "spec/maxUnavailable", "spec/selector")
+	case t.is("", "Service"):
+		l.settle(t.ID, "spec/selector", "spec/ports")
+		if t.Before == nil && kindOfService(t.After) == "ClusterIP" && len(fieldsAt(t.After, "metadata", "annotations")) == countOwn(t.After) {
+			l.settle(t.ID, partNew) // A new name, that nobody outside of the cluster can reach.
+		}
+	}
+}
+
+func kindOfService(body map[string]any) string {
+	if kind := textAt(body, "spec", "type"); kind != "" {
+		return kind
+	}
+	return "ClusterIP"
+}
+
+func countOwn(body map[string]any) (n int) {
+	for name := range fieldsAt(body, "metadata", "annotations") {
+		if slices.Contains(ownMarks, "annotations/"+name) {
+			n++
+		}
+	}
+	return n
+}
+
+// ---- Who reads a ConfigMap, a Secret, a claim or an account ----
+
+// readers looks at who of the change names such an object. The ones of others are looked at with the lists.
+func (a *Affects) readers(change []Touched) {
+	kinds := []string{"ConfigMap", "Secret", "ServiceAccount", "PersistentVolumeClaim"}
+	before, after := make(map[usedKey]bool), make(map[usedKey]bool)
+	for i := range change {
+		t := &change[i]
+		if !t.runsPods() || t.Unread {
+			continue
+		}
+		for at, body := range map[*map[usedKey]bool]map[string]any{&before: t.Before, &after: t.After} {
+			if body == nil {
+				continue
+			}
+			for _, use := range templateIn(Key{t.Namespace, t.Name}, body, podIn(t.Kind, body)).items {
+				(*at)[usedKey{use.Kind, use.Namespace, use.Name}] = true
+			}
+		}
+		if t.After != nil && (t.Kind == "CronJob" || t.lasts() && a.starts(t)) {
+			a.reads(told{Object: t.Object, id: t.ID}, t.After)
+		}
+	}
+	for i := range change {
+		t := &change[i]
+		if t.group() != "" || !slices.Contains(kinds, t.Kind) || !t.Changes || t.Unread {
+			continue
+		}
+		k := keyOf(t.Object)
+		if t.Before == nil && after[k] {
+			a.open.settle(t.ID, partNew) // Who names it comes with it.
+		}
+		// Who named it goes, or names something else now. With a claim its data goes too, and no rule knows where that is.
+		if t.After == nil && t.Kind != "PersistentVolumeClaim" {
+			if before[k] {
+				a.open.settle(t.ID, partGone)
+			}
+			a.depends[t.ID] = append(a.depends[t.ID], partGone)
+		}
+		if t.Before != nil && t.After != nil {
+			for part := range a.open[t.ID] {
+				if strings.HasPrefix(part, "data/") || strings.HasPrefix(part, "binaryData/") || strings.HasPrefix(part, "stringData/") {
+					a.depends[t.ID] = append(a.depends[t.ID], part)
+				}
+			}
+		}
+	}
+	// The certificate that an Ingress shows is another one, and visitors see it.
+	for i := range change {
+		if t := &change[i]; t.After != nil && t.is("networking.k8s.io", "Ingress") {
+			each(t.After, func(tls map[string]any) {
+				if it, ok := a.changed[usedKey{"Secret", t.Namespace, textAt(tls, "secretName")}]; ok {
+					a.shown[it.id] = true
+				}
+			}, "spec", "tls")
+		}
+	}
+}
+
+// starts says that all Pods of a workload begin with what is there after the change.
+func (a *Affects) starts(t *Touched) bool {
+	if replicasIn(t.Object, t.Before) == 0 && t.Before != nil && t.Kind != "DaemonSet" {
+		return true
+	}
+	return t.Before == nil || !reflect.DeepEqual(podIn(t.Kind, t.Before), podIn(t.Kind, t.After)) && !t.stays()
+}
+
+// reads takes the items off the list that a workload reads.
+func (a *Affects) reads(object told, body map[string]any) {
+	if len(a.changed) == 0 {
+		return
+	}
+	t := templateIn(Key{object.Namespace, object.Name}, body, podIn(object.Kind, body))
+	for _, v := range slices.Concat(t.variables, t.renewed) {
+		it, ok := a.changed[usedKey{v.kind, object.Namespace, v.name}]
+		if !ok || a.shown[it.id] {
+			continue
+		}
+		for _, part := range []string{"data/", "binaryData/", "stringData/"} {
+			if v.item != "" {
+				part += v.item
+			}
+			a.open.settle(it.id, part)
+		}
+	}
+}
+
+// ---- Who can be reached from outside ----
+
+// way is one way in: a host, a path and the Service that it leads to.
+type way struct {
+	host, match string
+	service     Key
+}
+
+func waysOf(o Object, body map[string]any) map[way]string {
+	out := make(map[way]string)
+	if body == nil {
+		return out
+	}
+	if name := textAt(body, "spec", "defaultBackend", "service", "name"); name != "" && !o.isRoute() {
+		out[way{service: Key{o.Namespace, name}}] = "spec.defaultBackend"
+	}
+	hosts := []string{""}
+	if o.isRoute() {
+		if named := listAt(body, "spec", "hostnames"); len(named) != 0 {
+			hosts = nil
+			for _, host := range named {
+				hosts = append(hosts, textOf(host))
+			}
+		}
+	}
+	for i, value := range listAt(body, "spec", "rules") {
+		rule, _ := value.(map[string]any)
+		one := map[string]any{"spec": map[string]any{"rules": []any{rule}}}
+		if !o.isRoute() {
+			hosts = []string{textAt(rule, "host")}
+		}
+		// Everything that a rule of an HTTPRoute says, but the ports: those are looked at with the Services.
+		match := ""
+		if o.isRoute() {
+			rest := maps.Clone(rule)
+			var refs []any
+			each(rule, func(to map[string]any) {
+				to = maps.Clone(to)
+				delete(to, "port")
+				refs = append(refs, to)
+			}, "backendRefs")
+			rest["backendRefs"] = refs
+			said, _ := json.Marshal(rest)
+			match = string(said)
+		}
+		each(rule, func(path map[string]any) { match += textAt(path, "pathType") + textAt(path, "path") + "\n" }, "http", "paths")
+		eachBackend(o, one, func(service Key, _ int64, _, _ string) {
+			for _, host := range hosts {
+				out[way{host, match, service}] = "spec.rules[" + strconv.Itoa(i) + "]"
+			}
+		})
+	}
+	return out
+}
+
+// closing is a way that an Ingress or an HTTPRoute of the change has no more.
+type closing struct {
+	way
+	by, field string
+}
+
+// routes looks at the ways in of an Ingress or an HTTPRoute that goes or changes. A path that is moved is no way less,
+// and what it does no rule knows.
+func (a *Affects) routes(t *Touched) {
+	before, after := waysOf(t.Object, t.Before), waysOf(t.Object, t.After)
+	leads := func(ways map[way]string, host string, service Key) bool {
+		for w := range ways {
+			if w.host == host && w.service == service {
+				return true
+			}
+		}
+		return false
+	}
+	same := true
+	for w, field := range before {
+		if _, ok := after[w]; ok {
+			continue
+		}
+		if leads(after, w.host, w.service) {
+			same = false
+			continue
+		}
+		if c := (closing{w, t.ID, field}); !slices.ContainsFunc(a.closings, func(o closing) bool { return o.by == c.by && o.host == c.host && o.service == c.service }) {
+			a.closings = append(a.closings, c)
+		}
+	}
+	for w := range after {
+		if _, ok := before[w]; !ok {
+			same = false
+		}
+	}
+	switch {
+	case t.After == nil:
+		a.open.settle(t.ID, partGone)
+	case same:
+		a.open.settle(t.ID, "spec/rules", "spec/hostnames") // Ways that stay, and ports that are looked at with the Services.
+	}
+	a.depends[t.ID] = append(a.depends[t.ID], partGone, "spec/rules", "spec/hostnames")
+}
+
+// reach tells the Services that nobody reaches any more by a host that led to them. others are the ways of everybody
+// after the change.
+func (a *Affects) reach(others map[way]bool, blind map[string]bool) {
+	told := make(map[Key]int)
+	for _, c := range a.closings {
+		object, stays := a.stay[c.service]
+		if !stays || blind[c.service.Namespace] {
+			continue // It goes too, or nobody knows who else leads to it.
+		}
+		if slices.ContainsFunc(slices.Collect(maps.Keys(others)), func(w way) bool { return w.host == c.host && w.service == c.service }) {
+			continue
+		}
+		if i, ok := told[c.service]; ok {
+			if e := &a.effects[i]; !slices.Contains(e.by, c.by) {
+				e.by = append(slices.Clip(e.by), c.by)
+			}
+			continue
+		}
+		told[c.service] = len(a.effects)
+		a.effects = append(a.effects, effect{kind: Unreached, object: object, by: []string{c.by}, count: 1, field: c.field})
+	}
+}
+
+// clockwork looks at a CronJob and an autoscaler that work no more.
+func (a *Affects) clockwork(t *Touched) {
+	object := told{Object: t.Object, id: t.ID}
+	switch {
+	case t.Before == nil:
+	case t.is("batch", "CronJob"):
+		stops := t.After != nil && fieldsAt(t.After, "spec")["suspend"] == true && fieldsAt(t.Before, "spec")["suspend"] != true
+		if stops {
+			a.open.settle(t.ID, "spec/suspend")
+			a.effects = append(a.effects, effect{kind: Idle, object: object, by: []string{t.ID}, count: 1, field: "spec.suspend"})
+		}
+		if t.After == nil {
+			a.open.settle(t.ID, partGone)
+			if fieldsAt(t.Before, "spec")["suspend"] != true {
+				a.effects = append(a.effects, effect{kind: Idle, object: object, by: []string{t.ID}, count: 1, field: "metadata.ownerReferences"})
+			}
+		}
+	case t.After == nil && t.is("autoscaling", "HorizontalPodAutoscaler"):
+		a.open.settle(t.ID, partGone)
+		target := fieldsAt(t.Before, "spec", "scaleTargetRef")
+		k := usedKey{textAt(target, "kind"), t.Namespace, textAt(target, "name")}
+		if _, goes := a.gone[k]; !goes && k.name != "" {
+			of, own := a.workloads[k]
+			if !own {
+				of = told{Object: Object{APIVersion: textAt(target, "apiVersion"), Kind: k.kind, Namespace: k.namespace, Name: k.name}}
+			}
+			a.effects = append(a.effects, effect{kind: Unscaled, object: of, by: []string{t.ID}, count: 1, field: "spec.scaleTargetRef"})
+		}
+	}
+}
+
+// ---- A workload that comes ----
+
+// joins looks whether a Service that is there already chooses the Pods of a new workload: they get a part of its
+// requests, and nobody knows whether that is meant.
+func (a *Affects) joins(s *fronting) {
+	for i := range a.backings {
+		if b := &a.backings[i]; b.comes && b.namespace == s.object.Namespace && b.after.meets(s.before) {
+			a.open.leave(b.id, partNew, byRule)
+		}
+	}
+}

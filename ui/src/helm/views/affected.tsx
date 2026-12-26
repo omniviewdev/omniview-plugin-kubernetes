@@ -1,7 +1,7 @@
 import { Chip, DataTable, EmptyState, KeyValue, LoadingBody, SectionCard, SegmentedControl, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, useState } from 'react';
 
-import { isLost, laneNames, laneOf, mapOf, objectIn, totalsOf, wordOf, type Affected as Answer, type AffectedLane, type AffectedNode, type Effect, type EffectKind } from './affecting';
+import { isLost, laneNames, laneOf, mapOf, objectIn, reasonOf, totalsOf, wordOf, type Affected as Answer, type AffectedLane, type AffectedNode, type Effect, type EffectKind } from './affecting';
 import { Mark } from './changing';
 import { nameOf, valueOf, whyNot, type ChangeFacts, type Known } from './facts';
 import { LayerCard, saidOf } from './layerCard';
@@ -27,7 +27,6 @@ export function Affected({ plan, facts, answer }: AffectedProps) {
 
 type View = { readonly only?: EffectKind | undefined; readonly selected?: string | undefined; readonly asList?: boolean | undefined; readonly open?: boolean | undefined };
 const LEFT = 20;
-const reasons = { rule: 'No rule', list: 'List not read', beyond: 'Webhooks, other namespaces' } as const;
 
 const spoken = ({ ref, title, of, change, lines }: AffectedNode) => [ref.kind, title, of && `of ${of}`, change && { create: 'created', change: 'changed', delete: 'deleted' }[change.action as 'create' | 'change' | 'delete'], ...lines.map(saidOf)].filter(Boolean).join(', ');
 function Found({ plan, facts: { connection, release }, found, view, setView }: { readonly plan: ChangePlan; readonly facts: ChangeFacts; readonly found: Answer; readonly view: View; readonly setView: (view: View) => void }) {
@@ -57,7 +56,7 @@ function Found({ plan, facts: { connection, release }, found, view, setView }: {
       {map.quiet > 0 && <Text tone="muted">{`${amount(map.quiet)} without effect`}</Text>}
       {more > 0 && <Text tone="muted">{`+${amount(more)} not listed`}</Text>}
     </div></div>
-    {left > 0 && open && <div className={styles.effects}><KeyValue labelWidth={160} rows={[...notJudged.slice(0, LEFT).map(({ id: at, why }) => ({ id: at, label: titleIn(at), value: reasons[why] })), ...(left > LEFT ? [{ id: 'more', label: `+${amount(left - LEFT)}`, value: '' }] : [])]} /></div>}
+    {left > 0 && open && <div className={styles.effects}><KeyValue labelWidth={160} rows={[...notJudged.slice(0, LEFT).map(item => ({ id: item.id, label: titleIn(item.id), value: reasonOf(item) })), ...(left > LEFT ? [{ id: 'more', label: 'More', value: amount(left - LEFT) }] : [])]} /></div>}
     {map.nodes.size > 0 && (listed ? <EffectList effects={only ? effects.filter(({ kind }) => kind === only) : effects} unread={only ? [] : unread} /> : <div className={styles.affected}>
       <Layers label="What the change affects" lanes={lanes} strands={map.strands} lines={map.lines} selected={card} choice={selected} strong={strong} nameOf={at => spoken(map.nodes.get(at)!)}
         onSelect={next => { setView({ ...view, only: undefined, selected: next === selected ? undefined : next }); }}
@@ -76,7 +75,7 @@ function EffectList({ effects, unread }: Pick<Answer, 'effects' | 'unread'>) {
   ], [effects, unread]);
   const columns: readonly DataTableColumn<Row>[] = [
     { id: 'name', header: 'Object', fit: 'id', text: row => row.name, cell: row => row.name },
-    { id: 'effect', header: 'Effect', fit: 'flex', text: ({ effect }) => effect ? wordOf(effect) : 'Unknown', cell: ({ effect, why }) => !effect ? <Unknown word why={why} /> : isLost(effect.kind) ? <Word face={face('error', wordOf(effect))} /> : ['spare', 'old', 'waits'].includes(effect.kind) ? <Word face={face('attention', wordOf(effect))} /> : wordOf(effect) },
+    { id: 'effect', header: 'Effect', fit: 'flex', text: ({ effect }) => effect ? wordOf(effect) : 'Unknown', cell: ({ effect, why }) => !effect ? <Unknown word why={why} /> : isLost(effect.kind) ? <Word face={face('error', wordOf(effect))} /> : ['spare', 'unscaled', 'idle', 'old', 'waits'].includes(effect.kind) ? <Word face={face('attention', wordOf(effect))} /> : wordOf(effect) },
     { id: 'by', header: 'Because of', fit: 'flex', text: row => row.by, cell: row => row.by },
   ];
   return <DataTable label="Effects as a list" rows={rows} columns={columns} getRowKey={row => row.id} maxHeight={420} />;

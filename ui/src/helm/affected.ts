@@ -1,5 +1,5 @@
 import { count, each, members, sentence, textOf, texts } from './fields';
-import { isEffect, type Affected, type Touched } from './views/affecting';
+import { isEffect, isReason, type Affected, type Touched } from './views/affecting';
 import { denied, idOf, known, unknown, type Known } from './views/facts';
 
 /** An object of the answer. The plan names its own by the id of its manifest. */
@@ -30,6 +30,6 @@ export function affectedIn(body: unknown, plan: string): Known<Affected> | undef
       return kind ? { kind, namespace, why: item.state === 'denied' ? denied(textOf(item.needs) ?? 'read access to it') : unknown(sentence(textOf(item.reason) ?? 'Not read')) } : undefined;
     }),
     unreadObjects: texts(fields.unreadObjects), beyond: fields.beyond === true, moreNotJudged: count(fields.moreNotJudged),
-    notJudged: each(fields.notJudged, item => { const id = textOf(item.id), why = item.why; return id ? { id, why: why === 'list' || why === 'beyond' ? why : 'rule' } : undefined; }),
+    notJudged: each(fields.notJudged, item => { const id = textOf(item.id), why = item.why; return id ? { id, why: isReason(why) ? why : 'rule', field: textOf(item.field), more: count(item.more) } : undefined; }),
   });
 }

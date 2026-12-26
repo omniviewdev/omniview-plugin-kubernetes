@@ -12,8 +12,11 @@ import { amount, face, plural, unseen, type Face } from './words';
 /** The worst first. */
 const kinds = {
   pods: { label: count => `${amount(count)} ${count === 1 ? 'loses its Pods' : 'lose their Pods'}`, tone: 'error' },
+  unreached: { label: count => `${amount(count)} no longer reached`, tone: 'error' },
   target: { label: count => `${amount(count)} ${count === 1 ? 'loses its target' : 'lose their target'}`, tone: 'error' },
   spare: { label: count => `${amount(count)} without a spare Pod`, tone: 'warning' },
+  unscaled: { label: count => `${amount(count)} no longer ${count === 1 ? 'scales' : 'scale'}`, tone: 'warning' },
+  idle: { label: count => `${amount(count)} no longer ${count === 1 ? 'runs' : 'run'}`, tone: 'warning' },
   old: { label: count => `${amount(count)} ${count === 1 ? 'keeps' : 'keep'} old config`, tone: 'warning' },
   may: { label: count => `${amount(count)} may restart`, tone: 'neutral' },
   waits: { label: count => `${plural(count, 'Pod')} ${count === 1 ? 'waits' : 'wait'}`, tone: 'warning' },
@@ -25,6 +28,12 @@ const kinds = {
 } satisfies Readonly<Record<string, { readonly label: (count: number) => string; readonly tone: ChipTone }>>;
 export type EffectKind = keyof typeof kinds;
 export const isEffect = (kind: unknown): kind is EffectKind => typeof kind === 'string' && Object.hasOwn(kinds, kind);
+
+const reasons = { rule: 'No rule', hook: 'Hook', tried: 'Not tried', list: 'List not read', beyond: 'Webhooks, other namespaces' } as const;
+export type Reason = keyof typeof reasons;
+export const isReason = (why: unknown): why is Reason => typeof why === 'string' && Object.hasOwn(reasons, why);
+/** `No rule · annotations.example.com/x +2` */
+export const reasonOf = ({ why, field, more }: Affected['notJudged'][number]) => [reasons[why], field && `${field}${more ? ` +${amount(more)}` : ''}`].filter(Boolean).join(' · ');
 
 export type Touched = { /** Of an object of the plan the one that its manifest gives it. */ readonly id: ObjectId; readonly ref: ObjectRef; /** The release that it belongs to, when that is another one. */ readonly of?: string | undefined };
 export type Effect = {
@@ -43,8 +52,8 @@ export type Affected = {
   readonly followers: readonly { readonly object: Touched; readonly of: ObjectId; readonly field: string }[];
   /** How many effects and followers the answer leaves out. */
   readonly more: number;
-  /** Objects of the plan of which nobody can say that they do nothing: no rule knows them, a list is missing, or somebody can name them where nobody looks. */
-  readonly notJudged: readonly { readonly id: ObjectId; readonly why: 'rule' | 'list' | 'beyond' }[]; readonly moreNotJudged: number;
+  /** Objects and hooks of the plan of which nobody can say that they do nothing else, with the first field that no rule has looked at. */
+  readonly notJudged: readonly { readonly id: ObjectId; readonly why: Reason; readonly field?: string | undefined; readonly more: number }[]; readonly moreNotJudged: number;
   /** A Service goes, or a port of one. */
   readonly beyond: boolean;
   /** Kinds of which nobody could say who is touched, and objects of the plan that nobody could read. */
@@ -59,6 +68,9 @@ export function wordOf({ kind, count, replicas, range, field }: Effect): string 
   switch (kind) {
     case 'pods': return field === 'spec.selector' ? 'Loses its Pods' : 'Port without Pods';
     case 'target': return 'Loses its target';
+    case 'unreached': return 'No longer reached';
+    case 'unscaled': return 'No longer scales';
+    case 'idle': return 'No longer runs';
     case 'may': return 'May restart';
     case 'renews': return 'Updates by itself';
     case 'spare': return 'No spare Pod';
@@ -100,7 +112,7 @@ function stepsOf({ fields, more }: PlannedObject): readonly CardLine[] {
 }
 
 /** What stops carrying requests. */
-export const isLost = (kind: EffectKind) => kind === 'target' || kind === 'pods';
+export const isLost = (kind: EffectKind) => kind === 'target' || kind === 'pods' || kind === 'unreached';
 /** It stands behind the Pods, and so does a Service that has none for a moment. */
 export const laneOf = ({ kind, object }: Effect): AffectedLane => isLost(kind) || object.ref.kind === 'Service' ? 'on' : 'pods';
 /** What changes, the Pods that feel it, and what stands on them. Of the cards that belong together the worst come first. */

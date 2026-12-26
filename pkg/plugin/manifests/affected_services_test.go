@@ -50,7 +50,7 @@ func runs(labels, port string, replicas int) string {
 }
 
 func podNamed(name, app, port string) string {
-	return fmt.Sprintf(`{"metadata":{"name":%q,"labels":{"app":%q,"pod-template-hash":"x"}},"spec":{"containers":[{"name":"app","ports":[{"name":%q}]}]},"status":{"phase":"Running"}}`, name, app, port)
+	return fmt.Sprintf(`{"metadata":{"name":%q,"labels":{"app":%q,"pod-template-hash":"x"},"ownerReferences":[{"controller":true,"kind":"ReplicaSet","name":"%[2]s-x"}]},"spec":{"containers":[{"name":"app","ports":[{"name":%q}]}]},"status":{"phase":"Running"}}`, name, app, port)
 }
 
 func TestAServiceThatLosesItsPodsIsTold(t *testing.T) {
@@ -160,14 +160,14 @@ func TestWhatNoRuleKnowsIsNotJudged(t *testing.T) {
 	}{
 		"a custom object":               {of("db.example.com/v1", "Postgres", `{"spec":{"size":1}}`, `{"spec":{"size":2}}`), true},
 		"a new custom object":           {of("db.example.com/v1", "Postgres", ``, `{"spec":{"size":2}}`), true},
-		"a policy, whatever changes":    {of("networking.k8s.io/v1", "NetworkPolicy", fmt.Sprintf(labels, 1, "x"), fmt.Sprintf(labels, 2, "x")), true},
+		"a policy of another version":   {of("networking.k8s.io/v1", "NetworkPolicy", fmt.Sprintf(labels, 1, "x"), fmt.Sprintf(labels, 2, "x")), false},
 		"a role that gets other rules":  {of("rbac.authorization.k8s.io/v1", "Role", `{"rules":[1]}`, `{"rules":[2]}`), true},
 		"a role with another label":     {of("rbac.authorization.k8s.io/v1", "Role", fmt.Sprintf(labels, 1, "rules"), fmt.Sprintf(labels, 2, "rules")), false},
 		"a ReplicaSet":                  {of("apps/v1", "ReplicaSet", `{"spec":{"replicas":1}}`, `{"spec":{"replicas":2}}`), true},
 		"a budget":                      {of("policy/v1", "PodDisruptionBudget", `{"spec":{"minAvailable":1}}`, `{"spec":{"minAvailable":2}}`), false},
 		"a Service that goes elsewhere": {of("v1", "Service", `{"spec":{"type":"LoadBalancer"}}`, `{"spec":{"type":"ClusterIP"}}`), true},
 		"an account with another login": {of("v1", "ServiceAccount", `{"metadata":{"annotations":{"role":"a"}}}`, `{"metadata":{"annotations":{"role":"b"}}}`), true},
-		"settings that nobody uses":     {of("v1", "ConfigMap", `{"data":{"a":"1"}}`, `{"data":{"a":"2"}}`), false},
+		"settings that nobody names":    {of("v1", "ConfigMap", `{"data":{"a":"1"}}`, `{"data":{"a":"2"}}`), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, open := toldOf(t, nil, c.change); (len(open) != 0) != c.open {
@@ -231,5 +231,183 @@ func TestWhatIsHeldOrOverStopsNothing(t *testing.T) {
 		if got, _ := toldOf(t, nil, touch(t, "Job", "once", `{"spec":{"template":{}},"status":`+status+`}`, "")); len(got) != want {
 			t.Errorf("%s: %q", status, got)
 		}
+	}
+}
+
+// Everything begins as not judged. Here is what no rule knows: a kind, or a field of one that has rules for others. Each
+// alone in a change has to be told.
+func TestWhatNoRuleHasLookedAtIsTold(t *testing.T) {
+	const ingress = `"rules":[{"host":"a.example","http":{"paths":[{"path":"/","backend":{"service":{"name":"web","port":{"number":80}}}}]}}]`
+	for name, c := range map[string]struct{ apiVersion, kind, before, after string }{
+		"a kind that nobody invented yet":   {"future.example.com/v9", "Teleporter", `{"spec":{"to":"a"}}`, `{"spec":{"to":"b"}}`},
+		"a new one of it":                   {"future.example.com/v9", "Teleporter", ``, `{"spec":{"to":"b"}}`},
+		"one of it that goes":               {"future.example.com/v9", "Teleporter", `{"spec":{"to":"a"}}`, ``},
+		"a field outside of spec":           {"future.example.com/v9", "Teleporter", `{"to":"a"}`, `{"to":"b"}`},
+		"a label that somebody can select":  {"apps/v1", "Deployment", `{"metadata":{"labels":{"team":"a"}}}`, `{"metadata":{"labels":{"team":"b"}}}`},
+		"a note at a Deployment":            {"apps/v1", "Deployment", `{"metadata":{}}`, `{"metadata":{"annotations":{"example.com/x":"y"}}}`},
+		"claims of a StatefulSet":           {"apps/v1", "StatefulSet", `{"spec":{"persistentVolumeClaimRetentionPolicy":{"whenScaled":"Retain"}}}`, `{"spec":{"persistentVolumeClaimRetentionPolicy":{"whenScaled":"Delete"}}}`},
+		"a policy":                          {"networking.k8s.io/v1", "NetworkPolicy", `{"spec":{"podSelector":{}}}`, `{"spec":{"podSelector":{"matchLabels":{"a":"b"}}}}`},
+		"a policy that goes":                {"networking.k8s.io/v1", "NetworkPolicy", `{"spec":{}}`, ``},
+		"a note at an Ingress":              {"networking.k8s.io/v1", "Ingress", `{"spec":{` + ingress + `}}`, `{"metadata":{"annotations":{"nginx.ingress.kubernetes.io/whitelist-source-range":"10.0.0.0/8"}},"spec":{` + ingress + `}}`},
+		"the class of an Ingress":           {"networking.k8s.io/v1", "Ingress", `{"spec":{"ingressClassName":"a",` + ingress + `}}`, `{"spec":{"ingressClassName":"b",` + ingress + `}}`},
+		"the certificate of an Ingress":     {"networking.k8s.io/v1", "Ingress", `{"spec":{"tls":[{"secretName":"a"}],` + ingress + `}}`, `{"spec":{"tls":[{"secretName":"b"}],` + ingress + `}}`},
+		"another path of an Ingress":        {"networking.k8s.io/v1", "Ingress", `{"spec":{` + ingress + `}}`, `{"spec":{` + strings.Replace(ingress, `"/"`, `"/b"`, 1) + `}}`},
+		"a new Ingress":                     {"networking.k8s.io/v1", "Ingress", ``, `{"spec":{` + ingress + `}}`},
+		"the gateway of an HTTPRoute":       {"gateway.networking.k8s.io/v1", "HTTPRoute", `{"spec":{"parentRefs":[{"name":"a"}]}}`, `{"spec":{"parentRefs":[{"name":"b"}]}}`},
+		"a filter of an HTTPRoute":          {"gateway.networking.k8s.io/v1", "HTTPRoute", `{"spec":{"rules":[{"backendRefs":[{"name":"web"}]}]}}`, `{"spec":{"rules":[{"filters":[{"type":"URLRewrite"}],"backendRefs":[{"name":"web"}]}]}}`},
+		"a note at a Service":               {"v1", "Service", `{"spec":{}}`, `{"metadata":{"annotations":{"example.com/internal":"true"}},"spec":{}}`},
+		"the type of a Service":             {"v1", "Service", `{"spec":{"type":"LoadBalancer"}}`, `{"spec":{"type":"ClusterIP"}}`},
+		"a new balancer":                    {"v1", "Service", ``, `{"spec":{"type":"LoadBalancer"}}`},
+		"what an autoscaler measures":       {"autoscaling/v2", "HorizontalPodAutoscaler", `{"spec":{"metrics":[1]}}`, `{"spec":{"metrics":[2]}}`},
+		"an autoscaler of something else":   {"autoscaling/v2", "HorizontalPodAutoscaler", `{"spec":{"maxReplicas":1,"scaleTargetRef":{"kind":"Rollout","name":"x"}}}`, `{"spec":{"maxReplicas":2,"scaleTargetRef":{"kind":"Rollout","name":"x"}}}`},
+		"a schedule that runs again":        {"batch/v1", "CronJob", `{"spec":{"suspend":true}}`, `{"spec":{"suspend":false}}`},
+		"a Job that is let go":              {"batch/v1", "Job", `{"spec":{"suspend":true}}`, `{"spec":{"suspend":false}}`},
+		"settings that nobody names":        {"v1", "ConfigMap", `{"data":{"a":"1"}}`, `{"data":{"a":"2"}}`},
+		"settings that go, and nobody knew": {"v1", "ConfigMap", `{"data":{"a":"1"}}`, ``},
+		"new settings that nobody names":    {"v1", "ConfigMap", ``, `{"data":{"a":"1"}}`},
+		"a label at settings":               {"v1", "ConfigMap", `{"data":{}}`, `{"metadata":{"labels":{"grafana_dashboard":"1"}},"data":{}}`},
+		"a Secret that is locked":           {"v1", "Secret", `{"data":{}}`, `{"data":{},"immutable":true}`},
+		"a larger claim":                    {"v1", "PersistentVolumeClaim", `{"spec":{"resources":{"requests":{"storage":"1Gi"}}}}`, `{"spec":{"resources":{"requests":{"storage":"2Gi"}}}}`},
+		"a claim that goes with its data":   {"v1", "PersistentVolumeClaim", `{"spec":{}}`, ``},
+		"an account with another login":     {"v1", "ServiceAccount", `{"metadata":{"annotations":{"eks.amazonaws.com/role-arn":"a"}}}`, `{"metadata":{"annotations":{"eks.amazonaws.com/role-arn":"b"}}}`},
+		"other rights":                      {"rbac.authorization.k8s.io/v1", "ClusterRole", `{"rules":[1]}`, `{"rules":[2]}`},
+		"another holder of rights":          {"rbac.authorization.k8s.io/v1", "RoleBinding", `{"subjects":[1]}`, `{"subjects":[2]}`},
+		"a Namespace that goes":             {"v1", "Namespace", `{"spec":{}}`, ``},
+		"a webhook":                         {"admissionregistration.k8s.io/v1", "ValidatingWebhookConfiguration", `{"webhooks":[1]}`, `{"webhooks":[2]}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			it := touch(t, c.kind, "one", c.before, c.after)
+			it.APIVersion = c.apiVersion
+			if _, open := toldOf(t, nil, it); len(open) != 1 {
+				t.Errorf("not judged: %q", open)
+			}
+		})
+	}
+	// A hook can do anything, and what the API server did not try is a guess.
+	a := AffectsOf(nil)
+	a.Hook("batch/Job//migrate")
+	if got := fmt.Sprint(a.Answer(nil, noOwner)["notJudged"]); got != "[map[id:batch/Job//migrate more:0 why:hook]]" {
+		t.Error(got)
+	}
+	guess := touch(t, "Deployment", "web", `{"spec":{"replicas":1,"template":{}}}`, `{"spec":{"replicas":1,"template":{},"revisionHistoryLimit":2}}`)
+	if _, open := toldOf(t, nil, guess); len(open) != 0 {
+		t.Errorf("%q", open)
+	}
+	guess.Sure = false
+	if _, open := toldOf(t, nil, guess); len(open) != 1 || open[0] != "Deployment/web tried" {
+		t.Errorf("%q", open)
+	}
+}
+
+// One part that has an effect does not make another one judged.
+func TestEachPartIsJudgedAlone(t *testing.T) {
+	got, open := toldOf(t, map[string][]string{"Pod": {podNamed("web-1", "web", "http")}},
+		touch(t, "Service", "web", `{"spec":{"selector":{"app":"web"}}}`, `{"spec":{"selector":{"app":"wep"},"sessionAffinity":"ClientIP"}}`))
+	if len(got) != 1 || !strings.HasPrefix(got[0], "pods ") || !slices.Equal(open, []string{"Service/web rule"}) {
+		t.Errorf("%q %q", got, open)
+	}
+}
+
+func TestWhatStopsWorkingIsTold(t *testing.T) {
+	const service = `{"spec":{"selector":{"app":"web"},"ports":[{"port":80}]}}`
+	ingress := func(hosts ...string) string {
+		var rules []string
+		for _, host := range hosts {
+			rules = append(rules, `{"host":"`+host+`","http":{"paths":[{"path":"/","backend":{"service":{"name":"web","port":{"number":80}}}}]}}`)
+		}
+		return `{"apiVersion":"networking.k8s.io/v1","metadata":{"name":"theirs"},"spec":{"rules":[` + strings.Join(rules, ",") + `]}}`
+	}
+	route := `{"spec":{"hostnames":["a.example"],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`
+	front := touch(t, "Service", "web", service, service)
+	scaler := `{"spec":{"maxReplicas":3,"scaleTargetRef":{"apiVersion":"apps/v1","kind":"Deployment","name":"web"}}}`
+	web := webOf("1", `,"replicas":2`)
+	routes := touch(t, "HTTPRoute", "web", route, "")
+	routes.APIVersion = "gateway.networking.k8s.io/v1"
+	for name, c := range map[string]struct {
+		change []Touched
+		live   map[string][]string
+		want   []string
+		open   string
+	}{
+		"the only Ingress goes":            {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, nil, []string{"unreached Service/web 1 spec.rules[0] by=Ingress/web"}, ""},
+		"one of its hosts goes":            {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example", "b.example"), ingress("a.example"))}, nil, []string{"unreached Service/web 1 spec.rules[1] by=Ingress/web"}, ""},
+		"another Ingress has the host":     {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {ingress("a.example")}}, nil, ""},
+		"another Ingress has another host": {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {ingress("b.example")}}, []string{"unreached Service/web 1 spec.rules[0] by=Ingress/web"}, ""},
+		"nobody may list the others":       {[]Touched{front, touch(t, "Ingress", "web", ingress("a.example"), "")}, map[string][]string{"Ingress": {}}, nil, "Ingress/web list"},
+		"its Service goes too":             {[]Touched{touch(t, "Ingress", "web", ingress("a.example"), ""), touch(t, "Service", "web", service, "")}, nil, nil, "Service/web beyond"},
+		"the only HTTPRoute goes":          {[]Touched{front, routes}, nil, []string{"unreached Service/web 1 spec.rules[0] by=HTTPRoute/web"}, ""},
+		"an autoscaler goes":               {[]Touched{touch(t, "Deployment", "web", web, web), touch(t, "HorizontalPodAutoscaler", "web", scaler, "")}, nil, []string{"unscaled Deployment/web 1 spec.scaleTargetRef by=HorizontalPodAutoscaler/web"}, ""},
+		"an autoscaler goes with its work": {[]Touched{touch(t, "Deployment", "web", web, ""), touch(t, "HorizontalPodAutoscaler", "web", scaler, "")}, nil, []string{"stop Deployment/web 2 metadata.ownerReferences by=Deployment/web"}, ""},
+		"a schedule goes":                  {[]Touched{touch(t, "CronJob", "report", `{"spec":{}}`, "")}, nil, []string{"idle CronJob/report 1 metadata.ownerReferences by=CronJob/report"}, ""},
+		"a schedule is suspended":          {[]Touched{touch(t, "CronJob", "report", `{"spec":{"suspend":false}}`, `{"spec":{"suspend":true}}`)}, nil, []string{"idle CronJob/report 1 spec.suspend by=CronJob/report"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, open := toldOf(t, c.live, c.change...)
+			if !slices.Equal(got, c.want) || strings.Join(open, ",") != c.open {
+				t.Errorf("%q\nwant %q\nnot judged %q", got, c.want, open)
+			}
+		})
+	}
+}
+
+// Settings that somebody reads are judged by who reads them.
+func TestSettingsAreJudgedByTheirReaders(t *testing.T) {
+	conf := touch(t, "ConfigMap", "conf", `{"data":{"a":"1"}}`, `{"data":{"a":"2"}}`)
+	tls := touch(t, "Secret", "cert", `{"data":{"tls.crt":"1"}}`, `{"data":{"tls.crt":"2"}}`)
+	shows := `{"spec":{"tls":[{"secretName":"cert"}]}}`
+	hashed := func(name string) string {
+		return `{"spec":{"template":{"spec":{"containers":[{"name":"app","envFrom":[{"configMapRef":{"name":"` + name + `"}}]}]}}}}`
+	}
+	for name, c := range map[string]struct {
+		change []Touched
+		open   string
+	}{
+		"a workload that restarts with them": {[]Touched{conf, touch(t, "Deployment", "web", webOf("1", ""), webOf("2", ""))}, ""},
+		"a certificate that visitors see":    {[]Touched{tls, touch(t, "Ingress", "web", shows, shows)}, "Secret/cert rule"},
+		"a name with a hash":                 {[]Touched{touch(t, "ConfigMap", "c-1", `{"data":{"a":"1"}}`, ""), touch(t, "ConfigMap", "c-2", "", `{"data":{"a":"2"}}`), touch(t, "Deployment", "web", hashed("c-1"), hashed("c-2"))}, ""},
+	} {
+		if _, open := toldOf(t, nil, c.change...); strings.Join(open, ",") != c.open {
+			t.Errorf("%s: %q", name, open)
+		}
+	}
+}
+
+// The labels of a live Pod can be more than its template says, and the same as those of somebody else.
+func TestAPodIsOneOfAWorkloadByItsOwner(t *testing.T) {
+	mesh := func(value string) string {
+		return `{"spec":{"selector":{"app":"web","mesh":"on"},"ports":[{"port":` + value + `}]}}`
+	}
+	marked := strings.Replace(podNamed("web-1", "web", "http"), `"app":"web"`, `"app":"web","mesh":"on"`, 1)
+	plain := `{"spec":{"selector":{"app":"web"},"ports":[{"port":80}]}}`
+	alone := `{"metadata":{"name":"alone","labels":{"app":"web","run":"web"}},"status":{"phase":"Running"}}`
+	web, other := runs(`"app":"web"`, "http", 1), strings.Replace(runs(`"app":"web"`, "http", 1), `"web:1"`, `"web:2"`, 1)
+	for name, c := range map[string]struct {
+		service, serviceNext, next string
+		pods                       []string
+		want, open                 string
+	}{
+		"the Service selects a label that a webhook adds, and the workload goes": {mesh("80"), mesh("80"), "", []string{marked}, "pods", ""},
+		"the Service begins to select it":                                        {plain, mesh("80"), other, []string{marked}, "", ""},
+		"and the Pods get other labels":                                          {mesh("80"), mesh("80"), strings.Replace(other, `{"app":"web"}}`, `{"app":"web","new":"1"}}`, 1), []string{marked}, "", "Deployment/web rule"},
+		"a Pod made by hand stays":                                               {plain, plain, "", []string{podNamed("web-1", "web", "http"), alone}, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, open := toldOf(t, map[string][]string{"Pod": c.pods}, touch(t, "Service", "web", c.service, c.serviceNext), touch(t, "Deployment", "web", web, c.next))
+			said := ""
+			for _, text := range got {
+				if kind, rest, _ := strings.Cut(text, " "); strings.HasPrefix(rest, "Service/") {
+					said = kind
+				}
+			}
+			if said != c.want || strings.Join(open, ",") != c.open {
+				t.Errorf("%q, want %q, not judged %q", got, c.want, open)
+			}
+		})
+	}
+	// The container leaves the number that the Service leads to.
+	_, open := toldOf(t, map[string][]string{"Pod": {podNamed("web-1", "web", "http")}}, touch(t, "Service", "web", `{"spec":{"selector":{"app":"web"},"ports":[{"port":80,"targetPort":8080}]}}`, `{"spec":{"selector":{"app":"web"},"ports":[{"port":80,"targetPort":8080}]}}`),
+		touch(t, "Deployment", "web", web, strings.Replace(web, "8080", "9090", 1)))
+	if !slices.Equal(open, []string{"Deployment/web rule"}) {
+		t.Errorf("%q", open)
 	}
 }

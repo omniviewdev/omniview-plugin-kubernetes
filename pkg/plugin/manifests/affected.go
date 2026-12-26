@@ -25,20 +25,23 @@ const maxEffects = 200
 type EffectKind string
 
 const (
-	LosesPods     EffectKind = "pods"    // a Service that leads to no Pod any more, or to none of a port
-	LosesTarget   EffectKind = "target"  // what it names goes
-	NoSpare       EffectKind = "spare"   // for a moment none of its Pods is there
-	KeepsOld      EffectKind = "old"     // its Pods go on with the variables that they started with
-	MayRestart    EffectKind = "may"     // the same, and its marks ask some program to start it again
-	Renews        EffectKind = "renews"  // its files change while its Pods run
-	Waits         EffectKind = "waits"   // its template changes, and its Pods only when somebody lets them
-	Restarts      EffectKind = "restart" // its Pods are replaced
-	Autoscaled    EffectKind = "scale"   // an autoscaler sets its replicas
-	Stops         EffectKind = "stop"    // its Pods end
-	VolumesRemain EffectKind = "kept"    // claims that nobody deletes
+	LosesPods     EffectKind = "pods"      // a Service that leads to no Pod any more, or to none of a port
+	Unreached     EffectKind = "unreached" // the last way in by a host goes
+	LosesTarget   EffectKind = "target"    // what it names goes
+	Unscaled      EffectKind = "unscaled"  // its autoscaler goes
+	Idle          EffectKind = "idle"      // a CronJob that makes no Job any more
+	NoSpare       EffectKind = "spare"     // for a moment none of its Pods is there
+	KeepsOld      EffectKind = "old"       // its Pods go on with the variables that they started with
+	MayRestart    EffectKind = "may"       // the same, and its marks ask some program to start it again
+	Renews        EffectKind = "renews"    // its files change while its Pods run
+	Waits         EffectKind = "waits"     // its template changes, and its Pods only when somebody lets them
+	Restarts      EffectKind = "restart"   // its Pods are replaced
+	Autoscaled    EffectKind = "scale"     // an autoscaler sets its replicas
+	Stops         EffectKind = "stop"      // its Pods end
+	VolumesRemain EffectKind = "kept"      // claims that nobody deletes
 )
 
-var effectOrder = []EffectKind{LosesPods, LosesTarget, NoSpare, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
+var effectOrder = []EffectKind{LosesPods, Unreached, LosesTarget, NoSpare, Unscaled, Idle, KeepsOld, MayRestart, Waits, Restarts, Renews, Autoscaled, Stops, VolumesRemain}
 
 // Touched is one object of a change, before and after it. Before is nil for one that is not there, After for one that
 // goes.
@@ -128,8 +131,16 @@ type Affects struct {
 	// backings are the workloads of the change, and services the Services that stay.
 	backings []backing
 	services []fronting
-	// open are the changed objects that no rule judges to the end, with the reason.
-	open map[string]string
+	open     ledger
+	// depends are the parts of a changed object that a missing list leaves open.
+	depends map[string][]string
+	// stay are the Services of the change that are there after it, and workloads the workloads.
+	stay      map[Key]told
+	workloads map[usedKey]told
+	closings  []closing
+	ways      map[way]bool    // of the change, after it
+	shown     map[string]bool // Secrets that an Ingress shows
+	moving    map[string]bool // workloads whose Pods restart or stop
 	// beyond says that a Service goes, or a port of one: webhooks and other namespaces can name it, and nobody looks there.
 	beyond  bool
 	queries []cluster.Query
@@ -144,12 +155,8 @@ type closedPorts struct {
 	names   map[string]bool
 }
 
-// leaves notes that an object of the change is not judged.
-func (a *Affects) leaves(id, why string) {
-	if a.open[id] == "" {
-		a.open[id] = why
-	}
-}
+// Hook notes a hook of the change.
+func (a *Affects) Hook(id string) { a.open.leave(id, partHook, byHook) }
 
 type changedItems struct {
 	id    string
@@ -262,13 +269,24 @@ func downIn(o Object, body map[string]any, now, next int64) (int64, string) {
 
 // AffectsOf reads what follows from the objects of a change alone. The rest needs what Queries names.
 func AffectsOf(change []Touched) *Affects {
-	a := &Affects{open: make(map[string]string), asked: make(map[cluster.Query][]string), closed: make(map[usedKey]closedPorts), own: make(map[usedKey]bool), ports: make(map[usedKey][]int64), gone: make(map[usedKey]string), changed: make(map[usedKey]changedItems), scaled: make(map[usedKey]scaling), served: make(map[usedKey][]string)}
+	a := &Affects{open: make(ledger), depends: make(map[string][]string), stay: make(map[Key]told), workloads: make(map[usedKey]told), ways: make(map[way]bool), shown: make(map[string]bool), asked: make(map[cluster.Query][]string), closed: make(map[usedKey]closedPorts), own: make(map[usedKey]bool), ports: make(map[usedKey][]int64), gone: make(map[usedKey]string), changed: make(map[usedKey]changedItems), scaled: make(map[usedKey]scaling), served: make(map[usedKey][]string)}
 	for i := range change {
 		t := &change[i]
 		k := keyOf(t.Object)
 		a.own[k] = true
-		if t.Changes && !t.Unread && !t.judged() {
-			a.leaves(t.ID, "rule")
+		a.open.begins(t)
+		if t.After != nil && !t.Unread {
+			switch object := (told{Object: t.Object, id: t.ID}); {
+			case t.is("", "Service"):
+				a.stay[Key{t.Namespace, t.Name}] = object
+			case t.runsPods():
+				a.workloads[k] = object
+			}
+			if t.is("networking.k8s.io", "Ingress") || t.isRoute() {
+				for w := range waysOf(t.Object, t.After) {
+					a.ways[w] = true
+				}
+			}
 		}
 		if t.runsPods() && t.Kind != "CronJob" && !t.Unread {
 			a.backings = append(a.backings, *backingOf(t))
@@ -285,7 +303,8 @@ func AffectsOf(change []Touched) *Affects {
 			}, "spec", "ports")
 			a.beyond = a.beyond || t.Kind == "Service"
 			if t.Kind == "Service" {
-				a.leaves(t.ID, "beyond")
+				a.open.settle(t.ID, partGone)
+				a.open.leave(t.ID, partGone, byBeyond)
 			}
 		case t.Before != nil && t.After != nil && t.Changes && t.is("", "Service"):
 			a.closes(t)
@@ -295,11 +314,24 @@ func AffectsOf(change []Touched) *Affects {
 			}
 		}
 	}
+	a.readers(change)
 	moving := make(map[string]labels.Set) // Workloads whose Pods restart or stop, with the labels of these.
 	for i := range change {
 		if t := &change[i]; t.runsPods() {
 			a.workload(t, moving)
 		}
+	}
+	for i := range change {
+		if t := &change[i]; t.Changes && !t.Unread {
+			a.clockwork(t)
+			if t.Before != nil && (t.is("networking.k8s.io", "Ingress") || t.isRoute()) {
+				a.routes(t)
+			}
+		}
+	}
+	a.moving = make(map[string]bool, len(moving))
+	for id := range moving {
+		a.moving[id] = true
 	}
 	// An object that stays, or that comes, can name one that goes.
 	for i := range change {
@@ -325,7 +357,7 @@ func AffectsOf(change []Touched) *Affects {
 	}
 	for i := range a.services {
 		if s := &a.services[i]; s.changes && a.guesses(s) {
-			a.leaves(s.object.id, "rule")
+			a.open.leave(s.object.id, "spec/ports", byRule)
 		}
 	}
 	a.asks()
@@ -350,7 +382,7 @@ func (a *Affects) closes(t *Touched) {
 	delete(out.names, "")
 	if len(out.numbers)+len(out.names) != 0 {
 		a.closed[keyOf(t.Object)], a.beyond = out, true
-		a.leaves(t.ID, "beyond")
+		a.open.leave(t.ID, "spec/ports", byBeyond)
 	}
 }
 
@@ -425,6 +457,9 @@ func (a *Affects) workload(t *Touched, moving map[string]labels.Set) {
 	} else if hold := heldIn(t.Kind, t.Before); hold != "" && t.held() == "" && t.stale() > 0 {
 		// The Pods run the template before the one that was held. It can be this one, and only a ReplicaSet could tell.
 		a.effects = append(a.effects, effect{kind: MayRestart, object: object, by: []string{t.ID}, count: 1, field: hold})
+		if down, field := downIn(t.Object, t.After, now, next); down >= min(now, next) && down > 0 {
+			a.effects = append(a.effects, effect{kind: NoSpare, object: object, by: []string{t.ID}, count: 1, field: field, unsure: !t.Sure})
+		}
 		return
 	}
 	restart := effect{kind: Restarts, object: object, by: []string{t.ID}, count: count, from: now, to: next, field: "spec.template", down: -1, unsure: !t.Sure}
@@ -451,8 +486,9 @@ func (a *Affects) workload(t *Touched, moving map[string]labels.Set) {
 
 // keepsOld notes a workload that reads what changed as variables, and that nothing restarts.
 func (a *Affects) keepsOld(object told, body map[string]any, now int64) {
-	if now == 0 || len(a.changed) == 0 {
-		return // The first Pod starts with what is there then.
+	a.reads(object, body)
+	if now == 0 || len(a.changed) == 0 { // The first Pod starts with what is there then.
+		return
 	}
 	t := templateIn(Key{object.Namespace, object.Name}, body, podIn(object.Kind, body))
 	var by []string
@@ -503,6 +539,7 @@ func (a *Affects) calls(object told, service Key, number int64, port, field stri
 }
 
 func (a *Affects) without(object told, id, field string, named bool) {
+	a.open.settle(id, partGone) // Who names it is found.
 	for i := range a.effects {
 		if e := &a.effects[i]; e.kind == LosesTarget && e.object == object {
 			if !slices.Contains(e.by, id) {
@@ -602,10 +639,10 @@ func (a *Affects) autoscales(object told, body map[string]any, comes bool, chang
 		}
 	}
 	if !ok {
-		if comes {
-			a.leaves(object.id, "rule") // What it scales is no part of the change.
-		}
-		return
+		return // What it scales is no part of the change.
+	}
+	if comes {
+		a.open.settle(object.id, partNew, "spec/minReplicas", "spec/maxReplicas")
 	}
 	least, stated := numberIn(body, "spec", "minReplicas")
 	if !stated {
@@ -627,6 +664,13 @@ func (a *Affects) serves(t *Touched, moving map[string]labels.Set) {
 			a.served[keyOf(t.Object)] = append(a.served[keyOf(t.Object)], id)
 			a.followers = append(a.followers, follower{told{Object: t.Object, id: t.ID}, id, "spec.selector"})
 		}
+	}
+}
+
+// follows notes that a Service leads to a workload in motion, by labels that its template does not have.
+func (a *Affects) follows(service told, id string) {
+	if !slices.ContainsFunc(a.followers, func(f follower) bool { return f.object == service && f.workload == id }) {
+		a.followers = append(a.followers, follower{service, id, "spec.selector"})
 	}
 }
 
@@ -689,13 +733,16 @@ func (a *Affects) asks() {
 		add(k.namespace, it.id, deploymentKind, statefulKind, daemonSetKind, cronJobKind, ingressKind, routeKind)
 	}
 	for k, it := range a.changed {
-		add(k.namespace, it.id, deploymentKind, statefulKind, daemonSetKind)
+		add(k.namespace, it.id, deploymentKind, statefulKind, daemonSetKind, cronJobKind)
 	}
 	for k, it := range a.scaled {
 		add(k.namespace, it.id, autoscalerKind)
 	}
 	for k := range a.served {
 		add(k.namespace, "", ingressKind, routeKind)
+	}
+	for _, c := range a.closings {
+		add(c.service.Namespace, c.by, ingressKind, routeKind)
 	}
 	for i := range a.services {
 		if s := &a.services[i]; a.suspect(s) {
@@ -705,6 +752,9 @@ func (a *Affects) asks() {
 	for i := range a.backings {
 		if b := &a.backings[i]; b.moves {
 			add(b.namespace, "", podKind, serviceKind) // A Service of somebody else can lead to them too.
+		} else if b.comes {
+			a.depends[b.id] = append(a.depends[b.id], partNew)
+			add(b.namespace, b.id, serviceKind)
 		}
 	}
 	slices.SortFunc(a.queries, func(a, b cluster.Query) int {
@@ -731,9 +781,11 @@ var kindNames = map[cluster.Kind]string{
 func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 	all := &Affects{
 		effects: slices.Clone(a.effects), followers: slices.Clone(a.followers), own: a.own, gone: a.gone, ports: a.ports, changed: a.changed, scaled: a.scaled, served: a.served,
-		closed: a.closed, backings: a.backings, services: slices.Clone(a.services), open: maps.Clone(a.open), beyond: a.beyond,
+		closed: a.closed, backings: a.backings, services: slices.Clone(a.services), open: a.open.clone(), beyond: a.beyond,
+		closings: a.closings, stay: a.stay, workloads: a.workloads, shown: a.shown, moving: a.moving,
 	}
 	unread := []any{}
+	ways, blind := maps.Clone(a.ways), make(map[string]bool) // Namespaces where nobody knows every way in.
 	pods := make(map[string][]livePod)
 	whole := make(map[string]bool)
 	for i, q := range a.queries {
@@ -745,8 +797,11 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 			gap := gap{found.Needs, found.Unread}.object()
 			gap["kind"], gap["namespace"] = kindNames[q.Kind], q.Namespace
 			unread = append(unread, gap)
+			blind[q.Namespace] = blind[q.Namespace] || q.Kind == ingressKind || q.Kind == routeKind
 			for _, id := range a.asked[q] {
-				all.leaves(id, "list")
+				for _, part := range a.depends[id] {
+					all.open.lacks(id, part)
+				}
 			}
 		} else if q.Kind == podKind {
 			whole[q.Namespace] = true
@@ -772,6 +827,11 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 			switch {
 			case q.Kind == ingressKind, q.Kind == routeKind:
 				all.leads(other, item.Object)
+				for w := range waysOf(object, item.Object) {
+					ways[w] = true
+				}
+			case q.Kind == cronJobKind:
+				all.reads(other, item.Object)
 			case q.Kind == serviceKind:
 				all.services = append(all.services, frontingOf(other, item.Object, item.Object, false))
 			case q.Kind == autoscalerKind:
@@ -781,8 +841,10 @@ func (a *Affects) Answer(listed []Listed, owner Ownership) map[string]any {
 			}
 		}
 	}
+	all.reach(ways, blind)
 	for i := range all.services {
 		s := &all.services[i]
+		all.joins(s)
 		all.stands(s, pods[s.object.Namespace], whole[s.object.Namespace])
 	}
 	return all.fields(unread, a.unread)
@@ -795,7 +857,7 @@ func (a *Affects) fields(unread []any, objects []string) map[string]any {
 	totals := make(map[string]any)
 	for _, e := range a.effects {
 		for _, id := range e.by {
-			delete(a.open, id)
+			a.open.felt(id)
 		}
 		n, _ := totals[string(e.kind)].(int64)
 		totals[string(e.kind)] = n + e.count
@@ -809,13 +871,9 @@ func (a *Affects) fields(unread []any, objects []string) map[string]any {
 		f := a.followers[i]
 		followers[i] = map[string]any{"object": f.object.fields(), "of": f.workload, "field": f.field}
 	}
-	left := slices.Sorted(maps.Keys(a.open))
-	notJudged := make([]any, min(len(left), maxEffects))
-	for i := range notJudged {
-		notJudged[i] = map[string]any{"id": left[i], "why": a.open[left[i]]}
-	}
+	notJudged, moreNotJudged := a.open.fields()
 	return map[string]any{
-		"notJudged": notJudged, "moreNotJudged": len(left) - len(notJudged), "beyond": a.beyond,
+		"notJudged": notJudged, "moreNotJudged": moreNotJudged, "beyond": a.beyond,
 		"effects": effects, "moreEffects": len(a.effects) - len(effects), "totals": totals,
 		"followers": followers, "moreFollowers": len(a.followers) - len(followers), "unread": unread, "unreadObjects": List(objects),
 	}

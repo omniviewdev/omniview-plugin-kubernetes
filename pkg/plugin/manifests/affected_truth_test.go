@@ -17,6 +17,8 @@ type happened struct {
 	old, renewed int
 	lost         int // objects that name something that is not there any more
 	scaled, kept int
+	// open says that nobody can tell it from the objects, such as settings of which nobody names what changes.
+	open bool
 }
 
 // kube writes a workload as the API server answers it.
@@ -57,7 +59,12 @@ func (k kube) pods() (out []string) {
 		if label == "" {
 			label = "web"
 		}
-		out = append(out, fmt.Sprintf(`{"metadata":{"name":"%s-%d","labels":{"run":%q,"app":%q}},"status":{"phase":"Running"}}`, k.name, i, k.name, label))
+		owner := k.kind
+		of := k.name
+		if k.kind == "Deployment" {
+			owner, of = "ReplicaSet", k.name+"-x"
+		}
+		out = append(out, fmt.Sprintf(`{"metadata":{"name":"%s-%d","labels":{"run":%q,"app":%q,"pod-template-hash":"x"},"ownerReferences":[{"controller":true,"kind":%q,"name":%q}]},"status":{"phase":"Running"}}`, k.name, i, k.name, label, owner, of))
 	}
 	return out
 }
@@ -92,11 +99,17 @@ func TestWhatIsSaidIsWhatTheClusterDid(t *testing.T) {
 		k.image, k.spec, k.status = "2", `,"updateStrategy":{"rollingUpdate":{"partition":1}}`, `"replicas":1,"updatedReplicas":0,"currentRevision":"a","updateRevision":"b"`
 	})
 	letGo := func(k *kube) { k.spec = "" }
+	const byHandPod = `{"metadata":{"name":"alone","labels":{"app":"web"}},"status":{"phase":"Running"}}`
+	meshed := func(value string) string {
+		return `{"spec":{"selector":{"app":"web","mesh":"` + value + `"},"ports":[{"port":80}]}}`
+	}
+	marked := strings.Replace(deployment.pods()[0], `"app":"web"`, `"app":"web","mesh":"on"`, 1)
 
 	for name, c := range map[string]struct {
 		change []Touched
 		live   map[string][]string
 		pods   []kube
+		more   []string // Pods as they are
 		did    happened
 	}{
 		"image, 2 replicas, default rules": {change: []Touched{step(deployment.with(func(k *kube) { k.replicas = 2 }), image)}, did: happened{replaced: 2}},
@@ -109,7 +122,7 @@ func TestWhatIsSaidIsWhatTheClusterDid(t *testing.T) {
 		"settings by envFrom, also of others":   {change: []Touched{conf, same(reads(deployment, byVariable, ""))}, live: map[string][]string{"Deployment": {reads(kube{kind: "Deployment", name: "theirs", replicas: 1}, byVariable, "").json()}}, did: happened{old: 2}},
 		"settings of others with 0 replicas":    {change: []Touched{conf}, live: map[string][]string{"Deployment": {reads(kube{kind: "Deployment", name: "theirs"}, byVariable, "").json()}}, did: happened{}},
 		"a Secret by variable":                  {change: []Touched{secret, same(reads(deployment, `,"env":[{"name":"X","valueFrom":{"secretKeyRef":{"name":"login","key":"A"}}}]`, ""))}, did: happened{old: 1}},
-		"a variable of a key that stays":        {change: []Touched{conf, same(reads(deployment, `,"env":[{"name":"X","valueFrom":{"configMapKeyRef":{"name":"conf","key":"B"}}}]`, ""))}, did: happened{}},
+		"a variable of a key that stays":        {change: []Touched{conf, same(reads(deployment, `,"env":[{"name":"X","valueFrom":{"configMapKeyRef":{"name":"conf","key":"B"}}}]`, ""))}, did: happened{open: true}},
 		"settings with a hash in their name":    {change: []Touched{touch(t, "ConfigMap", "conf-1", `{"data":{"A":"1"}}`, ""), touch(t, "ConfigMap", "conf-2", "", `{"data":{"A":"2"}}`), step(reads(deployment, `,"envFrom":[{"configMapRef":{"name":"conf-1"}}]`, ""), func(k *kube) { k.container = `,"envFrom":[{"configMapRef":{"name":"conf-2"}}]` })}, did: happened{replaced: 1}},
 		"settings by a volume":                  {change: []Touched{conf, same(reads(deployment, `,"volumeMounts":[{"name":"files","mountPath":"/etc/a"}]`, files))}, did: happened{renewed: 1}},
 		"settings by subPath":                   {change: []Touched{conf, same(reads(deployment, `,"volumeMounts":[{"name":"files","mountPath":"/etc/a","subPath":"A"}]`, files))}, did: happened{old: 1}},
@@ -130,10 +143,27 @@ func TestWhatIsSaidIsWhatTheClusterDid(t *testing.T) {
 		"image and paused together":               {change: []Touched{step(deployment, func(k *kube) { k.image, k.spec = "2", paused.spec })}, did: happened{held: 1}},
 		"three held rollouts are let go":          {change: []Touched{step(paused, letGo), step(onDelete, letGo), step(partition, letGo)}, did: happened{replaced: 3, gap: true}},
 		"a Deployment gets another name":          {change: []Touched{front, gone(deployment), comes(deployment.with(func(k *kube) { k.name = "web-2" }))}, pods: []kube{deployment}, did: happened{stopped: 1, gap: true}},
-		"a rollback that brings objects back":     {change: []Touched{comes(kube{kind: "Deployment", name: "again", image: "1", label: "again", replicas: 1}), touch(t, "ConfigMap", "again", "", `{"data":{"A":"1"}}`), step(deployment, image)}, did: happened{replaced: 1}},
+		"a rollback that brings objects back":     {change: []Touched{comes(kube{kind: "Deployment", name: "again", image: "1", label: "again", replicas: 1}), touch(t, "ConfigMap", "again", "", `{"data":{"A":"1"}}`), step(deployment, image)}, did: happened{replaced: 1, open: true}},
 		"an uninstall": {change: []Touched{gone(deployment), gone(set.with(func(k *kube) { k.spec = `,"volumeClaimTemplates":[{"metadata":{"name":"data"}}]` })), touch(t, "ConfigMap", "conf", `{"data":{"A":"1"}}`, "")},
 			live: map[string][]string{"Deployment": {reads(kube{kind: "Deployment", name: "theirs", replicas: 1}, byVariable, "").json()}}, did: happened{stopped: 2, kept: 1, lost: 1}},
 		"an uninstall with a Job that is over": {change: []Touched{touch(t, "Job", "once", `{"spec":{"template":{}},"status":{"succeeded":1,"completionTime":"2026-01-01T00:00:00Z","conditions":[{"type":"Complete","status":"True"}]}}`, "")}, did: happened{}},
+		// The second round: Pods made by hand, labels of a real admission webhook, and requests to each Service.
+		"a hand-made Pod stays, relabelled workload":     {change: []Touched{front, step(deployment, func(k *kube) { k.label = "site" })}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{replaced: 1}},
+		"a hand-made Pod stays, workload at 0":           {change: []Touched{front, step(deployment, func(k *kube) { k.replicas = 0 })}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{stopped: 1}},
+		"a hand-made Pod stays, workload goes":           {change: []Touched{front, gone(deployment)}, pods: []kube{deployment}, more: []string{byHandPod}, did: happened{stopped: 1}},
+		"a Service moves to a hand-made Pod":             {change: []Touched{touch(t, "Service", "web", strings.Replace(service, `"web"`, `"db"`, 1), service)}, more: []string{byHandPod, strings.Replace(byHandPod, `"web"`, `"db"`, 1)}, did: happened{}},
+		"a selector takes a webhook's label":             {change: []Touched{touch(t, "Service", "web", service, meshed("on")), same(deployment)}, more: []string{marked}, did: happened{}},
+		"and the label of the Pods changes too":          {change: []Touched{touch(t, "Service", "web", `{"spec":{"selector":{"app":"web"},"ports":[{"port":80}]}}`, `{"spec":{"selector":{"mesh":"on"},"ports":[{"port":80}]}}`), step(deployment, func(k *kube) { k.label = "site" })}, more: []string{marked}, did: happened{replaced: 1, open: true}},
+		"a selector takes a value that no webhook gives": {change: []Touched{touch(t, "Service", "web", service, meshed("off")), same(deployment)}, more: []string{marked}, did: happened{empty: true}},
+		"a webhook's label, Recreate":                    {change: []Touched{touch(t, "Service", "web", meshed("on"), meshed("on")), step(deployment.with(func(k *kube) { k.spec = `,"strategy":{"type":"Recreate"}` }), image)}, more: []string{marked}, did: happened{replaced: 1, gap: true}},
+		"a container leaves the number of a Service":     {change: []Touched{front, step(deployment.with(func(k *kube) { k.container = `,"ports":[{"containerPort":80}]` }), func(k *kube) { k.container = `,"ports":[{"containerPort":8080}]` })}, pods: []kube{deployment}, did: happened{replaced: 1, open: true}},
+		"a named port gets another name": {change: []Touched{touch(t, "Service", "web", strings.Replace(service, `"port":80`, `"port":80,"targetPort":"http"`, 1), strings.Replace(service, `"port":80`, `"port":80,"targetPort":"http"`, 1)),
+			step(deployment.with(func(k *kube) { k.container = `,"ports":[{"name":"http","containerPort":80}]` }), func(k *kube) { k.container = `,"ports":[{"name":"web","containerPort":80}]` })}, pods: []kube{deployment}, did: happened{replaced: 1, empty: true}},
+		"a policy comes": {change: []Touched{func() Touched {
+			it := touch(t, "NetworkPolicy", "none", "", `{"spec":{"podSelector":{}}}`)
+			it.APIVersion = "networking.k8s.io/v1"
+			return it
+		}()}, did: happened{open: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			live := map[string][]string{"Pod": nil}
@@ -143,11 +173,12 @@ func TestWhatIsSaidIsWhatTheClusterDid(t *testing.T) {
 			for _, k := range c.pods {
 				live["Pod"] = append(live["Pod"], k.pods()...)
 			}
+			live["Pod"] = append(live["Pod"], c.more...)
 			if live["Pod"] == nil {
 				delete(live, "Pod")
 			}
-			effects, _ := toldOf(t, live, c.change...)
-			var said happened
+			effects, open := toldOf(t, live, c.change...)
+			said := happened{open: len(open) != 0}
 			for _, text := range effects {
 				var kind, object, rest string
 				var n int
