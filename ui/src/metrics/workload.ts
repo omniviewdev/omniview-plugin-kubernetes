@@ -216,7 +216,7 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
 
   // The source knows nothing of the workload.
   if (pods === null || pods?.length === 0) {
-    return said(historyRows(RESOURCES.map(({ label }) => ({ label, words: HISTORY_NONE })))[0]!.words);
+    return said(historyRows(RESOURCES.map(({ label }) => ({ label, words: HISTORY_NONE })))[0].words);
   }
   if (pods === undefined) {
     return reading();
