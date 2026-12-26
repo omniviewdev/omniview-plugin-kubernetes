@@ -1,5 +1,5 @@
 import { Button, Chip, EmptyState, Link, LoadingBody, MiddleEllipsis, Notice, PageHeader, SearchField, Select, Status, TabPanel, Tabs, Text, Tree, ViewFrame } from '@omniviewdev/kit';
-import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { CustomPageContextV1, CustomPageV1, PickFolderResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
 
 import { useAnswer, useReturns } from './ask';
@@ -19,13 +19,28 @@ const written = (params: Params) => Object.fromEntries(Object.entries(params).fi
 const nothing: ReadonlySet<string> = new Set(), none: readonly Entry[] = [];
 
 type PageProps = { readonly context: CustomPageContextV1 };
-/** Until the host can pick a folder into the setting, the setting is where one is typed. */
-const adding = (context: CustomPageContextV1) => context.settings ? { label: 'Add folder…', onSelect: () => { context.settings?.open(); } } : undefined;
+const FOLDERS = 'kustomize_folders';
+/** What came of a folder that a person chose, where the list does not say it. */
+const came: Partial<Record<PickFolderResultV1, { readonly role: 'attention' | 'error'; readonly word: string }>> = { saved: { role: 'attention', word: 'Added after a restart' }, there: { role: 'attention', word: 'Already added' }, failed: { role: 'error', word: 'Not added' } };
+type Adding = { readonly action?: { readonly label: string; readonly onSelect: () => void } | undefined; readonly note?: ReactNode };
+/** Asks for a folder in the dialog of the window. A window without one, or a host that does not have it yet, shows the setting, where a path is typed. */
+function useAdding({ settings }: CustomPageContextV1, again: () => void): Adding {
+  const [result, tell] = useState<PickFolderResultV1>(), said = result && came[result];
+  if (!settings) return {};
+  const onSelect = async () => {
+    tell(undefined);
+    const answer = await settings.pickFolder?.(FOLDERS) ?? 'unavailable';
+    if (answer === 'unavailable') { settings.open(); return; }
+    tell(answer);
+    if (answer === 'added') again();
+  };
+  return { action: { label: 'Add folder…', onSelect: () => { void onSelect(); } }, note: said && <Status role={said.role}>{said.word}</Status> };
+}
 
 /** The folders that the person added. */
-function Folders({ context, folders, fault }: PageProps & { readonly folders: readonly Folder[] | undefined; readonly fault: string | undefined }) {
-  const add = adding(context);
+function Folders({ adding: { action: add, note }, folders, fault }: { readonly adding: Adding; readonly folders: readonly Folder[] | undefined; readonly fault: string | undefined }) {
   return <ViewFrame label="Kustomize" header={<PageHeader title="Kustomize" tile={{ icon: 'layers', tone: 'blue' }} commands={add && folders?.length ? { primary: { id: 'add', ...add, icon: 'folder-plus' } } : undefined} />}>
+    {note}
     {!folders ? fault ? <EmptyState icon="triangle-alert" title={fault} /> : <LoadingBody label="Folders" columns={2} /> : !folders.length ? <EmptyState icon="folder" title="No folders" action={add} />
       : <ul className={styles.folders}>{folders.map(({ id, name, problem }) => <li key={id}>{problem ? <Text>{name}</Text> : <Link to={{ page: KUSTOMIZE_PAGE, params: { folder: id } }}>{name}</Link>}{problem && <Status role={verdictOf(problem).role}>{verdictOf(problem).word}</Status>}</li>)}</ul>}
   </ViewFrame>;
@@ -90,12 +105,13 @@ function FolderView({ context, folder }: PageProps & { readonly folder: Folder }
 }
 
 function Kustomize({ context }: PageProps) {
-  const { plugin, route: { params: { folder: id } } } = context, { last: folders, fault, reading } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, useReturns()), folder = folders?.find(one => one.id === id);
-  if (!id) return <Folders context={context} folders={folders} fault={fault} />;
+  const [added, setAdded] = useState(0), adding = useAdding(context, () => { setAdded(last => last + 1); });
+  const { plugin, route: { params: { folder: id } } } = context, { last: folders, fault, reading } = useAnswer(plugin, 'kustomize.folders', nowhere, foldersIn, `${useReturns()} ${added}`), folder = folders?.find(one => one.id === id);
+  if (!id) return <Folders adding={adding} folders={folders} fault={fault} />;
   if (folder && !folder.problem) return <FolderView key={id} context={context} folder={folder} />;
-  const add = adding(context);
   return <ViewFrame label="Kustomize" header={<PageHeader title={folder?.name ?? 'Kustomize'} tile={{ icon: 'layers', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { context.openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: folder?.name ?? 'Folder' }]} />}>
-    {!folders ? reading ? <LoadingBody label="Kustomizations" columns={2} /> : <EmptyState icon="triangle-alert" title={fault ?? 'Not read'} /> : <EmptyState icon="folder" title={folder?.problem ? verdictOf(folder.problem).word : 'Folder removed'} action={add} />}
+    {!folders ? reading ? <LoadingBody label="Kustomizations" columns={2} /> : <EmptyState icon="triangle-alert" title={fault ?? 'Not read'} /> : <EmptyState icon="folder" title={folder?.problem ? verdictOf(folder.problem).word : 'Folder removed'} action={adding.action} />}
+    {adding.note}
   </ViewFrame>;
 }
 const nowhere = {};
