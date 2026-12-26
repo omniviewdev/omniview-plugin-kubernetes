@@ -550,6 +550,7 @@ func (n *NodeResourcer) executeDrain(
 		var refusal *resource.ResourceOperationError
 		// changedNothing ends a drain that wrote nothing. An event carries no proof of that, so its class has to say it: a host takes
 		// that of a rate limit, or of a cluster that is away, for an end that nobody knows.
+		// plugin-sdk v0.76.0 (omniviewdev/plugin-sdk#314) carries the proof on the event: with it the error can keep its own class.
 		changedNothing := func(reason string, why *resource.ResourceOperationError) {
 			receipts.finish()
 			run.ends(state, reason)
