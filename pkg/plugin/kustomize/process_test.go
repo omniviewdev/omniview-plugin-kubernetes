@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -245,5 +246,74 @@ func TestAComparisonWithoutMarksHasNoVerdict(t *testing.T) {
 		if out.Change != nil || len(out.Problems) != 1 || out.Problems[0].Code != want || out.Problems[0].File != "overlays/production/kustomization.yaml" {
 			t.Error(text)
 		}
+	}
+}
+
+// Each open request holds its files, so no more than a few are open, and steps do not keep the others waiting.
+func TestRequestsWaitForTheirPlace(t *testing.T) {
+	former := queueing
+	queueing = 50 * time.Millisecond
+	entered, end := make(chan struct{}, 9), make(chan struct{})
+	runConfined = func(ctx context.Context, _ confined.Limits, _ []byte, _ func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+		entered <- struct{}{}
+		<-end
+		return nil, &confined.Ended{Why: confined.Crash}
+	}
+	var open sync.WaitGroup
+	t.Cleanup(func() { queueing, runConfined = former, withoutProcess })
+	dir := folderOf(t, shop())
+	for _, what := range []string{askSteps, askResult, askResult} {
+		open.Go(func() { _, _ = run(context.Background(), dir, request{Do: what, Path: "base"}) })
+		<-entered
+	}
+	for _, what := range []string{askSteps, askScan} {
+		if out, _ := do(t, dir, request{Do: what, Path: "base"}); len(out.Problems) != 1 || out.Problems[0].Code != busy {
+			t.Errorf("%s: %+v", what, out)
+		}
+	}
+	close(end)
+	open.Wait()
+}
+
+func TestStepsHaveOneProcessAtATime(t *testing.T) {
+	var now, most atomic.Int32
+	runConfined = func(ctx context.Context, l confined.Limits, input []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+		most.Store(max(most.Load(), now.Add(1)))
+		defer now.Add(-1)
+		return withoutProcess(ctx, l, input, answers)
+	}
+	defer func() { runConfined = withoutProcess }()
+	if out, _ := do(t, folderOf(t, shop()), request{Do: askSteps, Path: "overlays/production"}); len(out.Steps) != 6 || most.Load() != 1 {
+		t.Errorf("%d at a time, %+v", most.Load(), out)
+	}
+}
+
+// An entry that failed can need a later one, so without that one nobody says that it is wrong.
+func TestALimitAfterAFailureLeavesItUnknown(t *testing.T) {
+	runConfined = func(ctx context.Context, l confined.Limits, input []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+		if strings.Contains(string(input), `"Do":"render"`) && strings.Contains(string(input), `"Upto":3`) {
+			return nil, &confined.Ended{Why: confined.Time}
+		}
+		return withoutProcess(ctx, l, input, answers)
+	}
+	defer func() { runConfined = withoutProcess }()
+	dir := folderOf(t, map[string]string{"web.yaml": deployment, "p.yaml": service, "kustomization.yaml": "resources: [web.yaml]\npatches: [{path: p.yaml}]\nnamespace: x\n"})
+	out, _ := do(t, dir, request{Do: askSteps, Path: "."})
+	if len(out.Steps) != 3 || out.Steps[1].State != stepUnknown || out.Steps[2].State != stepUnknown || len(out.Problems) != 1 || out.Problems[0].Code != outOfTime || out.Problems[0].Field != "" {
+		t.Errorf("%+v", out)
+	}
+}
+
+func TestAnEntryThatNobodyProvedSaysSo(t *testing.T) {
+	runConfined = func(ctx context.Context, l confined.Limits, input []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+		if !strings.Contains(string(input), `"Lacks":0`) {
+			return nil, &confined.Ended{Why: confined.Time}
+		}
+		return withoutProcess(ctx, l, input, answers)
+	}
+	defer func() { runConfined = withoutProcess }()
+	dir := folderOf(t, map[string]string{"web.yaml": deployment, "kustomization.yaml": "resources: [web.yaml]\nimages: [{name: gone, newTag: '1'}]\n"})
+	if out, _ := do(t, dir, request{Do: askSteps, Path: "."}); len(out.Steps) != 2 || out.Steps[1].State != stepAlone {
+		t.Errorf("%+v", out)
 	}
 }

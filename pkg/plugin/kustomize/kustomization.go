@@ -263,19 +263,19 @@ func named(text string) string {
 
 // address is where a remote entry leads, without a login and without what is asked there, which can hold a token.
 func address(text string) string {
-	text, _, _ = strings.Cut(text, "?")
-	text, _, _ = strings.Cut(text, "#")
 	scheme, rest, ok := strings.Cut(text, "://")
 	if !ok {
 		scheme, rest = "", text
 	}
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 && strings.Contains(rest[end:], "@") {
+		return "" // A login can have such a character, and then this is no end of it.
+	}
+	rest, _, _ = strings.Cut(rest, "?")
+	rest, _, _ = strings.Cut(rest, "#")
 	host, below, slash := strings.Cut(rest, "/")
 	host = host[strings.LastIndexByte(host, '@')+1:]
 	if ok {
 		host = scheme + "://" + host
-	}
-	if strings.Contains(below, "@") {
-		return "" // A login with a slash in it.
 	}
 	if slash {
 		host += "/" + below

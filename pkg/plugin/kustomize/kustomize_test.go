@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -52,43 +53,45 @@ func TestWhatIsNotRenderedHasItsReasonAndItsPlace(t *testing.T) {
 		files map[string]string
 		want  Problem
 	}{
-		"missing base":         {base("resources: [web.yaml, ../nowhere]"), Problem{Code: missing, Field: "resources", Index: 1, Name: "../nowhere"}},
-		"base outside":         {base("resources: [../../else]"), Problem{Code: outside, Field: "resources", Name: "../../else"}},
-		"absolute base":        {base("resources: [/etc]"), Problem{Code: outside, Field: "resources", Name: "/etc"}},
-		"file above":           {base("resources: [../above.yaml]"), Problem{Code: restricted, Field: "resources", Name: "../above.yaml"}},
-		"cycle":                {with(base("resources: [../b]"), "b/kustomization.yaml", "resources: [../app]"), Problem{Code: cycle, File: "b/kustomization.yaml", Field: "resources", Name: "app"}},
-		"itself":               {base("resources: [.]"), Problem{Code: cycle, Field: "resources", Name: "app"}},
-		"folder above":         {with(base("resources: [..]"), "kustomization.yaml", "namespace: x"), Problem{Code: cycle, Field: "resources", Name: "."}},
-		"empty folder":         {with(base("resources: [../b]"), "b/x", ""), Problem{Code: none, File: "b"}},
-		"two files":            {with(base("namespace: x"), "app/kustomization.yml", "namespace: y"), Problem{Code: several, File: "app/kustomization.yml"}},
-		"component as base":    {with(base("resources: [../b]"), "b/kustomization.yaml", "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nnamespace: x"), Problem{Code: wrongKind, Field: "resources", Name: "b"}},
-		"base as component":    {with(base("components: [../b]"), "b/kustomization.yaml", "namespace: x"), Problem{Code: wrongKind, Field: "components", Name: "b"}},
-		"remote folder":        {base("resources: ['https://me:canary@example.com/a/b//c?ref=canary']"), Problem{Code: remote, Field: "resources", Name: "https://example.com/a/b//c"}},
-		"remote file":          {base("resources: [web.yaml]\npatches: [{path: 'http://example.com/p.yaml'}]"), Problem{Code: remote, Field: "patches", Name: "http://example.com/p.yaml"}},
-		"remote by ssh":        {base("resources: ['git@example.com:a/b.git']"), Problem{Code: remote, Field: "resources", Name: "example.com:a/b.git"}},
-		"remote on github":     {base("components: [github.com/a/b/c]"), Problem{Code: remote, Field: "components", Name: "github.com/a/b/c"}},
-		"remote base below":    {with(base("resources: [../b]"), "b/kustomization.yaml", "bases: ['ssh://git@example.com/a']"), Problem{Code: remote, File: "b/kustomization.yaml", Field: "bases", Name: "ssh://example.com/a"}},
-		"chart":                {base("helmCharts:\n- {name: redis, repo: 'https://example.com'}"), Problem{Code: helmChart, Field: "helmCharts", Name: "redis"}},
-		"old chart":            {base("helmChartInflationGenerator:\n- {chartName: redis}"), Problem{Code: helmChart, Field: "helmChartInflationGenerator", Name: "redis"}},
-		"chart as generator":   {base("generators:\n- |-\n  apiVersion: builtin\n  kind: HelmChartInflationGenerator\n  metadata: {name: x}\n  name: redis"), Problem{Code: helmChart, Field: "generators", Name: "HelmChartInflationGenerator"}},
-		"exec function":        {with(base("generators: [f.yaml]"), "app/f.yaml", function+"exec: {path: ./run.sh}\n"), Problem{Code: "function", Field: "generators", Name: "Maker", Runs: "exec"}},
-		"container function":   {with(base("resources: [web.yaml]\ntransformers: [f.yaml]"), "app/f.yaml", function+"container: {image: example.com/x}\n"), Problem{Code: "function", Field: "transformers", Name: "Maker", Runs: "container"}},
-		"function in a folder": {with(base("resources: [web.yaml]\nvalidators: [../f]"), "f/kustomization.yaml", "resources: [f.yaml]", "f/f.yaml", function+"starlark: {path: x.star}\n"), Problem{Code: "function", Field: "validators", Name: "Maker", Runs: "starlark"}},
-		"plugin":               {with(base("generators: [f.yaml]"), "app/f.yaml", "apiVersion: example.com/v1\nkind: Maker\nmetadata: {name: x}\n"), Problem{Code: "function", Field: "generators", Name: "Maker", Runs: "plugin"}},
-		"missing file":         {base("configMapGenerator:\n- {name: a, files: [gone.txt]}"), Problem{Code: missing, Field: "configMapGenerator", Name: "a"}},
-		"value as file":        {base("secretGenerator:\n- {name: a, files: [password=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
-		"value as env":         {base("secretGenerator:\n- {name: a, envs: [PASSWORD=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
-		"value as the old env": {base("configMapGenerator:\n- {name: a, env: 'https://canary@example.com'}"), Problem{Code: remote, Field: "configMapGenerator", Name: "a"}},
-		"value alone":          {base("secretGenerator:\n- {name: a, files: [canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
-		"login with a slash":   {base("resources: ['https://me:pa/canary@example.com/x']"), Problem{Code: remote, Field: "resources"}},
-		"remote as a text":     {base("generators: [\"github.com/org/repo\\n\"]"), Problem{Code: remote, Field: "generators"}},
-		"unknown field":        {base("resources: [web.yaml]\nresourcez: [canary]"), Problem{Code: unknown, Name: "resourcez"}},
-		"bad yaml":             {base("namespace: x\nresources: [canary\n"), Problem{Code: malformed, Line: 2}},
-		"other version":        {base("apiVersion: v1\nkind: Kustomization\n"), Problem{Code: version}},
-		"patch without object": {base("resources: [web.yaml]\nnamespace: x\npatches:\n- patch: '{apiversion: v1, apiVersion: v1, kind: Service, metadata: {name: canary}}'"), Problem{Code: noTarget, Field: "patches"}},
-		"patch below":          {with(base("resources: [../b]\nnamespace: x"), "b/web.yaml", deployment, "b/kustomization.yaml", "resources: [web.yaml]\npatches:\n- path: p.yaml", "b/p.yaml", service), Problem{Code: noTarget, File: "b/kustomization.yaml", Field: "patches", Name: "p.yaml"}},
-		"object twice":         {with(base("resources: [web.yaml, b.yaml]"), "app/b.yaml", deployment), Problem{Code: duplicate, Field: "resources", Index: 1, Name: "b.yaml"}},
-		"component alone":      {base("apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nnamespace: x"), Problem{Code: wrongKind}},
+		"missing base":          {base("resources: [web.yaml, ../nowhere]"), Problem{Code: missing, Field: "resources", Index: 1, Name: "../nowhere"}},
+		"base outside":          {base("resources: [../../else]"), Problem{Code: outside, Field: "resources", Name: "../../else"}},
+		"absolute base":         {base("resources: [/etc]"), Problem{Code: outside, Field: "resources", Name: "/etc"}},
+		"file above":            {base("resources: [../above.yaml]"), Problem{Code: restricted, Field: "resources", Name: "../above.yaml"}},
+		"cycle":                 {with(base("resources: [../b]"), "b/kustomization.yaml", "resources: [../app]"), Problem{Code: cycle, File: "b/kustomization.yaml", Field: "resources", Name: "app"}},
+		"itself":                {base("resources: [.]"), Problem{Code: cycle, Field: "resources", Name: "app"}},
+		"folder above":          {with(base("resources: [..]"), "kustomization.yaml", "namespace: x"), Problem{Code: cycle, Field: "resources", Name: "."}},
+		"empty folder":          {with(base("resources: [../b]"), "b/x", ""), Problem{Code: none, File: "b"}},
+		"two files":             {with(base("namespace: x"), "app/kustomization.yml", "namespace: y"), Problem{Code: several, File: "app/kustomization.yml"}},
+		"component as base":     {with(base("resources: [../b]"), "b/kustomization.yaml", "apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nnamespace: x"), Problem{Code: wrongKind, Field: "resources", Name: "b"}},
+		"base as component":     {with(base("components: [../b]"), "b/kustomization.yaml", "namespace: x"), Problem{Code: wrongKind, Field: "components", Name: "b"}},
+		"remote folder":         {base("resources: ['https://me:canary@example.com/a/b//c?ref=canary']"), Problem{Code: remote, Field: "resources", Name: "https://example.com/a/b//c"}},
+		"remote file":           {base("resources: [web.yaml]\npatches: [{path: 'http://example.com/p.yaml'}]"), Problem{Code: remote, Field: "patches", Name: "http://example.com/p.yaml"}},
+		"remote by ssh":         {base("resources: ['git@example.com:a/b.git']"), Problem{Code: remote, Field: "resources", Name: "example.com:a/b.git"}},
+		"remote on github":      {base("components: [github.com/a/b/c]"), Problem{Code: remote, Field: "components", Name: "github.com/a/b/c"}},
+		"remote base below":     {with(base("resources: [../b]"), "b/kustomization.yaml", "bases: ['ssh://git@example.com/a']"), Problem{Code: remote, File: "b/kustomization.yaml", Field: "bases", Name: "ssh://example.com/a"}},
+		"chart":                 {base("helmCharts:\n- {name: redis, repo: 'https://example.com'}"), Problem{Code: helmChart, Field: "helmCharts", Name: "redis"}},
+		"old chart":             {base("helmChartInflationGenerator:\n- {chartName: redis}"), Problem{Code: helmChart, Field: "helmChartInflationGenerator", Name: "redis"}},
+		"chart as generator":    {base("generators:\n- |-\n  apiVersion: builtin\n  kind: HelmChartInflationGenerator\n  metadata: {name: x}\n  name: redis"), Problem{Code: helmChart, Field: "generators", Name: "HelmChartInflationGenerator"}},
+		"exec function":         {with(base("generators: [f.yaml]"), "app/f.yaml", function+"exec: {path: ./run.sh}\n"), Problem{Code: "function", Field: "generators", Name: "Maker", Runs: "exec"}},
+		"container function":    {with(base("resources: [web.yaml]\ntransformers: [f.yaml]"), "app/f.yaml", function+"container: {image: example.com/x}\n"), Problem{Code: "function", Field: "transformers", Name: "Maker", Runs: "container"}},
+		"function in a folder":  {with(base("resources: [web.yaml]\nvalidators: [../f]"), "f/kustomization.yaml", "resources: [f.yaml]", "f/f.yaml", function+"starlark: {path: x.star}\n"), Problem{Code: "function", Field: "validators", Name: "Maker", Runs: "starlark"}},
+		"plugin":                {with(base("generators: [f.yaml]"), "app/f.yaml", "apiVersion: example.com/v1\nkind: Maker\nmetadata: {name: x}\n"), Problem{Code: "function", Field: "generators", Name: "Maker", Runs: "plugin"}},
+		"missing file":          {base("configMapGenerator:\n- {name: a, files: [gone.txt]}"), Problem{Code: missing, Field: "configMapGenerator", Name: "a"}},
+		"value as file":         {base("secretGenerator:\n- {name: a, files: [password=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
+		"value as env":          {base("secretGenerator:\n- {name: a, envs: [PASSWORD=canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
+		"value as the old env":  {base("configMapGenerator:\n- {name: a, env: 'https://canary@example.com'}"), Problem{Code: remote, Field: "configMapGenerator", Name: "a"}},
+		"value alone":           {base("secretGenerator:\n- {name: a, files: [canary]}"), Problem{Code: missing, Field: "secretGenerator", Name: "a"}},
+		"login with a slash":    {base("resources: ['https://me:pa/canary@example.com/x']"), Problem{Code: remote, Field: "resources"}},
+		"login with a hash":     {base("resources: ['https://me:canary#x@example.com/x']"), Problem{Code: remote, Field: "resources"}},
+		"login with a question": {base("resources: ['https://me:canary?x@example.com/x']"), Problem{Code: remote, Field: "resources"}},
+		"remote as a text":      {base("generators: [\"github.com/org/repo\\n\"]"), Problem{Code: remote, Field: "generators"}},
+		"unknown field":         {base("resources: [web.yaml]\nresourcez: [canary]"), Problem{Code: unknown, Name: "resourcez"}},
+		"bad yaml":              {base("namespace: x\nresources: [canary\n"), Problem{Code: malformed, Line: 2}},
+		"other version":         {base("apiVersion: v1\nkind: Kustomization\n"), Problem{Code: version}},
+		"patch without object":  {base("resources: [web.yaml]\nnamespace: x\npatches:\n- patch: '{apiversion: v1, apiVersion: v1, kind: Service, metadata: {name: canary}}'"), Problem{Code: noTarget, Field: "patches"}},
+		"patch below":           {with(base("resources: [../b]\nnamespace: x"), "b/web.yaml", deployment, "b/kustomization.yaml", "resources: [web.yaml]\npatches:\n- path: p.yaml", "b/p.yaml", service), Problem{Code: noTarget, File: "b/kustomization.yaml", Field: "patches", Name: "p.yaml"}},
+		"object twice":          {with(base("resources: [web.yaml, b.yaml]"), "app/b.yaml", deployment), Problem{Code: duplicate, Field: "resources", Index: 1, Name: "b.yaml"}},
+		"component alone":       {base("apiVersion: kustomize.config.k8s.io/v1alpha1\nkind: Component\nnamespace: x"), Problem{Code: wrongKind}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := folderOf(t, c.files)
@@ -277,13 +280,13 @@ func TestTheStepsEndAtTheResult(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		whole, err := s.render(t.Context(), name, task{Keep: true}, &out)
-		if err != nil || len(whole.Kept) == 0 {
+		whole, err := s.render(t.Context(), name, task{Keep: true, Digests: true}, &out)
+		if err != nil || len(whole.Digests) == 0 {
 			t.Fatal(whole, err)
 		}
 		marks, _ := s.process(t.Context(), task{Do: doMark, Path: name, Upto: len(k.Entries)})
 		last, err := s.process(t.Context(), task{Do: doRender, Path: name, Upto: len(k.Entries), Marks: marks.Marks, Differ: true, Before: whole.Kept, Left: maxFields})
-		if err != nil || !last.Answer.Change.empty() || last.Answer.Change.Same != len(whole.Kept) {
+		if err != nil || !last.Answer.Change.empty() || last.Answer.Change.Same != len(whole.Digests) {
 			t.Errorf("%s: %+v %v", name, last, err)
 		}
 	}
@@ -503,5 +506,50 @@ func TestTheOrderIsThatOfKubectl(t *testing.T) {
 	}
 	if got := stepsOf(t, dir, "b"); !strings.HasSuffix(got, "sortOptions[0] : nothing") {
 		t.Error(got)
+	}
+}
+
+func TestOneEntryIsExplainedAlone(t *testing.T) {
+	files := shop()
+	files["late/kustomization.yaml"] = "resources: [../base]\nnamespace: x\nimages: [{name: gone, newTag: '1'}]\nreplicas: [{name: web, count: 3}]\n"
+	dir := folderOf(t, files)
+	listed, _ := do(t, dir, request{Do: askEntries, Path: "late"})
+	all, _ := do(t, dir, request{Do: askSteps, Path: "late"})
+	if len(listed.Entries) != 4 || len(all.Steps) != 4 || len(listed.Steps) != 0 {
+		t.Fatalf("%+v %+v", listed, all)
+	}
+	for i, e := range listed.Entries {
+		one, text := do(t, dir, request{Do: askSteps, Path: "late", Step: &e})
+		if len(one.Steps) != 1 || !reflect.DeepEqual(one.Steps[0], all.Steps[i]) {
+			t.Errorf("%+v\n%s", all.Steps[i], text)
+		}
+	}
+	if gone, _ := do(t, dir, request{Do: askSteps, Path: "late", Step: &Entry{Field: "images", Index: 7}}); len(gone.Problems) != 1 || gone.Problems[0].Code != missing {
+		t.Errorf("%+v", gone)
+	}
+}
+
+// The library writes some texts in a list so that it cannot read them again.
+func TestAScriptInAListKeepsItsMark(t *testing.T) {
+	dir := folderOf(t, map[string]string{"kustomization.yaml": "resources: [job.yaml]\n", "job.yaml": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: n}\nspec:\n  template:\n    spec:\n      containers:\n      - name: c\n        command:\n        - \"\\n  first\\nsecond: [\\n\"\n"})
+	if out, text := do(t, dir, request{Do: askResult, Path: "."}); objectsOf(out.Objects) != "Job//n@job.yaml" {
+		t.Error(text)
+	}
+}
+
+func TestASuffixIsNoDigest(t *testing.T) {
+	dir := folderOf(t, map[string]string{"web.yaml": deployment, "kustomization.yaml": "resources: [web.yaml]\nnameSuffix: -kb2dtgh5mk\nconfigMapGenerator:\n- {name: page, literals: [a=b]}\n"})
+	if out, _ := do(t, dir, request{Do: askResult, Path: "."}); objectsOf(out.Objects) != "ConfigMap//page-kb2dtgh5mk*@kustomization.yaml Deployment//web-kb2dtgh5mk@web.yaml" {
+		t.Error(objectsOf(out.Objects))
+	}
+}
+
+func TestAFolderHasOneName(t *testing.T) {
+	dir := folderOf(t, map[string]string{"base/web.yaml": deployment, "base/kustomization.yaml": "resources: [web.yaml]\n", "app/kustomization.yaml": "resources: [../BASE]\n"})
+	if _, err := os.Stat(filepath.Join(dir, "BASE")); err != nil {
+		t.Skip("two spellings are two names here")
+	}
+	if out, text := do(t, dir, request{Do: askScan}); len(out.Kustomizations) != 2 || out.Kustomizations[0].Uses[0].Path != "base" {
+		t.Error(text)
 	}
 }

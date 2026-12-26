@@ -40,7 +40,9 @@ type built struct {
 	// Mark says which object it is in the files. Without one nobody knows.
 	Mark *mark
 	// Raw is a digest of the object as it was rendered.
-	Raw    []byte
+	Raw []byte
+	// Hashed says that Kustomize put a digest behind the name.
+	Hashed bool
 	Fields map[string]any
 }
 
@@ -110,7 +112,7 @@ func hideDigests(objects []built) {
 		holdsData := b.Kind == "Secret" || b.Kind == "ConfigMap"
 		name := parts[1]
 		switch {
-		case b.Mark != nil && !strings.Contains(b.Mark.Name, parts[2]):
+		case b.Hashed:
 			b.Generated = true
 		case b.Kind == "Secret" || b.Mark == nil && holdsData: // Somebody wrote the name, or nobody knows who.
 			name += "-" + manifests.HiddenText

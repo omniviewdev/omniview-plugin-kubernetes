@@ -2,10 +2,12 @@ package kustomize
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"slices"
+	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
@@ -16,10 +18,13 @@ import (
 type request struct {
 	Do, Path, To string
 	Object       Object
+	// Step is the one entry to explain.
+	Step *Entry
 }
 
 const (
 	askScan    = "scan"
+	askEntries = "entries"
 	askSteps   = "steps"
 	askResult  = "result"
 	askObject  = "object"
@@ -40,11 +45,52 @@ type session struct {
 	at *folder
 }
 
+// An open request keeps its files and results in this program, so there are a few of them only. Steps take long and have
+// a place of their own.
+var (
+	requests   = make(chan struct{}, 2)
+	ofSteps    = make(chan struct{}, 1)
+	errWaiting = errors.New("others are before it")
+)
+
+// busy is a request that waited for others and was not begun.
+const busy refusal = "busy"
+
+func enter(ctx context.Context, r request) (leave func(), err error) {
+	room := requests
+	if r.Do == askSteps {
+		room = ofSteps
+	}
+	late := time.NewTimer(queueing)
+	defer late.Stop()
+	select {
+	case room <- struct{}{}:
+		return func() { <-room }, nil
+	case <-late.C:
+		return nil, errWaiting
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // run answers a request about a folder.
 func run(ctx context.Context, name string, r request) (map[string]any, error) {
-	within, cancel := context.WithTimeout(ctx, patience)
-	defer cancel()
 	out := made{Problems: []Problem{}}
+	leave, err := enter(ctx, r)
+	if err == errWaiting { //nolint:errorlint // It is the one of enter.
+		out.fail(busy, ".")
+		return native(out)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
+	length := patience
+	if r.Do == askSteps {
+		length = patienceOfSteps
+	}
+	within, cancel := context.WithTimeout(ctx, length)
+	defer cancel()
 	at, err := openFolder(within, name)
 	if err != nil {
 		out.fail(whyNot(err), ".")
@@ -64,14 +110,18 @@ func run(ctx context.Context, name string, r request) (map[string]any, error) {
 	case err != nil && within.Err() == nil && at != nil:
 		return nil, resource.NewError("INTERNAL", "The separate process gave no answer.")
 	}
+	return native(out)
+}
+
+func native(out made) (map[string]any, error) {
 	body, err := json.Marshal(out)
 	if err != nil {
 		return nil, err
 	}
-	var native map[string]any
+	var value map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
-	return native, decoder.Decode(&native)
+	return value, decoder.Decode(&value)
 }
 
 func (m *made) fail(why refusal, file string) {
@@ -110,8 +160,12 @@ func (s *session) answer(ctx context.Context, r request, out *made) error {
 			out.fail(found.Failed, ".")
 		}
 		return nil
+	case askEntries:
+		k, _, err := s.open(ctx, r.Path, out)
+		out.Entries = k.Entries
+		return err
 	case askSteps:
-		return s.steps(ctx, r.Path, out)
+		return s.steps(ctx, r, out)
 	case askCompare:
 		from, err := s.render(ctx, r.Path, task{Keep: true}, out)
 		if err != nil {
@@ -177,95 +231,46 @@ func (s *session) render(ctx context.Context, path string, t task, out *made) (c
 	return found, nil
 }
 
-// steps renders a kustomization once for each entry, with those before it.
-func (s *session) steps(ctx context.Context, path string, out *made) error {
-	k, ok, err := s.open(ctx, path, out)
+// steps says what the entries of a kustomization change, or one of them. It has one process at a time.
+func (s *session) steps(ctx context.Context, r request, out *made) error {
+	k, ok, err := s.open(ctx, r.Path, out)
 	if err != nil || !ok {
 		return err
 	}
-	// The marks of the next step are made while this one is rendered.
-	type result struct {
-		marks []marked
-		err   error
-	}
-	ahead, stop := context.WithCancel(ctx)
-	marks := make(chan result, 1)
-	defer func() {
-		stop()
-		for range marks { //nolint:revive // Until its process has ended.
-		}
-	}()
-	go func() {
-		defer close(marks)
-		for i := range k.Entries {
-			found, err := s.process(ahead, task{Do: doMark, Path: k.Dir, Upto: i + 1})
-			select {
-			case marks <- result{found.Marks, err}:
-			case <-ahead.Done():
-				return
-			}
-		}
-	}()
-	left := maxFields
-	var last []built
-	outcomes := make([]outcome, len(k.Entries))
-	waiting := 0
-	var failed refusal
-	for i, e := range k.Entries {
-		step := Step{Field: e.Field, Index: e.Index, Name: e.Name, State: stepUnknown}
-		var found came
-		err := ctx.Err()
-		if err == nil {
-			next := <-marks
-			if err = next.err; err == nil {
-				found, err = s.process(ctx, task{Do: doRender, Path: k.Dir, Upto: i + 1, Marks: next.marks, Differ: true, Before: last, Left: left, Keep: true})
-			}
-		}
-		if err != nil && ctx.Err() == nil {
-			return err
-		}
-		if err != nil {
-			found.Failed = outOfTime
-		}
-		if found.Failed != "" {
-			if waiting++; waiting == 1 {
-				failed = found.Failed
-			}
-			outcomes[i].failed = true
-			out.Steps = append(out.Steps, step)
-			continue
-		}
-		step.Before = waiting != 0
-		waiting, failed = 0, ""
-		step.Change = *found.Answer.Change
-		switch {
-		case step.empty():
-			step.State = stepNothing
-		case len(step.Added)+len(step.Removed)+len(step.Changed) != 0 || step.Order || len(step.Unknown) == 0:
-			step.State = stepChanges
-		}
-		last, left = found.Kept, found.Left
-		for _, b := range last {
-			outcomes[i].digests = append(outcomes[i].digests, b.Raw)
-		}
-		out.Steps = append(out.Steps, step)
-	}
-	if err := s.prove(ctx, k, outcomes, out.Steps); err != nil {
-		return err
-	}
-	if waiting == 0 {
-		if ctx.Err() != nil {
-			out.fail(outOfTime, k.File)
-		}
+	if len(k.Entries) == 0 {
 		return nil
 	}
-	// The whole kustomization does not render, and the first of the last ones that failed is why.
-	at := len(out.Steps) - waiting
-	if !failed.isLimit() {
-		out.Steps[at].State = stepFailed
+	e := &explainer{session: s, k: k, left: maxFields, known: map[int]outcome{}}
+	from, to := 0, len(k.Entries)
+	if r.Step != nil {
+		at := slices.IndexFunc(k.Entries, func(e Entry) bool { return e.Field == r.Step.Field && e.Index == r.Step.Index })
+		if at < 0 {
+			out.fail(missing, k.File) // The file changed since its entries were listed.
+			return nil
+		}
+		from, to = at, at+1
 	}
-	problem, err := s.blame(ctx, k, failed, at+1)
-	out.Problems = append(out.Problems, problem)
+	if err := e.explain(ctx, from, to); err != nil {
+		return err
+	}
+	// Only the steps after the last one that was rendered can say why the whole does not render.
+	if e.waiting != 0 && to == len(k.Entries) {
+		first := to - e.waiting
+		if e.failed.isLimit() {
+			first = len(e.steps)
+		}
+		problem, err := s.blame(ctx, k, e.failed, first+1)
+		out.Problems = append(out.Problems, problem)
+		if at := first - from; at >= 0 && at < len(e.steps) {
+			e.steps[at].State = stepFailed
+		}
+		out.Steps = e.steps
+		return err
+	}
+	err = e.prove(ctx, from)
+	if out.Steps = e.steps; err == nil && ctx.Err() != nil {
+		out.fail(outOfTime, k.File)
+	}
 	return err
 }
 
@@ -279,74 +284,169 @@ func (o outcome) equal(other outcome) bool {
 	return o.failed == other.failed && slices.EqualFunc(o.digests, other.digests, bytes.Equal)
 }
 
+// explainer finds out what entries change.
+type explainer struct {
+	*session
+	k     opened
+	steps []Step
+	left  int
+	// known are the outcomes with so many entries.
+	known map[int]outcome
+	// waiting counts the last entries that did not render, and failed is why.
+	waiting int
+	failed  refusal
+}
+
+// upto renders so many entries and compares the result with another one.
+func (e *explainer) upto(ctx context.Context, n int, before json.RawMessage) (came, error) {
+	marks, err := e.process(ctx, task{Do: doMark, Path: e.k.Dir, Upto: n})
+	if err != nil {
+		return came{}, err
+	}
+	if marks.Failed.isLimit() {
+		return came{Failed: marks.Failed}, nil
+	}
+	found, err := e.process(ctx, task{Do: doRender, Path: e.k.Dir, Upto: n, Marks: marks.Marks, Differ: true, Before: before, Left: e.left, Keep: true, Digests: true})
+	if err == nil && !found.Failed.isLimit() {
+		e.known[n] = outcome{found.Failed != "", found.Digests}
+	}
+	return found, err
+}
+
+// explain renders the entries from one to another, each with those before it.
+func (e *explainer) explain(ctx context.Context, from, to int) error {
+	var last json.RawMessage
+	skipped := false
+	for n := from; n > 0; n-- { // The result to begin with is the last one that there is.
+		found, err := e.upto(ctx, n, nil)
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		if err != nil || found.Failed.isLimit() {
+			e.unknown(from, to, cmp.Or(found.Failed, outOfTime))
+			return nil
+		}
+		if found.Failed == "" {
+			last = found.Kept
+			break
+		}
+		skipped = true
+	}
+	for i := from; i < to; i++ {
+		found, err := e.upto(ctx, i+1, last)
+		if err != nil && ctx.Err() == nil {
+			return err
+		}
+		if err != nil {
+			e.unknown(i, to, outOfTime)
+			return nil
+		}
+		if found.Failed != "" {
+			e.unknown(i, i+1, found.Failed)
+			continue
+		}
+		entry := e.k.Entries[i]
+		step := Step{Field: entry.Field, Index: entry.Index, Name: entry.Name, State: stepUnknown, Before: e.waiting != 0 || skipped, Change: *found.Answer.Change}
+		switch {
+		case step.empty():
+			step.State = stepAlone
+		case len(step.Added)+len(step.Removed)+len(step.Changed) != 0 || step.Order || len(step.Unknown) == 0:
+			step.State = stepChanges
+		}
+		e.waiting, e.failed, skipped = 0, "", false
+		last, e.left = found.Kept, found.Left
+		e.steps = append(e.steps, step)
+	}
+	return nil
+}
+
+// unknown adds entries of which nothing can be said. The first one that failed is why, unless a limit came after it: then
+// nobody knows whether a later entry would have helped.
+func (e *explainer) unknown(from, to int, why refusal) {
+	for _, entry := range e.k.Entries[from:to] {
+		e.steps = append(e.steps, Step{Field: entry.Field, Index: entry.Index, Name: entry.Name, State: stepUnknown})
+	}
+	if e.waiting += to - from; e.failed == "" || why.isLimit() {
+		e.failed = why
+	}
+}
+
+// with is what so many entries give.
+func (e *explainer) with(ctx context.Context, n int) (outcome, error) {
+	if known, ok := e.known[n]; ok {
+		return known, nil
+	}
+	found, err := e.digestsOf(ctx, task{Upto: n})
+	if err == nil {
+		e.known[n] = found
+	}
+	return found, err
+}
+
+func (e *explainer) digestsOf(ctx context.Context, t task) (outcome, error) {
+	t.Do, t.Path, t.Digests = doRender, e.k.Dir, true
+	found, err := e.process(ctx, t)
+	if err == nil && found.Failed.isLimit() {
+		err = found.Failed
+	}
+	return outcome{found.Failed != "", found.Digests}, err
+}
+
 // prove renders the whole without each entry that changed nothing in its step. Only when that gives the same does the
 // entry change nothing. Otherwise it needs a later one, which it looks for.
-func (s *session) prove(ctx context.Context, k opened, outcomes []outcome, steps []Step) error {
-	whole := len(outcomes)
-	var idle []int
-	for i := range steps {
-		if steps[i].State == stepNothing {
-			steps[i].State = stepUnknown
-			idle = append(idle, i)
+func (e *explainer) prove(ctx context.Context, from int) error {
+	for i := range e.steps {
+		if e.steps[i].State != stepAlone {
+			continue
+		}
+		err := e.proveOne(ctx, from+i, &e.steps[i])
+		var limit refusal
+		if err != nil && !errors.As(err, &limit) && ctx.Err() == nil {
+			return err
 		}
 	}
-	if whole == 0 || outcomes[whole-1].failed {
+	return nil
+}
+
+func (e *explainer) proveOne(ctx context.Context, i int, step *Step) error {
+	differs := func(n int) (bool, error) {
+		whole, err := e.with(ctx, n)
+		if err != nil {
+			return false, err
+		}
+		less, err := e.digestsOf(ctx, task{Upto: n, Lacks: i + 1})
+		return !whole.equal(less), err
+	}
+	all := len(e.k.Entries)
+	if whole, err := e.with(ctx, all); err != nil || whole.failed {
+		return err
+	}
+	needed, err := differs(all)
+	if err != nil {
+		return err
+	}
+	if !needed {
+		step.State = stepNothing
 		return nil
 	}
-	differs := func(i, upto int) (bool, error) {
-		found, err := s.process(ctx, task{Do: doRender, Path: k.Dir, Upto: upto, Lacks: i + 1, Digests: true})
-		if err == nil && found.Failed.isLimit() {
-			err = found.Failed
-		}
-		return !outcomes[upto-1].equal(outcome{found.Failed != "", found.Digests}), err
-	}
-	one := func(i int) error {
-		needed, err := differs(i, whole)
+	// It makes no difference up to low, and one up to high.
+	low, high := i+1, all
+	for high-low > 1 {
+		middle := low + (high-low)/2
+		needed, err := differs(middle)
 		if err != nil {
 			return err
 		}
-		if !needed {
-			steps[i].State = stepNothing
-			return nil
+		if needed {
+			high = middle
+		} else {
+			low = middle
 		}
-		// It makes no difference up to low, and one up to high.
-		low, high := i+1, whole
-		for high-low > 1 {
-			middle := low + (high-low)/2
-			needed, err := differs(i, middle)
-			if err != nil {
-				return err
-			}
-			if needed {
-				high = middle
-			} else {
-				low = middle
-			}
-		}
-		if high > i+1 {
-			steps[i].State, steps[i].With = stepWith, &k.Entries[high-1]
-		}
-		return nil
 	}
-	next := make(chan int)
-	failed := make(chan error, 2)
-	for range cap(failed) {
-		go func() {
-			var first error
-			for i := range next {
-				var limit refusal
-				if err := one(i); err != nil && !errors.As(err, &limit) && ctx.Err() == nil && first == nil {
-					first = err
-				}
-			}
-			failed <- first
-		}()
+	if high > i+1 {
+		step.State, step.With = stepWith, &e.k.Entries[high-1]
 	}
-	for _, i := range idle {
-		next <- i
-	}
-	close(next)
-	return errors.Join(<-failed, <-failed)
+	return nil
 }
 
 // isLimit says that no single entry is why.

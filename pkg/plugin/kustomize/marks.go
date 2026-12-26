@@ -154,19 +154,20 @@ func (m *marker) of(apiVersion, kind, namespace, name, file string) string {
 // generators marks what generators make. One that changes an object which is there leaves the mark of that.
 func (m *marker) generators(file string, s *types.Kustomization) {
 	note := func(args *types.GeneratorArgs, kind string) {
-		if args.Behavior == "merge" || args.Behavior == "replace" {
-			return
-		}
 		options := types.GeneratorOptions{}
 		if args.Options != nil {
 			options = *args.Options
+		}
+		options.DisableNameSuffixHash = true // So the names differ where Kustomize put a digest.
+		args.Options = &options
+		if args.Behavior == "merge" || args.Behavior == "replace" {
+			return
 		}
 		options.Annotations = maps.Clone(options.Annotations)
 		if options.Annotations == nil {
 			options.Annotations = map[string]string{}
 		}
 		options.Annotations[m.prefix+"mark"] = m.of("v1", kind, args.Namespace, args.Name, file)
-		args.Options = &options
 	}
 	s.ConfigMapGenerator, s.SecretGenerator = slices.Clone(s.ConfigMapGenerator), slices.Clone(s.SecretGenerator)
 	for i := range s.ConfigMapGenerator {
@@ -191,10 +192,11 @@ func (m *marker) documents(file string, body []byte) []byte {
 			return
 		}
 		m.object(file, value, 0)
-		text, err := yaml.Marshal(value)
+		text, err := json.Marshal(value) // Which is YAML too, and has one way to write a text.
 		ok = ok && err == nil
 		out.WriteString("---\n")
 		out.Write(text)
+		out.WriteByte('\n')
 	})
 	if !ok || large != 0 || cut {
 		return nil
@@ -226,6 +228,7 @@ func (m *marker) object(file string, value any, depth int) {
 		notes = map[string]any{}
 		metadata["annotations"] = notes
 	}
+	delete(notes, "kustomize.config.k8s.io/needs-hash")
 	apiVersion, _ := fields["apiVersion"].(string)
 	namespace, _ := metadata["namespace"].(string)
 	notes[m.prefix+"mark"] = m.of(apiVersion, kind, namespace, name, file)
@@ -233,20 +236,24 @@ func (m *marker) object(file string, value any, depth int) {
 
 // assign gives each object its mark, by the name that it has at the end in both renders. Two of one name have none.
 func assign(objects []built, marks []marked) {
-	exact, cut := map[Object][]mark{}, map[Object][]mark{}
+	exact, short := map[Object][]mark{}, map[Object][]mark{}
 	for _, m := range marks {
 		exact[m.Object] = append(exact[m.Object], m.Mark)
 		if o, ok := withoutDigest(m.Object); ok {
-			cut[o] = append(cut[o], m.Mark)
+			short[o] = append(short[o], m.Mark)
 		}
 	}
-	// key is the name under which the marks have an object. A digest of a whole object has the marks in it, so that one is
-	// looked for without its digest.
+	// key is the name under which the marks have an object. With the marks there is no digest behind a name, or another one
+	// where it is of the whole object.
 	key := func(o Object) (Object, map[Object][]mark) {
-		if short, ok := withoutDigest(o); ok && len(exact[o]) == 0 {
-			return short, cut
+		cut, ok := withoutDigest(o)
+		switch {
+		case !ok || len(exact[o]) != 0:
+			return o, exact
+		case len(exact[cut]) != 0:
+			return cut, exact
 		}
-		return o, exact
+		return cut, short
 	}
 	times := map[Object]int{}
 	for _, b := range objects {
@@ -258,7 +265,7 @@ func assign(objects []built, marks []marked) {
 		b := &objects[i]
 		if o, in := key(b.Object); len(in[o]) == 1 && times[o] == 1 {
 			b.Mark = &in[o][0]
-			b.File = b.Mark.File
+			b.File, b.Hashed = b.Mark.File, o != b.Object
 		}
 	}
 }
