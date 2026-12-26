@@ -19,9 +19,9 @@ export const proposedName = ({ source, chart, reference: text }: Choice) => (sou
 export const hostOf = (address: string) => /^[a-z]+:\/\/([^\s/@?#]+)/i.exec(address)?.[1];
 /** A source by its name and its host, because anybody can choose a name. */
 export const originOf = (name: string, host: string | undefined) => host ? `${name} · ${host}` : name;
-/** Who offers this chart. A path can hold what is not to be shown. `hub`: the host of the publisher of a chart of Artifact Hub, once it is known. */
+/** Who offers this chart. A registry is named with the path that a person typed: one host has the charts of many. Of a repository only the host is, because its path can hold what is not to be shown. `hub`: the host of the publisher of a chart of Artifact Hub, once it is known. */
 export function placeOf({ source, repository, reference: text }: Choice, repositories: readonly { readonly name: string; readonly label: string; readonly address: string }[], hub?: string): string | undefined {
-  if (source === 'oci') return hostOf(text);
+  if (source === 'oci') return /^oci:\/\/([^\s@]+)\/[^/]*$/.exec(text)?.[1];
   if (source === 'hub') return originOf(repository, hub);
   const own = source === 'repository' ? repositories.find(({ name }) => name === repository) : undefined;
   return own ? originOf(own.label, hostOf(own.address)) : source === 'repository' ? repository || undefined : undefined;

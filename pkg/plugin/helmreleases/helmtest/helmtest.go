@@ -39,6 +39,7 @@ func Connect(config *rest.Config) (*Connection, error) {
 func (*Connection) Keep([]byte, []manifests.Entry) any { return nil }
 
 func (*Connection) Derive(any, resource.ResourceReference) *resource.DerivedFacts { return nil }
+func (*Connection) Look(icon string, sources []string) (string, []string)         { return icon, sources }
 
 // Chart has no source: what fetches charts is tested where it is.
 func (*Connection) Chart(context.Context, host.ChartRef) (host.Package, error) {

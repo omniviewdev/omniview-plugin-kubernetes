@@ -72,6 +72,17 @@ func TestAnUninstallDoesWhatItsPlanSays(t *testing.T) {
 	}
 }
 
+// The record is gone, so the run has to say what the release looked like.
+func TestARunSaysHowItsChartLooks(t *testing.T) {
+	l := newLab(t)
+	l.record(3, common.StatusDeployed, second, func(r *release.Release) {
+		r.Chart.Metadata.Icon, r.Chart.Metadata.Sources = "https://icons.test/web.svg", []string{"https://github.com/web/web", "https://user:word@private.test"}
+	})
+	run := l.goesAway(l.plansAway(awayOptions()))
+	expect(t, run["record"], any(nil))
+	expect(t, run["look"], any(map[string]any{"name": "web", "icon": "https://icons.test/web.svg", "sources": []any{"https://github.com/web/web"}}))
+}
+
 func TestTheHistoryCanStay(t *testing.T) {
 	l := newLab(t)
 	o := awayOptions()
