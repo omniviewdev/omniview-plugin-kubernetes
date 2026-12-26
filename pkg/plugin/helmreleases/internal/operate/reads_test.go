@@ -2,10 +2,50 @@ package operate
 
 import (
 	"errors"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+// asks is how often f asked the API server for each thing.
+func (l lab) asks(f func()) map[string]int {
+	l.t.Helper()
+	l.api.mu.Lock()
+	from := len(l.tape)
+	l.api.mu.Unlock()
+	f()
+	l.api.mu.Lock()
+	defer l.api.mu.Unlock()
+	out := map[string]int{}
+	for _, it := range l.tape[from:] {
+		what, _, _ := strings.Cut(it.what, "?")
+		out[what]++
+	}
+	return out
+}
+
+func total(asked map[string]int) (n int) {
+	for _, times := range asked {
+		n += times
+	}
+	return n
+}
+
+// What the cluster serves is asked once for a plan, though a plan has two clients.
+func TestAPlanAsksOnceWhatTheClusterServes(t *testing.T) {
+	l := newUpgradeLab(t, nil)
+	asked := l.asks(func() { l.plans(upgradeOptions(), ofRepository("")) })
+	t.Logf("%d requests for an upgrade", total(asked))
+	for _, what := range slices.Sorted(maps.Keys(asked)) {
+		path, isRead := strings.CutPrefix(what, "GET ")
+		if isRead && (path == "/api" || path == "/apis" || path == "/version" || path == "/api/v1" || strings.HasPrefix(path, "/apis/") && strings.Count(path, "/") == 3) && asked[what] > 1 {
+			t.Errorf("%s was asked %d times", what, asked[what])
+		}
+	}
+}
 
 // A cluster that is too large to be read is not read again by each plan. Any other failure is.
 func TestAClusterThatIsTooLargeIsNotReadForEachPlan(t *testing.T) {
