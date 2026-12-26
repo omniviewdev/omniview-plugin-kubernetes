@@ -766,3 +766,103 @@ func TestAContainerReplacedBeforeTheStatusSaysSoIsReadFromThePreviousLog(t *test
 	}
 	assert.Zero(t, r.podGets(), "the previous log told it: no Pod was read")
 }
+
+// The SDK opens an instance again after its stream ended and before the pod watch has told of the next: the log under the name is the next container's by then, and
+// the old one, which wrote nothing, left nothing in the previous log to tell by. The next container is not read as the old one.
+func TestAContainerThatWroteNothingIsNotFollowedIntoTheNextOneWhileTheWatchLags(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	id := idOf("web-1", "app")
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	r.h.WaitState(id, logsv2.StateStreaming)
+	first := c.current
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	next := webPod("web-1", restarted("app", 2, "OOMKilled", 137))
+	r.api.setPods(next)
+	first.end()
+	// The old log is followed, its end is followed by a read of the previous log, and then the old instance is opened again, a third read: the watch has said nothing.
+	r.advances("the old instance to be opened again", func() bool {
+		return len(r.reads("web-1")) >= 3 && (len(r.h.Texts(id)) >= 2 || r.h.State(id) == logsv2.StateReconnecting)
+	})
+	pods.Modify(next)
+
+	r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= 3 })
+	r.h.Advance(time.Minute)
+	got := r.h.Texts(id)
+	require.Len(t, got, 3, "%q", got)
+	assert.Contains(t, got[0], "restarted: OOMKilled")
+	assert.Contains(t, got[1], "second 000001")
+}
+
+// The Pod is read before the kubelet has named the next container: it names the old one, which does not run. The log under the name is the next one's by then,
+// and a container whose stream has ended and that does not run has no more to give: it is not followed by its name again.
+func TestAnEndedContainerThatDoesNotRunIsNotFollowedByItsNameAgain(t *testing.T) {
+	for _, silent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("it wrote nothing: %t", silent), func(t *testing.T) {
+			r := newWorkloadRig(t, webPod("web-1"))
+			c := r.kubelet.container("ns", "web-1", "app")
+			id := idOf("web-1", "app")
+			var want []string
+			if !silent {
+				want = r.kubelet.writeNumbered(c, "first", 1, 2)
+			}
+			r.start(resourceDeployments, "web")
+			pods := r.api.watcher("pods")
+			r.h.WaitState(id, logsv2.StateStreaming)
+			require.Len(t, r.flushLines(id, len(want)), len(want))
+
+			first := c.current
+			r.kubelet.rotate(c)
+			r.kubelet.writeNumbered(c, "second", 1, 2)
+			r.api.setPods(webPod("web-1", crashLooping("app", "OOMKilled", 137)))
+			gets := r.podGets()
+			first.end()
+			// The follow asks, and the opening that the SDK then makes asks again.
+			r.advances("the old container to be asked about again", func() bool {
+				return r.podGets() >= gets+2 && r.h.State(id) == logsv2.StateReconnecting || strings.Contains(strings.Join(r.h.Texts(id), "\n"), "second")
+			})
+			assert.NotContains(t, strings.Join(r.h.Texts(id), "\n"), "second", "the next container is not told as the old one")
+
+			next := webPod("web-1", restarted("app", 2, "OOMKilled", 137))
+			r.api.setPods(next)
+			pods.Modify(next)
+			want = append(want, "restarted: OOMKilled", "second 000001", "second 000002")
+			r.advances("the new container to be read", func() bool { return len(r.h.Texts(id)) >= len(want) })
+			r.h.Advance(time.Minute)
+			got := r.h.Texts(id)
+			require.Len(t, got, len(want), "%q", got)
+			for i := range want {
+				assert.Contains(t, got[i], want[i])
+			}
+		})
+	}
+}
+
+// Two restarts while nothing told of the first: a run whose lines nobody read, which one line says.
+func TestARunThatNobodyReadIsSaidToBeMissing(t *testing.T) {
+	r := newWorkloadRig(t, webPod("web-1"))
+	c := r.kubelet.container("ns", "web-1", "app")
+	id := idOf("web-1", "app")
+	r.start(resourceDeployments, "web")
+	pods := r.api.watcher("pods")
+	r.h.WaitState(id, logsv2.StateStreaming)
+
+	// The first run is over and read: its Pod says that it does not run.
+	r.api.setPods(webPod("web-1", crashLooping("app", "Error", 1)))
+	c.current.end()
+	r.h.WaitState(id, logsv2.StateReconnecting)
+
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "second", 1, 2)
+	r.kubelet.rotate(c)
+	r.kubelet.writeNumbered(c, "third", 1, 1)
+	next := webPod("web-1", restarted("app", 3, "Error", 1))
+	r.api.setPods(next)
+	pods.Modify(next)
+
+	r.advances("the newest container to be read", func() bool { return strings.Contains(strings.Join(r.h.Texts(id), "\n"), "third 000001") })
+	got := strings.Join(r.h.Texts(id), "\n")
+	assert.Equal(t, 1, strings.Count(got, "some lines may be missing"), "%s", got)
+}

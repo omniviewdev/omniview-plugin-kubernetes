@@ -53,6 +53,7 @@ func (r sourceResolvers) resolve(
 				return err
 			}
 			result := &siglogs.ResolveResult{Sources: listed.sources}
+			listed.catalog.lastRead = func(source string) string { return r.catalogs.lastRead(route.Connection + "/" + source) }
 			if !watch {
 				ready <- resolved{result: result}
 				sent = true

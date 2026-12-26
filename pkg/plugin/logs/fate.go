@@ -30,6 +30,8 @@ type containerFate struct {
 	// previous is the ID of the container that ran before it under the name, and previousEnded when it ended.
 	previous      string
 	previousEnded time.Time
+	// runs is how many containers ran under the name before this one.
+	runs int32
 	// restarted says that the status holds an earlier end under the name, and started when this container started.
 	restarted bool
 	started   time.Time
@@ -45,7 +47,7 @@ func (f containerFate) goesOn(instance string) bool {
 
 // fate is the fate of the container c of pod, from its status.
 func (c podContainer) fate(pod *corev1.Pod) containerFate {
-	fate := containerFate{instance: c.status.ContainerID, running: c.status.State.Running != nil, pod: pod.UID}
+	fate := containerFate{instance: c.status.ContainerID, running: c.status.State.Running != nil, pod: pod.UID, runs: c.status.RestartCount}
 	switch state := c.status.State; {
 	case state.Running != nil:
 		fate.started = state.Running.StartedAt.Time
