@@ -146,15 +146,15 @@ func service(app string) fields {
 }
 
 func route(host, service string) fields {
-	return fields{"host": host, "http": fields{"paths": []any{fields{"path": "/", "pathType": "Prefix", "backend": fields{"service": fields{"name": service, "port": fields{"number": 80}}}}}}}
+	return fields{"host": host, "http": fields{"paths": []any{fields{"path": "/" + canary, "pathType": "Prefix", "backend": fields{"service": fields{"name": service, "port": fields{"number": 80}}}}}}}
 }
 
 func TestThePathOfASet(t *testing.T) { synctest.Test(t, thePath) }
 
 func thePath(t *testing.T) {
 	p := newPath(t, "")
-	p.put("Deployment", "web", "", deployment("web", container(variable("API_URL", "http://user:"+canary+"@api/"+canary), variable("DB", "db.shop.svc:5432"), variable("GONE", "gone.shop.svc"), variable("FAR", "far.other.svc"), variable("API_TOKEN", "http://secretly"))))
-	p.put("Deployment", "api", "", deployment("api", container(variable("WEB_HOST", "web")))) // Both name each other.
+	p.put("Deployment", "web", "", deployment("web", container(variable("API_URL", "http://user:"+canary+"@api/"+canary), variable("DB", "db.shop.svc:5432"), variable("GONE", "gone.shop.svc"), variable("FAR", "far.other.svc"), variable("NEAR", "near.other:80"), variable("PUBLIC", "http://example.com"), variable("ROLE", "db"), variable("API_TOKEN", "http://secretly"))))
+	p.put("Deployment", "api", "", deployment("api", container(variable("WEB_HOST", "web:80")))) // Both name each other.
 	p.put("Service", "web", "", service("web"))
 	p.put("Service", "api", "", service("api"))
 	p.put("Service", "secretly", "shop/other", service("x"))
@@ -177,9 +177,9 @@ func thePath(t *testing.T) {
 		`{"field":"containers[app].env[FAR]","kind":"Service","name":"far","named":true,"namespace":"other"}`, // Nobody follows that namespace, so nothing says whether it is there.
 		`{"field":"containers[app].env[WEB_HOST]","kind":"Service","name":"web","named":true,"namespace":"shop"}`,
 		`{"field":"volumeClaimTemplates[data]","kind":"PersistentVolumeClaim","name":"data-queue-0","namespace":"shop"}`,
-		`"workloads":["apps/Deployment//web"]`, `"claimedBy":"data/postgres"`,
-		`{"host":"shop.test","path":"/","pathType":"Prefix","port":80,"secure":true,"service":"web","there":true}`,
-		`{"host":"old.test","path":"/","pathType":"Prefix","port":80,"secure":false,"service":"removed","there":false}`,
+		`"workloads":["apps/Deployment//web"]`, `"unreadServices":1`, `"claimedBy":"data/postgres"`,
+		`{"host":"shop.test","index":0,"paths":1,"port":80,"secure":true,"service":"web","there":true}`,
+		`{"host":"old.test","index":1,"paths":1,"port":80,"secure":false,"service":"removed","there":false}`,
 		`"claimedBy":"edge/gateway"`, `"points":[{"ip":"192.0.2.4"}]`,
 	)
 	for _, no := range []string{"unrelated", "secretly"} {
@@ -205,15 +205,61 @@ func thePath(t *testing.T) {
 func TestARefusedKindMakesNoConnection(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p := newPath(t, "services")
-		p.put("Deployment", "web", "", deployment("web", container(variable("API_HOST", "api"), variable("DB", "db.shop.svc"))))
+		p.put("Deployment", "web", "", deployment("web", container(variable("API_HOST", "api:80"), variable("DB", "db.shop.svc"))))
 		p.put("Service", "api", "", service("api"))
 		p.put("Ingress", "shop", "", fields{"spec": fields{"rules": []any{route("shop.test", "api")}}})
 		p.open(t.Context())
 		defer p.session.Close()
-		got := p.says(t, `"services":{"needs":"list and watch services in shop","state":"denied"}`, `"kind":"Service","name":"db","named":true`, `"secure":false,"service":"api"}`)
+		got := p.says(t, `"services":{"needs":"list and watch services in shop","state":"denied"}`, `"kind":"Service","name":"db","named":true`, `"unreadServices":1`, `"secure":false,"service":"api"}`)
 		if strings.Contains(got, `"kind":"Service","name":"api","named"`) || strings.Contains(got, `"there"`) {
 			t.Error(got)
 		}
+	})
+}
+
+// A name in the DNS has no endpoints by nature.
+func TestAServiceThatIsANameHasNoEndpoints(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Service", "ext", "", fields{"spec": fields{"type": "ExternalName", "externalName": "db.example.com"}})
+		p.open(t.Context())
+		defer p.session.Close()
+		if got := p.says(t, `"externalName":"db.example.com"`); strings.Contains(got, `"endpoints"`) {
+			t.Error(got)
+		}
+	})
+}
+
+// Without a Service of its own a release follows none, and says so where a text names one.
+func TestAnAddressThatNobodyCanLookForIsUnread(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.put("Deployment", "worker", "", deployment("worker", container(variable("DB", "http://db:80"))))
+		p.put("Service", "db", "data/postgres", service("db"))
+		p.put("StatefulSet", "queue", "", fields{"spec": fields{"replicas": 1, "volumeClaimTemplates": []any{fields{"metadata": fields{"name": "data"}}}}})
+		p.open(t.Context())
+		defer p.session.Close()
+		if got := p.says(t, `"unreadClaims":0,"unreadServices":1`, `"unreadClaims":1,"unreadServices":0`); strings.Contains(got, `"db"`) {
+			t.Error(got)
+		}
+	})
+}
+
+// Each namespace stands for itself: one that nobody may read hides nothing of the others.
+func TestARefusedNamespaceHidesNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := newPath(t, "")
+		p.server.Deny = func(request string) bool {
+			return request == "list ingresses in closed" || request == "list services in closed"
+		}
+		p.put("Service", "web", "", service("web"))
+		p.put("Ingress", "edge", "edge/gateway", fields{"spec": fields{"rules": []any{route("shop.test", "web")}}})
+		p.set.Objects = append(p.set.Objects, manifests.Planned{Object: manifests.Object{APIVersion: "v1", Kind: "Service", Namespace: "closed", Name: "api"}})
+		p.server.Object("/api/v1/namespaces/closed/services/api", fields{"apiVersion": "v1", "kind": "Service", "metadata": fields{"name": "api", "namespace": "closed", "uid": "u"}})
+		p.open(t.Context())
+		defer p.session.Close()
+		p.says(t, `"claimedBy":"edge/gateway"`, `"ingresses":{"gaps":[{"namespace":"closed","needs":"list and watch ingresses.networking.k8s.io in closed","state":"denied"}],"state":"known"`,
+			`"services":{"gaps":[{"namespace":"closed","needs":"list and watch services in closed","state":"denied"}],"state":"known"`)
 	})
 }
 
@@ -228,7 +274,7 @@ func TestThePathOfALargeSetEnds(t *testing.T) {
 		if n := strings.Count(got, `"kind":"ConfigMap"`) + strings.Count(got, `"kind":"Secret"`); n != 2000 {
 			t.Errorf("%d objects are named", n)
 		}
-		if !strings.Contains(got, `"more":2}`) || len(got) > 1<<20 {
+		if !strings.Contains(got, `"more":2,"unread`) || len(got) > 1<<20 {
 			t.Errorf("%d bytes", len(got))
 		}
 	})
@@ -253,14 +299,45 @@ func large(p *path) {
 	p.put("Ingress", "shop", "", fields{"spec": fields{"rules": rules}})
 }
 
-func BenchmarkReadLarge(b *testing.B) {
+func BenchmarkReadLarge(b *testing.B) { readLarge(b, 0) }
+
+// One Deployment changes before each read.
+func BenchmarkReadLargeWithVariables(b *testing.B) { readLarge(b, 100) }
+
+func readLarge(b *testing.B, variables int) {
 	p := newPath(b, "")
 	large(p)
+	var env []any
+	for i := range variables {
+		env = append(env, variable(fmt.Sprintf("SETTING_NUMBER_%d", i), "http://app-001:80/some/path"))
+	}
+	change := func(i int) {
+		name := fmt.Sprintf("app-%03d", i%250)
+		body := deployment(name, container(env...))
+		body["apiVersion"], body["kind"] = "apps/v1", "Deployment"
+		body["metadata"] = fields{"name": name, "namespace": "shop", "uid": "Deployment/" + name, "generation": i}
+		p.server.Object("/apis/apps/v1/namespaces/shop/deployments/"+name, body)
+	}
+	if variables != 0 {
+		for i := range 250 {
+			change(i)
+		}
+	}
 	p.open(b.Context())
 	defer p.session.Close()
 	size := len(p.read(b.Context()))
-	b.ResetTimer()
+	n := 0
 	for b.Loop() {
+		if variables != 0 {
+			b.StopTimer()
+			change(n)
+			for told := false; !told; { // The reader has it.
+				<-p.news
+				told = true
+			}
+			b.StartTimer()
+		}
+		n++
 		p.read(b.Context())
 	}
 	b.ReportMetric(float64(size), "bytes")

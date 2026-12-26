@@ -7,50 +7,36 @@ import (
 	"testing"
 )
 
-func TestAnAddressIsReadOnlyWhereSomethingSaysSo(t *testing.T) {
-	const sure, full = " sure", " full"
-	for _, c := range []struct {
-		variable, text string
-		want           []string
-	}{
-		{"DB_HOST", "db", []string{"db//0" + sure}},
-		{"DB_HOST", "db.data", []string{"db/data/0" + sure}},
-		{"X", "db.data.svc", []string{"db/data/0" + full}},
-		{"X", "db.data.svc.cluster.local.:5432", []string{"db/data/5432" + full}},
-		{"X", "jdbc:postgresql://user:canary@db:5432/canary?password=canary", []string{"db//5432" + sure}},
-		{"brokers", "a:9092, b:9092", []string{"a//9092" + sure, "b//9092" + sure}},
-		{"apiUrl", "http://api/v1", []string{"api//0" + sure}},
-		{"LOG_LEVEL", "info", []string{"info//0"}}, // Nothing says that it is an address, so nothing is made of it.
-		{"IMAGE", "redis:7", []string{"redis//7"}}, // Only a port of that Service would.
-		{"URL", "https://api.example.com", nil},
-		{"URL", "http://$(HOST):80", nil},
-		{"URL", "http://[::1]:80", nil},
-		{"HOST", "10.0.0.1", nil},
-		{"HOST", "db:canary", nil},
-		{"HOST", strings.Repeat("a", maxAddress+1), nil},
-		{"HOSTS", strings.TrimSuffix(strings.Repeat("a,", maxNames+1), ","), slices8("a//0" + sure)},
+func TestOnlyATextThatIsAnAddressGivesOne(t *testing.T) {
+	for text, want := range map[string]string{
+		"db:5432": "db//5432", "db.data:5432": "db/data/5432", "a:9092, b:9092": "a//9092 b//9092",
+		"db.data.svc": "db/data/0 full", "db.data.svc.cluster.local.:5432": "db/data/5432 full",
+		"db-0.db.data.svc.cluster.local:9092,db-1.db.data.svc:9092": "db/data/9092 full db/data/9092 full", // Pods of one Service
+		"http://api/v1": "api//0 sure", "jdbc:postgresql://user:canary@db:5432/x?password=canary": "db//5432 sure", "mongodb://u:p@a:27017,b:27017/x": "a//27017 sure b//27017 sure",
+		"PLAINTEXT://a:9092,PLAINTEXT://b:9092": "a//9092 sure b//9092 sure", "https://hooks.example.com:443/a": "",
+		// A word is none, whatever its variable is called.
+		"db": "", "admin": "", "db.data": "", "1.2": "", "1.2.3": "",
+		// Another cluster, this machine, a number.
+		"gone.shop.svc.clusterset.local": "", "db.shop.svc.cluster-two.example.com": "", "x.svc.cluster.local": "", "http://localhost:80": "", "10.0.0.1:80": "", "http://[::1]:80": "",
+		// What does not read as one address says nothing, whatever parts of it look like one.
+		"postgres://user:x,hunter2/abc@nowhere:5432": "", "x://u:tok,hunter2.zone.svc/abc@db": "", "x://u:a@hunter2:80@db": "", "http://api:80/x?to=a@b": "", "user:pa,db.shop.svc": "", "db:canary": "", "db:0": "", "db:99999": "",
+		"db:5432 hunter2:80": "", "http://$(HOST):80": "", "jdbc:sqlserver://db:1433;password=hunter2": "", "://db": "", "http://": "", ",": "", "http://a://b": "",
+		strings.Repeat("a", maxAddress) + ":1":                      "",
+		strings.TrimSuffix(strings.Repeat("a:1,", maxNames+1), ","): strings.TrimSpace(strings.Repeat("a//1 ", maxNames)),
 	} {
 		var got []string
-		for _, a := range addressesIn(c.variable, c.text) {
-			text := fmt.Sprintf("%s/%s/%d", a.name, a.namespace, a.port)
+		for _, a := range addressesIn(text) {
+			got = append(got, fmt.Sprintf("%s/%s/%d", a.name, a.namespace, a.port))
 			if a.full {
-				text += full
+				got = append(got, "full")
 			} else if a.sure {
-				text += sure
+				got = append(got, "sure")
 			}
-			got = append(got, text)
 		}
-		if !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s=%.80s: %q, want %q", c.variable, c.text, got, c.want)
+		if strings.Join(got, " ") != want {
+			t.Errorf("%.80s: %q, want %q", text, got, want)
 		}
 	}
-}
-
-func slices8(text string) (out []string) {
-	for range maxNames {
-		out = append(out, text)
-	}
-	return out
 }
 
 func TestTheNameOfAVariableTellsThatNobodyMayLook(t *testing.T) {
@@ -66,37 +52,55 @@ func TestTheNameOfAVariableTellsThatNobodyMayLook(t *testing.T) {
 	}
 }
 
+func workloadOf(t *testing.T, text string) *LiveObject {
+	o := newLiveObject(Planned{Object: Object{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "shop", Name: "web"}})
+	o.body = map[string]any{"spec": map[string]any{"template": map[string]any{"spec": fieldsOf(t, text)}}}
+	return &o
+}
+
 func TestATemplateNamesEachObjectOnceAndNoText(t *testing.T) {
-	spec := fieldsOf(t, `{"serviceAccountName":"web","imagePullSecrets":[{"name":"pull"}],
+	found := templateOf(workloadOf(t, `{"serviceAccountName":"web","imagePullSecrets":[{"name":"pull"}],
 		"volumes":[{"name":"conf","configMap":{"name":"conf","optional":true}},{"name":"data","persistentVolumeClaim":{"claimName":"data"}},{"name":"tls","secret":{"secretName":"tls"}},
-			{"name":"token","projected":{"sources":[{"configMap":{"name":"kube-root-ca.crt"}},{"secret":{"name":"joined"}}]}}],
+			{"name":"token","projected":{"sources":[{"configMap":{"name":"kube-root-ca.crt"}},{"secret":{"name":"joined"}}]}},
+			{"name":"share","azureFile":{"secretName":"share"}},{"name":"flex","flexVolume":{"secretRef":{"name":"flex"}}},{"name":"ceph","cephfs":{"secretRef":{"name":"ceph"}}},{"name":"own","ephemeral":{"volumeClaimTemplate":{}}}],
 		"initContainers":[{"name":"wait","env":[{"name":"X","valueFrom":{"secretKeyRef":{"name":"first","key":"k"}}}]}],
 		"containers":[{"name":"app","envFrom":[{"configMapRef":{"name":"conf"}},{"secretRef":{"name":"all"}}],
-			"env":[{"name":"DB_HOST","value":"db"},{"name":"DB_PASSWORD","value":"cache"},{"name":"a1b2c3d4e5","value":"http://cache"},{"name":"CACHE_URL","valueFrom":{"configMapKeyRef":{"name":"more","key":"canary"}}}]}]}`)
-	found := uses{namespace: "shop"}
-	var asked []string
-	found.template(spec, func(a address) (Use, bool) {
-		asked = append(asked, a.name)
-		return Use{Name: a.name, Namespace: "shop"}, true
-	})
-	got := make([]string, len(found.items))
-	for i, use := range found.items {
-		got[i] = fmt.Sprintf("%s %s %s %v %v", use.Kind, use.Name, use.Field, use.Optional, use.Named)
+			"env":[{"name":"DB","value":"old:1"},{"name":"DB","value":"db:1"},{"name":"DB_PASSWORD","value":"cache:1"},{"name":"IMAGE","value":"redis:7"},{"name":"a1b2c3d4e5","value":"http://cache"},{"name":"CACHE_URL","valueFrom":{"configMapKeyRef":{"name":"more","key":"canary"}}}]}]}`))
+	var got []string
+	for _, use := range found.items {
+		got = append(got, fmt.Sprintf("%s %s %s %v", use.Kind, use.Name, use.Field, use.Optional))
+	}
+	for _, a := range found.addresses {
+		got = append(got, a.name+" "+a.field)
 	}
 	want := []string{
-		"ServiceAccount web serviceAccountName false false", "Secret pull imagePullSecrets false false",
-		"ConfigMap conf volumes[conf] false false", // One place needs it.
-		"PersistentVolumeClaim data volumes[data] false false", "Secret tls volumes[tls] false false", "Secret joined volumes[token] false false",
-		"Secret first initContainers[wait].env[X] false false", "Secret all containers[app].envFrom false false",
-		"Service db containers[app].env[DB_HOST] false true",
-		"Service cache containers[app].env false true", // A name that looks random is not told.
-		"ConfigMap more containers[app].env[CACHE_URL] false false",
+		"ServiceAccount web serviceAccountName false", "Secret pull imagePullSecrets false",
+		"ConfigMap conf volumes[conf] false", // One place needs it.
+		"PersistentVolumeClaim data volumes[data] false", "Secret tls volumes[tls] false", "Secret joined volumes[token] false",
+		"Secret share volumes[share] false", "Secret flex volumes[flex] false", "Secret ceph volumes[ceph] false",
+		"Secret first initContainers[wait].env[X] false", "Secret all containers[app].envFrom false", "ConfigMap more containers[app].env[CACHE_URL] false",
+		"db containers[app].env[DB]", // The last of two.
+		"cache containers[app].env",  // A name that looks random is not told.
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("%s", strings.Join(got, "\n"))
 	}
-	if !reflect.DeepEqual(asked, []string{"db", "cache"}) {
-		t.Errorf("looked at %q", asked)
+	if len(found.ephemeral) != 1 {
+		t.Errorf("%v", found.ephemeral)
+	}
+}
+
+func TestATemplateIsReadUpToALimitAndCountsTheRest(t *testing.T) {
+	o := workloadOf(t, `{}`)
+	var env []any
+	for i := range maxNamed + 7 {
+		env = append(env, map[string]any{"name": fmt.Sprint("S", i), "valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": fmt.Sprint("s", i)}}})
+		env = append(env, map[string]any{"name": fmt.Sprint("A", i), "value": "a:1,b:1"})
+	}
+	o.body["spec"].(map[string]any)["template"].(map[string]any)["spec"] = map[string]any{"containers": []any{map[string]any{"name": "app", "env": env}}}
+	found := templateOf(o)
+	if len(found.items) != maxNamed || found.more != 7 || len(found.addresses) != maxAddresses || found.unlooked != 2*(maxNamed+7)-maxVariables+maxVariables-maxAddresses {
+		t.Errorf("%d and %d objects, %d and %d addresses", len(found.items), found.more, len(found.addresses), found.unlooked)
 	}
 }
 

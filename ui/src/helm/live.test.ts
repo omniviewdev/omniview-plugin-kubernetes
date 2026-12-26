@@ -73,18 +73,36 @@ describe('the traffic of a release', () => {
   });
 
   it('comes from an Ingress of another release, which is no object of this one', () => {
-    const rules = [{ host: 'a.example', path: '/api', service: 'web' }];
+    const rules = [{ index: 1, host: 'a.example', paths: 2, service: 'web' }];
     const live = answer(objects, { ingresses: listed({ name: 'front', namespace: 'edge', claimedBy: 'edge/gateway', hosts: ['a.example'], services: [] }, { name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules, addresses: 1 }) });
     const id = 'networking.k8s.io/Ingress//front';
     expect(live.neighbours.find(item => item.id === id)).toMatchObject({ of: 'shop/gateway', ref: { name: 'front', namespace: undefined }, live: { value: { state: { label: 'a.example' } } } });
-    expect(valueOf(live.traffic)).toEqual([{ from: id, to: '/Service//web', kind: 'routes', field: 'spec.rules[a.example/api].backend' }]);
+    expect(valueOf(live.traffic)).toEqual([{ from: id, to: '/Service//web', kind: 'routes', field: 'spec.rules[1]' }]);
     expect(live.objects.has(id)).toBe(false);
   });
 
   it('is not known where the endpoints are refused, which is not the same as none', () => {
     expect(answer(objects, { services: listed(item({ state: 'denied', needs: 'list endpointslices in shop' })) }).traffic).toMatchObject({ state: 'denied' });
     expect(answer(objects, { services: listed(item(known({ ready: 0, notReady: 0, pods: [] }))) }).traffic).toEqual({ state: 'known', value: [] });
-    expect(answer(objects, { ingresses: { state: 'denied', needs: 'list ingresses in shop' } }).routes).toMatchObject({ state: 'denied' });
+    expect(answer(objects, { ingresses: { state: 'denied', needs: 'list ingresses in shop' } }).routes).toEqual([{ why: { state: 'denied', needs: 'list ingresses in shop' } }]);
+  });
+
+  it('goes to a name in the DNS without a word about endpoints', () => {
+    const live = answer(objects, { services: listed({ name: 'web', namespace: 'shop', manifest: true, type: 'ExternalName', externalName: 'db.example.com' }) });
+    expect(valueOf(live.objects.get('/Service//web')!)).toMatchObject({ state: { role: 'info', label: 'db.example.com' } });
+    expect(valueOf(live.objects.get('/Service//web')!)?.endpoints).toBeUndefined();
+    expect(live.services).toEqual([]);
+  });
+
+  it('says how many Services it leaves out', () => {
+    expect(answer(objects, { services: known({ items: [], more: 7 }) }).services).toEqual([{ why: { state: 'unknown', reason: '7 not listed' } }]);
+  });
+
+  it('is told of one namespace where another one is refused', () => {
+    const front = { name: 'front', namespace: 'shop', hosts: ['a.example'], services: ['web'], rules: [], addresses: 1 };
+    const live = answer(objects, { ingresses: { ...listed(front), gaps: [{ namespace: 'closed', state: 'denied', needs: 'list ingresses in closed' }] } });
+    expect(live.routes).toEqual([{ namespace: 'closed', why: { state: 'denied', needs: 'list ingresses in closed' } }]);
+    expect(live.neighbours).toHaveLength(1);
   });
 });
 

@@ -75,6 +75,8 @@ type Fact = { readonly label: string; readonly value: string; readonly mono?: bo
 export type LiveObject = {
   /** The role `info` is a fact without a verdict, such as `ClusterIP · 8443`. */
   readonly state: Face;
+  /** Kubernetes gives another one to an object that takes the place of this one. */
+  readonly uid?: string | undefined;
   /** What is wrong, in words, with the message as it was reported. */
   readonly problem?: { readonly title: string; /** The same for a narrow row that has the word of the state beside it. */ readonly brief?: string | undefined; readonly message?: string | undefined; readonly since?: string | undefined } | undefined;
   /** Of a ReplicaSet of a workload that has more than one: whether it is the one that the rollout goes to. */
@@ -120,9 +122,11 @@ export type Relation = Member['relation'];
 export type HookMember = Extract<Member, { relation: 'hook' }>;
 export type Edge = {
   readonly from: ObjectId; readonly to: ObjectId; readonly kind: 'routes' | 'selects';
-  /** The field that says so: `spec.rules[shop.test/].backend`. */
+  /** The field that says so: `spec.rules[0]`. */
   readonly field: string;
 };
+/** A part that has no answer. `namespace` is set where others of its kind have one. */
+export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered };
 /** An object that the release does not bring, and that leads to one of its own. */
 export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
@@ -223,8 +227,8 @@ export type ReleaseFacts = {
   readonly pods: Known<PodsRead>;
   readonly traffic: Known<readonly Edge[]>;
   readonly neighbours: readonly Neighbour[];
-  /** Why nobody knows what routes to the Services, when only that is missing. */
-  readonly routes?: Unanswered | undefined;
+  /** Where nobody knows what routes to the Services, or which Pods stand behind them, when the rest is known. */
+  readonly routes: readonly Gap[]; readonly services: readonly Gap[];
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
   readonly manager: Known<Manager>;
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */

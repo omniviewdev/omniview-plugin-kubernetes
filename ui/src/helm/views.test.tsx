@@ -520,6 +520,21 @@ describe('the page of a release', () => {
     expect(selected()).toContain('Deployment');
   });
 
+  it('keeps the object that a person looks at when the cluster takes it away, until they look at another', () => {
+    const { detail, live } = checkoutAnswer, objects = live.objects as { id: string; kind: string; name: string }[], web = objects.find(({ kind }) => kind === 'Deployment')!;
+    const told = (change: Record<string, unknown>) => { host.answer = answering({ ...checkoutAnswer, live: { ...live, objects: objects.map(item => item === web ? { ...item, ...change } : item) } } as never); };
+    const here = { namespace: detail.metadata.namespace, name: detail.metadata.name, tab: 'topology', on: web.id };
+    const panel = () => { pageOf(release, here); return document.querySelector('[aria-label="Selected resource"]')!.textContent; };
+    told({});
+    expect(panel()).toMatch(new RegExp(`^${web.name}(?!Deleted)`));
+    told({ state: 'absent' });
+    expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
+    told({ uid: 'another' });
+    expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes(`Deployment ${web.name}`))!.click(); });
+    expect(panel()).not.toContain('Deleted');
+  });
+
   it('asks for a name when its address holds none', () => {
     answers(() => ({ state: { phase: 'idle' } }));
     expect(pageOf(release, {})).toContain('Choose a release');
@@ -794,13 +809,13 @@ describe('the objects of a release', () => {
   it('stay the one that is looked at from tab to tab, and so does a connection with the field that says it', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, id = 'networking.k8s.io/Ingress/edge/front';
     const front: Neighbour = { id, ref: { group: 'networking.k8s.io', kind: 'Ingress', namespace: 'edge', name: 'front' }, relation: 'neighbour', of: 'edge/gateway', live: known({ state: { role: 'info', label: 'a.example' } }) };
-    const led: ReleaseFacts = { ...facts, neighbours: [front], traffic: known([{ from: id, to: service.id, kind: 'routes', field: 'spec.rules[a.example/].backend' }]) };
+    const led: ReleaseFacts = { ...facts, neighbours: [front], traffic: known([{ from: id, to: service.id, kind: 'routes', field: 'spec.rules[0]' }]) };
     const at = (on: string, view: 'resources' | 'traffic' | 'ownership') => {
       show(view === 'resources' ? <Resources facts={led} act={way} params={{ on }} /> : <Topology facts={led} act={way} params={{ on, lens: view }} opened={{}} onOpened={() => undefined} />);
       return document.querySelector('[aria-label="Resource details"], [aria-label="Selected resource"]')?.textContent ?? '';
     };
     for (const view of ['resources', 'traffic', 'ownership'] as const) expect(at(service.id, view)).toContain(service.ref.name);
-    expect(at(`${id}>${service.id}`, 'traffic')).toContain('spec.rules[a.example/].backend');
+    expect(at(`${id}>${service.id}`, 'traffic')).toContain('spec.rules[0]');
     expect(at(id, 'traffic')).toMatch(/front.*edge\/gateway/);
     // Nothing of the release, so its lists do not have it.
     expect(at(id, 'resources')).toBe('');

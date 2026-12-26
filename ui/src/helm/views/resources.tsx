@@ -5,6 +5,7 @@ import { Collection, Totals, type Facet } from './collection';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { apiVersionOf, coverageLine, homeOf, isUnanswered, whyNot, type Member, type ReleaseViewProps } from './facts';
 import { MemberInspector } from './inspector';
+import type { Looked } from './looked';
 import { evidenceOf, isIssue, issueOf, stateOf, titleOf } from './objects';
 import { NoContents, Unknown } from './parts';
 import styles from './views.module.css';
@@ -17,10 +18,11 @@ const facets = (members: readonly Member[], placed: boolean): readonly Facet<Mem
   ...(placed ? [{ id: 'place', label: 'Namespace', read: (member: Member) => member.ref.namespace }] : []),
 ];
 
-export function Resources({ facts, act, params }: ReleaseViewProps) {
+export function Resources({ facts, act, params, looked }: ReleaseViewProps & { readonly looked?: Looked | undefined }) {
   const { members, release, health } = facts;
   const rows = useMemo(() => bySeverity(members), [members]);
-  const current = rows.find(item => item.id === params.on);
+  const lost = looked?.lost, seen = lost && looked.object?.relation !== 'neighbour' ? looked.object : undefined;
+  const current = seen ?? rows.find(item => item.id === params.on);
   const issues = rows.filter(isIssue).length;
   const state = hasState(members);
   const placed = members.some(({ ref }) => ref.namespace && ref.namespace !== homeOf(release));
@@ -44,7 +46,7 @@ export function Resources({ facts, act, params }: ReleaseViewProps) {
     <Collection label="Release resources" noun="resource" plural="resources" searchLabel="Search resources by kind, name or evidence" params={params} setParams={act.setParams} complete
       rows={rows} facets={facets(members, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'source', 'version']}
       status={coverageLine(facts)}
-      panel={current && { label: 'Resource details', close, content: <MemberInspector member={current} facts={facts} act={act} onClose={close} /> }}
+      panel={current && { label: 'Resource details', close, content: <MemberInspector key={lost} member={current} lost={seen && lost} facts={facts} act={act} onClose={close} /> }}
       table={{ columns, getRowKey: item => item.id, onRowActivate: item => { act.setParams({ on: item.id }); }, onRowFocus: item => { if (item && current && item !== current) act.setParams({ on: item.id }); }, rowsAreImmutable: true }} />
   </div>;
 }

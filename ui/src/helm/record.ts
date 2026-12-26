@@ -216,7 +216,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
     health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: notRead.manager, drift: [],
-    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes, neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: dated(item.live) })) ?? [],
+    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes ?? [], services: live?.services ?? [], neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: dated(item.live) })) ?? [],
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),

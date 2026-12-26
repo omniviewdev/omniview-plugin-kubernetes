@@ -18,6 +18,7 @@ import { homeOf, releaseTabs, valueOf, type Member, type Neighbour, type Params,
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
+import { lookAt, type Looked } from './views/looked';
 import { isActive } from './views/operations';
 import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
@@ -89,6 +90,8 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
+  const [kept, setKept] = useState<Looked>(), looked = lookAt(kept, facts, given.on);
+  if (looked !== kept) setKept(looked);
   const release = { namespace, name };
   const tab: ReleaseTab = releaseTabs.find(item => item.id === given.tab)?.id ?? 'overview';
 
@@ -124,7 +127,8 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   }
   // Each tab has parameters of its own. Only the release and the object that a person looks at go with them all.
   const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, on: given.on, tab: tab === 'overview' ? undefined : tab, ...more });
-  const change = (next: Params) => { setParams(written({ ...given, ...next })); };
+  // To look at something is to look at what is there now, also under the name of one that is gone.
+  const change = (next: Params) => { if ('on' in next) setKept(undefined); setParams(written({ ...given, ...next })); };
   // A run that ended is the last thing that happened here only while its revision is the newest.
   const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
   const act: ReleaseAct = {
@@ -146,8 +150,8 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
     openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },
   };
   return <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} asked={asked} texts={{ before, after }}>
-    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} />
-      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
   </ReleaseFrame>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */

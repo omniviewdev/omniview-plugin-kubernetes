@@ -108,6 +108,7 @@ type LiveObject struct {
 	// Uses is what the Pod template of a workload names, and MoreUses counts what it leaves out. Uses is nil when nobody looked.
 	Uses     []Use
 	MoreUses int
+	Unread   Unread
 	// body is the object as the reader holds it, of a workload. It is shared, and it is never told.
 	body map[string]any
 }
