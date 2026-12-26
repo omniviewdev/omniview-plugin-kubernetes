@@ -723,11 +723,11 @@ describe('the namespaces a list reads: what the host says is chosen', () => {
 
   describe('the Namespaces face of every kind\'s page', () => {
     /** The kinds that live in no namespace, from what a cluster is: the page of one of them is not narrowed by a namespace. */
-    const CLUSTER_PAGES = ['nodes', 'namespaces', 'ingressclasses', 'persistentvolumes', 'storageclasses', 'priorityclasses', 'runtimeclasses', 'clusterroles', 'clusterrolebindings', 'flowschemas', 'prioritylevelconfigurations', 'componentstatuses', 'volumeattachments', 'csidrivers', 'csinodes', 'mutatingwebhookconfigurations', 'validatingwebhookconfigurations', 'validatingadmissionpolicies', 'validatingadmissionpolicybindings'];
+    const CLUSTER_PAGES = ['nodes', 'namespaces', 'ingressclasses', 'persistentvolumes', 'storageclasses', 'priorityclasses', 'runtimeclasses', 'clusterroles', 'clusterrolebindings', 'certificatesigningrequests', 'flowschemas', 'prioritylevelconfigurations', 'componentstatuses', 'volumeattachments', 'csidrivers', 'csinodes', 'mutatingwebhookconfigurations', 'validatingwebhookconfigurations', 'validatingadmissionpolicies', 'validatingadmissionpolicybindings'];
     const faceOf = (kind: KindDefinition<KindRow>, scope: ContextV1['scope']) => mountIn(scope, kind).result.current.frame.scope?.[1];
 
-    it('is tested over the 44 kinds the plugin lists, and the definitions say which of them live in no namespace', () => {
-      expect(KINDS).toHaveLength(44);
+    it('is tested over the 45 kinds the plugin lists, and the definitions say which of them live in no namespace', () => {
+      expect(KINDS).toHaveLength(45);
       for (const kind of KINDS) {
         expect(kind.namespaced).toBe(!CLUSTER_PAGES.includes(kind.page));
       }

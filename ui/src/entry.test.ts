@@ -24,7 +24,7 @@ const LISTS = [
   'configmaps', 'secrets', 'resourcequotas', 'limitranges', 'horizontalpodautoscalers', 'poddisruptionbudgets', 'priorityclasses', 'runtimeclasses', 'leases', 'flowschemas', 'prioritylevelconfigurations', 'componentstatuses',
   'services', 'endpoints', 'endpointslices', 'ingresses', 'ingressclasses', 'networkpolicies',
   'persistentvolumes', 'persistentvolumeclaims', 'storageclasses', 'volumeattachments', 'csidrivers', 'csinodes', 'csistoragecapacities',
-  'serviceaccounts', 'roles', 'clusterroles', 'rolebindings', 'clusterrolebindings',
+  'serviceaccounts', 'roles', 'clusterroles', 'rolebindings', 'clusterrolebindings', 'certificatesigningrequests',
   'mutatingwebhookconfigurations', 'validatingwebhookconfigurations', 'validatingadmissionpolicies', 'validatingadmissionpolicybindings',
 ];
 
@@ -155,6 +155,7 @@ describe('the contribution', () => {
       ['clusterroles', 'ClusterRoles', 'badge-check'],
       ['rolebindings', 'RoleBindings', 'box'],
       ['clusterrolebindings', 'ClusterRoleBindings', 'box'],
+      ['certificatesigningrequests', 'CertificateSigningRequests', 'box'],
     ]);
     expect([admission?.icon, admission?.children?.map((leaf) => [leaf.id, leaf.label, leaf.icon])]).toEqual(['shield-check', [
       ['mutatingwebhookconfigurations', 'MutatingWebhookConfigurations', 'webhook'],
