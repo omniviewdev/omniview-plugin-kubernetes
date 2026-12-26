@@ -46,15 +46,92 @@ func (m Masker) walkOf(out *ThreeList, object Object, stated, is map[string]any,
 // WithoutDefaults is a live object without the defaults that CompareMore passes over, and how many those are. What the server or a tool
 // picked, which CompareMore passes over too, stays to be read.
 func WithoutDefaults(object Object, stated, is map[string]any, defaults Defaults) (map[string]any, int) {
+	return without(object, stated, is, defaults, false)
+}
+
+func without(object Object, stated, is map[string]any, defaults Defaults, known bool) (map[string]any, int) {
 	left, drops := 0, []func(){}
 	is = copied(is).(map[string]any)
 	w := Masker{}.walkOf(&ThreeList{left: &left}, object, stated, is, defaults)
-	w.drops = &drops
+	w.drops, w.known = &drops, known
 	w.maps("", ruleFor(object), stated, is, nil, 0)
 	for _, drop := range drops { // Not before: a default can be known by another one.
 		drop()
 	}
 	return is, len(drops)
+}
+
+// Explained says that a live object is what the files say, and that everything it has beside them has a reason that is known here. This is
+// the one place that a match comes from, and it does not ask what the comparisons said: a change that they pass over is no match.
+func Explained(object Object, stated, is map[string]any, defaults Defaults) bool {
+	rest, _ := without(object, stated, is, defaults, true)
+	return alike(object, "", stated, rest)
+}
+
+// reasoned stands for an item of a list that has a reason.
+type reasoned struct{}
+
+func alike(object Object, name string, stated, rest any) bool {
+	if items, ok := rest.([]any); ok && slices.Contains(items, any(reasoned{})) {
+		if rest = slices.DeleteFunc(slices.Clone(items), func(item any) bool { return item == any(reasoned{}) }); len(rest.([]any)) == 0 && (stated == nil || stated == any(missing{})) {
+			return true
+		}
+	}
+	switch want := stated.(type) {
+	case nil, missing:
+		return rest == nil || rest == any(missing{})
+	case map[string]any:
+		have, ok := rest.(map[string]any)
+		if !ok {
+			return false
+		}
+		for _, name := range unionNames(want, have) {
+			if !alike(object, name, member(want, name), member(have, name)) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		have, ok := rest.([]any)
+		if !ok {
+			return false
+		}
+		if len(want) != len(have) {
+			return false
+		}
+		if !ordered(object, name) {
+			want, have = byName(want), byName(have)
+		}
+		for i := range want {
+			if !alike(object, name, want[i], have[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return reflect.DeepEqual(stated, rest)
+}
+
+// ordered says that the order of a list whose items have names means something. Of a kind that is not of Kubernetes nobody knows it.
+func ordered(object Object, name string) bool {
+	return slices.Contains([]string{"env", "initContainers", "webhooks", "firstAvailable", "variables"}, name) || !object.ofKubernetes()
+}
+
+// byName sorts a list whose items have names of their own. Any other keeps its order.
+func byName(items []any) []any {
+	for _, keys := range [][]string{{"name"}, {"mountPath"}, {"containerPort", protocolKey}, {"port", protocolKey}} {
+		if slices.Contains(keys, protocolKey) {
+			items = withProtocol(items)
+		}
+		if _, ok := keyed(items, keys); ok {
+			return slices.SortedFunc(slices.Values(items), func(a, b any) int {
+				x, _ := identityOf(a, keys)
+				y, _ := identityOf(b, keys)
+				return strings.Compare(x, y)
+			})
+		}
+	}
+	return items
 }
 
 func copied(value any) any {
@@ -92,8 +169,9 @@ type moreWalk struct {
 	words []string
 	// place is the same with [] for each item.
 	place []string
-	// drops take the defaults out. Only WithoutDefaults has them.
+	// drops take the defaults out, and with known all else that has a reason. Only WithoutDefaults and Explained have them.
 	drops *[]func()
+	known bool
 }
 
 func (w moreWalk) into(name string) moreWalk {
@@ -117,7 +195,11 @@ func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []aut
 		}
 		value, known := stated[name]
 		if !known || value == nil {
-			switch next.written(is[name], is) {
+			switch next.written(is[name], is, stated) {
+			case itsChoice:
+				if w.known {
+					*w.drops = append(*w.drops, func() { delete(is, name) })
+				}
 			case somebody:
 				next.add(at, below, is[name], w.member(by, name), depth+1)
 			case standard:
@@ -162,14 +244,24 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 	}
 	asked, ok := keyed(stated, keys)
 	have, also := keyed(is, keys)
+	applied, _ := w.applied.([]any)
 	if !ok || !also {
-		// Such a list goes by its places. That it is longer is a difference, and said as one.
-		for n := range min(len(stated), len(is)) {
-			w.compare(path+"["+strconv.Itoa(n)+"]", r.item(), stated[n], is[n], w.item(by, is[n]), depth+1)
+		// Such a list goes by its places. One that is told as a whole is a difference when it is longer, and said as one. In any other
+		// nobody but this walk sees what comes after the last item of the files.
+		known := len(stated)
+		if r == nil || !r.hasGroups() || !slices.ContainsFunc(slices.Concat(stated, is), isObject) {
+			is = is[:min(len(is), known)]
+		}
+		for n, item := range is {
+			w.applied = itemAt(applied, n)
+			if at := path + "[" + strconv.Itoa(n) + "]"; n < known {
+				w.compare(at, r.item(), stated[n], item, w.item(by, item), depth+1)
+			} else {
+				w.add(at, r.item(), item, w.item(by, item), depth+1)
+			}
 		}
 		return
 	}
-	applied, _ := w.applied.([]any)
 	if slices.Contains(keys, protocolKey) {
 		applied = withProtocol(applied)
 	}
@@ -180,6 +272,18 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 		if port, ok := have[key].(map[string]any); ok && w.drops != nil && file[protocolKey] == nil {
 			*w.drops = append(*w.drops, func() { delete(port, protocolKey) })
 		}
+	}
+	if w.known {
+		for i, item := range is {
+			if key, _ := identityOf(item, keys); asked[key] == nil && token(item) {
+				*w.drops = append(*w.drops, func() { is[i] = reasoned{} })
+			}
+		}
+	}
+	both := slices.DeleteFunc(orderOf(is, keys), func(key string) bool { return asked[key] == nil })
+	if ordered(w.object, w.words[len(w.words)-1]) && !slices.Equal(both, slices.DeleteFunc(orderOf(stated, keys), func(key string) bool { return have[key] == nil })) {
+		last := lastOf(by)
+		w.out.add(ThreeField{Path: cmp.Or(w.anchor, path), Change: changedOrder, By: last.Name, At: last.At})
 	}
 	for _, key := range orderOf(is, keys) {
 		w.applied = member(before, key)
@@ -198,11 +302,14 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 
 // add tells one place. Of a group whose names somebody chose, such as labels, each name is one, and of a list each named item.
 func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int) {
+	found := len(w.out.Fields) + w.out.More
+	inside := func() bool { return len(w.out.Fields)+w.out.More != found || w.anchor != "" && w.out.told[w.anchor] }
 	switch v := value.(type) {
 	case map[string]any:
 		if len(v) != 0 && (r != nil && r.free || slices.Contains([]string{"labels", "annotations", "matchLabels", "nodeSelector"}, w.words[len(w.words)-1])) {
-			w.maps(path, r, nil, v, by, depth)
-			return
+			if w.maps(path, r, nil, v, by, depth); inside() {
+				return
+			}
 		}
 	case []any:
 		keys := []string{"name"}
@@ -210,8 +317,9 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 			keys = r.keys
 		}
 		if _, ok := keyed(v, keys); ok && len(v) != 0 {
-			w.items(path, r, nil, v, by, depth)
-			return
+			if w.items(path, r, nil, v, by, depth); inside() || !slices.ContainsFunc(v, func(item any) bool { return !w.token(item) }) {
+				return
+			}
 		}
 	}
 	last, change := lastOf(by), ""

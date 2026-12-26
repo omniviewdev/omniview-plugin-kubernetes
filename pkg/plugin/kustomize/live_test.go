@@ -192,7 +192,7 @@ func TestTheClusterIsAskedForWhatTheFilesSay(t *testing.T) {
 	want := `Deployment/web differs spec.replicas (Helm shop)
 Gadget/g unserved
 Secret/login differs data.password=hidden
-Secret/same more data.more=onlyLive=hidden=unsure
+Secret/same differs data.more=onlyLive=hidden=unsure
 Service/gone absent
 Service/login noLogin
 Service/mute unread
@@ -330,10 +330,10 @@ spec:
 		"ConfigMap/shop/plain":   "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: plain, namespace: shop}\ndata: {a: b}\n",
 	}}
 	out, text := live(t, files, from, map[string]any{})
-	want := `NetworkPolicy/all more spec.podSelector.matchLabels.a=onlyLive=hidden=unsure
-Pod/web more metadata.labels.team=onlyLive=unsure spec.containers[web].env[B]=onlyLive=hidden=unsure spec.containers[web].ports[81/TCP]=onlyLive=hidden=unsure spec.containers[miner]=onlyLive@kubectl-edit=hidden=unsure spec.hostNetwork=onlyLive=unsure spec.volumes[extra]=onlyLive=hidden=unsure
-Service/web more spec.selector.track=onlyLive=unsure
-Thing/it more spec.apiKey=onlyLive=hidden=unsure spec.color=onlyLive=hidden=unsure`
+	want := `NetworkPolicy/all differs spec.podSelector.matchLabels.a=onlyLive=hidden=unsure
+Pod/web differs metadata.labels.team=onlyLive=unsure spec.containers[web].env[B]=onlyLive=hidden=unsure spec.containers[web].ports[81/TCP]=onlyLive=hidden=unsure spec.containers[miner]=onlyLive@kubectl-edit=hidden=unsure spec.hostNetwork=onlyLive=unsure spec.volumes[extra]=onlyLive=hidden=unsure
+Service/web differs spec.selector.track=onlyLive=unsure
+Thing/it differs spec.apiKey=onlyLive=hidden=unsure spec.color=onlyLive=hidden=unsure`
 	if got := statesOf(out.Live); got != want || out.Live.Matches != 1 {
 		t.Errorf("%d match\n%s", out.Live.Matches, got)
 	}
@@ -390,7 +390,7 @@ func TestWhatWasTakenOutOfTheFilesIsRemovedByApply(t *testing.T) {
 	out, text := live(t, files, from, map[string]any{})
 	want := `ConfigMap/a differs data.hand=onlyLive=hidden data.old=goes=hidden
 ConfigMap/b differs data.hand=onlyLive@kubectl-edit=hidden data.old=goes@kubectl=hidden
-ConfigMap/d more data.old=onlyLive=hidden=unsure
+ConfigMap/d differs data.old=onlyLive=hidden=unsure
 Secret/c differs data.old=goes=hidden`
 	if got := statesOf(out.Live); got != want || out.Live.Matches != 0 {
 		t.Errorf("%s", got)
@@ -451,10 +451,10 @@ func TestAnApplyTakesOnlyWhatNobodyElseOwns(t *testing.T) {
 	const applied = `annotations: {kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm"},"data":{"old":"y"}}'}, `
 	for label, c := range map[string]struct{ metadata, want string }{
 		"kubectl alone":              {"managedFields: [" + owner("kubectl", "Apply") + "]", "differs data.old=goes@kubectl=hidden"},
-		"and an operator":            {"managedFields: [" + owner("kubectl", "Apply") + ", " + owner("operator", "Apply") + "]", "more data.old=onlyLive=hidden"},
-		"and an edit":                {"managedFields: [" + owner("kubectl", "Apply") + ", " + owner("kubectl-edit", "Update") + "]", "more data.old=onlyLive=hidden"},
-		"Flux alone":                 {"managedFields: [" + owner("kustomize-controller", "Apply") + "]", "more data.old=kept@flux=hidden"},
-		"Argo CD alone":              {"managedFields: [" + owner("argocd-controller", "Apply") + "]", "more data.old=kept@argocd=hidden"},
+		"and an operator":            {"managedFields: [" + owner("kubectl", "Apply") + ", " + owner("operator", "Apply") + "]", "differs data.old=onlyLive=hidden"},
+		"and an edit":                {"managedFields: [" + owner("kubectl", "Apply") + ", " + owner("kubectl-edit", "Update") + "]", "differs data.old=onlyLive=hidden"},
+		"Flux alone":                 {"managedFields: [" + owner("kustomize-controller", "Apply") + "]", "differs data.old=kept@flux=hidden"},
+		"Argo CD alone":              {"managedFields: [" + owner("argocd-controller", "Apply") + "]", "differs data.old=kept@argocd=hidden"},
 		"kubectl of the client, too": {applied + "managedFields: [" + owner("operator", "Update") + "]", "differs data.old=goes@operator=hidden"},
 	} {
 		from := &fakeCluster{objects: map[string]string{"ConfigMap/shop/cm": "{apiVersion: v1, kind: ConfigMap, metadata: {name: " + name + ", namespace: shop, " + c.metadata + "}, data: {keep: x, old: y}}"}}
@@ -513,5 +513,42 @@ spec:
 	}
 	if got := text("Pod", "v1", "one"); !strings.Contains(got, "kube-api-access") || strings.Contains(got, "protocol") {
 		t.Error(got)
+	}
+}
+
+// What somebody added to a list without names was in neither of the two comparisons.
+func TestAnItemThatSomebodyAddedToAListIsNoMatch(t *testing.T) {
+	one := map[string]string{
+		"NetworkPolicy": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: x}\nspec: {podSelector: {}, ingress: [{from: [{podSelector: {}}]}]%s}\n",
+		"Role":          "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: x}\nrules: [{apiGroups: [''], resources: [pods], verbs: [get]}%s]\n",
+		"Thing":         "apiVersion: x.test/v1\nkind: Thing\nmetadata: {name: x}\nspec: {parts: [{size: 1}%s], names: [a%s]}\n",
+		"Deployment":    "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: x}\nspec: {template: {spec: {containers: [{name: a, image: b, command: [a%s]}], topologySpreadConstraints: [{maxSkew: 1}%s]}}}\n",
+	}
+	more := map[string][]string{
+		"NetworkPolicy": {", egress: [{}]", ", egress: [{to: [{podSelector: {}}]}]"},
+		"Role":          {", {apiGroups: ['*'], resources: ['*'], verbs: ['*']}"},
+		"Thing":         {", {size: 2}", ", {}"},
+		"Deployment":    {", b"},
+	}
+	for kind, text := range one {
+		for _, added := range more[kind] {
+			for place := range strings.Count(text, "%s") {
+				was, is := strings.ReplaceAll(text, "%s", ""), text
+				for n := range strings.Count(text, "%s") {
+					put := ""
+					if n == place {
+						put = added
+					}
+					is = strings.Replace(is, "%s", put, 1)
+				}
+				files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [a.yaml]\n", "a.yaml": was}
+				out, _ := live(t, files, &fakeCluster{objects: map[string]string{kind + "/shop/x": strings.Replace(is, "{name: x}", "{name: x, namespace: shop}", 1)}}, map[string]any{})
+				if out.Live == nil || out.Live.Matches != 0 || len(out.Live.Objects) != 1 {
+					t.Errorf("%s with %q at %d: %+v", kind, added, place, out.Live)
+				} else if fields := len(out.Live.Objects[0].Fields); fields == 0 || fields > 4 {
+					t.Errorf("%s with %q at %d: %d fields", kind, added, place, fields)
+				}
+			}
+		}
 	}
 }

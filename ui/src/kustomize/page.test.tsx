@@ -524,26 +524,21 @@ it('compares with a cluster that a person chooses, and offers only connected one
   expect(said()).not.toMatch(/Matches the files|No differences|Removed/);
 });
 
-it('says what only the cluster has, and by whom, and calls that no match', async () => {
+it('says what only the cluster has, and by whom, and counts that as a difference', async () => {
   clusters = { connections: [cluster('a')] };
-  const extra = { ...object('Pod', 'web'), state: 'more', fields: [{ path: 'spec.containers[miner]', change: 'onlyLive', hidden: true, by: 'kubectl-edit' }, { path: 'metadata.labels.team', change: 'onlyLive', hidden: false, to: 'x' }] };
-  answers['kustomize.live'] = liveOf({ objects: [extra, { ...object('Thing', 'it'), state: 'more', fields: [{ path: 'spec', change: 'more', hidden: true }] }] });
+  const extra = { ...object('Pod', 'web'), state: 'differs', fields: [{ path: 'spec.containers[miner]', change: 'onlyLive', hidden: true, by: 'kubectl-edit' }, { path: 'metadata.labels.team', change: 'onlyLive', hidden: false, to: 'x' }] };
+  answers['kustomize.live'] = liveOf({ objects: [extra, { ...object('Thing', 'it'), state: 'differs', fields: [{ path: 'spec', change: 'more', hidden: true }] }] });
   await show(inCluster);
   expect(row('spec.containers[miner]').textContent).toMatch(/–\s*Only in the cluster\s*Last by kubectl-edit$/);
-  expect(row('metadata.labels.team').textContent).toMatch(/–\s*Only here: x$/);
-  expect(row('Thing/it').textContent).toMatch(/Has more$/);
-  expect(said()).toContain('4 matchHas all of the files');
+  expect(row('metadata.labels.team').textContent).toMatch(/–\s*Only in the cluster: x$/);
+  expect(row('Thing/it').textContent).toMatch(/–\s*Only in the cluster$/);
+  expect(document.querySelector('[role="img"][aria-label*="2"], [aria-label^="2 "]')).not.toBeNull();
   expect(said()).not.toMatch(/Matches the files|Hidden/);
-  cleanup();
-  // One that is not there, and it has not all of them.
-  answers['kustomize.live'] = liveOf({ objects: [extra, { ...object('Service', 'new'), state: 'absent', fields: [] }] });
-  await show(inCluster);
-  expect(said()).not.toContain('Has all of the files');
 });
 
 it('tells what an apply removes from what it leaves, and a field that is none', async () => {
   clusters = { connections: [cluster('a')] };
-  answers['kustomize.live'] = liveOf({ objects: [{ ...object('ConfigMap', 'a'), state: 'differs', fields: [{ path: 'data.old', change: 'goes', hidden: true, by: 'kubectl' }, { path: 'spec.replica', change: 'unknown', hidden: true }] }, { ...object('ConfigMap', 'b'), state: 'more', fields: [{ path: 'data.hand', change: 'onlyLive', hidden: true, unsure: true }, { path: 'data.theirs', change: 'kept', hidden: true, by: 'flux' }] }, { ...object('ConfigMap', 'c'), state: 'unchecked', fields: [] }] });
+  answers['kustomize.live'] = liveOf({ objects: [{ ...object('ConfigMap', 'a'), state: 'differs', fields: [{ path: 'data.old', change: 'goes', hidden: true, by: 'kubectl' }, { path: 'spec.replica', change: 'unknown', hidden: true }] }, { ...object('ConfigMap', 'b'), state: 'differs', fields: [{ path: 'data.hand', change: 'onlyLive', hidden: true, unsure: true }, { path: 'data.theirs', change: 'kept', hidden: true, by: 'flux' }] }, { ...object('ConfigMap', 'c'), state: 'unchecked', fields: [] }] });
   await show(inCluster);
   expect(row('data.old').textContent).toMatch(/–\s*Removed by apply\s*Last by kubectl$/);
   expect(row('spec.replica').textContent).toMatch(/Here\s*Unknown field$/);
@@ -551,7 +546,6 @@ it('tells what an apply removes from what it leaves, and a field that is none', 
   expect(row('data.hand').querySelector('[aria-label*="Unknown"]')).not.toBeNull();
   expect(row('data.old').querySelector('[aria-label*="Unknown"]')).toBeNull();
   expect(row('ConfigMap/c').textContent).toContain('Fields not checked');
-  expect(said()).not.toContain('Has all of the files');
 });
 
 it('says a match only when all was looked at', async () => {
