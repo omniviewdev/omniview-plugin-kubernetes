@@ -654,6 +654,23 @@ describe('a cluster that stops answering under the open page', () => {
     expect(result.current.source.view?.state).toBeUndefined();
   });
 
+  it('says one thing with itself while another namespace is chosen and when the choice is given back', () => {
+    const { result, rerender } = mount();
+    facts();
+    answer(TROUBLE);
+    const drawn = () => JSON.parse(JSON.stringify(overview(result.current).sections)) as unknown;
+    const before = drawn();
+    const clusterBefore = JSON.stringify(cluster(result.current).rows);
+    stops();
+
+    // Nodes and Namespaces live in no namespace: the choice takes nothing of them.
+    rerender({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['dev'] }] });
+    expect(JSON.stringify(cluster(result.current).rows)).toBe(clusterBefore);
+    rerender(CONTEXT);
+    // The reads of the choice that was left are asked again and have answered nothing: the page is what it last read, whole and of a piece.
+    expect(drawn()).toEqual(before);
+  });
+
   it('keeps nothing of a kind that the person may no longer list', () => {
     const { result } = mount();
     facts();

@@ -60,23 +60,24 @@ type Held<T> = { readonly key: string; readonly value: T } | undefined;
 /**
  * What one kind says, for the page: what failed in its rows, kept between renders (the rows are the one thing that grows with the cluster, and the page renders again for every read that answers), and the rest of
  * what its read says. A hook, so that it is called as written below, for each kind and in the same order. While its server does not answer, or what was read is being read again, the page says what it last read
- * whole (of this connection and these namespaces, `key`): nothing was taken back, and the header says since when it is old. A kind that was never read whole says what its read says, and a refusal takes all back.
+ * whole (of this connection and, for a kind that lives in one, these namespaces: `key`): nothing was taken back, and the header says since when it is old. A kind that was never read whole says what its read says, and a
+ * refusal takes all back. `rows` are those of what is said, for what else the page counts from them.
  */
-function useObservation<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, key: string): Observation {
+function useObservation<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, key: string, unanswered: boolean): Observation & { readonly rows: readonly TRow[] } {
   const { rows } = view;
   const failing = useMemo(() => failingOf(rows, rule, now), [rows, rule, now]);
   const observed = observe(kind, view, rule, now, failing);
   const whole = observed.problem === undefined && observed.complete;
-  const [held, hold] = useState<Held<Pick<Observation, 'loaded' | 'failing'>>>(undefined);
+  const [held, hold] = useState<Held<{ readonly rows: readonly TRow[]; readonly failing: Observation['failing'] }>>(undefined);
   const last = held?.key === key ? held.value : undefined;
-  if (whole && (last?.loaded !== observed.loaded || last.failing !== failing)) {
-    hold({ key, value: { loaded: observed.loaded, failing } });
+  if (whole && (last?.rows !== rows || last.failing !== failing)) {
+    hold({ key, value: { rows, failing } });
   } else if (observed.problem?.denied === true && held !== undefined) {
     hold(undefined);
   }
 
-  const old = !whole && observed.problem?.denied !== true && (silent(view) || view.refreshing);
-  return old && last !== undefined ? { ...observed, ...last, complete: true, problem: undefined } : observed;
+  const old = !whole && observed.problem?.denied !== true && (unanswered || view.refreshing);
+  return old && last !== undefined ? { ...observed, ...last, loaded: last.rows.length, complete: true, problem: undefined } : { ...observed, rows };
 }
 
 /** The CPU and memory rows as they were last said of all the Nodes, while the server does not answer for them. */
@@ -119,25 +120,30 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
 
   // A claim is failing when it has waited long enough, and nothing in the data says when that is: the page looks again at the instant the first one that waits will have.
   const now = useNow((at) => nextStuck(claims.rows, at));
-  const read = `${connectionID ?? ''}\n${scopeKey(narrowed ?? ALL_NAMESPACES)}`;
-  const inputs = {
-    pods: useObservation(podDefinition, pods, podRule, now, read),
-    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now, read),
-    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now, read),
-    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now, read),
-    jobs: useObservation(jobDefinition, jobs, jobRule, now, read),
-    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now, read),
-    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now, read),
-    nodes: useObservation(nodeDefinition, nodes, nodeRule, now, read),
-    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now, read),
-  };
-  const nodeRows = nodes.rows;
-  const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
+  // What is held of a kind is of its connection, and of the namespaces chosen where it lives in one.
+  const cluster = connectionID ?? '';
+  const read = `${cluster}\n${scopeKey(narrowed ?? ALL_NAMESPACES)}`;
   const unanswered = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, namespaces].some(silent);
-  const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes.complete, unanswered, read);
+  const podsSaid = useObservation(podDefinition, pods, podRule, now, read, unanswered);
+  const nodesSaid = useObservation(nodeDefinition, nodes, nodeRule, now, cluster, unanswered);
+  const inputs = {
+    pods: podsSaid,
+    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now, read, unanswered),
+    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now, read, unanswered),
+    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now, read, unanswered),
+    jobs: useObservation(jobDefinition, jobs, jobRule, now, read, unanswered),
+    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now, read, unanswered),
+    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now, read, unanswered),
+    nodes: nodesSaid,
+    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now, cluster, unanswered),
+  };
+  const nodeRows = nodesSaid.rows;
+  const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
+  const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes.complete, unanswered, cluster);
   // The connection whose rows of Needs attention the person asked to see all of.
   const [allOf, setAllOf] = useState<string | undefined>(undefined);
-  const counts = useMemo(() => stateCounts(pods.rows), [pods.rows]);
+  const podRows = podsSaid.rows;
+  const counts = useMemo(() => stateCounts(podRows), [podRows]);
   const podStates = podStatesOf(inputs.pods, counts);
   const warnings = useRecentWarnings(plugin, connectionID, connected, narrowed);
 
