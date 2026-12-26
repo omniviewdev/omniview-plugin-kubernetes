@@ -66,6 +66,8 @@ type Detail struct {
 	ManifestCut          bool
 	Hooks                []Hook
 	MoreHooks            int
+	// templates is what the newest revisions have for the Pods of each workload.
+	templates map[manifests.Object][]manifests.StoredTemplate
 }
 
 func (d Detail) Object() map[string]any {
@@ -254,6 +256,7 @@ func (r *Reader) reread(ctx context.Context, k Key, stored map[int]mark, before 
 		return described{}, false, nil
 	}
 	texts := manifests.NewDocuments()
+	texts.Templates = true
 	for _, revision := range changed {
 		s, found, err := r.record(ctx, k, revision, stored[revision])
 		if err != nil {
@@ -299,7 +302,24 @@ func (d *described) assemble() {
 		row, before := &rows[i], &rows[i+1]
 		row.Change = compare(row.contents, before.contents, before.Revision, &names)
 	}
+	d.detail.templates = make(map[manifests.Object][]manifests.StoredTemplate)
 	for i := range rows {
+		if i < maxTemplated {
+			// Each workload has a place for every revision, so that one without its template can be told from one that nobody read.
+			for object, print := range rows[i].contents.templates {
+				if d.detail.templates[object] == nil {
+					stored := make([]manifests.StoredTemplate, min(len(rows), maxTemplated))
+					for j := range stored {
+						stored[j].Revision = rows[j].Revision
+					}
+					d.detail.templates[object] = stored
+				}
+				d.detail.templates[object][i].Print = print
+			}
+		} else if held, ok := d.kept[rows[i].Revision]; ok {
+			held.contents.templates = nil
+			d.kept[rows[i].Revision] = held
+		}
 		rows[i].contents = contents{}
 	}
 	d.detail.History, d.detail.Omitted = rows, len(d.stored)-len(rows)
@@ -312,6 +332,7 @@ func (r *Reader) describe(ctx context.Context, k Key, known map[int]mark) (descr
 	var latest entry
 	var older []Revision
 	texts := manifests.NewDocuments()
+	texts.Templates = true
 	budget := maxHistoryExpanded
 	stored := make(map[int]mark)
 	// Pages arrive in name order (1, 10, 2), so the latest is known only at the end.

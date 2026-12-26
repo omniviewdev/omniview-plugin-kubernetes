@@ -3,6 +3,7 @@ package operate
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -39,8 +40,10 @@ type loss struct {
 	ids, names []string // what goes
 	open       []string // what can hold data or let it go, in words, because nobody can tell
 	openIDs    []string
-	kept       int // volumes that stay without their claim
-	unsure     int // volumes of which that is not known
+	uids       map[string]string // of what is there, by the id
+	along      []string          // volumes that go too, or of which nobody could read whether they do
+	kept       int               // volumes that stay without their claim
+	unsure     int               // volumes of which that is not known
 	ofPods     bool
 }
 
@@ -48,6 +51,17 @@ func (l *loss) add(id, name string) {
 	if !slices.Contains(l.ids, id) {
 		l.ids, l.names = append(l.ids, id), append(l.names, name)
 	}
+}
+
+// is notes which object an id stands for.
+func (l *loss) is(id, uid string) {
+	if uid == "" || id == "" {
+		return
+	}
+	if l.uids == nil {
+		l.uids = make(map[string]string)
+	}
+	l.uids[id] = uid
 }
 
 func (l *loss) doubt(id, words string) {
@@ -68,8 +82,15 @@ func (l loss) same(other loss) bool {
 	for _, of := range [][]string{a, b, c, d} {
 		slices.Sort(of)
 	}
-	return slices.Equal(a, b) && slices.Equal(c, d)
+	return slices.Equal(a, b) && slices.Equal(c, d) && maps.Equal(l.uids, other.uids) && l.within(other)
 }
+
+// within says that a person who accepted another loss accepted all of this one, with its volumes.
+func (l loss) within(accepted loss) bool {
+	return l.in(accepted) && !slices.ContainsFunc(l.along, func(name string) bool { return !slices.Contains(accepted.along, name) })
+}
+
+const dataChanged = "The data that goes with this changed since the plan was made."
 
 // said names all of it for a sentence.
 func (l loss) said() string {
@@ -270,8 +291,10 @@ func losses(ctx context.Context, reads *getter, key Key, risks []risk) (loss, er
 		switch {
 		case r.direct:
 			out.add(r.id, r.name)
+			out.is(r.id, r.uid)
 		case r.deleted && r.custom:
 			out.doubt(r.id, r.name)
+			out.is(r.id, r.uid)
 		}
 	}
 	var volumes []string
@@ -284,6 +307,7 @@ func losses(ctx context.Context, reads *getter, key Key, risks []risk) (loss, er
 				for _, r := range risks {
 					if len(r.claims) != 0 && r.namespace == namespace {
 						out.add(r.id, "claims of "+r.name)
+						out.is(r.id, r.uid)
 					}
 				}
 				break
@@ -306,11 +330,13 @@ func losses(ctx context.Context, reads *getter, key Key, risks []risk) (loss, er
 				switch what {
 				case goes:
 					out.add(id, name)
+					out.is(id, string(claim.UID))
 					if claim.Spec.VolumeName != "" {
 						volumes = append(volumes, claim.Spec.VolumeName)
 					}
 				case perhaps:
 					out.doubt(id, name)
+					out.is(id, string(claim.UID))
 				}
 			}
 			if options.Continue = page.Continue; options.Continue == "" {
@@ -321,6 +347,7 @@ func losses(ctx context.Context, reads *getter, key Key, risks []risk) (loss, er
 	for i, name := range volumes {
 		if i >= maxVolumes {
 			out.unsure += len(volumes) - i
+			out.along = append(out.along, volumes[i:]...)
 			break
 		}
 		volume, err := objects.PersistentVolumes().Get(ctx, name, metav1.GetOptions{})
@@ -329,8 +356,11 @@ func losses(ctx context.Context, reads *getter, key Key, risks []risk) (loss, er
 			return out, ctx.Err()
 		case err != nil:
 			out.unsure++
+			out.along = append(out.along, name)
 		case volume.Spec.PersistentVolumeReclaimPolicy == v1.PersistentVolumeReclaimRetain:
 			out.kept++
+		default:
+			out.along = append(out.along, name)
 		}
 	}
 	out.ofPods = chain.ofPods
@@ -369,14 +399,17 @@ func (w *work) data() error {
 			}
 			state.text = strings.TrimSpace(state.text + " When it fails and is " + undo + ": " + w.undone.said())
 		}
+		anew := w.namedAnew(&state, "no yes to data loss can hold. Set a fixed name in the values, or keep the release after a failure.")
+		yes := !anew && w.gives(&state, w.lost.told(), w.undone.told())
+		state.blocks = !yes
 		if len(w.lost.open)+len(w.undone.open) != 0 {
-			state.state, state.insists = unknown, !w.DeletesData
-		} else if !w.DeletesData {
+			state.state, state.insists = unknown, true
+		} else if !yes {
 			state.state = fail
 		}
-		if w.DeletesData {
+		if yes {
 			state.text += " This was accepted."
-		} else {
+		} else if !anew {
 			state.text += " This needs a yes of its own."
 		}
 	}
@@ -404,6 +437,56 @@ func (w *work) warnOfData() {
 		detail += " " + w.lost.volumes()
 	}
 	w.warnings = append([]warning{{"deletesData", text, detail, append(slices.Clone(w.lost.ids), w.lost.openIDs...)}}, w.warnings...)
+}
+
+// told is all of it for the digest of a yes.
+func (l loss) told() []any {
+	out := []any{}
+	for _, all := range [][]string{l.ids, l.open, l.along} {
+		all = slices.Clone(all)
+		slices.Sort(all)
+		out = append(out, all)
+	}
+	return append(out, l.uids)
+}
+
+// claimsNow notes which of the claims that a loss names are there already. A later one of the same name is another.
+func (w *work) claimsNow(l *loss) error {
+	const kind = "/PersistentVolumeClaim/"
+	namespaces := make(map[string]bool)
+	for _, id := range l.ids {
+		if at, _, ok := strings.Cut(strings.TrimPrefix(id, kind), "/"); ok && at != "" && strings.HasPrefix(id, kind) {
+			namespaces[at] = true
+		}
+	}
+	if len(namespaces) == 0 {
+		return nil
+	}
+	objects, err := core.NewForConfigAndClient(w.reads.config, w.reads.client)
+	if err != nil {
+		return err
+	}
+	for namespace := range namespaces {
+		options := metav1.ListOptions{Limit: 500}
+		for {
+			page, err := objects.PersistentVolumeClaims(namespace).List(w.ctx, options)
+			if apierrors.IsForbidden(err) {
+				break // Then nothing is deleted after a failure either.
+			}
+			if err != nil {
+				return err
+			}
+			for _, claim := range page.Items {
+				if id := kind + claim.Namespace + "/" + claim.Name; slices.Contains(l.ids, id) {
+					l.is(id, string(claim.UID))
+				}
+			}
+			if options.Continue = page.Continue; options.Continue == "" {
+				break
+			}
+		}
+	}
+	return nil
 }
 
 // asked is what the question of the host shows of the loss.

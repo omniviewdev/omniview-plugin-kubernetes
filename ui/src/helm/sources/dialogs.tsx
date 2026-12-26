@@ -65,10 +65,11 @@ function useAsking() {
   return { ask, stop, asks: host !== undefined, line: host !== undefined && <Stack direction="row" align="center" gap={8}><Status role="progress">{`Asking ${host}`}</Status><Button size="compact" icon="square" onClick={stop}>Stop</Button></Stack> };
 }
 const hostOf = (address: string) => /^(?:[a-z]+:\/\/)?(?:[^/@]*@)?([^/]+)/i.exec(address.trim())?.[1] ?? 'server';
-type LoginProps = { readonly user: string; readonly setUser: (user: string) => void; readonly typed: Typed; readonly fault: Fault | undefined; readonly store: string; readonly plain: boolean; readonly commit: () => void };
-const LoginFields = ({ user, setUser, typed, fault, store, plain, commit }: LoginProps) => <Stack gap={12}>
+type LoginProps = { readonly user: string; readonly setUser: (user: string) => void; readonly typed: Typed; readonly fault: Fault | undefined; readonly store: string; readonly plain: boolean };
+/** Enter sends nothing here: a login goes out by the button of its form alone. */
+const LoginFields = ({ user, setUser, typed, fault, store, plain }: LoginProps) => <Stack gap={12}>
   <Field label="User name" layout="stacked" message={said(fault, 'username')}><TextInput width="fill" value={user} onValueChange={setUser} /></Field>
-  <Field label="Password or token" layout="stacked" message={said(fault, 'password')}><SecretInput width="fill" presence="unset" changed={typed.has} onValueChange={typed.type} onCommit={commit} onRevert={typed.forget} /></Field>
+  <Field label="Password or token" layout="stacked" message={said(fault, 'password')}><SecretInput width="fill" presence="unset" changed={typed.has} onValueChange={typed.type} onRevert={typed.forget} /></Field>
   {store && <Chip size="small" tone={plain ? 'warning' : 'neutral'} icon={plain ? 'file-text' : 'key-round'} tip={store}>{plain ? 'Stored in plain text' : store}</Chip>}
 </Stack>;
 
@@ -133,7 +134,7 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     <Stack gap={16}>
       <Field label="Address" layout="stacked" message={said(fault, 'address') ?? (exists ? { kind: 'warning', text: 'Already added' } : undefined)}>
         <TextInput width="fill" mono placeholder="https:// or oci://" value={address} onValueChange={lead} onCommit={() => { void check(); }} /></Field>
-      {(asked || user !== '') && !exists && !good && <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={place?.store ?? ''} plain={place?.storePlain ?? false} commit={() => { void check(); }} />}
+      {(asked || user !== '') && !exists && !good && <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={place?.store ?? ''} plain={place?.storePlain ?? false} />}
       {line}
       {found && <Result found={found} />}
       {found && !exists && <Field label="Name" layout="stacked" message={said(fault, 'name')}><TextInput width="fill" maxLength={63} value={draft.name} onValueChange={next => { setName(next); blame(undefined); }} /></Field>}
@@ -157,8 +158,8 @@ export function EditSource({ source, close, save }: EditProps) {
   return <Sheet data-ov-form="edit" title={`Edit ${source.name}`} icon="pencil" meta={kindWord(source.kind)} onClose={close} footer={<FormActions cancel={{ label: 'Cancel', onSelect: close }}
     primary={{ label: 'Save', busy, disabledReason: Object.keys(next).length ? undefined : 'Nothing changed', onSelect: () => { void store(); } }} />}>
     <Stack gap={16}>
-      <Field label="Name" layout="stacked" message={said(fault, 'name')}><TextInput width="fill" maxLength={63} value={name} onValueChange={next => { setName(next); blame(undefined); }} onCommit={() => { void store(); }} /></Field>
-      <Field label="Address" layout="stacked" message={said(fault, 'address')}><TextInput width="fill" mono value={address} onValueChange={next => { setAddress(next); blame(undefined); }} onCommit={() => { void store(); }} /></Field>
+      <Field label="Name" layout="stacked" message={said(fault, 'name')}><TextInput width="fill" maxLength={63} value={name} onValueChange={next => { setName(next); blame(undefined); }} /></Field>
+      <Field label="Address" layout="stacked" message={said(fault, 'address')}><TextInput width="fill" mono value={address} onValueChange={next => { setAddress(next); blame(undefined); }} /></Field>
       <Elsewhere fault={fault} fields={['name', 'address', 'caFile', 'certFile', 'keyFile']} />
       <Connection options={options} set={next => { setOptions(next); blame(undefined); }} fault={fault} stored={source.tls} registry={source.kind === 'registry'} repository={source.kind === 'repository'} />
     </Stack>
@@ -177,7 +178,7 @@ export function SignIn({ source, close, sign }: SignProps) {
   }
   return <Sheet data-ov-form="login" size="narrow" title={`Log in to ${source.name}`} icon="key-round" meta={source.host} onClose={close} footer={<FormActions cancel={{ label: 'Cancel', onSelect: close }} primary={{ label: 'Log in', busy: asks, disabledReason: lacks, onSelect: () => { void send(); } }} />}>
     <Stack gap={16}>
-      <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={login.store} plain={login.storePlain} commit={() => { void send(); }} />
+      <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={login.store} plain={login.storePlain} />
       {line}
       <Elsewhere fault={fault} fields={['username', 'password']} />
       {login.shared > 0 && <Text tone="muted">{`Shared with ${plural(login.shared, 'source')}`}</Text>}

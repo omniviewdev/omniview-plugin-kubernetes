@@ -11,10 +11,11 @@ import mixedAnswer from './answers/mixed';
 import brokenAnswer from './answers/pull-broken.json';
 import storefrontAnswer from './answers/storefront.json';
 import { helmPages } from './contribution';
+import type { WorkloadTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { useNow } from './source';
-import { absent, denied, known, noPods, text, unknown, type ChangedObject, type ChangeSet, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
+import { absent, denied, known, noPods, text, unknown, valueOf, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
 import { Overview } from './views/overview';
@@ -51,7 +52,8 @@ vi.mock('./host', async original => ({
   useChosenConnection: () => ({ chosen: { id: 'work' }, named: 'work', pending: false, unambiguous: true }),
   useRecordOpen: () => undefined, useServerVersion: () => 'v1.34.0',
 }));
-const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null);
+const tasks: WorkloadTaskProps[] = [];
+const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null, task => { tasks.push(task); return null; });
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';
@@ -137,6 +139,32 @@ describe('a release', () => {
     // One stray label, or two tools at once, move nothing.
     expect(shown({ manager: known({ tools: [], stray: [flux], of: 500 }) })).toContain('Upgrade to 9.9.9…');
     expect(shown({ manager: known({ tools: [flux, { ...flux, kind: 'argo' }], stray: [], of: 3 }) })).toContain('Upgrade to 9.9.9…');
+  });
+
+  it('asks for the logs and the restart of one workload at once, and of several by name', () => {
+    const logs = vi.fn(), restart = vi.fn(), base = lived(factsFrom(storefront), known({ state: { role: 'healthy', label: 'Ready' }, owned: true })), one = { ...base, deployed: base.head } as ReleaseFacts;
+    const frame = (facts: ReleaseFacts, more: Partial<ReleaseAct> = {}) => show(<ReleaseFrame facts={facts} act={{ ...way, logs, restart, ...more }} params={{}} tab="overview">{null}</ReleaseFrame>);
+    frame(one);
+    press('Logs');
+    const web = one.members.find(({ ref }) => ref.kind === 'Deployment')!;
+    expect(logs).toHaveBeenCalledWith(web);
+    // The manifest can name an object that another release has, or that lost its marks. Neither is this release's to ask or to restart, and nor is one that nobody could read.
+    for (const live of [known({ state: { role: 'attention', label: 'Other release' }, owned: false }), known({ state: { role: 'info', label: 'Present' } }), denied('get deployments in shop'), unknown('No answer')] as Member['live'][]) {
+      frame({ ...one, members: [{ ...web, id: 'bank', ref: { ...web.ref, name: 'payments' }, live }] });
+      expect([...document.querySelectorAll('header button')].map(item => item.textContent)).not.toContain('Logs');
+      frame({ ...one, members: [...one.members, { ...web, id: 'bank', ref: { ...web.ref, name: 'payments' }, live }] });
+      press('Logs');
+      expect(logs).toHaveBeenLastCalledWith(web);
+    }
+    logs.mockClear();
+    const worker = { ...web, id: 'worker', ref: { ...web.ref, name: 'worker', namespace: 'edge' } };
+    frame({ ...one, members: [...one.members, worker] });
+    press('Logs');
+    expect(logs).not.toHaveBeenCalled();
+    expect(said()).toContain('Deployment worker in edge');
+    // One that the cluster does not have has no logs.
+    frame({ ...one, members: one.members.map(item => ({ ...item, live: absent })) });
+    expect([...document.querySelectorAll('header button')].map(item => item.textContent)).not.toContain('Logs');
   });
 
   it('has the way back and then the upgrade of a failed release in sight, and an upgrade alone where nothing is to go back to', () => {
@@ -966,6 +994,20 @@ describe('a release that others were opened after', () => {
     await vi.waitFor(() => { expect(host.asked.filter(binding => !isRead(binding) && live(binding) && (binding as ReleaseBinding).updates === 'none').length).toBeGreaterThan(0); });
     vi.restoreAllMocks();
   });
+});
+
+it('does one press on a workload at a time, says what kept it from being done, and asks for it in the namespace of the workload', () => {
+  host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : (binding as ReleaseBinding).representation === 'helm.release.live' ? [stored('shop', 'storefront', storefrontAnswer.live)] : [] });
+  tasks.length = 0;
+  show(<release.Body context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront' } }, setParams() {}, openPage() {}, panel: { logs: { open: () => undefined } } } as never} />);
+  press('Logs');
+  expect(tasks.at(-1)).toMatchObject({ task: 'logs', kind: 'Deployment', namespace: 'shop', name: 'storefront', connection: 'work' });
+  act(() => { tasks.at(-1)!.done('Deployment storefront not found'); });
+  expect(said()).toContain('Deployment storefront not found');
+  const before = tasks.length;
+  press('Dismiss');
+  expect(said()).not.toContain('Deployment storefront not found');
+  expect(tasks).toHaveLength(before);
 });
 
 it('asks for a newer chart by way of the connection of the page, once, and not of what was uninstalled', async () => {

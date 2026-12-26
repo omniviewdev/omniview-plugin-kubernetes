@@ -126,8 +126,10 @@ type made struct {
 	// Next is missing when a check blocks.
 	Next     *madeRevision
 	Unsteady map[string]bool
-	Clock    bool
-	Lookups  int
+	// Renamed are those of them that the other rendering does not have: their names are drawn each time.
+	Renamed map[string]bool
+	Clock   bool
+	Lookups int
 	// NotesTold are the notes of an install without what a template filled in.
 	NotesTold string
 	// Contents is the answer when a chart is only read.

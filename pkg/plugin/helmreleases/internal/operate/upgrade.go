@@ -1,6 +1,7 @@
 package operate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,7 @@ type upgrade struct {
 	size     int // of what the separate process answered
 	crds     []*crd
 	unsteady map[string]bool // ids of the objects that render differently each time
+	renamed  map[string]bool // ids of those that get another name each time
 	lookups  int
 	// elsewhere is every Secret that the templates read, and then what they read in other namespaces.
 	elsewhere []string
@@ -139,7 +141,7 @@ func (w *work) compose() error {
 	if err != nil || out == nil {
 		return err
 	}
-	u.unsteady, u.clock, u.lookups = out.Unsteady, out.Clock, out.Lookups
+	u.unsteady, u.renamed, u.clock, u.lookups = out.Unsteady, out.Renamed, out.Clock, out.Lookups
 	w.learn(progress{Checks: out.Checks, Chart: out.Chart, Values: out.Values})
 	if out.Next == nil {
 		return nil
@@ -241,7 +243,7 @@ func (m *maker) render(made *chart.Chart, config map[string]any, values common.V
 	}
 	if err == nil {
 		if others, text, err := sorted(again); err == nil {
-			m.Unsteady = differing(hooks, manifest, others, text)
+			m.Unsteady, m.Renamed = differing(hooks, manifest, others, text)
 		}
 	}
 	_, entries := idsOf(manifest, m.Namespace)
@@ -297,29 +299,37 @@ func sorted(files map[string]string) ([]*release.Hook, string, error) {
 	return hooks, out.String(), nil
 }
 
-// basis is what a plan was made of: the records, the chart, the values, the options, what is live, and what the templates
-// make of it each time. What they draw anew for each plan is left out, so that two plans of one change are the same.
+// basis is what a plan was made of: the records, the chart, the values, what is live, and what the templates make of it.
+// What they draw anew for each plan is left out, so that two plans of one change are the same. So is what a person chose
+// or accepted for it: a choice that changes nothing else is no news to them.
 func (w *work) basis(objects, hooks []any) []any {
-	u := w.upgrade
-	parts := []any{w.key, w.store.kind, w.headMark.revision, w.headMark.status, w.headMark.uid, w.deployedMark.revision, w.baseMark.revision, w.Options, u.asked, u.chart.digest}
+	var unsteady map[string]bool
+	parts := []any{w.key, w.store.kind, w.headMark.revision, w.headMark.status, w.headMark.uid, w.deployedMark.revision, w.baseMark.revision, w.To, len(w.stored)}
+	if u := w.upgrade; u != nil {
+		unsteady = u.unsteady
+		parts = append(parts, u.asked, u.chart.digest)
+		for _, c := range u.crds {
+			parts = append(parts, c.name, c.state)
+		}
+	}
 	if w.head != nil {
 		body, _ := content(w.head)
 		parts = append(parts, string(body))
 	}
 	for i, it := range w.objects {
-		if !u.unsteady[it.id] {
-			parts = append(parts, objects[i], it.live)
+		if !unsteady[it.id] {
+			parts = append(parts, objects[i], it.live, it.who.uid)
 		} else if it.exists {
-			parts = append(parts, it.id, it.live)
+			parts = append(parts, it.id, it.live, it.who.uid)
 		}
 	}
 	for i, h := range w.hooks {
-		if !u.unsteady[h.id] {
+		if !unsteady[h.id] {
 			parts = append(parts, hooks[i])
 		}
 	}
 	for _, c := range w.checks {
-		parts = append(parts, c.id, c.state, c.needs)
+		parts = append(parts, c.id, cmp.Or(c.about, c.state), c.needs)
 	}
 	if w.target == nil {
 		return parts
@@ -331,7 +341,7 @@ func (w *work) basis(objects, hooks []any) []any {
 	for _, text := range manifest {
 		_, entries := idsOf(text, "")
 		for _, e := range entries {
-			if !u.unsteady[e.ID()] {
+			if !unsteady[e.ID()] {
 				parts = append(parts, e.ID(), e.Body)
 			}
 		}
@@ -339,8 +349,8 @@ func (w *work) basis(objects, hooks []any) []any {
 	return parts
 }
 
-// differing answers the ids of what two renderings of the same templates disagree on.
-func differing(hooks []*release.Hook, manifest string, others []*release.Hook, again string) map[string]bool {
+// differing answers the ids of what two renderings of the same templates disagree on, and which of them only the first has.
+func differing(hooks []*release.Hook, manifest string, others []*release.Hook, again string) (unsteady, renamed map[string]bool) {
 	bodies := func(hooks []*release.Hook, manifest string) map[string]manifests.Digest {
 		out := make(map[string]manifests.Digest)
 		_, entries := idsOf(manifest, "")
@@ -353,14 +363,17 @@ func differing(hooks []*release.Hook, manifest string, others []*release.Hook, a
 		}
 		return out
 	}
-	out := make(map[string]bool)
+	unsteady, renamed = make(map[string]bool), make(map[string]bool)
 	one, two := bodies(hooks, manifest), bodies(others, again)
 	for id, body := range one {
 		if other, ok := two[id]; !ok || other != body {
-			out[id] = true
+			unsteady[id] = true
+			if !ok {
+				renamed[id] = true
+			}
 		}
 	}
-	return out
+	return unsteady, renamed
 }
 
 var renderedAt = regexp.MustCompile(`\(([A-Za-z0-9][A-Za-z0-9._/-]{0,250}\.[a-z]+(?::[0-9]+){0,2})\)|^([A-Za-z0-9][A-Za-z0-9._/-]{0,250}\.[a-z]+:[0-9]+(?::[0-9]+)?)|YAML parse error on ([A-Za-z0-9][A-Za-z0-9._/-]{0,250})`)

@@ -6,7 +6,7 @@ import { evidenceOf, glyphOf, isPod, titleOf, stateOf, releaseAmongOthers } from
 import type { Lost } from './looked';
 import { CopyRequest, HookDetails } from './parts';
 import { chartLine, headFace } from './standing';
-import { age, amount, clock, face, rev, revRange, when, writeRequest } from './words';
+import { age, amount, clock, face, rev, when, writeRequest } from './words';
 
 const told = (events: readonly { readonly at: string; readonly reason: string; readonly message?: string | undefined }[]) =>
   events.map(({ at, reason, message }) => `${clock(at)} ${reason}${message ? `: ${message}` : ''}`).join(' · ') || 'None';
@@ -31,7 +31,7 @@ export function MemberInspector({ member, facts, act, lost, onClose, children, b
     ...(state.role === 'info' && !lost ? [{ label: 'State', value: state.label }] : []),
     ...(value?.replicas ? [{ label: 'Ready', value: `${value.replicas.ready} of ${value.replicas.desired}` }] : []),
     ...(owner ? [{ label: 'Owner', value: titleOf(owner.ref) }] : []), { label: 'Evidence', value: evidenceOf(member, facts) },
-    ...(member.relation === 'controller' && member.template ? [{ label: 'Template of', value: revRange(member.template) }] : []),
+    ...(member.relation === 'controller' && member.template ? [{ label: 'Template of', value: rev(member.template) }] : []),
     ...(ref.version === undefined ? [] : [{ label: 'API version', value: apiVersionOf(ref) }]),
     ...(ref.namespace && ref.namespace !== homeOf(release) ? [{ label: 'Namespace', value: ref.namespace }] : []),
     ...(value?.pod ? [{ label: 'Node', value: [value.pod.node, value.pod.zone].filter(Boolean).join(' · ') || undefined }, { label: 'Restarts', value: value.pod.restarts === undefined ? undefined : `${value.pod.restarts}` }] : []),

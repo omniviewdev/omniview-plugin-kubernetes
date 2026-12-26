@@ -102,6 +102,9 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, c
       if (by || last.top !== last.at) last.of.scrollTop = last.top + by;
       seen.current = { of: last.of, top: last.top + by, at: last.of.scrollTop };
     }
+    // Room under the last row, so that a map that scrolls can keep the place at its end too.
+    const pane = map.parentElement!;
+    map.toggleAttribute('data-long', map.lastElementChild !== null && map.lastElementChild.getBoundingClientRect().bottom - from > pane.clientHeight);
     places.current = next;
     setDrawn(linesIn(map, lines));
   }, [lines]);

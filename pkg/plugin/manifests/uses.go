@@ -132,8 +132,8 @@ func podIn(kind string, body map[string]any) map[string]any {
 	return fieldsAt(body, "spec", "template")
 }
 
-// templateOf reads the Pod template of a workload.
-func templateOf(o *LiveObject) *template {
+// needsOf reads the Pod template of a workload.
+func needsOf(o *LiveObject) *template {
 	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int), led: make(map[Key]bool)}
 	pod := podIn(o.Kind, o.body)
 	spec := fieldsAt(pod, "spec")
@@ -466,7 +466,7 @@ func (kept *templates) of(objects []LiveObject) []*template {
 		t := (*kept)[o.ID]
 		if version := textAt(o.body, "metadata", "resourceVersion"); t == nil || version == "" || t.uid != o.UID || t.version != version {
 			last := t
-			if t = templateOf(o); last != nil && last.uid == t.uid {
+			if t = needsOf(o); last != nil && last.uid == t.uid {
 				t.led = last.led
 			}
 		}

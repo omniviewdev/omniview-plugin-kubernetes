@@ -398,7 +398,7 @@ func TestLostDataNeedsItsOwnYes(t *testing.T) {
 			plan := l.planned(options())
 			expect(t, []any{plan["ready"], stateOf(plan, "deletesData"), plan["execute"]}, []any{false, fail, nil})
 			o := options()
-			o.DeletesData, o.Accept = true, []string{"hookObjects"}
+			o.Accept = []string{"deletesData", "hookObjects"}
 			plan = l.planned(o)
 			expect(t, []any{plan["ready"], stateOf(plan, "deletesData")}, []any{true, pass})
 			given := input(t, plan)
@@ -913,7 +913,7 @@ func TestDataThatGoesWithAChange(t *testing.T) {
 			o.To = 3
 			plan := l.planned(o)
 			expect(t, []any{stateOf(plan, "deletesData"), plan["ready"]}, []any{c.state, c.state == pass})
-			o.DeletesData = true
+			o.Accept = []string{"deletesData"}
 			plan = l.planned(o)
 			expect(t, plan["ready"], true)
 			var want any

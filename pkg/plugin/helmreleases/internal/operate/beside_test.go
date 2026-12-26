@@ -93,7 +93,7 @@ func TestAnUnreadRecordOfTheOtherStoreNeedsAYes(t *testing.T) {
 	l.recordIn(inConfigMaps, 1, common.StatusDeployed, configMap("a", "blue"))
 	l.put("/api/v1/namespaces/shop/configmaps/sh.helm.release.v1.web.v1", func(o map[string]any) { o["data"] = map[string]any{"release": "PRIVATE"} })
 	it := checkIn(l.plansAway(inStore(awayOptions(), inSecrets)), "otherStore")
-	expect(t, []any{it["state"], it["blocks"], it["accept"]}, []any{unknown, true, "otherStore"})
+	expect(t, []any{it["state"], it["blocks"], asksFor(it)}, []any{unknown, true, "otherStore"})
 	plan := l.plansAway(accepting(inStore(awayOptions(), inSecrets), "otherStore"))
 	expect(t, plan["ready"], true)
 }
@@ -146,7 +146,7 @@ func TestAStoreThatNobodyMayReadNeedsAYes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, plan := plans(t)
 			it := checkIn(plan, "otherStore")
-			expect(t, []any{it["state"], it["blocks"], it["accept"], plan["ready"]}, []any{unknown, true, "otherStore", false})
+			expect(t, []any{it["state"], it["blocks"], asksFor(it), plan["ready"]}, []any{unknown, true, "otherStore", false})
 			l, plan := plans(t, "otherStore")
 			it = checkIn(plan, "otherStore")
 			expect(t, []any{it["state"], it["blocks"], plan["ready"]}, []any{unknown, false, true})
@@ -237,7 +237,7 @@ func TestAnObjectWithTheNameOfAHookNeedsAYes(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, plan := plans(t)
 			it := checkIn(plan, "hookObjects")
-			expect(t, []any{it["state"], it["blocks"], it["accept"], plan["ready"]}, []any{fail, true, "hookObjects", false})
+			expect(t, []any{it["state"], it["blocks"], asksFor(it), plan["ready"]}, []any{fail, true, "hookObjects", false})
 			_, plan = plans(t, "hookObjects")
 			expect(t, plan["ready"], true)
 			if said, _ := input(t, plan)["accepted"].(string); !strings.Contains(said, "Job/hook") {
@@ -312,7 +312,7 @@ func TestAnUninstallOfWhatFluxHasNeedsAYes(t *testing.T) {
 		l.put(objectsAt+"a", mark)
 		plan := l.plansAway(awayOptions())
 		it := checkIn(plan, "manager")
-		expect(t, []any{it["state"], it["blocks"], it["accept"], plan["ready"]}, []any{fail, true, "manager", false})
+		expect(t, []any{it["state"], it["blocks"], asksFor(it), plan["ready"]}, []any{fail, true, "manager", false})
 		plan = l.plansAway(accepting(awayOptions(), "manager"))
 		expect(t, plan["ready"], true)
 		if said, _ := input(t, plan)["accepted"].(string); !strings.Contains(said, tool) || !strings.Contains(said, "ConfigMap/a") {

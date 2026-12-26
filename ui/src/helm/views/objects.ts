@@ -1,7 +1,7 @@
 import type { IconName } from '@omniviewdev/kit';
 
 import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type Neighbour, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
-import { age, hookFace, lastSeen, plural, rev, revRange, unanswered, unseen, type Face } from './words';
+import { age, hookFace, lastSeen, plural, rev, unanswered, unseen, type Face } from './words';
 
 /** The glyph of a release: its own, then that of its kind, then one that needs no store. */
 export const releaseGlyph = ({ releaseVisual: type }: Connection, visual?: string) => ({ type, visual, fallback: 'package' as const });
@@ -30,6 +30,11 @@ const workloads: Readonly<Record<string, readonly string[]>> = { apps: ['DaemonS
 export const isWorkload = ({ group, kind }: ObjectRef) => Object.hasOwn(workloads, group) && workloads[group].includes(kind);
 
 export const isPod = ({ group, kind }: ObjectRef) => group === '' && kind === 'Pod';
+/** What the logs of a release can be asked of, and what of it can be restarted. */
+const logged = ['Deployment', 'StatefulSet', 'DaemonSet', 'ReplicaSet', 'Job'] as const, restarted: readonly string[] = ['Deployment', 'StatefulSet', 'DaemonSet'];
+export type LoggedKind = (typeof logged)[number];
+export const loggedKind = ({ group, kind }: ObjectRef): LoggedKind | undefined => group === 'apps' || group === 'batch' ? logged.find(item => item === kind) : undefined;
+export const restarts = ({ group, kind }: ObjectRef) => group === 'apps' && restarted.includes(kind);
 /** A Pod that the release runs. The one of a hook, such as a test, is none. */
 export const runsPod = ({ ref, relation }: Member) => relation !== 'hook' && isPod(ref);
 
@@ -66,7 +71,7 @@ export function evidenceOf(member: Member, { coverage, members }: ReleaseFacts):
   const owner = members.find(item => item.id === member.owner);
   // A Pod has the template of the set that owns it.
   const template = member.template ?? (owner?.relation === 'controller' ? owner.template : undefined);
-  return [owner?.ref.kind ?? 'Unknown owner', template && revRange(template), rolloutOf(member) ?? (owner && rolloutOf(owner))].filter(Boolean).join(' · ');
+  return [owner?.ref.kind ?? 'Unknown owner', template && rev(template), rolloutOf(member) ?? (owner && rolloutOf(owner))].filter(Boolean).join(' · ');
 }
 
 const network = ['Service', 'Ingress', 'IngressClass', 'NetworkPolicy', 'HTTPRoute', 'Gateway', 'Endpoints', 'EndpointSlice'];

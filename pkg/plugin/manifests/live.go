@@ -46,6 +46,8 @@ type Planned struct {
 	Object
 	// Expires is a Job that Kubernetes removes some time after it finished.
 	Expires bool
+	// Templates is what the stored revisions have for its Pods, newest first.
+	Templates []StoredTemplate
 }
 
 // Phase says what a missing object means.
@@ -103,6 +105,7 @@ type LiveObject struct {
 	expires bool
 	labels  map[string]any // of its Pods
 	marks   marks
+	stored  []StoredTemplate
 	// counted is the verdict without the one before it and without the Pods.
 	counted health.Verdict
 	gap     gap // why it is not followed
@@ -115,7 +118,7 @@ type LiveObject struct {
 }
 
 func newLiveObject(o Planned) LiveObject {
-	return LiveObject{Object: o.Object, ID: o.ID(), expires: o.Expires}
+	return LiveObject{Object: o.Object, ID: o.ID(), expires: o.Expires, stored: o.Templates}
 }
 
 func (o *LiveObject) ref() cluster.Ref {

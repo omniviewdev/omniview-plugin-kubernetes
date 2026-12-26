@@ -87,7 +87,7 @@ func (d Detail) set() manifests.Set {
 	}
 	out.Objects = make([]manifests.Planned, len(d.Objects))
 	for i, object := range d.Objects {
-		out.Objects[i] = manifests.Planned{Object: object, Expires: expires[object]}
+		out.Objects[i] = manifests.Planned{Object: object, Expires: expires[object], Templates: d.templates[object]}
 	}
 	return out
 }

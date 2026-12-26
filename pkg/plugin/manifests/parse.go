@@ -123,6 +123,8 @@ type Entry struct {
 	Main map[string]any
 	// Expires is a Job that Kubernetes removes some time after it finished.
 	Expires bool
+	// Template is the Pod template of what has one, where Documents was asked for it.
+	Template Print
 	// Header is the lines of comment above the document, where a tool can say what rendered it.
 	Header string
 }
@@ -329,6 +331,8 @@ type Documents struct {
 	known map[Digest]known
 	// Refused says that the budget ended in the last manifest that was read.
 	Refused bool
+	// Templates has the Pod template of each object kept as its Print.
+	Templates bool
 }
 
 type known struct {
@@ -351,6 +355,9 @@ func (m *Documents) Each(manifest string, visit func(Entry)) (skipped int, cut b
 			for i := range seen.entries {
 				e := &seen.entries[i]
 				e.Main, e.Header = m.mainOf(e.Object, e.Fields), above
+				if m.Templates && e.RunsPods() {
+					e.Template = printOf(templateOf(e.Fields))
+				}
 				e.Fields = nil
 			}
 			if m.Refused = m.Refused || refused; !refused {

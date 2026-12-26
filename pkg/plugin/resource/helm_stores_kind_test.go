@@ -130,16 +130,16 @@ func TestKindNoPlanWrites(t *testing.T) {
 	l.adds(files)
 	p := l.taped()
 	plan := l.onlyAsks(p, "install", func() map[string]any {
-		return l.plan("color: red", map[string]any{"onFailure": "uninstall", "deletesData": true})
+		return l.plan("color: red", map[string]any{"onFailure": "uninstall", "accept": []any{"deletesData"}})
 	})
 	require.Empty(t, l.kubectl("get", "crd", "things."+group, "--ignore-not-found", "-o", "name"))
 	require.NoError(t, <-l.start(plan))
 	l.onlyAsks(p, "install of a taken name", func() map[string]any { return l.plan("", nil) })
 	require.NoError(t, <-l.start(l.onlyAsks(p, "upgrade", func() map[string]any {
-		return l.upgradeLab.plan("color: blue", map[string]any{"onFailure": "rollback", "deletesData": true})
+		return l.upgradeLab.plan("color: blue", map[string]any{"onFailure": "rollback", "accept": []any{"deletesData"}})
 	})))
 	l.onlyAsks(p, "rollback", func() map[string]any { return l.rollbackLab.plan(1, nil) })
-	for name, o := range map[string]map[string]any{"uninstall": nil, "uninstall, history": {"keepHistory": true}, "uninstall, no hooks": {"skipHooks": true}, "uninstall, data": {"deletesData": true}} {
+	for name, o := range map[string]map[string]any{"uninstall": nil, "uninstall, history": {"keepHistory": true}, "uninstall, no hooks": {"skipHooks": true}, "uninstall, data": {"accept": []any{"deletesData"}}} {
 		l.onlyAsks(p, name, func() map[string]any { return l.away(o) })
 	}
 	l.in("label", "--overwrite", "secret", "sh.helm.release.v1.web.v2", "status=pending-upgrade")
@@ -149,7 +149,7 @@ func TestKindNoPlanWrites(t *testing.T) {
 		return answer
 	})
 	l.in("label", "--overwrite", "secret", "sh.helm.release.v1.web.v2", "status=deployed")
-	require.NoError(t, <-l.start(l.away(map[string]any{"deletesData": true})))
+	require.NoError(t, <-l.start(l.away(map[string]any{"accept": []any{"deletesData"}})))
 	require.True(t, slices.ContainsFunc(p.take(), sentRequest.writes), "the tape does not see a write")
 }
 

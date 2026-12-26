@@ -493,7 +493,7 @@ func (x *execution) takeAway(settled bool) (how, why string) {
 	if err != nil {
 		return refused, "Nobody could read what data goes with it."
 	}
-	if !goes.in(x.plan.undone) {
+	if !goes.in(x.undoes()) {
 		return refused, "That would delete other data than the plan named. " + goes.said()
 	}
 	if how, why := x.deletes(going); how != "" {

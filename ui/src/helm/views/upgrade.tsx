@@ -66,7 +66,7 @@ export const valuesAbout = (id: string, { values }: Charted) => issues[id] && va
 export function UpgradeReview(given: UpgradeProps) {
   const { facts: { release }, last, options: asked, standing: { plan, making }, act } = given;
   const options = plan && !making ? plan.options : asked, deployed = plan ? plan.deployed?.revision : last;
-  return <ChangeReview {...given} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade…' }}
+  return <ChangeReview {...given} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'rollback', label: deployed === undefined ? 'Roll back' : `Roll back to ${rev(deployed)} if changed`, disabled: deployed === undefined && options.onFailure !== 'rollback' }]}
     about={id => plan && valuesAbout(id, plan)}>
     {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions crds={plan.crds} meta="not applied by Helm" /></>}

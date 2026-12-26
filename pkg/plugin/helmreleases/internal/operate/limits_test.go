@@ -242,7 +242,7 @@ func TestAnotherRecordOfTheDeployedRevisionIsAnotherRelease(t *testing.T) {
 func TestTheDataThatARollbackDoesNotBringBackIsNamed(t *testing.T) {
 	l := newUpgradeLab(t, map[string]string{"web/templates/claim.yaml": claimOf})
 	o := upgradeOptions()
-	o.OnFailure, o.DeletesData = RollBack, true
+	o.OnFailure, o.Accept = RollBack, []string{"deletesData"}
 	plan := l.plans(o, ofRepository("extra: true"))
 	broken(l)
 	run := l.does(plan)
