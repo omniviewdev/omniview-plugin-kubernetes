@@ -19,11 +19,14 @@ const NO_TERMINAL = 'Could not open shell';
 const NO_RIGHT = 'Could not open shell: a Node shell needs the right to get nodes, and you do not have it.';
 const NOT_READ = 'No Node shell was started: the image and namespace of this connection could not be read.';
 const UNKNOWN = 'The Node shell may not have started. If the terminal names no Pod, none was created.';
-/** Why the host ran nothing, or cannot say that it did. `denied` is a No, a question that expired, and a rule of the host's alike. */
-const NOT_STARTED: Readonly<Record<Exclude<ActionOutcome['status'], 'ok' | 'error'>, string>> = {
-  denied: 'No Node shell was started: the request was not approved. After a No, wait 30 seconds before you ask again.',
-  cancelled: 'The request was stopped. If the terminal names no Pod, none was created.',
-};
+const STOPPED = 'The request was stopped. If the terminal names no Pod, none was created.';
+
+/** What the header says of a start the host did not run. A person's own No says it all (`denied` with no code, as a question that expired): the next press asks again, and the terminal says that nothing was started. */
+function notRun(outcome: Extract<ActionOutcome, { status: 'denied' | 'cancelled' }>): string | undefined {
+  if (outcome.status === 'cancelled') return STOPPED;
+  if (outcome.code === 'PAUSED') return `No Node shell was started: Omniview did not ask, after your last answers. Try again in ${String(outcome.retryAfterSeconds)} seconds.`;
+  return outcome.code === 'FORBIDDEN' ? 'No Node shell was started: Omniview does not allow it here.' : undefined;
+}
 const GONE = 'No Node shell was started: its terminal was closed, or the terminal says why.';
 /** The backend's refusal of a start whose reason the terminal has said (`node_shell_start.go`): the page adds nothing to it. */
 const TOLD = 'No Node shell was started. The terminal says why.';
@@ -131,7 +134,7 @@ export async function startNodeShell({ plugin, terminal, settings, record, page,
       }
 
       if (outcome.status !== 'error') {
-        words = NOT_STARTED[outcome.status];
+        words = notRun(outcome);
       } else if (outcome.code === 'CONFIRMATION_UNAVAILABLE') {
         words = UNASKED;
         reason = { reason: 'unasked' };
