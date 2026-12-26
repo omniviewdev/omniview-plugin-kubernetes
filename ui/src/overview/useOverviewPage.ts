@@ -20,7 +20,8 @@ import { useClusterUsage } from '../metrics/cluster';
 import { ALL_NAMESPACES } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
-import { claimRule, daemonSetRule, failingOf, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule, type KindWords, type Observation, type Rule } from './assess';
+import { claimRule, daemonSetRule, jobRule, nodeRule, podRule, workloadRule, type Rule } from '../kinds/verdicts';
+import { failingOf, nextStuck, observe, type KindWords, type Observation } from './assess';
 import { readFacts } from './facts';
 import { overviewModel } from './model';
 import { podStatesOf, stateCounts } from './podStates';

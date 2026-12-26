@@ -11,6 +11,7 @@ import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
 import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
@@ -80,6 +81,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         paths: ['/spec/strategy/type'],
         read: (_, body) => text(member(member(body.spec, 'strategy'), 'type')),
       },
+      problemFilter<DeploymentRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
     ], { legacy: workloadStateLegacy }),
     // The menu of a Deployment's row: the `deployment-actions` point and the facts of the row's own Deployment, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Deployment).
     rowOutlet: (row) => rowMenu(deploymentRecord(row), row, deploymentDefinition, deploymentMenu),

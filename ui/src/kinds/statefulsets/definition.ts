@@ -6,6 +6,7 @@ import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
 import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
@@ -70,6 +71,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         paths: ['/spec/serviceName'],
         read: (row) => row.service,
       },
+      problemFilter<StatefulSetRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
     ], { legacy: workloadStateLegacy }),
   },
   fields: [

@@ -8,6 +8,7 @@ import { workloadProblem } from '../detail/workloadProblem';
 import { ageCell, mono, none, statusCell } from '../display';
 import { count, flag, member, objects } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, jobRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
 
@@ -77,6 +78,7 @@ const filters = resourceFilters(jobRecord, [
       return suspend === undefined ? undefined : String(suspend);
     },
   },
+  problemFilter<JobRow>(jobRule, ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status']),
 ], {
   legacy: {
     running: { field: 'state', value: 'running' },

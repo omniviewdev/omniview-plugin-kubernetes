@@ -14,7 +14,8 @@ import { hostRecord } from '../kinds/testing';
 import type { KindView } from '../kinds/useKindRows';
 import { ALL_NAMESPACES } from '../sidebar/scope';
 
-import { STUCK_AFTER_MS, claimRule, daemonSetRule, jobRule, nextStuck, nodeRule, observe, podRule, workloadRule } from './assess';
+import { STUCK_AFTER_MS, claimRule, daemonSetRule, jobRule, nodeRule, podRule, workloadRule } from '../kinds/verdicts';
+import { nextStuck, observe } from './assess';
 
 // What the cluster overview counts as failing, kind by kind, and what it says of one kind's read. The state words and their roles are the kinds' own (`kinds/status.ts`, `kinds/workload.ts`, each `row.ts`): a rule
 // reads a row's status and nothing else it could word again, so the overview and the lists never disagree about what a Pod or a Deployment is. The rules are the mock's `assess` (k8s-cluster.js:194-223).

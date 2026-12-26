@@ -6,6 +6,7 @@ import { workloadProblem } from '../detail/workloadProblem';
 import { ageCell, countCell, statusCell } from '../display';
 import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { daemonSetRule, problemFilter } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
@@ -66,6 +67,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
         paths: ['/spec/updateStrategy/type'],
         read: (_, body) => text(member(member(body.spec, 'updateStrategy'), 'type')),
       },
+      problemFilter<DaemonSetRow>(daemonSetRule, ['/status/desiredNumberScheduled', '/status/numberReady', '/status/numberAvailable', '/status/updatedNumberScheduled']),
     ], { legacy: workloadStateLegacy }),
   },
   fields: [

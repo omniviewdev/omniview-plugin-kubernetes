@@ -199,3 +199,8 @@ describe('the row and what a person can search for', () => {
     expect(deploymentObject(hostRecord('text', 'row:x', deploymentDefinition.type))).toEqual({});
   });
 });
+
+it('filters by the word the overview counts a Deployment by', () => {
+  const problem = deploymentDefinition.list.filters.fields.find(({ id }) => id === 'problem');
+  expect([problem?.kind, problem?.label]).toEqual(['string', 'Problem']);
+});

@@ -1,7 +1,7 @@
 import type { PodRow } from '../kinds/pods/row';
 
 import type { Observation } from './assess';
-import type { ClusterRow } from './model';
+import { narrowed, type ClusterRow } from './model';
 
 // How many Pods are in each state, by the word that the Pods list shows of each (kubectl's STATUS), the most first.
 
@@ -24,7 +24,6 @@ export function podStatesOf(pods: Observation, counts: ReadonlyMap<string, numbe
     return [];
   }
 
-  const to = { page: pods.kind.page };
   const note = pods.problem === undefined ? {} : { note: 'could not be refreshed' };
   if (counts.size === 0) {
     if (pods.complete && pods.problem === undefined) {
@@ -39,7 +38,8 @@ export function podStatesOf(pods: Observation, counts: ReadonlyMap<string, numbe
   }
 
   const ordered = [...counts].sort(([a, one], [b, other]) => other - one || a.localeCompare(b));
-  const rest = ordered.slice(SHOWN).reduce((total, [, count]) => total + count, 0);
+  const others = ordered.slice(SHOWN);
+  const rest = others.reduce((total, [, count]) => total + count, 0);
   if (rest > 0) {
     ordered.length = SHOWN;
     ordered.push(['Other states', rest]);
@@ -47,5 +47,8 @@ export function podStatesOf(pods: Observation, counts: ReadonlyMap<string, numbe
 
   // Of a set that is not whole there are at least that many in each state.
   const more = pods.complete && pods.problem === undefined ? '' : '+';
-  return ordered.map(([word, count]) => ({ id: word, label: word, value: { kind: 'link', text: `${count.toLocaleString('en-US')}${more}`, to, ...note } }));
+  return ordered.map(([word, count], at) => {
+    const words = rest > 0 && at === SHOWN ? others.map(([other]) => other) : [word];
+    return { id: word, label: word, value: { kind: 'link', text: `${count.toLocaleString('en-US')}${more}`, to: narrowed(pods.kind.page, 'reason', words), ...note } };
+  });
 }

@@ -8,6 +8,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, nodeRule } from '../verdicts';
 import { nodeRowMenu } from '../rowActions';
 import { NODE_ROW_ACTIONS } from '../rowItems';
 
@@ -58,6 +59,7 @@ const filters = resourceFilters(
       paths: ['/status/nodeInfo/kubeletVersion'],
       read: ({ version }) => version,
     },
+    problemFilter<NodeRow>(nodeRule, ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status']),
   ],
   {
     legacy: {
