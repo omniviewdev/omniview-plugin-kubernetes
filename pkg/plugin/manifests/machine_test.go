@@ -86,7 +86,7 @@ func TestEachChangeInAClusterIsSaid(t *testing.T) {
 					return
 				}
 				text, _ := WithoutDefaults(c.object, stated, is, nil)
-				if said && !reflect.DeepEqual(text, before) {
+				if said && !explained && !reflect.DeepEqual(text, before) {
 					return
 				}
 				if why := changetest.Deliberate(changetest.Reasons, c.object.Kind, place, what); why != "" {

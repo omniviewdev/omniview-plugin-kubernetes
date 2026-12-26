@@ -113,9 +113,12 @@ func alike(object Object, name string, stated, rest any) bool {
 	return reflect.DeepEqual(stated, rest)
 }
 
-// ordered says that the order of a list whose items have names means something. Of a kind that is not of Kubernetes nobody knows it.
+// unordered are the lists of Kubernetes whose items have names, and whose order says nothing.
+var unordered = strings.Fields("containers ports volumeMounts volumes imagePullSecrets matchConditions subjects requests derivedAttributes forNodes forZones devices sharedCounters drivers")
+
+// ordered says that the order of a list counts. It does wherever nobody looked at it.
 func ordered(object Object, name string) bool {
-	return slices.Contains([]string{"env", "initContainers", "webhooks", "firstAvailable", "variables"}, name) || !object.ofKubernetes()
+	return !object.ofKubernetes() || !slices.Contains(unordered, name)
 }
 
 // byName sorts a list whose items have names of their own. Any other keeps its order.

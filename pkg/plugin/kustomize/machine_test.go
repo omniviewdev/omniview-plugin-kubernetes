@@ -1,6 +1,7 @@
 package kustomize
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -46,6 +47,7 @@ func TestEachChangeOfAnObjectAsTheClusterHasItIsSaid(t *testing.T) {
 	cases := changetest.ServerCases()
 	named := "spec: {containers: [{name: web, image: nginx, envFrom: [{configMapRef: {name: " + full + "}}]}], volumes: [{name: v, secret: {secretName: login-bcdfgh2456}}]}"
 	cases["generated names"] = changetest.Case{APIVersion: "v1", Kind: "Pod", Name: "it", Stated: named, Live: named}
+	cases["two contents of one name"] = cases["generated names"]
 	cases["a generated object"] = changetest.Case{APIVersion: "v1", Kind: "ConfigMap", Name: full, Stated: "data: {a: b}", Live: "data: {a: b}"}
 	const own = "spec: {a: 1, b: text, c: true, g: [a, b], h: [{name: a, i: 1}, {name: b, i: 2}], j: [{k: 1}, {k: 2}], l: {}, ref: {name: " + full + "}}"
 	cases["an own kind"] = changetest.Case{APIVersion: "x.test/v1", Kind: "Thing", Name: "it", Stated: own, Live: own}
@@ -98,6 +100,9 @@ func TestEachChangeOfAnObjectAsTheClusterHasItIsSaid(t *testing.T) {
 				objects = objects[:1]
 				objects[0].Hashed = true
 			}
+			if name == "two contents of one name" { // Its digest is the one that the machine tries.
+				objects = append(objects, built{Object: Object{APIVersion: "v1", Kind: "ConfigMap", Namespace: "other", Name: "cfg-kmtkmtkmtk"}, Hashed: true, Fields: map[string]any{}})
+			}
 			hideDigests(objects, true)
 			from := &liveBody{body: live}
 			l := &looking{from: from, names: newCutter(objects)}
@@ -132,6 +137,18 @@ func TestEachChangeOfAnObjectAsTheClusterHasItIsSaid(t *testing.T) {
 					mu.Unlock()
 				} else if changetest.Deliberate(changetest.Reasons, c.Kind, place, what) == "" {
 					missed[place+": "+what] = true
+				}
+			})
+			// Each name of an object of the files in the place of each other one.
+			var names []string
+			for _, b := range objects {
+				names = append(names, cmp.Or(b.Full, b.Name))
+			}
+			exchanged(live, "", names, func(place string, value any) {
+				count++
+				from.body = value.(map[string]any)
+				if got := l.look(t.Context(), objects[0], ref); got.State != differs || !got.Renamed && len(got.Fields) == 0 {
+					missed[place+": the name of another object"] = true
 				}
 			})
 			mu.Lock()
@@ -199,6 +216,64 @@ func TestNamesWithADigestAreComparedWhole(t *testing.T) {
 		_, after := live(t, c.files, from, map[string]any{"apiVersion": "v1", "kind": "Pod", "namespace": "shop", "name": "web"})
 		if (c.want == "") != (before == after) && name != "a generator that is gone" {
 			t.Errorf("%s: the YAML says something else", name)
+		}
+	}
+}
+
+// Two objects of the files can have one name before its digest: in two namespaces, or a ConfigMap and a Secret.
+func TestTheContentOfAnotherObjectIsAnotherName(t *testing.T) {
+	web := "apiVersion: v1\nkind: Pod\nmetadata: {name: web}\nspec: {containers: [{name: web, image: 'reg/cfg-2456789bcd:1', envFrom: [{configMapRef: {name: cfg}}, {secretRef: {name: cfg}}]}]}\n"
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [web.yaml]\nconfigMapGenerator:\n- {name: cfg, literals: [a=b]}\nsecretGenerator:\n- {name: cfg, literals: [c=d]}\n", "web.yaml": strings.Replace(web, "2456789bcd", "x", 1)}
+	from := &fakeCluster{objects: map[string]string{}}
+	live(t, files, from, map[string]any{})
+	full := map[string]string{}
+	for _, key := range from.asked {
+		if kind, name, ok := strings.Cut(key, "/shop/"); ok {
+			full[kind] = name
+		}
+	}
+	pod := func(config, secret string) string {
+		return strings.NewReplacer("configMapRef: {name: cfg}", "configMapRef: {name: "+config+"}", "secretRef: {name: cfg}", "secretRef: {name: "+secret+"}", "name: web}\nspec", "name: web, namespace: shop}\nspec").Replace(web)
+	}
+	from.objects["Pod/shop/web"] = pod(full["Secret"], full["Secret"])
+	out, text := live(t, files, from, map[string]any{})
+	if got := fmt.Sprint(out.Live.Objects); !strings.Contains(got, "to:cfg-<digest 2>") || !strings.Contains(got, "from:cfg-<digest 1>") {
+		t.Error(got)
+	}
+	for _, name := range []string{"2456789bcd", strings.TrimPrefix(full["Secret"], "cfg-"), strings.TrimPrefix(full["ConfigMap"], "cfg-")} {
+		if strings.Contains(text, name) {
+			t.Errorf("tells a digest: %s", text)
+		}
+	}
+}
+
+// exchanged calls visit for each text that is one of these names, with every other one in its place.
+func exchanged(value any, place string, names []string, visit func(string, any)) {
+	switch v := value.(type) {
+	case map[string]any:
+		for name := range v {
+			if place+name == "metadata" {
+				continue // It says which object it is.
+			}
+			exchanged(v[name], place+name+".", names, func(at string, inner any) {
+				out := maps.Clone(v)
+				out[name] = inner
+				visit(at, out)
+			})
+		}
+	case []any:
+		for i := range v {
+			exchanged(v[i], place, names, func(at string, inner any) {
+				out := slices.Clone(v)
+				out[i] = inner
+				visit(at, out)
+			})
+		}
+	case string:
+		for _, name := range names {
+			if name != v && slices.Contains(names, v) {
+				visit(place, name)
+			}
 		}
 	}
 }
