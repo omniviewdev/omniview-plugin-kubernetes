@@ -41,6 +41,7 @@ func newStartAgainFixture(t *testing.T, user *clientcmdapi.AuthInfo) *startAgain
 		w.Header().Set("Content-Type", "application/json")
 		if r.Header.Get("Authorization") != "Bearer "+f.takes.Load().(string) {
 			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Status", "apiVersion": "v1", "code": 401})
 			return
 		}
 		answer := map[string]any{"kind": "PodList", "apiVersion": "v1", "metadata": map[string]any{}, "items": []any{}}

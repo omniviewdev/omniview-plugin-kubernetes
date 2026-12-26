@@ -10,6 +10,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"math/big"
 	"net"
@@ -48,6 +49,8 @@ type signedIn struct {
 	behind  *http.Server
 	// mute has it drop the question who the login is, and anyone has it answer that to everyone.
 	mute, anyone atomic.Bool
+	// guarded has a gateway refuse a login in place of the server, for whatever is asked.
+	guarded atomic.Bool
 	// blocks is the status with which a gateway answers that question in its place, and words what it says.
 	blocks atomic.Int32
 	words  atomic.Value
@@ -75,6 +78,11 @@ func newSignedIn(t *testing.T) *signedIn {
 		}
 		if asks && s.anyone.Load() {
 			_, _ = io.WriteString(w, `{"kind":"SelfSubjectReview","status":{"userInfo":{"username":"system:anonymous"}}}`)
+			return
+		}
+		if s.guarded.Load() && r.Header.Get("Authorization") != "Bearer "+s.takes.Load().(string) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, "<html>log in")
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -783,7 +791,7 @@ func TestAnAnswerOfAProxyThatIsDownOpensNothing(t *testing.T) {
 }
 
 func TestAGatewayThatBlocksTheQuestionIsNoAnswer(t *testing.T) {
-	for _, code := range []int{http.StatusOK, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusServiceUnavailable} {
+	for _, code := range []int{http.StatusOK, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusServiceUnavailable} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
 			server := newSignedIn(t)
 			c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
@@ -990,4 +998,59 @@ func TestTheSettingsOfAnAuthProviderAreItsLoginAndItsTokensAreNot(t *testing.T) 
 	}
 	require.Equal(t, by("id-token", "one"), by("id-token", "two"))
 	require.NotEqual(t, by("client-id", "one"), by("client-id", "two"))
+}
+
+func TestAStartWithAnotherLoginInTheKubeconfigStartsNothing(t *testing.T) {
+	server := newSignedIn(t)
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	c := start(t, path, "x")
+	server.takes.Store("two")
+	require.Error(t, list(t.Context(), c.pages.Clientset))
+	require.True(t, c.gate.isRefused())
+	require.NoError(t, os.WriteFile(path, []byte(strings.ReplaceAll(readFile(t, path), `"Never"`, `"Never","args":["other"]`)), 0o600))
+	require.ErrorIs(t, c.pages.StartAgain(t.Context()), errOtherLogin)
+	require.True(t, c.gate.isRefused(), "the program of the old one is of no use")
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(data)
+}
+
+func TestAGatewayThatRefusesALoginItselfRefusesItForEverything(t *testing.T) {
+	server := newSignedIn(t)
+	server.guarded.Store(true)
+	path := server.kubeconfig(t, server.byProgram(), "x")
+	c := start(t, path, "x")
+	now := time.Now()
+	c.gate.at(now)
+	require.NoError(t, list(t.Context(), c.pages.Clientset))
+	server.takes.Store("two") // It ends, and the program has no new one.
+	ask := func() {
+		for i := range 30 {
+			_, err := c.pages.Clientset.CoreV1().Pods(fmt.Sprint("ns", i)).List(t.Context(), metav1.ListOptions{})
+			require.ErrorContains(t, err, "Login expired")
+		}
+	}
+	asked := server.asked.Load()
+	for range 5 {
+		ask()
+	}
+	require.Equal(t, 2, server.runs(t), "one login more, and none after it")
+	require.LessOrEqual(t, server.asked.Load()-asked, int64(loginPaths+5), "each path once, up to a few")
+	asked = server.asked.Load()
+	for hour := range 24 {
+		c.gate.at(now.Add(time.Duration(hour+1) * time.Hour))
+		ask()
+	}
+	require.Equal(t, 2, server.runs(t))
+	require.LessOrEqual(t, server.asked.Load()-asked, int64(24), "one at a time, long after another")
+
+	server.answers(t, "two")
+	for _, err := range start(t, path, "x").all(t, 2) {
+		require.NoError(t, err)
+	}
+	require.Equal(t, 3, server.runs(t))
 }

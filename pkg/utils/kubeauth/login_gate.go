@@ -683,9 +683,6 @@ func (l *login) asked(made string, held bool) (header string, ran bool, said log
 
 // saidOf is what an answer to the question says. Only the API server itself says yes or no.
 func saidOf(response *http.Response) loginEvent {
-	if response.StatusCode == http.StatusUnauthorized {
-		return saidNo
-	}
 	var answer struct {
 		Kind    string `json:"kind"`
 		Message string `json:"message"`
@@ -695,6 +692,8 @@ func saidOf(response *http.Response) loginEvent {
 		return saidNothing
 	}
 	switch code := response.StatusCode; {
+	case code == http.StatusUnauthorized && answer.Kind == "Status":
+		return saidNo // One of a gateway in front of it is about its own login, or its own routes.
 	case code < http.StatusMultipleChoices && answer.Kind == "SelfSubjectReview":
 		var status struct {
 			UserInfo struct {
