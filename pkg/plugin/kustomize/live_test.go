@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -25,8 +26,12 @@ type fakeCluster struct {
 	errs       map[string]error
 	namespaces []string
 	always     error
-	mu         sync.Mutex
-	asked      []string
+	// slow are the objects that never answer.
+	slow map[string]bool
+	// schemas are the fields that a kind has, as paths with [] for the items of a list. Without one the schema cannot be read.
+	schemas map[string][]string
+	mu      sync.Mutex
+	asked   []string
 }
 
 func (f *fakeCluster) Resolve(_ context.Context, apiVersion, kind string) (cluster.Served, error) {
@@ -48,6 +53,10 @@ func (f *fakeCluster) Body(ctx context.Context, _ string, ref cluster.Ref) (*uns
 	if err := cmpErr(ctx.Err(), f.errs[key], f.always); err != nil {
 		return nil, err
 	}
+	if f.slow[key] {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	text, known := f.objects[key]
 	if !known {
 		return nil, apierrors.NewNotFound(schema.GroupResource{Group: ref.Group, Resource: ref.Resource}, ref.Name)
@@ -63,6 +72,14 @@ func cmpErr(errs ...error) error {
 		}
 	}
 	return nil
+}
+
+func (f *fakeCluster) Lacks(_ context.Context, _, kind string) (func([]string) bool, error) {
+	known, ok := f.schemas[kind]
+	if !ok {
+		return nil, errors.New("no schema")
+	}
+	return func(path []string) bool { return !slices.Contains(known, strings.Join(path, ".")) }, nil
 }
 
 func (f *fakeCluster) Namespaces(context.Context) ([]string, error) {
@@ -111,6 +128,9 @@ func statesOf(l *Live) string {
 			}
 			if field["hidden"] == true {
 				line += "=hidden"
+			}
+			if field["unsure"] == true {
+				line += "=unsure"
 			}
 		}
 		if o.Renamed {
@@ -166,7 +186,7 @@ func TestTheClusterIsAskedForWhatTheFilesSay(t *testing.T) {
 	want := `Deployment/web differs spec.replicas (Helm shop)
 Gadget/g unserved
 Secret/login differs data.password=hidden
-Secret/same more data.more=onlyLive=hidden
+Secret/same more data.more=onlyLive=hidden=unsure
 Service/gone absent
 Service/login noLogin
 Service/mute unread
@@ -304,10 +324,10 @@ spec:
 		"ConfigMap/shop/plain":   "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: plain, namespace: shop}\ndata: {a: b}\n",
 	}}
 	out, text := live(t, files, from, map[string]any{})
-	want := `NetworkPolicy/all more spec.podSelector.matchLabels.a=onlyLive=hidden
-Pod/web more metadata.labels.team=onlyLive spec.containers[web].env[B]=onlyLive=hidden spec.containers[web].ports[81/TCP]=onlyLive=hidden spec.containers[miner]=onlyLive@kubectl-edit=hidden spec.hostNetwork=onlyLive spec.volumes[extra]=onlyLive=hidden
-Service/web more spec.selector.track=onlyLive
-Thing/it more spec=more=hidden`
+	want := `NetworkPolicy/all more spec.podSelector.matchLabels.a=onlyLive=hidden=unsure
+Pod/web more metadata.labels.team=onlyLive=unsure spec.containers[web].env[B]=onlyLive=hidden=unsure spec.containers[web].ports[81/TCP]=onlyLive=hidden=unsure spec.containers[miner]=onlyLive@kubectl-edit=hidden=unsure spec.hostNetwork=onlyLive=unsure spec.volumes[extra]=onlyLive=hidden=unsure
+Service/web more spec.selector.track=onlyLive=unsure
+Thing/it more spec=more=hidden=unsure`
 	if got := statesOf(out.Live); got != want || out.Live.Matches != 1 {
 		t.Errorf("%d match\n%s", out.Live.Matches, got)
 	}
@@ -347,5 +367,71 @@ func TestAKindOfTheWholeClusterHasNoNamespace(t *testing.T) {
 	from := &fakeCluster{objects: map[string]string{"Zone//eu": "apiVersion: x.test/v1\nkind: Zone\nmetadata: {name: eu}\nspec: {a: 1}\n"}}
 	if out, text := live(t, files, from, map[string]any{}); out.Live.Matches != 1 {
 		t.Error(text)
+	}
+}
+
+func TestWhatWasTakenOutOfTheFilesIsRemovedByApply(t *testing.T) {
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [all.yaml]\n", "all.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a}\ndata: {keep: x}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: b}\ndata: {keep: x}\n---\napiVersion: v1\nkind: Secret\nmetadata: {name: c}\ndata: {keep: eA==}\n---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: d}\ndata: {keep: x}\n"}
+	from := &fakeCluster{objects: map[string]string{
+		// One key was applied, and somebody added the other one by hand.
+		"ConfigMap/shop/a": `{apiVersion: v1, kind: ConfigMap, metadata: {name: a, namespace: shop, annotations: {kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"a","namespace":"shop"},"data":{"keep":"x","old":"y"}}'}}, data: {keep: x, old: y, hand: z}}`,
+		// Applied by the server, which keeps whose a field is.
+		"ConfigMap/shop/b": `{apiVersion: v1, kind: ConfigMap, metadata: {name: b, namespace: shop, managedFields: [{manager: kubectl, operation: Apply, fieldsV1: {"f:data": {"f:keep": {}, "f:old": {}}}}, {manager: kubectl-edit, operation: Update, fieldsV1: {"f:data": {"f:hand": {}}}}]}, data: {keep: x, old: y, hand: z}}`,
+		"Secret/shop/c":    `{apiVersion: v1, kind: Secret, type: Opaque, metadata: {name: c, namespace: shop, annotations: {kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"c"},"data":{"old":"U0VDUkVU"}}'}}, data: {keep: eA==, old: U0VDUkVU}}`,
+		// Nobody says how this one came there.
+		"ConfigMap/shop/d": `{apiVersion: v1, kind: ConfigMap, metadata: {name: d, namespace: shop}, data: {keep: x, old: y}}`,
+	}}
+	out, text := live(t, files, from, map[string]any{})
+	want := `ConfigMap/a differs data.hand=onlyLive=hidden data.old=goes=hidden
+ConfigMap/b differs data.hand=onlyLive@kubectl-edit=hidden data.old=goes@kubectl=hidden
+ConfigMap/d more data.old=onlyLive=hidden=unsure
+Secret/c differs data.old=goes=hidden`
+	if got := statesOf(out.Live); got != want || out.Live.Matches != 0 {
+		t.Errorf("%s", got)
+	}
+	if strings.Contains(text, "U0VDUkVU") || strings.Contains(text, "last-applied") {
+		t.Error(text)
+	}
+}
+
+func TestLateAnswersTakeNoOtherOnes(t *testing.T) {
+	was := liveWithin
+	liveWithin = 300 * time.Millisecond
+	t.Cleanup(func() { liveWithin = was })
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [all.yaml]\n", "all.yaml": deployments("a", "b", "c")}
+	from := &fakeCluster{objects: map[string]string{}, slow: map[string]bool{"Deployment/shop/b": true}}
+	out, _ := live(t, files, from, map[string]any{})
+	if got := statesOf(out.Live); got != "Deployment/a absent\nDeployment/b unread\nDeployment/c absent" {
+		t.Error(got)
+	}
+}
+
+func TestAFieldThatTheKindDoesNotKnowIsNoMatch(t *testing.T) {
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [all.yaml]\n", "all.yaml": `
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web}
+spec: {replica: 3, paused: false, template: {spec: {containers: [{name: web, image: nginx, imagePullPolcy: Always}]}}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: a}
+dta: {a: SECRETTEXT}
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: s}
+stringData: {a: x}
+`}
+	from := &fakeCluster{objects: map[string]string{
+		"Deployment/shop/web": "{apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: shop}, spec: {replicas: 1, template: {spec: {containers: [{name: web, image: nginx, imagePullPolicy: Always}]}}}}",
+		"ConfigMap/shop/a":    "{apiVersion: v1, kind: ConfigMap, metadata: {name: a, namespace: shop}}",
+		"Secret/shop/s":       "{apiVersion: v1, kind: Secret, type: Opaque, metadata: {name: s, namespace: shop}, data: {a: eA==}}",
+	}, schemas: map[string][]string{"Deployment": {"spec.paused", "spec.template.spec.containers"}}}
+	out, text := live(t, files, from, map[string]any{})
+	// The schema of the second one cannot be read, so nobody knows, and that is no match either.
+	want := "ConfigMap/a unchecked\nDeployment/web differs spec.replica=unknown=hidden spec.template.spec.containers[web].imagePullPolcy=unknown=hidden"
+	if got := statesOf(out.Live); got != want || out.Live.Matches != 1 || strings.Contains(text, "SECRETTEXT") {
+		t.Errorf("%d\n%s\n%s", out.Live.Matches, got, text)
 	}
 }

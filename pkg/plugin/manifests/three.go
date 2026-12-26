@@ -37,6 +37,8 @@ type ThreeField struct {
 	Root string
 	// Lacks says that nothing is live there.
 	Lacks bool
+	// Unsure says of a field that only the cluster has: nobody can say whether an apply takes it away.
+	Unsure bool
 	// Whole says that this is a group of fields of which nothing but the difference is told.
 	Whole bool
 }
@@ -134,6 +136,8 @@ type Writer struct {
 	Name   string
 	At     time.Time
 	Fields map[string]any
+	// Applies says that the server keeps for it what it applied, and takes away what it does not apply any more.
+	Applies bool
 }
 
 // Explains says whether the cluster itself writes a place of an object. It goes by the place, and never by the name of the

@@ -12,21 +12,32 @@ import (
 const (
 	// OnlyLive is a field, a named item or a key that the files do not have.
 	OnlyLive = "onlyLive"
+	// Goes is one that the files had before, so that an apply takes it away.
+	Goes = "goes"
 	// HasMore is a place of which only that is told: something in it is not in the files.
 	HasMore = "more"
 )
 
 // CompareMore adds what only the live object has, with who wrote it last. The defaults of the API server and what its controllers
 // write are none, as far as they are known here (server.go). Of a kind that is not built in nobody knows them, so all of it counts.
-func (m Masker) CompareMore(out *ThreeList, object Object, stated, is map[string]any, writers []Writer) {
-	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), top: stated}
+//
+// applied is what was applied last, as kubectl keeps it with the object, or nil. It says what goes, and so does a writer that Applies. Without
+// either nobody knows.
+func (m Masker) CompareMore(out *ThreeList, object Object, stated, is, applied map[string]any, writers []Writer) {
+	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), applied: missing{}}
+	if applied != nil {
+		w.applied = applied
+	}
+	w.traced = applied != nil || slices.ContainsFunc(writers, func(by Writer) bool { return by.Applies })
 	w.maps("", ruleFor(object), stated, is, authors(writers), 0)
 }
 
 type moreWalk struct {
 	threeWalk
 	builtin bool
-	top     map[string]any
+	// applied is what was applied at this place, and traced says that somebody kept that for the object.
+	applied any
+	traced  bool
 	// anchor is the last place that may be told, when the walk is below one.
 	anchor string
 	// words are the names on the way from the top, without those of items.
@@ -35,6 +46,8 @@ type moreWalk struct {
 
 func (w moreWalk) into(name string) moreWalk {
 	w.words = append(slices.Clone(w.words), name)
+	group, _ := w.applied.(map[string]any)
+	w.applied = member(group, name)
 	return w
 }
 
@@ -93,7 +106,13 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 		}
 		return
 	}
+	applied, _ := w.applied.([]any)
+	if slices.Contains(keys, protocolKey) {
+		applied = withProtocol(applied)
+	}
+	before, _ := keyed(applied, keys)
 	for _, key := range orderOf(is, keys) {
+		w.applied = member(before, key)
 		label := strings.TrimSuffix(key, "/")
 		if !Tellable(label) {
 			label = hiddenName
@@ -128,15 +147,23 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 			return
 		}
 	}
+	goes := w.applied != any(missing{}) || slices.ContainsFunc(by, func(it authored) bool { return it.by.Applies })
 	last := lastOf(by)
 	if w.anchor != "" {
 		if !w.out.told[w.anchor] {
-			w.out.add(ThreeField{Path: w.anchor, Change: HasMore, Hidden: true, By: last.Name, At: last.At})
+			f := ThreeField{Path: w.anchor, Change: HasMore, Hidden: true, By: last.Name, At: last.At, Unsure: !w.traced}
+			if goes {
+				f.Change = Goes
+			}
+			w.out.add(f)
 		}
 		return
 	}
 	f := w.told(path, r, [sides]any{missing{}, value, missing{}}, false, last)
-	f.Change = OnlyLive
+	f.Unsure = !w.traced
+	if f.Change = OnlyLive; goes {
+		f.Change = Goes
+	}
 	w.out.add(f)
 }
 

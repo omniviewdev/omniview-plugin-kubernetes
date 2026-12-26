@@ -1,4 +1,4 @@
-import type { Entry, Kustomization, Problem, Step } from './facts';
+import type { Entry, FieldChange, Kustomization, Problem, Step } from './facts';
 import type { Known } from './steps';
 
 // The only place where an answer of the engine becomes words. What this page does not know is `Unknown`, and never a verdict.
@@ -16,7 +16,7 @@ const codes: Readonly<Record<string, Verdict>> = {
   target: refused('No match'), duplicate: refused('Added twice'), build: refused('Does not build'),
   remote: ours('Remote base'), helm: ours('Helm chart'), function: ours('Function'), outside: ours('Outside the folder'), large: ours('Too large'), wide: ours('Too wide'), deep: ours('Too many levels'), objects: ours('Too many objects'), output: ours('Too much output'),
   time: ours('Took too long', true), memory: ours('Too much memory', true), crash: ours('Stopped', true), busy: ours('Others first', true),
-  denied: silent('No access'), noLogin: silent('Needs sign-in'), unserved: silent('Kind not served'), unread: silent('No answer', true), absent: silent('Not there'), newName: silent('New name'),
+  denied: silent('No access'), noLogin: silent('Needs sign-in'), unserved: silent('Kind not served'), unread: silent('No answer', true), unchecked: silent('Fields not checked'), absent: silent('Not there'), newName: silent('New name'),
 };
 const unknown: Verdict = { word: 'Unknown', standing: 'unknown', retry: true };
 export const standingFaces = { broken: { role: 'error', label: 'Broken' }, unrendered: { role: 'attention', label: 'Not rendered' }, unknown: { role: 'attention', label: 'Unknown' } } as const satisfies Record<Standing, { readonly role: Tone; readonly label: string }>;
@@ -50,6 +50,16 @@ export function standingsOf(read: readonly Kustomization[], outcomes = unopened)
     out.set(item.path, found.has('broken') ? 'broken' : found.size === 1 && found.has('unrendered') ? 'unrendered' : 'unknown');
   }
   return out;
+}
+
+/** What a cluster has that the files do not, or how it has a field of theirs. Nothing: both sides say it themselves. */
+export function liveSaid({ change, hidden, to }: Pick<FieldChange, 'change' | 'hidden' | 'to'>): string | undefined {
+  switch (change) {
+    case 'goes': return 'Removed by apply';
+    case 'more': return 'Has more';
+    case 'onlyLive': return hidden || to === undefined ? 'Only in the cluster' : `Only here: ${to}`;
+    case 'unknown': return 'Unknown field';
+  }
 }
 
 const many = (amount: number, one: string) => `${amount.toLocaleString('en-US')} ${amount === 1 ? one : `${one}s`}`;
