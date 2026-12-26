@@ -54,7 +54,7 @@ func secretValueDescriptor() sdkaction.Descriptor {
 		Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Reveal {params.key} of Secret {params.namespace}/{name}?",
-			Message: "This displays the selected key's value. It may contain credentials; do not share it.",
+			Message: "One yes opens every key of this Secret. Values may be credentials; do not share them.",
 			Label:   "Reveal Value",
 		},
 		ParamsSchema: &sdkaction.Schema{
@@ -83,7 +83,7 @@ func secretCopyDescriptor() sdkaction.Descriptor {
 	d.Hidden = true // A page asks for it, for the key that it shows.
 	d.Confirmation = &sdkaction.Confirmation{
 		Title:   "Copy {params.key} of Secret {params.namespace}/{name}?",
-		Message: "The value goes to the clipboard and is not shown. Other programs can read the clipboard.",
+		Message: "The value goes to the clipboard, which other programs can read. One yes copies every key of this Secret.",
 		Label:   "Copy Value",
 	}
 	return d
