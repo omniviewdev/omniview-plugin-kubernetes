@@ -108,7 +108,9 @@ func sourcesAmong(services, ingresses []*unstructured.Unstructured) sdksignals.F
 		}
 		out = append(out, sdksignals.FoundSource{Type: kind, Name: name, Where: "Service " + namespace + "/" + name, Address: balancerAddress(service)})
 	}
-	slices.SortFunc(out, func(a, b sdksignals.FoundSource) int { return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Where, b.Where)) })
+	slices.SortFunc(out, func(a, b sdksignals.FoundSource) int {
+		return cmp.Or(cmp.Compare(a.Type, b.Type), cmp.Compare(a.Where, b.Where))
+	})
 	return sdksignals.FoundSources{Sources: out}
 }
 

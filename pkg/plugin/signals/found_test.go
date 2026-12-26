@@ -100,11 +100,11 @@ func TestWhatLooksLikeASourceIsSaidFromWhatTheConnectionAlreadyHolds(t *testing.
 		said[one.Type+" "+one.Where] = one.Address
 	}
 	assert.Equal(t, map[string]string{
-		"prometheus Ingress monitoring/web":                           "https://prometheus.acme.io",
+		"prometheus Ingress monitoring/web":                              "https://prometheus.acme.io",
 		"prometheus Service monitoring/kube-prometheus-stack-prometheus": "",
-		"grafana Service monitoring/kube-prometheus-stack-grafana":    "",
-		"grafana Service shared/grafana":                              "http://grafana.lb.example:3000",
-		"prometheus Service lone/prometheus-operated":                 "",
+		"grafana Service monitoring/kube-prometheus-stack-grafana":       "",
+		"grafana Service shared/grafana":                                 "http://grafana.lb.example:3000",
+		"prometheus Service lone/prometheus-operated":                    "",
 	}, said)
 	assert.Len(t, backend.Actions(), before, "something was asked of the cluster to find them")
 }
