@@ -307,7 +307,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 				delErr = removeLost(disconnected, remove, func() {
 					alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
 					defer cancel()
-					mayStay(alertCtx, left, "Node shell Pod may be left on node "+nodeName)
+					mayStay(alertCtx, left, "A Node shell's Pod may be left on node "+nodeName, "It ends by itself.")
 				})
 			}
 			if lost {

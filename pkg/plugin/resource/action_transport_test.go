@@ -938,3 +938,39 @@ func TestADrainThatChangedNothingHasAKnownEndThroughGRPC(t *testing.T) {
 		})
 	}
 }
+
+// A drain that refuses by itself, before it has changed anything, has the proof on its last event, whatever its class is.
+func TestADrainThatRefusesByItselfCarriesTheProofThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/nodes/worker":
+			assert.Equal(t, http.MethodGet, r.Method, "nothing is written")
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid","resourceVersion":"1"}}`)
+		case "/api/v1/pods":
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"debug","namespace":"shop","uid":"u"},"spec":{"nodeName":"worker"},"status":{"phase":"Running"}}]}`)
+		default:
+			return false
+		}
+		return true
+	})
+	client.Announce(resourcev2.FeatureActivityRun, resourcev2.FeatureStreamWriteProof)
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	uid := "worker-uid"
+	request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+		Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
+		Incarnation: &uid,
+	}, "drain")
+	events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 20)
+	require.NoError(t, client.StreamAction(ctx, request, events))
+	close(events)
+	var last sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
+	for event := range events {
+		last = event
+	}
+	require.Equal(t, sdkaction.EventError, last.Type)
+	require.Contains(t, last.Error.Message, "debug has no owner")
+	require.True(t, resourcev2.IsWriteRefused(last.Error))
+}

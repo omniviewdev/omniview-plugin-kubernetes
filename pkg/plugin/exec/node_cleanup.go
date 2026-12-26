@@ -115,7 +115,7 @@ func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellR
 			return gone(ctx, shell.Name)
 		case apierrors.IsForbidden(err) && time.Since(shell.Created) >= lostRecordFor:
 			// Nobody here can learn more, and a Pod that no shell came to has ended itself. The alert ends with that.
-			mayStay(ctx, shell, "Not known whether a Pod is left on node "+shell.Node)
+			mayStay(ctx, shell, "Not known whether a Pod is left on node "+shell.Node, "If there is one, it ends by itself.")
 			return gone(ctx, shell.Name)
 		case err != nil:
 			return err // Nobody saw a Pod, so none is called left.
@@ -168,9 +168,8 @@ func stays(ctx context.Context, shell shellRecord, err error) error {
 	if apierrors.IsForbidden(err) && alerts != nil {
 		_, alertErr := alerts.UpsertAlert(ctx, activity.AlertRequest{
 			Spec: activity.Spec{Severity: "warning", Presentation: resourcev2.ActivityPresentation{
-				Title: "Privileged Pod left on node " + shell.Node,
-				Message: "Omniview made this node shell Pod and is not allowed to delete it. Remove it with: " +
-					shell.removal(),
+				Title:   "Privileged Pod left on node " + shell.Node,
+				Message: shell.Name + " · " + shell.Namespace + ". It ends within 4 hours.", // debugPodDeadline
 			}},
 			Key:        alertKey(shell.Name),
 			ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -181,14 +180,14 @@ func stays(ctx context.Context, shell shellRecord, err error) error {
 }
 
 // mayStay tells of a Pod that nobody saw.
-func mayStay(ctx context.Context, shell shellRecord, title string) {
+func mayStay(ctx context.Context, shell shellRecord, title, message string) {
 	if alerts == nil {
 		return
 	}
 	_, _ = alerts.UpsertAlert(ctx, activity.AlertRequest{
 		Spec: activity.Spec{Severity: "warning", Presentation: resourcev2.ActivityPresentation{
 			Title:   title,
-			Message: "Remove it with: " + shell.removal(),
+			Message: message,
 		}},
 		Key:        alertKey(shell.Name),
 		ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
