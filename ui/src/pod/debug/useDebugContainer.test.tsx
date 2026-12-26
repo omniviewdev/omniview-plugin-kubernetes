@@ -166,6 +166,7 @@ describe('Debug container: the form', () => {
     [{ status: 'error', code: 'NOT_FOUND', message: 'x' }, 'The Pod no longer exists.'],
     [{ status: 'error', code: 'INVALID_REQUEST', message: 'x' }, 'The cluster refused the debug container. Check the image name and the target container.'],
     [{ status: 'error', code: 'PROVIDER_ERROR', message: 'x' }, 'The debug container may not have been added. Check the Pod before you try again.'],
+    [{ status: 'error', code: 'INVALID_INPUT', message: 'Admission webhook "no-debug" denied the request.' }, 'Admission webhook "no-debug" denied the request.'],
     [{ status: 'denied' }, 'The debug container was not added: it was not approved.'],
   ] as const)('says in plain words that %o added nothing it could confirm', async (outcome, words) => {
     runAction.mockResolvedValue(outcome as ActionOutcome);
