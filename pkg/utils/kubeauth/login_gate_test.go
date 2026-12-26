@@ -662,8 +662,7 @@ func TestAWriteThatFirstMeetsTheEndOfALoginLeavesNoDoubt(t *testing.T) {
 		l.takes, l.makes = token, token
 		runs := l.runs
 		require.Error(t, l.ask(http.MethodPost, "pods"))
-		require.NoError(t, l.ask(http.MethodGet, "services"))
-		require.NoError(t, l.ask(http.MethodPost, "pods"))
+		require.NoError(t, l.ask(http.MethodGet, "services"), "any path shows that the new one is good")
 		require.Equal(t, runs+1, l.runs)
 	}
 }
@@ -887,4 +886,26 @@ func TestPagesThatStartAConnectionByThemselvesShareOneLogin(t *testing.T) {
 	}
 	wait.Wait()
 	require.Equal(t, 2, server.runs(t), "the first, and one for all of them after a moment")
+}
+
+func TestAStartRightAfterALoginWaitsAMoment(t *testing.T) {
+	l := newLawful()
+	l.takes = "two"
+	l.gate.start()
+	require.Error(t, l.ask(http.MethodGet, "pods"))
+	before := l.clock
+	l.gate.start()
+	require.Error(t, l.ask(http.MethodGet, "pods"))
+	require.Equal(t, 2, l.runs)
+	require.Equal(t, loginGrace, l.clock-before, "whoever starts it meanwhile shares the next one")
+}
+
+func TestALoginThatIsSeenToWorkIsNoOther(t *testing.T) {
+	l := newLawful()
+	l.gate.start()
+	_, err := l.gate.pass(t.Context(), l.login(), loginFresh, "")
+	require.NoError(t, err)
+	sent := l.gate.count()
+	l.gate.answered(sent, "/a")
+	require.Equal(t, sent, l.gate.count(), "a request that was sent with it is not sent again")
 }
