@@ -429,25 +429,68 @@ func TestAServiceAccountAuthenticatesWithTheRoleItsAnnotationNames(t *testing.T)
 	}
 }
 
-// A Pod refers to the repository of each image it runs: the tag and the digest are no part of it, so every tag of an image is one key, and an image that two containers run is one. A digest is no key: no plugin holds one.
-func TestAPodUsesTheRepositoryOfEachImageItRunsOnce(t *testing.T) {
+// A Pod refers to the repository of each image its containers run and to the digest the kubelet resolved it to. Each is one key however many containers share it.
+func TestAPodUsesTheRepositoryAndTheDigestOfEachImageItRunsOnce(t *testing.T) {
+	const (
+		other    = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		configID = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
 	repository, hub := referenceKey("uses", link.KindOCIRepository, keyRepository), referenceKey("uses", link.KindOCIRepository, keyHubNginx)
-	resolved := k8scorev1.ContainerStatus{Name: "container-0", Image: keyRepository + ":1.4.2", ImageID: "docker-pullable://" + keyRepository + "@" + keyDigest}
+	digest := func(value string) link.Key { return referenceKey("uses", link.KindOCIDigest, value) }
 	for _, tc := range []struct {
-		name string
-		body []byte
-		keys []link.Key
+		name     string
+		images   []string
+		imageIDs []string
+		keys     []link.Key
 	}{
-		{"an image of ECR and an image of Docker Hub", keyPodBody(t, []string{keyRepository + ":1.4.2", "nginx:1.25"}, nil), []link.Key{repository, hub}},
-		{"one image by two tags, by its digest and by no tag", keyPodBody(t, []string{keyRepository + ":1.4.2", keyRepository + ":1.4.3", keyRepository + "@" + keyDigest, keyRepository}, nil), []link.Key{repository}},
-		{"an image that only an init container runs is not read", keyPodBody(t, []string{"nginx:1.25"}, []string{keyRepository + ":migrate"}), []link.Key{hub}},
-		{"the digest that the status resolved the image to is no key", keyPodBody(t, []string{keyRepository + ":1.4.2"}, nil, resolved), []link.Key{repository}},
-		{"a Pod with no container", keyPodBody(t, nil, nil), nil},
+		{"an image Docker pulled", []string{keyRepository + ":1.4.2"}, []string{"docker-pullable://" + keyRepository + "@" + keyDigest}, []link.Key{repository, digest(keyDigest)}},
+		{"an image containerd or CRI-O pulled", []string{keyRepository + ":1.4.2"}, []string{keyRepository + "@" + keyDigest}, []link.Key{repository, digest(keyDigest)}},
+		{
+			"two tags of one image and another image",
+			[]string{keyRepository + ":1.4.2", keyRepository + ":latest", "nginx:1.25"},
+			[]string{keyRepository + "@" + keyDigest, keyRepository + "@" + keyDigest, keyHubNginx + "@" + other},
+			[]link.Key{repository, hub, digest(keyDigest), digest(other)},
+		},
+		{"a Pod that has not pulled its image yet", []string{keyRepository + ":1.4.2"}, []string{""}, []link.Key{repository}},
+		{"a Pod with no status", []string{keyRepository + ":1.4.2"}, nil, []link.Key{repository}},
+		// The image ID of an image that was loaded onto the node names its configuration. No declaration can leave it out: it is a key that no digest of a manifest is equal to.
+		{"an image Docker loaded and never pulled", []string{keyRepository + ":1.4.2"}, []string{"docker://" + configID}, []link.Key{repository, digest(configID)}},
+		{"an image containerd loaded and never pulled", []string{keyRepository + ":1.4.2"}, []string{configID}, []link.Key{repository, digest(configID)}},
+		{"a Pod with no container", nil, nil, nil},
 	} {
-		keys, left := readKeys(t, keyPodType, tc.body)
+		statuses := make([]k8scorev1.ContainerStatus, len(tc.imageIDs))
+		for i, id := range tc.imageIDs {
+			statuses[i] = k8scorev1.ContainerStatus{Name: "container-" + strconv.Itoa(i), ImageID: id}
+		}
+		keys, left := readKeys(t, keyPodType, keyPodBody(t, tc.images, nil, statuses...))
 		assert.Equal(t, tc.keys, keys, tc.name)
 		assert.Empty(t, left, tc.name)
 	}
+}
+
+func TestAnInitContainersImageIsNotReadOfAPod(t *testing.T) {
+	image := keyRepository + `@` + keyDigest
+	body := []byte(`{"spec":{"initContainers":[{"image":"` + image + `"}],"ephemeralContainers":[{"image":"` + image + `"}]},"status":{"initContainerStatuses":[{"imageID":"` + image + `"}],"ephemeralContainerStatuses":[{"imageID":"` + image + `"}]}}`)
+
+	keys, left := readKeys(t, keyPodType, body)
+
+	assert.Empty(t, keys)
+	assert.Empty(t, left)
+}
+
+// An OCIRepository of Flux uses the repository it names and the digest of the manifest its artifact was pulled from. The digest of the artifact is of the archive Flux stores, which nothing else holds.
+func TestAnOCIRepositoryOfFluxUsesItsRepositoryAndTheManifestItPulled(t *testing.T) {
+	const stored = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	repository, digest := referenceKey("uses", link.KindOCIRepository, "ghcr.io/shop/manifests"), referenceKey("uses", link.KindOCIDigest, keyDigest)
+	for name, revision := range map[string]string{"by tag": "v1.2.3@" + keyDigest, "by digest": keyDigest} {
+		keys, left := readKeys(t, "k8s:source.toolkit.fluxcd.io/ocirepositories", []byte(`{"spec":{"url":"oci://ghcr.io/shop/manifests"},"status":{"artifact":{"revision":"`+revision+`","digest":"`+stored+`"}}}`))
+		assert.Equal(t, []link.Key{repository, digest}, keys, name)
+		assert.Empty(t, left, name)
+	}
+
+	keys, left := readKeys(t, "k8s:source.toolkit.fluxcd.io/ocirepositories", []byte(`{"spec":{"url":"oci://ghcr.io/shop/manifests"}}`))
+	assert.Equal(t, []link.Key{repository}, keys, "one that has pulled nothing")
+	assert.Empty(t, left)
 }
 
 func TestATargetGroupBindingUsesTheTargetGroupItNames(t *testing.T) {

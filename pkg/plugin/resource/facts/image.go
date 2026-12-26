@@ -78,6 +78,7 @@ func Repository(image string) (string, bool) {
 type imageFacts struct {
 	repository resource.FactValue            // String is nil when the reference is not a valid image name
 	images     []string                      // [repository], the images of a single-container workload
+	references []string                      // [repository:tag@digest], nil when longer than a fact holds
 	part       map[string]resource.FactValue // the facts of a container part running the image
 }
 
@@ -102,6 +103,9 @@ func imageOf(reference string) *imageFacts {
 	if repository, ok := Repository(reference); ok {
 		derived.repository = resource.StringFact(repository)
 		derived.images = []string{repository}
+		if full := repository + suffixOf(reference); len(full) <= resource.MaxFactTextBytes {
+			derived.references = []string{full}
+		}
 		derived.part = map[string]resource.FactValue{Image: derived.repository}
 	}
 	imageCache.Lock()
@@ -111,4 +115,13 @@ func imageOf(reference string) *imageFacts {
 	imageCache.byReference[reference] = derived
 	imageCache.Unlock()
 	return derived
+}
+
+// suffixOf returns the tag and digest of a reference Repository accepts, as written.
+func suffixOf(reference string) string {
+	name, _, _ := strings.Cut(reference, "@")
+	if colon := strings.LastIndexByte(name, ':'); colon > strings.LastIndexByte(name, '/') {
+		return reference[colon:]
+	}
+	return reference[len(name):]
 }

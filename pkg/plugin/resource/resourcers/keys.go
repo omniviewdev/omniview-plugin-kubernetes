@@ -29,7 +29,7 @@ func annotationPath(name string) string {
 //
 // Every row is a reference, held by the object that refers to what it names, under the relationship that reads from the object to the resource (resource.RelationshipType.HolderDirection: each relationship here is held by
 // its origin). A Node `runs_on` the instance its provider ID names, a PersistentVolume is `backed_by` the volume or the file system its driver serves, a ServiceAccount `authenticates_with` the role its annotation names,
-// a Pod, an Ingress, a Service, a TargetGroupBinding, an ENIConfig and a SecurityGroupPolicy `uses` what they name, a Service `exposes` the host an ExternalName names, and the objects of a controller that makes resources of
+// a Pod, an OCIRepository of Flux, an Ingress, a Service, a TargetGroupBinding, an ENIConfig and a SecurityGroupPolicy `uses` what they name, a Service `exposes` the host an ExternalName names, and the objects of a controller that makes resources of
 // AWS `manage` them (GroupKeys).
 //
 // A field is read only for an object it is about, which its condition says (link.KeyCondition): the provider ID of a Node that begins `aws://`, the volume handle of a PersistentVolume whose driver is the one of EBS or of EFS, and,
@@ -42,8 +42,12 @@ func annotationPath(name string) string {
 //
 // A volume handle of EFS names a file system, and an access point when it has one: the two fields read one path, and a handle with no access point counts one unresolved value of the kind of the access points.
 //
-// A Pod declares one field, the image of each of its containers, and gets one key for each repository: the tag and the digest of an image are no part of it, and no digest is declared (no plugin holds one). The images of the
-// init containers are not declared. An object that has no such path keeps the host's scan of its body going to the end, which cost 15 points of ingest on the host's benchmark of a cluster of Pods for almost no key.
+// A Pod declares the image and the image ID of each of its containers. It gets one key for each repository (the tag and the digest of an image are no part of it) and one for each digest. The digest of an image ID is one the
+// runtime reports for the content that runs, which is not always the one that was pulled: containerd reports one of the references that share the image's configuration, so two builds of the same content can state each other's
+// digest, and a Pod pinned to a platform manifest can report its index. A link by digest therefore says the same content, never that a build made it. The image is not read for the digest it may pin: a condition cannot tell a
+// pinned image from another, and the host would count every other image as unresolved. A Pod that has not pulled its images yet has no image ID. An image that was loaded onto the node and never pulled has a
+// bare `sha256:` image ID, the digest of its configuration: the kind cannot tell it from the digest of a manifest, so it is a key, and it joins nothing that holds the digest of a manifest. The images of the init and ephemeral
+// containers are not declared. The workloads that make Pods declare none: their Pods do.
 //
 // No other type declares a key. The host reads the keys of every member of a type it follows, and a cluster holds far more Pods than load balancers: a type declares keys when a link needs them.
 //
@@ -99,8 +103,17 @@ func KeyTable() map[string][]link.KeyField {
 		},
 
 		// ── k8s:/pods ──────────────────────────────────────────────
+		// The repository of each image the spec names, and the digest the status reports for each. A digest says which content runs, not which build made it.
 		"k8s:/pods": {
 			{Kind: link.KindOCIRepository, Path: "spec.containers.#.image", Relationship: uses},
+			{Kind: link.KindOCIDigest, Path: "status.containerStatuses.#.imageID", Relationship: uses},
+		},
+
+		// ── k8s:source.toolkit.fluxcd.io/ocirepositories ───────────
+		// The revision of the artifact is `<tag>@<digest>` or the digest, of the manifest Flux pulled. status.artifact.digest is of the archive Flux stores, and is no key.
+		"k8s:source.toolkit.fluxcd.io/ocirepositories": {
+			{Kind: link.KindOCIRepository, Path: "spec.url", Relationship: uses},
+			{Kind: link.KindOCIDigest, Path: "status.artifact.revision", Relationship: uses},
 		},
 
 		// ── k8s:elbv2.k8s.aws/targetgroupbindings ──────────────────────────

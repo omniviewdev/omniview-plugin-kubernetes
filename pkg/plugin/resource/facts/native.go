@@ -24,6 +24,7 @@ const (
 	Kind            = "kind"
 	Images          = "images"
 	PrimaryImage    = "primaryImage"
+	ImageReferences = "imageReferences"
 	Image           = "image"
 	SecretType      = "secretType"
 	Chart           = "chart"
@@ -61,18 +62,21 @@ const (
 	// maxContainers bounds lists for images, parts, readiness and restarts.
 	// The status word, like kubectl, must consider even the last report.
 	maxContainers = 256
+	// maxKeptFactBytes is the most of one fact, as JSON, that the host records.
+	maxKeptFactBytes = 1024
 )
 
 type groupResource struct{ group, resource string }
 
 var (
-	pods    = groupResource{"", "pods"}
-	secrets = groupResource{"", "secrets"}
+	pods        = groupResource{"", "pods"}
+	deployments = groupResource{"apps", "deployments"}
+	secrets     = groupResource{"", "secrets"}
 	// podTemplates locates the pod template of each kind that runs containers.
 	podTemplates = map[groupResource][]string{
 		pods:                           nil,
 		{"", "replicationcontrollers"}: {"spec", "template"},
-		{"apps", "deployments"}:        {"spec", "template"},
+		deployments:                    {"spec", "template"},
 		{"apps", "statefulsets"}:       {"spec", "template"},
 		{"apps", "daemonsets"}:         {"spec", "template"},
 		{"apps", "replicasets"}:        {"spec", "template"},
@@ -99,6 +103,11 @@ var (
 	workloadFields = []resource.FactField{
 		{Name: Images, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Repositories of the regular containers' images, normalized and without tag or digest, in spec order."},
 		{Name: PrimaryImage, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of the image that speaks for the workload: the one image all regular containers share, or that of the single container kubectl.kubernetes.io/default-container names."},
+	}
+	// The repositories alone do not tell the revisions of a rollout apart when
+	// only the tag or the digest moves.
+	revisionFields = []resource.FactField{
+		{Name: ImageReferences, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Images of the regular containers of the Pod template with the tag and digest the template names, in spec order."},
 	}
 	// The images of the regular containers are tracked on the Pod itself, and a
 	// part has no timeline of its own.
@@ -140,6 +149,9 @@ func Fields(group, resourceName string) []resource.FactField {
 	if workload {
 		fields = append(fields, workloadFields...)
 	}
+	if key == deployments {
+		fields = append(fields, revisionFields...)
+	}
 	switch {
 	case key == pods:
 		fields = append(append(fields, podFields...), problemFields...)
@@ -178,6 +190,8 @@ type Native struct {
 	template    []string
 	workload    bool
 	secret      bool
+	// revisions says that the kind keeps the tag and digest of its images.
+	revisions bool
 	// summaries remembers the certificate summaries of a TLS Secret's data (a Secret kind's only): one cache for each connection, as the Native is. Nil for any other kind.
 	summaries *summaryCache
 	status    statusFunc // nil for a kind that declares no status facts
@@ -193,7 +207,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	native := &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		secret: key == secrets, status: statusKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		secret: key == secrets, revisions: key == deployments, status: statusKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
 	}
 	if native.secret {
 		native.summaries = newSummaryCache()
@@ -290,6 +304,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 		defaultName, _ := annotations[defaultContainerAnnotation].(string)
 		if containers, _ := spec["containers"].([]any); len(containers) <= maxContainers {
 			workloadImages(containers, defaultName, facts)
+			if n.revisions {
+				imageReferences(containers, facts)
+			}
 		}
 		derived.Parts = podParts(spec)
 	}
@@ -433,6 +450,45 @@ func workloadImages(containers []any, defaultName string, facts map[string]resou
 		facts[Images] = resource.StringsFact(images)
 	case first != nil:
 		facts[Images] = resource.FactValue{Strings: first.images}
+	}
+}
+
+// imageReferences records each image of the containers with its tag and digest.
+// A list that could not name every one of them would read as another revision,
+// so a list with an image that cannot be read, or one longer than the host
+// records of a fact, leaves the fact out.
+func imageReferences(containers []any, facts map[string]resource.FactValue) {
+	var first *imageFacts
+	var references []string
+	for _, value := range containers {
+		container, _ := value.(map[string]any)
+		image := containerImage(container)
+		switch {
+		case image == nil || image.references == nil:
+			return
+		case first == nil:
+			first = image
+			continue
+		case references == nil:
+			if image.references[0] == first.references[0] {
+				continue
+			}
+			references = append(make([]string, 0, len(containers)), first.references[0])
+		}
+		if !slices.Contains(references, image.references[0]) {
+			references = append(references, image.references[0])
+		}
+	}
+	if references == nil && first != nil {
+		references = first.references
+	}
+	// The references need no escaping: each adds its quotes and a comma.
+	size := 1
+	for _, reference := range references {
+		size += len(reference) + 3
+	}
+	if references != nil && len(references) <= resource.MaxFactListItems && size <= maxKeptFactBytes {
+		facts[ImageReferences] = resource.FactValue{Strings: references}
 	}
 }
 
