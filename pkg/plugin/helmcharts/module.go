@@ -63,6 +63,11 @@ type Module struct {
 // New returns the module. registries lists the registries that the plugin keeps itself. It can be missing.
 func New(registries func() []Registry) *Module { return &Module{registries: registries, hub: newHub()} }
 
+// ListVersions asks a registry which versions of a chart it has, and holds them for what asks nobody.
+func (m *Module) ListVersions(ctx context.Context, reference string) {
+	_, _ = m.tags.of(ctx, reference)
+}
+
 // PluginActions are the same actions without a connection: which releases there are and which Kubernetes is unknown then.
 func (m *Module) PluginActions() *resource.PluginActionRegistration {
 	return &resource.PluginActionRegistration{Actions: slices.Concat(descriptors(sdkaction.ScopePlugin), hubDescriptors()), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {

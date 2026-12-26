@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -34,6 +35,8 @@ type ownSource struct {
 	PlainHTTP bool   `json:"plainHttp,omitempty"`
 	// Hub says that Artifact Hub named the address. No person chose it, so it never leads to a private one.
 	Hub bool `json:"hub,omitempty"`
+	// Charts are those that were installed from a registry, which does not say itself what it has.
+	Charts []string `json:"charts,omitempty"`
 }
 
 // check is what came of the last request to a source.
@@ -166,7 +169,7 @@ func (s *store) change(change func(*stored) error) error {
 	if err := change(&held); err != nil {
 		return err
 	}
-	if before.Removed != held.ofHub.Removed || !slices.Equal(kept, held.ofHub.Kept) {
+	if before.Removed != held.ofHub.Removed || !reflect.DeepEqual(kept, held.ofHub.Kept) {
 		if s.writeLocked(hubStoreName, held.ofHub) != nil {
 			return errStore
 		}

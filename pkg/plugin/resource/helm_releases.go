@@ -248,12 +248,9 @@ func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) 
 	return facts.Derive(release, c.provider.nativeKinds(c.connection))
 }
 
-// Chart fetches a chart as the Helm client of this machine would.
+// Chart answers a package as the Helm client of this machine would fetch it. The pages of charts share it.
 func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
-	if ref.Hub {
-		return c.provider.helmCharts.HubChart(ctx, ref)
-	}
-	return helm.FetchChart(ctx, ref)
+	return c.provider.helmCharts.Chart(ctx, ref)
 }
 
 func (c *helmConnection) KeepSource(name, address, chart, version string) error {

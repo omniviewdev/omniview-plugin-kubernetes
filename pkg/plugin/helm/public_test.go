@@ -79,7 +79,7 @@ func TestAKeptSourceNeverLeadsToAPrivateAddress(t *testing.T) {
 		return []netip.Addr{netip.MustParseAddr("203.0.113.9")}, nil // What was looked up says public. What is dialled does not.
 	}
 	named := strings.Replace(inside.URL, "127.0.0.1", "localhost", 1)
-	id, err := sourceList.Keep("charts", named)
+	id, err := sourceList.Keep("charts", named, "web")
 	require.NoError(t, err)
 	cause, err := sourceList.Refresh(t.Context(), id)
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestAKeptSourceNeverLeadsToAPrivateAddress(t *testing.T) {
 	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
 
 	registry := strings.Replace(named, "https", "oci", 1) + "/org"
-	id, err = sourceList.Keep("registry", registry)
+	id, err = sourceList.Keep("registry", registry, "web")
 	require.NoError(t, err)
 	cause, err = sourceList.Refresh(t.Context(), id)
 	require.NoError(t, err)

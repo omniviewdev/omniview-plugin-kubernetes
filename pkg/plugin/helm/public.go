@@ -69,21 +69,25 @@ func FetchPublic(ctx context.Context, address, version, digest, origin string) (
 }
 
 // KeepSource puts a source that Artifact Hub names into the plugin's own list. When what is stored of it does not have the
-// chart in this version, its index is fetched, behind the back of whoever waits for an install.
+// chart in this version, its index is fetched, or its registry asked for the versions, behind the back of whoever waits
+// for an install.
 func KeepSource(name, address, chart, version string) error {
 	if _, err := publicTarget(address); err != nil {
 		return err
 	}
-	id, err := sourceList.Keep(strings.TrimSpace(name), address)
-	source, indexed := strings.CutPrefix(id, "repo:")
-	if err != nil || !indexed {
+	id, err := sourceList.Keep(strings.TrimSpace(name), address, chart)
+	if err != nil {
 		return err
 	}
+	source, indexed := strings.CutPrefix(id, "repo:")
 	go func() {
 		ctx := context.Background()
-		if index, ok, err := loadConfiguredIndex(ctx, source); err != nil || !ok || !index.Has(chart, version) {
-			_, _ = sourceList.Refresh(ctx, id) // It has a limit of its own, and the list says what came of it.
+		if indexed {
+			if index, ok, err := loadConfiguredIndex(ctx, source); err == nil && ok && index.Has(chart, version) {
+				return
+			}
 		}
+		_, _ = sourceList.Refresh(ctx, id) // It has a limit of its own, and the list says what came of it.
 	}()
 	return nil
 }

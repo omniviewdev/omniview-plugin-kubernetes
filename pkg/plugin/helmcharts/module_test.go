@@ -11,16 +11,20 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	helmchart "helm.sh/helm/v3/pkg/chart"
 	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
 // The process that opens a chart runs from this binary.
@@ -373,6 +377,56 @@ controller:
 	_, err := l.ask(readAction, in("1.0.0", "digest", digestOf([]byte("other"))))
 	require.Equal(t, "CONFLICT", resource.ErrorCode(err))
 	_, err = l.ask(fileAction, in("1.0.0", "path", "../values.yaml"))
+	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
+}
+
+// The page of a chart, its values, the review and the install want one package.
+func TestOnePackageServesThePageAndThePlans(t *testing.T) {
+	data, other := packed(t, "web", "1.0.0", "", map[string]string{"values.yaml": "a: 1\n"}), packed(t, "web", "1.0.0", "", map[string]string{"values.yaml": "a: 2\n"})
+	var asked atomic.Int64
+	var served atomic.Pointer[[]byte]
+	served.Store(&data)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/web-1.0.0.tgz" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		asked.Add(1)
+		_, _ = w.Write(*served.Load())
+	}))
+	defer server.Close()
+	l := newLab(t)
+	stated := func(digest string) *repo.ChartVersion {
+		out := meta("web", "1.0.0")
+		out.Digest = digest
+		return out
+	}
+	l.source("lab", server.URL, stated(digestOf(data)))
+	in, plan := map[string]any{"source": "repo:lab", "name": "web", "version": "1.0.0"}, host.ChartRef{Repository: "lab", Chart: "web", Version: "1.0.0", Mark: helmsources.AddressMark(server.URL)}
+	var all sync.WaitGroup
+	for range 4 {
+		all.Go(func() {
+			found, err := l.module.Chart(t.Context(), plan)
+			assert.NoError(t, err)
+			assert.Equal(t, []any{data, "lab", digestOf(data)}, []any{found.Data, found.Origin, found.Digest})
+		})
+		all.Go(func() { _, err := l.ask(readAction, in); assert.NoError(t, err) })
+	}
+	all.Wait()
+	require.EqualValues(t, 1, asked.Load())
+
+	// Another index names another package under the same version. Nobody gets the one of before for it, and wrong bytes are not held.
+	l.source("lab", server.URL, stated(digestOf(other)))
+	for range 2 {
+		found, err := l.module.Chart(t.Context(), plan)
+		require.NoError(t, err)
+		require.NotEqual(t, found.Digest, digestOf(found.Data), "the plan refuses it")
+	}
+	require.EqualValues(t, 3, asked.Load())
+	served.Store(&other)
+	require.Equal(t, digestOf(other), l.must(readAction, in)["trust"].(map[string]any)["digest"])
+
+	_, err := l.module.Chart(t.Context(), host.ChartRef{Repository: "lab", Chart: "web", Version: "9.0.0"})
 	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
 }
 

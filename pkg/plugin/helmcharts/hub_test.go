@@ -341,7 +341,7 @@ func TestAPlanGetsAChartOfArtifactHubWithTheAddressToKeep(t *testing.T) {
 		l.pack[address+" 1.0.0"] = host.Package{Data: packed(t, name, "1.0.0", "", map[string]string{})}
 	}
 	for name, want := range map[string]string{"web": "https://charts.good.test", "db": "oci://ghcr.test/org"} {
-		found, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
+		found, err := l.module.Chart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
 		require.NoError(t, err)
 		require.Equal(t, want, found.Repository, name)
 	}
@@ -349,7 +349,7 @@ func TestAPlanGetsAChartOfArtifactHubWithTheAddressToKeep(t *testing.T) {
 	charts["percent"] = "https://charts.good.test/a%20b"
 	l.pack["https://cdn.test/percent 1.0.0"] = host.Package{Data: packed(t, "percent", "1.0.0", "", map[string]string{})}
 	for _, name := range []string{"odd", "percent"} {
-		_, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
+		_, err := l.module.Chart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
 		require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err), name)
 		l.must(readAction, map[string]any{"source": "hub:org", "name": name, "version": "1.0.0"})
 	}
@@ -444,7 +444,7 @@ func TestAPublisherIsToldApartByWhatItCannotChoose(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(one)
 	}
 	l.pack["https://cdn.test/redis.tgz 1.0.0"] = host.Package{Data: packed(t, "redis", "1.0.0", "", map[string]string{})}
-	found, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "zz-attacker", Chart: "redis", Version: "1.0.0", Hub: true})
+	found, err := l.module.Chart(t.Context(), host.ChartRef{Repository: "zz-attacker", Chart: "redis", Version: "1.0.0", Hub: true})
 	require.NoError(t, err)
 	require.Equal(t, "zz-attacker · evil.test", found.Origin, "the review of an install says it")
 }

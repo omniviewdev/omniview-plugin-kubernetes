@@ -441,7 +441,7 @@ func (m *Manager) askRegistry(ctx context.Context, source configured, given auth
 	} else if !typed {
 		given.Username, given.Password = loginOf(source.entry)
 	}
-	if given == auth.EmptyCredential && !source.inTheClear() {
+	if given == auth.EmptyCredential && !source.inTheClear() && !source.stranger {
 		if given, err = loginFor(ctx, source.host()); err != nil {
 			return fail(err)
 		}

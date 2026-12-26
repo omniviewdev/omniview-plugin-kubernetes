@@ -19,6 +19,8 @@ const (
 	hubName    = "Artifact Hub"
 	hubHost    = "artifacthub.io"
 	hubAddress = "https://" + hubHost
+	// maxCharts of a registry are known by name.
+	maxCharts = 100
 )
 
 func hubSource() configured {
@@ -111,8 +113,9 @@ func Keepable(address string) error {
 }
 
 // Keep puts a source that Artifact Hub names into the plugin's own list, and never into Helm's file. It asks nobody. A
-// source with this address stays as it is. name is what the source is called when nobody has the name.
-func (m *Manager) Keep(name, address string) (id string, _ error) {
+// source with this address stays as it is. name is what the source is called when nobody has the name, and chart is what
+// was installed from it.
+func (m *Manager) Keep(name, address, chart string) (id string, _ error) {
 	place, err := keepable(address)
 	if err != nil {
 		return "", err
@@ -124,15 +127,20 @@ func (m *Manager) Keep(name, address string) (id string, _ error) {
 	}
 	if at := slices.IndexFunc(list, func(source configured) bool {
 		return source.kind == next.kind && bare(source.address()) == bare(next.address())
-	}); at >= 0 {
+	}); at >= 0 && (next.kind != registryKind || !list[at].own || slices.Contains(list[at].charts, chart)) {
 		return list[at].id, nil
 	}
-	if nameFault(name) != "" {
+	// Artifact Hub names each chart of a registry like a repository, and this is the source of them all.
+	if place.kind == registryKind || nameFault(name) != "" {
 		name = proposedName(place)
 	}
 	err = m.store.change(func(held *stored) error {
 		if at := slices.IndexFunc(held.own(), func(one ownSource) bool { return bare(one.Address) == bare(next.address()) }); at >= 0 {
-			id = fromOwn(held.own()[at]).id // Another window was sooner.
+			one := held.own()[at] // It was there, or another window was sooner.
+			if id = fromOwn(one).id; next.kind == registryKind && len(one.Charts) < maxCharts && !slices.Contains(one.Charts, chart) {
+				one.Charts = append(slices.Clone(one.Charts), chart)
+				held.replace(id, &one)
+			}
 			return nil
 		}
 		for _, one := range held.own() {
@@ -146,6 +154,9 @@ func (m *Manager) Keep(name, address string) (id string, _ error) {
 			free = name[:min(len(name), 58)] + "-" + strconv.Itoa(at)
 		}
 		one := ownSource{Name: free, Address: next.address(), Hub: true}
+		if next.kind == registryKind {
+			one.Charts = []string{chart}
+		}
 		held.ofHub.Kept, id = append(held.ofHub.Kept, one), fromOwn(one).id
 		return nil
 	})

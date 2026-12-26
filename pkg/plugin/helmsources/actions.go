@@ -313,7 +313,7 @@ func freeAddress(list []configured, next configured, own string) error {
 }
 
 func ownOf(source configured) ownSource {
-	return ownSource{source.title(), source.address(), source.entry.CAFile, source.entry.CertFile, source.entry.KeyFile, source.entry.InsecureSkipTLSverify, source.plainHTTP, source.stranger}
+	return ownSource{source.title(), source.address(), source.entry.CAFile, source.entry.CertFile, source.entry.KeyFile, source.entry.InsecureSkipTLSverify, source.plainHTTP, source.stranger, source.charts}
 }
 
 // add stores a source that answers. untested stores it also when nobody asked it. word stands for an address that has a
@@ -675,6 +675,14 @@ func (m *Manager) login(ctx context.Context, id, word, address, words string) (s
 				return nil
 			})
 		}
+	}
+	if err == nil && source.stranger { // Who gives it a login trusts its address.
+		err = m.store.change(func(kept *stored) error {
+			trusted := ownOf(source)
+			trusted.Hub = false
+			kept.replace(source.id, &trusted)
+			return nil
+		})
 	}
 	if err != nil {
 		return "", err

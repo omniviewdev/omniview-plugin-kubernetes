@@ -52,6 +52,8 @@ type Options struct {
 	MaxIndex int64
 	// Store opens the folder of the plugin's own files. Nil: the store of the plugin.
 	Store func() (*os.Root, error)
+	// Listed is told that a registry answered, for each of its charts that is known by name. It can be missing.
+	Listed func(ctx context.Context, reference string)
 }
 
 // Manager is the list and what is done with it.
@@ -100,6 +102,8 @@ type configured struct {
 	label string
 	// stranger says that Artifact Hub named the address, and no person.
 	stranger bool
+	// charts are those of a registry that are known by name.
+	charts []string
 }
 
 // address can have a token in its path, so it goes to no window and no agent. shown does, and clear to the person alone.
@@ -168,7 +172,7 @@ func fromOwn(held ownSource) configured {
 		name += "~hub" + AddressMark(held.Address)[:12]
 	}
 	out := fromEntry(repo.Entry{Name: name, URL: held.Address, CAFile: held.CAFile, CertFile: held.CertFile, KeyFile: held.KeyFile, InsecureSkipTLSverify: held.Insecure})
-	out.helm, out.own, out.plainHTTP, out.label, out.stranger = false, true, held.PlainHTTP, label, held.Hub
+	out.helm, out.own, out.plainHTTP, out.label, out.stranger, out.charts = false, true, held.PlainHTTP, label, held.Hub, held.Charts
 	return out
 }
 
@@ -295,7 +299,8 @@ type Access struct {
 	// Entry has the certificates of the closest source above it. It is nil when no source has it.
 	Entry     *repo.Entry
 	PlainHTTP bool
-	// Login says that a stored login may go along. It may not when it would go to another machine without encryption.
+	// Login says that a stored login may go along. It may not when it would go to another machine without encryption, nor to
+	// a source that Artifact Hub named: what is listed there is public.
 	Login bool
 	// Stranger says that Artifact Hub named the address of the source, so no private one is asked.
 	Stranger bool
@@ -327,7 +332,7 @@ func (m *Manager) Access(reference string) Access {
 			continue
 		}
 		found := source.entry
-		out, longest = Access{Entry: &found, PlainHTTP: source.plainHTTP, Login: here || !source.plainHTTP, Stranger: source.stranger}, len(place)
+		out, longest = Access{Entry: &found, PlainHTTP: source.plainHTTP, Login: !source.stranger && (here || !source.plainHTTP), Stranger: source.stranger}, len(place)
 	}
 	return out
 }
@@ -514,6 +519,13 @@ func (m *Manager) refresh(ctx context.Context, source configured) string {
 		came.cause = causeFiles
 	}
 	m.keep(source, came)
+	// One that wants a login for its first address can still say the versions of a public chart.
+	silent := []string{causeTimeout, causeUnreachable, causePrivate, causeLinkLocal, causeCertificate, causeStopped}
+	if source.kind == registryKind && m.options.Listed != nil && !slices.Contains(silent, came.cause) {
+		for _, chart := range source.charts {
+			m.options.Listed(ctx, "oci://"+strings.TrimPrefix(source.id, "oci:")+"/"+chart)
+		}
+	}
 	return came.cause
 }
 

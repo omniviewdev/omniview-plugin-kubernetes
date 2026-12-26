@@ -20,6 +20,8 @@ package helm
 
 import (
 	"context"
+	"sync/atomic"
+
 	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -35,7 +37,16 @@ const (
 )
 
 // sourceList holds the sources of this machine, whatever connection asks.
-var sourceList = helmsources.New(helmsources.Options{Client: repositoryClient, Refusal: refusedAddress, MaxIndex: maxIndexBytes})
+var sourceList = helmsources.New(helmsources.Options{Client: repositoryClient, Refusal: refusedAddress, MaxIndex: maxIndexBytes, Listed: func(ctx context.Context, reference string) {
+	if list := listVersions.Load(); list != nil {
+		(*list)(ctx, reference)
+	}
+}})
+
+var listVersions atomic.Pointer[func(context.Context, string)]
+
+// ListVersions sets what lists the versions of a chart in a registry, when that is refreshed.
+func ListVersions(list func(ctx context.Context, reference string)) { listVersions.Store(&list) }
 
 // Registries are those of the list of chart sources, with an address to show.
 func Registries() []helmsources.Registry { return sourceList.Registries() }

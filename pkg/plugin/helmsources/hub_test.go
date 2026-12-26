@@ -1,6 +1,7 @@
 package helmsources
 
 import (
+	"context"
 	"maps"
 	"net/http"
 	neturl "net/url"
@@ -35,6 +36,9 @@ type steered struct{ to *neturl.URL }
 
 func (s steered) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
+	if strings.HasPrefix(r.URL.Path, "/v2") { // A registry that has only public charts for whoever has no login.
+		return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	}
 	r.URL.Scheme, r.URL.Host, r.URL.Path = s.to.Scheme, s.to.Host, "/"+filepath.Base(r.URL.Path)
 	return http.DefaultTransport.RoundTrip(r)
 }
@@ -43,14 +47,14 @@ func TestAKeptSourceIsNotInHelmsFile(t *testing.T) {
 	w, chosen := hubWorld(t)
 	const before = "# mine\nrepositories:\n- {name: good, url: 'https://a.example.com'}\n"
 	w.repositories(before)
-	id, err := w.m.Keep("good", "https://charts.good.test/")
+	id, err := w.m.Keep("good", "https://charts.good.test/", "web")
 	require.NoError(t, err)
 	require.Regexp(t, `^repo:good-2~hub[0-9a-f]{12}$`, id, "another source has the name")
 	require.Empty(t, *chosen, "to keep one asks nobody")
 	require.Equal(t, before, w.read(cli.New().RepositoryConfig))
 	facts := w.sources()[id]
 	require.Equal(t, []any{"good-2", "omniview", "never"}, []any{facts["name"], facts["keptIn"], facts["state"]})
-	again, err := w.m.Keep("good", "https://charts.good.test")
+	again, err := w.m.Keep("good", "https://charts.good.test", "web")
 	require.NoError(t, err)
 	require.Equal(t, id, again)
 	_, err = w.m.Refresh(t.Context(), id)
@@ -58,7 +62,7 @@ func TestAKeptSourceIsNotInHelmsFile(t *testing.T) {
 	facts = w.sources()[id]
 	require.Equal(t, []any{"ok", int64(2)}, []any{facts["state"], facts["charts"]})
 	for _, address := range []string{"http://charts.good.test", "file:///etc", "https://me:pw@charts.good.test", "https://charts.good.test?x=1"} {
-		_, err := w.m.Keep("bad", address)
+		_, err := w.m.Keep("bad", address, "web")
 		require.Error(t, err, address)
 	}
 	_, err = w.try(id, checkAction, map[string]any{"username": user, "password": secret})
@@ -79,7 +83,7 @@ func TestAKeptSourceIsNotInHelmsFile(t *testing.T) {
 func TestTheOriginOfAnAddressIsKept(t *testing.T) {
 	w, chosen := hubWorld(t)
 	for _, address := range []string{"https://charts.good.test", "oci://ghcr.test/org"} {
-		id, err := w.m.Keep("good", address)
+		id, err := w.m.Keep("good", address, "web")
 		require.NoError(t, err)
 		*chosen = nil
 		w.m = New(w.m.options) // The application was started again.
@@ -106,7 +110,7 @@ func TestTheOriginOfAnAddressIsKept(t *testing.T) {
 // The Helm client can add a repository of the same name, or of the same address, later.
 func TestAKeptSourceIsNeverMixedWithOneOfHelm(t *testing.T) {
 	w, _ := hubWorld(t)
-	id, err := w.m.Keep("good", "https://charts.good.test")
+	id, err := w.m.Keep("good", "https://charts.good.test", "web")
 	require.NoError(t, err)
 	_, err = w.m.Refresh(t.Context(), id)
 	require.NoError(t, err)
@@ -160,20 +164,40 @@ func TestArtifactHubIsListedUntilItIsRemoved(t *testing.T) {
 // Which addresses Artifact Hub named is in that file. Without it every one that no person listed can be such a one.
 func TestWithoutItsFileNoAddressIsTrusted(t *testing.T) {
 	w, _ := hubWorld(t)
-	_, err := w.m.Keep("org", "oci://ghcr.test/org")
+	_, err := w.m.Keep("org", "oci://ghcr.test/org", "web")
 	require.NoError(t, err)
 	w.write(filepath.Join(w.own, storeName), `{"version":1,"registries":[{"name":"typed","address":"oci://typed.test/org"}],"checks":{}}`)
 	w.write(filepath.Join(w.own, hubStoreName), "{")
 	require.True(t, w.m.Access("oci://ghcr.test/org/web").Stranger)
 	require.False(t, w.m.Access("oci://typed.test/org/web").Stranger)
+	require.True(t, w.m.Access("oci://typed.test/org/web").Login)
+}
+
+// A registry does not say what it has. So a refresh asks for the versions of each chart that was installed from it.
+func TestARegistryIsAskedForTheChartsThatWereKept(t *testing.T) {
+	w, _ := hubWorld(t)
+	listed := []string{}
+	w.m.options.Listed = func(_ context.Context, reference string) { listed = append(listed, reference) }
+	for _, chart := range []string{"web", "db", "web"} {
+		id, err := w.m.Keep("org-"+chart, "oci://ghcr.test/org", chart)
+		require.NoError(t, err)
+		require.Equal(t, "oci:ghcr.test/org", id)
+	}
+	_, err := w.m.Keep("good", "https://charts.good.test", "web")
+	require.NoError(t, err)
+	_, err = w.m.refreshAll(t.Context(), nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"oci://ghcr.test/org/web", "oci://ghcr.test/org/db"}, listed)
+	require.Equal(t, "org", w.sources()["oci:ghcr.test/org"]["name"])
+	require.False(t, w.m.Access("oci://ghcr.test/org/web").Login, "what Artifact Hub lists is public")
 }
 
 // A version of the plugin that knows nothing of Artifact Hub writes the list as it knows it.
 func TestAnOlderPluginForgetsNothing(t *testing.T) {
 	w, _ := hubWorld(t)
-	id, err := w.m.Keep("good", "https://charts.good.test")
+	id, err := w.m.Keep("good", "https://charts.good.test", "web")
 	require.NoError(t, err)
-	registry, err := w.m.Keep("org", "oci://ghcr.test/org")
+	registry, err := w.m.Keep("org", "oci://ghcr.test/org", "web")
 	require.NoError(t, err)
 	w.do("hub", removeAction, nil)
 	w.write(filepath.Join(w.own, storeName), `{"version":1,"registries":[],"checks":{}}`)

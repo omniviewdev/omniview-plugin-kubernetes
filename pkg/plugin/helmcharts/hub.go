@@ -122,7 +122,7 @@ func (f hubFault) refusal() error {
 	case paused:
 		return resource.NewError("UNAVAILABLE", fmt.Sprintf("Artifact Hub paused, %d s", f.seconds()))
 	case unreadable:
-		return resource.NewError("UNAVAILABLE", "The answer of Artifact Hub is not one that can be read.")
+		return resource.NewError("UNAVAILABLE", "Artifact Hub answer not readable.")
 	}
 	return resource.NewError("UNAVAILABLE", "Artifact Hub is not reachable.")
 }
@@ -569,9 +569,13 @@ func repositoryOf(address, name string) string {
 	return address
 }
 
-// HubChart answers the package of a chart of Artifact Hub, for a plan. Its repository is the one to keep when that plan starts.
-func (m *Module) HubChart(ctx context.Context, r host.ChartRef) (host.Package, error) {
-	found, err := m.open(ctx, ref{Source: hubPrefix + r.Repository, Name: r.Chart, Version: r.Version})
+// hubChart answers the package of a chart of Artifact Hub, for a plan. Its repository is the one to keep when that plan starts.
+func (m *Module) hubChart(ctx context.Context, r host.ChartRef) (host.Package, error) {
+	is, err := m.find(ctx, ref{Source: hubPrefix + r.Repository, Name: r.Chart, Version: r.Version})
+	if err != nil {
+		return host.Package{}, err
+	}
+	found, err := m.get(ctx, is, false)
 	if err != nil {
 		return host.Package{}, err
 	}
