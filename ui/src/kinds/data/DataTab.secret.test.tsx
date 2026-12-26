@@ -135,7 +135,7 @@ describe('a Secret\'s key', () => {
     expect(asked()).toEqual(['password']);
     expect(reveals()[0]).toMatchObject({
       route: { connection: 'kind-a' },
-      input: runtime.jsonToValue({ key: 'password', resourceVersion: '7' }),
+      input: runtime.jsonToValue({ key: 'password', namespace: 'shop', resourceVersion: '7' }),
     });
     expect(reveals()[0]?.reference?.incarnation).toBe('uid-credentials');
     expect(within(card('password')).getByRole('textbox', { name: 'password' })).toHaveTextContent(HELD.password ?? '');
@@ -379,7 +379,7 @@ describe('editing a key', () => {
     }
 
     await press(/^Reveal/u, sheet);
-    expect(reveals().at(-1)?.input).toEqual(runtime.jsonToValue({ key: 'password', resourceVersion: '9' }));
+    expect(reveals().at(-1)?.input).toEqual(runtime.jsonToValue({ key: 'password', namespace: 'shop', resourceVersion: '9' }));
   });
 
   it('says a key whose size is no longer the size that was read, and keeps the edit', async () => {

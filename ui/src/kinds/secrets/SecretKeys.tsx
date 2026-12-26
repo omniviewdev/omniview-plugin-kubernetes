@@ -36,11 +36,10 @@ class NoClipboard extends Error {}
 
 /** Puts a text that is still read on the clipboard. The clipboard takes the press and not the moment when the text is there, so it is given the promise. It refuses that one when somebody copied something else meanwhile, and what they copied stays: there is no second write. Only a clipboard that knows no promise gets the text itself. A Secret goes no other way: it stands in no field of the page, not for a moment. */
 async function copyLater(text: Promise<string>): Promise<void> {
-  const promised = typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function'
-    ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })])
-    : text.then((value) => navigator.clipboard.writeText(value));
   try {
-    await promised;
+    await (typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function'
+      ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((value) => new Blob([value], { type: 'text/plain' })) })])
+      : text.then((value) => navigator.clipboard.writeText(value)));
   } catch {
     // Without a text its own reason is told.
     await text;
