@@ -185,6 +185,23 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	return provider, nil
 }
 
+// StartConnection starts a connection, or joins one that runs. The SDK makes no clients for the second and tells the plugin nothing of it, so a login that was
+// refused would stay refused: a host that does not stop the connection first has no other word for a person's Sign in.
+func (p *kubernetesProvider) StartConnection(ctx context.Context, id string) (types.ConnectionStatus, error) {
+	var refused error
+	// A connection that does not run is started below, with a login of its own.
+	_ = p.WithClient(ctx, resourcev2.AccessRoute{Connection: id}, func(ctx context.Context, client *clients.ClientSet) error {
+		if client.StartAgain != nil {
+			refused = client.StartAgain(ctx)
+		}
+		return nil
+	})
+	if refused != nil {
+		return types.ConnectionStatus{}, refused
+	}
+	return p.Controller.StartConnection(ctx, id)
+}
+
 func (p *kubernetesProvider) startConnection(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
 	if err := p.startNativeConnectionCatalogWatch(ctx, connection, client); err != nil {
 		return err

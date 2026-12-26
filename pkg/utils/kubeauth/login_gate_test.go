@@ -45,6 +45,9 @@ type signedIn struct {
 	behind  *http.Server
 	// mute has it drop the question who the login is, and anyone has it answer that to everyone.
 	mute, anyone atomic.Bool
+	// blocks is the status with which a gateway answers that question in its place, and words what it says.
+	blocks atomic.Int32
+	words  atomic.Value
 }
 
 func newSignedIn(t *testing.T) *signedIn {
@@ -55,9 +58,15 @@ func newSignedIn(t *testing.T) *signedIn {
 	s := &signedIn{dir: t.TempDir()}
 	s.takes.Store("one")
 	s.refuses.Store("none")
+	s.words.Store("blocked")
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.asked.Add(1)
 		asks := strings.HasSuffix(r.URL.Path, "/selfsubjectreviews")
+		if code := int(s.blocks.Load()); asks && code != 0 {
+			w.WriteHeader(code)
+			_, _ = io.WriteString(w, s.words.Load().(string))
+			return
+		}
 		if asks && s.mute.Load() {
 			panic(http.ErrAbortHandler)
 		}
@@ -69,6 +78,10 @@ func newSignedIn(t *testing.T) *signedIn {
 		if r.Header.Get("Authorization") != "Bearer "+s.takes.Load().(string) || strings.HasPrefix(r.URL.Path, s.refuses.Load().(string)) {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","message":"Unauthorized","code":401}`)
+			return
+		}
+		if asks {
+			_, _ = io.WriteString(w, `{"kind":"SelfSubjectReview","status":{"userInfo":{"username":"somebody"}}}`)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "PodList", "apiVersion": "v1", "metadata": map[string]any{}, "items": []any{}})
@@ -158,6 +171,13 @@ type connection struct {
 
 func start(t *testing.T, path, name string) *connection {
 	t.Helper()
+	loginGates.mu.Lock()
+	if kept, ok := loginGates.m[[2]string{path, name}]; ok {
+		kept.gate.mu.Lock()
+		kept.gate.closedAt = kept.gate.now().Add(-loginGrace) // A person starts it, and not a page right after another.
+		kept.gate.mu.Unlock()
+	}
+	loginGates.mu.Unlock()
 	pages, err := LoadResourceKubeClients(t.Context(), path, name)
 	require.NoError(t, err)
 	beside, err := LoadKubeClients(t.Context(), path, name)
@@ -686,5 +706,116 @@ func TestAnAnswerOfAProxyThatIsDownOpensNothing(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, response.Body.Close())
 		require.Equal(t, opens, !gate.isRefused(), "%d", code)
+	}
+}
+
+func TestAGatewayThatBlocksTheQuestionIsNoAnswer(t *testing.T) {
+	for _, code := range []int{http.StatusOK, http.StatusForbidden, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusServiceUnavailable} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			server := newSignedIn(t)
+			c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+			now := time.Now()
+			c.gate.at(now)
+			require.NoError(t, list(t.Context(), c.pages.Clientset))
+			server.blocks.Store(int32(code))
+			if code == http.StatusForbidden {
+				server.words.Store(`{"error":"blocked"}`)
+			}
+
+			for _, token := range []string{"two", "three"} {
+				before := server.runs(t)
+				server.answers(t, token)
+				server.takes.Store(token)
+				require.NoError(t, list(t.Context(), c.pages.Clientset), "it is renewed all the same")
+				require.Equal(t, before+1, server.runs(t))
+			}
+
+			before := server.runs(t)
+			server.takes.Store("another")
+			for range 20 {
+				require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.pages.Clientset)))
+				require.True(t, apierrors.IsUnauthorized(list(t.Context(), c.beside.Clientset)))
+			}
+			require.Equal(t, before+1, server.runs(t), "one run, and one more try")
+			require.True(t, c.gate.isRefused())
+			asked := server.asked.Load()
+			_ = list(t.Context(), c.pages.Clientset)
+			require.Equal(t, asked, server.asked.Load())
+
+			server.takes.Store("three") // what refused it is gone
+			c.gate.at(now.Add(time.Hour))
+			require.NoError(t, list(t.Context(), c.pages.Clientset), "a path that works opens it")
+			require.NoError(t, list(t.Context(), c.beside.Clientset))
+			require.Equal(t, before+1, server.runs(t))
+		})
+	}
+}
+
+func TestAPathThatIsRefusedBehindAGatewayThatBlocksTheQuestionIsNoStorm(t *testing.T) {
+	for name, user := range map[string]func(*signedIn) map[string]any{
+		"with a program": (*signedIn).byProgram, "with a token": func(*signedIn) map[string]any { return map[string]any{"token": "one"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			c := start(t, server.kubeconfig(t, user(server), "x"), "x")
+			server.blocks.Store(http.StatusForbidden)
+			server.refuses.Store("/api/v1/namespaces/ns/secrets")
+			now := time.Now()
+			works := 0
+			for range 50 {
+				now = now.Add(10 * time.Second)
+				c.gate.at(now)
+				_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+				require.True(t, apierrors.IsUnauthorized(err), "%v", err)
+				if list(t.Context(), c.pages.Clientset) == nil {
+					works++
+				}
+			}
+			require.GreaterOrEqual(t, works, 48, "the other paths go on")
+			require.LessOrEqual(t, server.runs(t), 2)
+		})
+	}
+}
+
+func TestAnAPIServerThatDoesNotKnowTheQuestionTookTheLogin(t *testing.T) {
+	server := newSignedIn(t)
+	c := start(t, server.kubeconfig(t, server.byProgram(), "x"), "x")
+	server.blocks.Store(http.StatusNotFound)
+	server.words.Store(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"the server could not find the requested resource","reason":"NotFound","code":404}`)
+	server.refuses.Store("/api/v1/namespaces/ns/secrets")
+	for range 3 {
+		_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+		require.ErrorContains(t, err, "Login not accepted")
+	}
+	require.Equal(t, 1, server.runs(t))
+
+	server.blocks.Store(http.StatusForbidden)
+	server.words.Store(`{"kind":"Status","apiVersion":"v1","status":"Failure","message":"selfsubjectreviews is forbidden: User \"system:anonymous\" cannot create resource","reason":"Forbidden","code":403}`)
+	require.Error(t, func() error {
+		_, err := c.pages.Clientset.CoreV1().Secrets("ns").List(t.Context(), metav1.ListOptions{})
+		return err
+	}())
+	require.True(t, c.gate.isRefused(), "it is nobody to the API server")
+}
+
+func TestPagesThatStartARefusedConnectionByThemselvesHaveOneAnswer(t *testing.T) {
+	for name, fails := range map[string]func(*testing.T, *signedIn){
+		"refused": func(_ *testing.T, s *signedIn) { s.takes.Store("two") },
+		"failed":  func(t *testing.T, s *signedIn) { s.program(t, "exit 1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			fails(t, server)
+			path := server.kubeconfig(t, server.byProgram(), "x")
+			require.Error(t, list(t.Context(), start(t, path, "x").pages.Clientset))
+			before := server.runs(t)
+			for range 5 {
+				pages, err := LoadResourceKubeClients(t.Context(), path, "x")
+				require.NoError(t, err)
+				require.Error(t, list(t.Context(), pages.Clientset))
+			}
+			require.LessOrEqual(t, server.runs(t)-before, 1, "a failed one is due after a second")
+			require.LessOrEqual(t, server.runs(t), 2)
+		})
 	}
 }

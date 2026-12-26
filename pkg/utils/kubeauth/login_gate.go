@@ -21,6 +21,8 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/transport"
 	"k8s.io/client-go/util/flowcontrol"
+
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
 // loginPauses are the pauses after a login that could not be made: its program failed, or could not be run. After the last one it is not tried by itself.
@@ -33,6 +35,10 @@ const (
 	loginLook = 10 * time.Second
 	// loginFresh is how long a login is used without a question whether it lasts. A computer whose clock is ahead takes each new one for one that is over.
 	loginFresh = 5 * time.Second
+	// loginGrace is how long the answer of a start holds for the starts that follow it.
+	loginGrace = 5 * time.Second
+	// loginPaths bounds the paths that are tried so.
+	loginPaths = 100
 	// loginFileLook is how often a closed gate looks whether the kubeconfig was written.
 	loginFileLook = time.Second
 	// loginNap is the least time by which the clock ran ahead of the computer for it to have slept.
@@ -83,12 +89,29 @@ type loginGate struct {
 	// header is the login that was made last, and made when that was.
 	header string
 	made   time.Time
+	// doubt is what is known of a login that the API server cannot be asked about.
+	doubt doubt
+	// tried are the paths that a gate which closed over a doubted login let through since, each once: one of them may work.
+	tried map[string]bool
 	// stamp, looked, closedAt and closedUp are of the time when the gate closed.
 	stamp    fileStamp
 	looked   time.Time
 	closedAt time.Time
 	closedUp time.Duration
 }
+
+// doubt is how far a login is trusted where something before the API server blocks the question whether it is taken (asked).
+type doubt int
+
+const (
+	// trusted: a refusal has it made anew once.
+	trusted doubt = iota
+	// remade: it was, and what was refused has not worked since.
+	remade
+	// doubted: a new one mended nothing. It is not made again before a person starts the connection. The gate closed over it, and opens for a path that works;
+	// what is refused after that is refused for its path.
+	doubted
+)
 
 type fileStamp struct {
 	at   time.Time
@@ -152,13 +175,22 @@ func loginPrint(config *rest.Config) [sha256.Size]byte {
 	return [sha256.Size]byte(hash.Sum(nil))
 }
 
-// open forgets what was known of the login: a person started the connection, or its kubeconfig was written.
-func (g *loginGate) open() {
+// start opens the gate for a person who starts the connection. Every page that is open starts it by itself too, all within a moment of the first, and has its
+// answer: so one that comes right after a failure opens nothing.
+func (g *loginGate) start() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.openLocked()
+	switch {
+	case g.away:
+		g.next = g.now() // The cluster is looked for at once.
+	case (g.refused || g.failed != nil) && g.now().Sub(g.closedAt).Abs() < loginGrace:
+	default:
+		g.openLocked()
+		g.doubt = trusted
+	}
 }
 
+// openLocked forgets what was known of the login.
 func (g *loginGate) openLocked() {
 	g.refused, g.failed, g.away, g.tries, g.next = false, nil, false, 0, time.Time{}
 	g.made = time.Time{}
@@ -205,19 +237,25 @@ func (g *loginGate) writtenLocked() bool {
 	return false
 }
 
-// pass returns once a request may be sent, with the header of its login where that was made here, or says why none is sent. fresh is how old a look at the login may be.
-func (g *loginGate) pass(ctx context.Context, l *login, fresh time.Duration) (string, error) {
+// pass returns once a request may be sent, with the header of its login where that was made here, or says why none is sent. fresh is how old a look at the login may be, and path what is asked for, if that is
+// known.
+func (g *loginGate) pass(ctx context.Context, l *login, fresh time.Duration, path string) (string, error) {
 	for {
 		g.mu.Lock()
 		if (g.refused || g.failed != nil) && g.busy == nil && g.writtenLocked() {
 			g.openLocked()
+			g.doubt = trusted
 		}
 		due := !g.next.IsZero() && !g.now().Before(g.next) || g.failed != nil && !g.away && g.wokenLocked()
 		switch {
-		case g.refused && !l.makes() && due:
-			g.laterLocked(false) // This request is the next try.
-			g.mu.Unlock()
-			return "", nil
+		case g.refused && g.doubt == doubted && path != "" && !g.tried[path] && len(g.tried) < loginPaths:
+			g.tried[path] = true
+			defer g.mu.Unlock()
+			return g.header, nil
+		case g.refused && (!l.makes() || g.doubt == doubted) && due:
+			g.laterLocked(false) // This request is the next try, with the login there is.
+			defer g.mu.Unlock()
+			return g.header, nil
 		case g.refused:
 			g.mu.Unlock()
 			return "", errLoginRefused()
@@ -331,6 +369,8 @@ type verdict int
 const (
 	// again: there is a login that the API server takes.
 	again verdict = iota
+	// perhaps: there is a new login, and nobody could be asked about it.
+	perhaps
 	// apart: the API server takes the login, and what the request asked refuses it by itself, as an aggregated API can.
 	apart
 	// closed: the login is refused.
@@ -366,7 +406,7 @@ func (g *loginGate) after(ctx context.Context, l *login, settled uint64, request
 		}
 		done := make(chan answer, 1)
 		go func() {
-			result, err := g.settle(l, settled, request.Header.Get("Authorization"))
+			result, err := g.settle(l, settled, request.Header.Get("Authorization"), request.URL.Path)
 			done <- answer{result, err}
 		}()
 		select {
@@ -379,23 +419,29 @@ func (g *loginGate) after(ctx context.Context, l *login, settled uint64, request
 }
 
 // settle finds out whether a 401 is about the login that the request had, and has a new one made if it is.
-func (g *loginGate) settle(l *login, settled uint64, sent string) (verdict, error) {
-	header, taken, err := l.asked()
+func (g *loginGate) settle(l *login, settled uint64, sent, path string) (verdict, error) {
+	header, stands, err := l.asked()
+	g.mu.Lock()
+	doubts := g.doubt
+	g.mu.Unlock()
 	result := again
 	switch {
 	case err != nil:
-	case taken && (!l.makes() || header == sent):
+	case stands == good && (!l.makes() || header == sent), stands == unknown && doubts == doubted:
 		result = apart
-	case taken: // Another connection with the same program has renewed it.
-	case !l.makes():
+	case stands == good: // Another connection with the same program has renewed it.
+	case !l.makes(), stands == unknown && doubts == remade:
 		result = closed
 	default:
 		g.mu.Lock()
 		g.running = true
 		g.mu.Unlock()
 		l.renew()
-		if header, taken, err = l.asked(); err == nil && !taken {
+		was := stands
+		if header, stands, err = l.asked(); err == nil && stands == refused {
 			result = closed
+		} else if was == unknown || stands == unknown {
+			result = perhaps
 		}
 	}
 	var failed unmade
@@ -417,10 +463,16 @@ func (g *loginGate) settle(l *login, settled uint64, sent string) (verdict, erro
 		return apart, nil // The login is as good as it was.
 	}
 	g.settled++
-	if result == closed {
+	switch result {
+	case perhaps:
+		g.doubt = remade
+	case closed:
 		g.refused, g.tries, g.next = true, 0, time.Time{}
 		g.closedLocked()
-		if !l.makes() {
+		if stands == unknown {
+			g.doubt, g.tried = doubted, map[string]bool{path: true}
+		}
+		if !l.makes() || g.doubt == doubted {
 			g.laterLocked(false)
 		}
 	}
@@ -431,8 +483,17 @@ func (g *loginGate) settle(l *login, settled uint64, sent string) (verdict, erro
 func (g *loginGate) worked(settled uint64) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.settled == settled && (g.refused || g.tries > 0) && g.busy == nil {
+	if g.settled == settled && (g.refused || g.tries > 0) && g.failed == nil && g.busy == nil {
 		g.openLocked()
+	}
+}
+
+// mended is told that what was refused works with the login that was made anew.
+func (g *loginGate) mended() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.doubt == remade {
+		g.doubt = trusted
 	}
 }
 
@@ -442,25 +503,38 @@ func (g *loginGate) count() uint64 {
 	return g.settled
 }
 
-// question asks the API server who the login is. Everyone who is signed in may ask it, and one that does not know it says so to them alone.
+// question asks the API server who the login is. Everyone who is signed in may ask it.
 const question = `{"apiVersion":"authentication.k8s.io/v1","kind":"SelfSubjectReview"}`
 
+// standing is what the API server says of a login.
+type standing int
+
+const (
+	// unknown: something before the API server answered, or answered in its place.
+	unknown standing = iota
+	good
+	refused
+)
+
+// anonymous is who the API server takes a login for that it does not know, where it lets such in.
+const anonymous = "system:anonymous"
+
 // asked asks the API server whether it takes the login there is now, and answers the header of that.
-func (l *login) asked() (header string, taken bool, err error) {
+func (l *login) asked() (header string, stands standing, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), loginQuestionTimeout)
 	defer cancel()
 	target := *l.server
 	target.Path += "/apis/authentication.k8s.io/v1/selfsubjectreviews"
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(question))
 	if err != nil {
-		return "", false, err
+		return "", unknown, err
 	}
 	request.Header.Set("User-Agent", userAgent())
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Content-Type", "application/json")
 	if l.makes() {
 		if header, err = l.ready(); err != nil {
-			return "", false, unmade{err}
+			return "", unknown, unmade{err}
 		}
 		if header != "" {
 			request.Header.Set("Authorization", header)
@@ -468,21 +542,46 @@ func (l *login) asked() (header string, taken bool, err error) {
 	}
 	response, err := l.base.RoundTrip(request)
 	if err != nil {
-		return "", false, err
+		return "", unknown, err
 	}
 	defer func() { _ = response.Body.Close() }()
+	return header, standingOf(response), nil
+}
+
+func standingOf(response *http.Response) standing {
 	if response.StatusCode == http.StatusUnauthorized {
-		return header, false, nil
+		return refused
 	}
-	var review struct {
-		Status struct {
+	var answer struct {
+		Kind    string `json:"kind"`
+		Message string `json:"message"`
+		Status  json.RawMessage
+	}
+	if json.NewDecoder(io.LimitReader(response.Body, answerLimit)).Decode(&answer) != nil {
+		return unknown
+	}
+	switch code := response.StatusCode; {
+	case code < http.StatusMultipleChoices && answer.Kind == "SelfSubjectReview":
+		var status struct {
 			UserInfo struct {
 				Username string `json:"username"`
 			} `json:"userInfo"`
-		} `json:"status"`
+		}
+		switch err := json.Unmarshal(answer.Status, &status); {
+		case err != nil || status.UserInfo.Username == "":
+			return unknown
+		case status.UserInfo.Username == anonymous:
+			return refused
+		}
+		return good
+	case (code == http.StatusForbidden || code == http.StatusNotFound) && answer.Kind == "Status":
+		// An API server that does not know the question, or does not allow it, says so to those alone whom it knows.
+		if strings.Contains(answer.Message, anonymous) {
+			return refused
+		}
+		return good
 	}
-	_ = json.NewDecoder(io.LimitReader(response.Body, answerLimit)).Decode(&review)
-	return header, review.Status.UserInfo.Username != "system:anonymous", nil
+	return unknown
 }
 
 // errLoginRefused is the answer 401 of a gate that is closed.
@@ -502,11 +601,14 @@ type gatedLimiter struct {
 }
 
 func (l gatedLimiter) Wait(ctx context.Context) error {
-	if _, err := l.gate.gate.pass(ctx, l.gate.login, loginFresh); err != nil {
+	if _, err := l.gate.gate.pass(ctx, l.gate.login, loginFresh, ""); err != nil {
 		return err
 	}
 	return l.RateLimiter.Wait(ctx)
 }
+
+// tryKey marks the request that a closed gate let through, for the layer below client-go.
+type tryKey struct{}
 
 // gatedTransport settles a 401 before anything above it hears of it.
 type gatedTransport struct {
@@ -526,9 +628,9 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	if t.first {
 		fresh := loginFresh
 		if !repeated(request) {
-			fresh = time.Second // A login that ran out is made anew for a read alone.
+			fresh = time.Second // It is not sent twice, so it is not sent with a login that has just run out.
 		}
-		header, err := t.gate.pass(request.Context(), t.login, fresh)
+		header, err := t.gate.pass(request.Context(), t.login, fresh, request.URL.Path)
 		if err != nil {
 			closeBody(request)
 			return nil, err
@@ -536,7 +638,10 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 		if header != "" && request.Header.Get("Authorization") == "" {
 			request = signed(request, header) // client-go asks for no login where there is one.
 		}
-	} else if t.gate.isRefused() && t.login.makes() {
+		if t.below && t.gate.isRefused() {
+			request = request.WithContext(context.WithValue(request.Context(), tryKey{}, true))
+		}
+	} else if t.gate.isRefused() && t.login.makes() && request.Context().Value(tryKey{}) == nil {
 		closeBody(request)
 		return nil, errLoginRefused()
 	}
@@ -559,8 +664,8 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	if err != nil {
 		return nil, err
 	}
-	if result == again && repeated(request) {
-		header, err := t.gate.pass(request.Context(), t.login, loginFresh)
+	if (result == again || result == perhaps) && repeated(request) {
+		header, err := t.gate.pass(request.Context(), t.login, loginFresh, request.URL.Path)
 		if err != nil {
 			return nil, err
 		}
@@ -568,11 +673,19 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 		if t.below {
 			next = signed(request, header)
 		}
+		settled := t.gate.count()
 		if response, err = t.base.RoundTrip(next); err != nil || response.StatusCode != http.StatusUnauthorized {
+			if err == nil && result == perhaps && response.StatusCode < http.StatusInternalServerError {
+				t.gate.mended()
+			}
 			return response, err
 		}
 		_ = response.Body.Close()
-		result = apart
+		if result == again {
+			result = apart
+		} else if result, err = t.gate.after(request.Context(), t.login, settled, next); err != nil {
+			return nil, err
+		}
 	}
 	refused := errLoginRefused()
 	if result == apart {
@@ -745,7 +858,7 @@ func gated(config *rest.Config, kubeconfigPath, kubeContext string, tokens *eksA
 	}
 	gate := loginGateOf(kubeconfigPath, kubeContext, config)
 	if started {
-		gate.open()
+		gate.start()
 	}
 	if below {
 		config.Wrap(func(base http.RoundTripper) http.RoundTripper {
@@ -755,4 +868,30 @@ func gated(config *rest.Config, kubeconfigPath, kubeContext string, tokens *eksA
 	return func(base http.RoundTripper) http.RoundTripper {
 		return &gatedTransport{base: base, gate: gate, login: signs, first: true, below: below}
 	}, nil
+}
+
+// errOtherLogin is a start of a connection whose clients have a login that the kubeconfig has no more.
+var errOtherLogin = resourcev2.NewError("CONFLICT", "The kubeconfig has another login now. Disconnect, then connect.")
+
+// startAgain is a start of a connection that runs already. Such a start makes no new clients, so those there are ask once more for their login. Clients cannot
+// take another login than the one they were built with.
+func startAgain(gate *loginGate, kubeconfigPath, kubeContext string, built *rest.Config) func(context.Context) error {
+	print := loginPrint(built)
+	return func(ctx context.Context) error {
+		if gate.isOpen() {
+			return nil
+		}
+		// A login that is signed here is read anew each time that it is made.
+		if config, err := new(DefaultAuthStrategy).BuildRestConfig(ctx, kubeconfigPath, kubeContext); err == nil && signsIn(built) && loginPrint(config) != print {
+			return errOtherLogin
+		}
+		gate.start()
+		return nil
+	}
+}
+
+func (g *loginGate) isOpen() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.refused && g.failed == nil
 }

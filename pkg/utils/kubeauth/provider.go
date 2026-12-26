@@ -99,6 +99,8 @@ type KubeClientBundle struct {
 	Metadata metadata.Interface
 	// WriteRefusal is what GuardWrites was given.
 	WriteRefusal func() error
+	// StartAgain has the clients of a resource bundle ask once more for a login that was refused. Nil: they have none to ask for.
+	StartAgain func(context.Context) error
 }
 
 // LoadKubeClients loads the various clients necessary to interact with the api, given a kubeconfig path and
@@ -143,15 +145,16 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 		restConfig.RateLimiter = newConnectionRateLimiter()
 		restConfig.UserAgent = userAgent()
 		restConfig.Wrap(diag.Transport)
-		eks, signsHere := strategy.(*EKSAuthStrategy)
-		signsHere = signsHere && !eks.useDefault
-		if signsHere {
+		// own sends for clients that ignore the wrappers of the configuration.
+		var own *http.Client
+		if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
 			setEKSUserAgent(eks.httpClient)
 			gate, err := gated(restConfig, kubeconfigPath, kubeContext, eks.tokens, eks.httpClient.Transport, false)
 			if err != nil {
 				return nil, err
 			}
-			eks.httpClient.Transport = gate(eks.httpClient.Transport)
+			own = eks.httpClient
+			own.Transport = gate(own.Transport)
 		} else {
 			program := restConfig.ExecProvider != nil
 			gate, err := gated(restConfig, kubeconfigPath, kubeContext, nil, nil, false)
@@ -161,22 +164,21 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 			case gate != nil && !program:
 				restConfig.Wrap(gate)
 			case gate != nil:
-				own, err := rest.HTTPClientFor(restConfig)
+				signed, err := rest.HTTPClientFor(restConfig)
 				if err != nil {
 					return nil, err
 				}
-				gatedOwn := *own
-				gatedOwn.Transport = gate(own.Transport)
-				strategy = &clientStrategy{AuthStrategy: strategy, client: &gatedOwn, config: rest.CopyConfig(restConfig)}
+				own = &http.Client{Transport: gate(signed.Transport), Timeout: signed.Timeout}
+				strategy = &clientStrategy{AuthStrategy: strategy, client: own, config: rest.CopyConfig(restConfig)}
 				// What is built from the configuration beside these clients cannot stand above client-go's login.
 				restConfig.RateLimiter = gatedLimiter{RateLimiter: restConfig.RateLimiter, gate: gate(nil).(*gatedTransport)}
 			}
 		}
+		// Last, so that nothing is sent, and no login is made, past the wrapper of the build.
 		if wrap := requestWrap(ctx); wrap != nil {
 			restConfig.Wrap(wrap)
-			if signsHere {
-				// The clients of EKS are built from this client, and ignore the wrappers of the configuration.
-				eks.httpClient.Transport = wrap(eks.httpClient.Transport)
+			if own != nil {
+				own.Transport = wrap(own.Transport)
 			}
 		}
 

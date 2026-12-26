@@ -1,0 +1,141 @@
+package resource
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/omniview/kubernetes/pkg/connid"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
+)
+
+// startAgainFixture is a started connection to an API server that takes one token.
+type startAgainFixture struct {
+	provider *kubernetesProvider
+	takes    atomic.Value
+	path     string
+	config   *clientcmdapi.Config
+}
+
+func newStartAgainFixture(t *testing.T, user *clientcmdapi.AuthInfo) *startAgainFixture {
+	t.Helper()
+	f := &startAgainFixture{path: filepath.Join(t.TempDir(), "kubeconfig"), config: clientcmdapi.NewConfig()}
+	f.takes.Store("one")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Header.Get("Authorization") != "Bearer "+f.takes.Load().(string) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		answer := map[string]any{"kind": "PodList", "apiVersion": "v1", "metadata": map[string]any{}, "items": []any{}}
+		switch r.URL.Path {
+		case "/apis/authentication.k8s.io/v1/selfsubjectreviews":
+			answer = map[string]any{"kind": "SelfSubjectReview", "status": map[string]any{"userInfo": map[string]any{"username": "somebody"}}}
+		case "/version":
+			answer = map[string]any{"major": "1", "minor": "33", "gitVersion": "v1.33.0"}
+		case "/api":
+			answer = map[string]any{"kind": "APIVersions", "versions": []string{"v1"}}
+		case "/apis":
+			answer = map[string]any{"kind": "APIGroupList", "apiVersion": "v1", "groups": []any{}}
+		case "/api/v1":
+			answer = map[string]any{"kind": "APIResourceList", "groupVersion": "v1", "resources": []any{
+				map[string]any{"name": "pods", "namespaced": true, "kind": "Pod", "verbs": []string{"get", "list"}}}}
+		}
+		_ = json.NewEncoder(w).Encode(answer)
+	}))
+	t.Cleanup(server.Close)
+	f.config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: server.URL, InsecureSkipTLSVerify: true}
+	f.config.AuthInfos["user"] = user
+	f.config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster", AuthInfo: "user"}
+	f.config.CurrentContext = "context"
+	require.NoError(t, clientcmd.WriteToFile(*f.config, f.path))
+
+	provider, err := newKubernetesProvider(zap.NewNop().Sugar(), func(string) {})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, provider.Close()) })
+	require.NoError(t, provider.ApplyConnections(t.Context(), []types.Connection{{ID: "connection", Name: "context", Data: map[string]any{"kubeconfig": f.path, connid.DataKeyContext: "context"}}}))
+	f.provider = provider
+	return f
+}
+
+func (f *startAgainFixture) start(ctx context.Context) error {
+	_, err := f.provider.StartConnection(ctx, "connection")
+	return err
+}
+
+func (f *startAgainFixture) list(ctx context.Context) error {
+	return f.provider.WithClient(ctx, resourcev2.AccessRoute{Connection: "connection"}, func(ctx context.Context, client *clients.ClientSet) error {
+		_, err := client.Clientset.CoreV1().Pods("ns").List(ctx, metav1.ListOptions{})
+		return err
+	})
+}
+
+// A host before the one that stops a refused connection first only starts it again, and that joins the clients that are there.
+func TestSignInWorksWhereTheHostOnlyStartsAgain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the login program is a shell script")
+	}
+	dir := t.TempDir()
+	runs, token, program := filepath.Join(dir, "runs"), filepath.Join(dir, "token"), filepath.Join(dir, "login")
+	require.NoError(t, os.WriteFile(token, []byte("one"), 0o600))
+	require.NoError(t, os.WriteFile(program, []byte("#!/bin/sh\necho x >> "+runs+`
+echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"'"$(cat `+token+`)"'"}}'
+`), 0o700))
+	ran := func() int {
+		text, err := os.ReadFile(runs)
+		require.NoError(t, err)
+		return strings.Count(string(text), "x")
+	}
+	f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
+	ctx := t.Context()
+	require.NoError(t, f.start(ctx))
+	require.NoError(t, f.list(ctx))
+	f.takes.Store("two")
+	require.Error(t, f.list(ctx))
+	refused := ran()
+	require.NoError(t, os.WriteFile(token, []byte("two"), 0o600))
+	for range 5 {
+		require.NoError(t, f.start(ctx))
+		require.Error(t, f.list(ctx), "the pages that start it by themselves have one answer")
+	}
+	require.Equal(t, refused, ran())
+
+	time.Sleep(5100 * time.Millisecond)
+	require.NoError(t, f.start(ctx))
+	require.NoError(t, f.list(ctx))
+	require.Equal(t, refused+1, ran())
+}
+
+func TestAnotherLoginInTheKubeconfigSaysWhatHelps(t *testing.T) {
+	f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Token: "one"})
+	ctx := t.Context()
+	require.NoError(t, f.start(ctx))
+	f.takes.Store("two")
+	require.Error(t, f.list(ctx))
+	require.NoError(t, f.start(ctx), "the same login: there is nothing to say")
+	f.config.AuthInfos["user"].Token = "two"
+	require.NoError(t, clientcmd.WriteToFile(*f.config, f.path))
+	err := f.start(ctx)
+	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
+	require.ErrorContains(t, err, "The kubeconfig has another login now. Disconnect, then connect.")
+	_, err = f.provider.StopConnection(ctx, "connection")
+	require.NoError(t, err)
+	require.NoError(t, f.start(ctx))
+	require.NoError(t, f.list(ctx))
+}

@@ -140,8 +140,10 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 		client = &copy
 	}
 	client.Transport = diag.Transport(client.Transport)
+	var again func(context.Context) error
 	if gate != nil {
-		client.Transport = gate(client.Transport)
+		gated := gate(client.Transport).(*gatedTransport)
+		client.Transport, again = gated, startAgain(gated.gate, kubeconfigPath, kubeContext, config)
 	}
 	// Construct once from the exact configured/authenticated transport, before
 	// installing resource-only response budgets.
@@ -185,7 +187,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	progress.done("discovery")
 	progress.step("complete")
 	return &KubeClientBundle{Clientset: clientset, Dynamic: dyn, Discovery: disco,
-		RestConfig: config, HTTPClient: client,
+		RestConfig: config, HTTPClient: client, StartAgain: again,
 		StreamingClientset: streamingClientset, StreamingHTTPClient: &streamingHTTP, Metadata: meta}, nil
 }
 

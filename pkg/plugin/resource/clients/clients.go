@@ -73,7 +73,9 @@ type CredentialHold interface {
 
 // ClientSet owns native sources only while consumers hold leases.
 type ClientSet struct {
-	Clientset       *kubernetes.Clientset
+	Clientset *kubernetes.Clientset
+	// StartAgain is kubeauth.KubeClientBundle.StartAgain.
+	StartAgain      func(context.Context) error
 	KubeClient      kubernetes.Interface
 	DiscoveryClient discovery.DiscoveryInterface
 	DynamicClient   dynamic.Interface

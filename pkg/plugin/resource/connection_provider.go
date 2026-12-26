@@ -158,6 +158,7 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 		StreamingClientset:  bundle.StreamingClientset,
 		StreamingHTTPClient: bundle.StreamingHTTPClient,
 		WriteRefusal:        bundle.WriteRefusal,
+		StartAgain:          bundle.StartAgain,
 	}
 	if generation != nil {
 		set.Credential = generation
