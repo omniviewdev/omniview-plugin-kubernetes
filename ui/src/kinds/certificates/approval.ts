@@ -1,0 +1,85 @@
+import { callAction, jsonToValue, runAction, valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+
+import type { KindSessionInput, KindSessions } from '../definition';
+import { member, text } from '../object';
+
+import { requestState } from './status';
+
+// Approving and denying a certificate request (`pkg/plugin/resource/editor_certificate_approval.go`). The host asks the person, in its own window. A request that is decided offers neither, and nor does one the cluster says
+// the person may not decide; while that is not known they are offered, and the server decides.
+
+export const APPROVE = { id: 'approve', label: 'Approve', icon: 'check' } as const;
+export const DENY = { id: 'deny', label: 'Deny', icon: 'close' } as const;
+const ACTIONS = { approve: 'kubernetes.certificate-request-approve.v1', deny: 'kubernetes.certificate-request-deny.v1' } as const;
+const ACCESS = 'kubernetes.certificate-request-access.v1';
+/** How long the cluster's answer about the person's rights is taken as it was. */
+const ASKED_FOR = 60_000;
+
+const answers = new Map<string, { readonly allowed: boolean; readonly at: number }>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+
+/** The rights are over a signer, not over one request: the requests of a signer share the answer. */
+function signerKey(plugin: string, { route, record: { body, reference } }: HostRecord): string {
+  const spec = member(body, 'spec');
+  const issuer = member(spec, 'issuerRef');
+  return JSON.stringify([plugin, route.connection, reference.address.type, reference.address.scope, member(spec, 'signerName'), member(issuer, 'group'), member(issuer, 'kind'), member(issuer, 'name')]);
+}
+
+/** Whether the person may decide the request, as far as is known: the cluster is asked where the answer is old or missing. */
+export function mayDecide(plugin: string, record: HostRecord): boolean {
+  const key = signerKey(plugin, record);
+  const held = answers.get(key);
+  if (held === undefined || Date.now() - held.at >= ASKED_FOR) {
+    const allowed = held?.allowed ?? true;
+    answers.set(key, { allowed, at: Date.now() });
+    const { route, record: { reference } } = record;
+    void callAction({ pluginID: plugin, request: { route, reference, action: ACCESS, input: jsonToValue({}) } }).then((value) => {
+      answers.set(key, { allowed: member(valueToJSON(value), 'approve') !== false, at: Date.now() });
+      for (const listener of listeners) {
+        listener();
+      }
+    }).catch(() => undefined);
+  }
+
+  return answers.get(key)!.allowed;
+}
+
+/** Runs the decision on the request as the person saw it. It answers what went wrong, if something did; a no to the host's question is nothing gone wrong. */
+export async function decide(plugin: string, { route, record: { reference, body } }: HostRecord, verb: 'approve' | 'deny'): Promise<string | undefined> {
+  const resourceVersion = text(member(member(body, 'metadata'), 'resourceVersion')) ?? '';
+  const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: ACTIONS[verb], input: jsonToValue({ resourceVersion }) } });
+  return outcome.status === 'error' ? `Not ${verb === 'approve' ? 'approved' : 'denied'}: ${outcome.message.replace(/\.$/, '')}` : undefined;
+}
+
+/** The commands of a certificate request's page. */
+export function useCertificateDecision({ plugin, record }: KindSessionInput): KindSessions {
+  const pending = record !== undefined && requestState(record.record.body) === 'Pending' ? record : undefined;
+  const allowed = useSyncExternalStore(subscribe, () => pending === undefined || (answers.get(signerKey(plugin, pending))?.allowed ?? true));
+  useEffect(() => {
+    if (pending !== undefined) {
+      mayDecide(plugin, pending);
+    }
+  }, [plugin, pending]);
+  const [failed, setFailed] = useState<{ readonly of: string | undefined; readonly title: string; readonly words: string }>();
+  const press = ({ label, id }: typeof APPROVE | typeof DENY) => ({
+    id,
+    label,
+    onSelect: () => {
+      setFailed(undefined);
+      void decide(plugin, pending!, id).then((words) => {
+        setFailed(words === undefined ? undefined : { of: pending!.record.reference.incarnation, title: label, words });
+      });
+    },
+  });
+  return {
+    ...(pending === undefined || !allowed ? {} : { commands: { secondary: [press(APPROVE), press(DENY)] } }),
+    operation: failed === undefined || (record !== undefined && record.record.reference.incarnation !== failed.of) ? undefined : { state: 'failed', title: failed.title, text: failed.words, onDismiss: () => { setFailed(undefined); } },
+  };
+}

@@ -11,6 +11,8 @@ import { podLogsCommand } from '../pod/logs/command';
 import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, SHELL_GROUP, shellEntry, shellRequest } from '../pod/terminal/command';
 import { shellContainers } from '../pod/terminal/containers';
 
+import { APPROVE, DENY, decide, mayDecide } from './certificates/approval';
+import { requestState } from './certificates/status';
 import { rowTarget, type KindDefinition, type KindRow } from './definition';
 import { DEBUG, LOGS, NODE_SHELL, SHELL } from './rowItems';
 import { nodeShellReason, startNodeShell } from './nodes/shell';
@@ -218,6 +220,27 @@ export function logsRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, li
 }
 
 /** The Node shell of a Node's row: the Node page's start, which the host asks about. A host that draws no layer on a list has nowhere to say what did not start, and then there is no item. */
+/** Approve and Deny of a certificate request that waits for a decision, as its page has them. */
+export function certificateRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
+  const row = rowOf(kind, listed);
+  if (row === undefined || requestState(row.record.record.body) !== 'Pending' || !mayDecide(row.holder.page.plugin, row.record)) {
+    return [];
+  }
+
+  const { holder, name } = row;
+  return [APPROVE, DENY].map((item): MenuItem => ({
+    kind: 'action',
+    ...item,
+    onSelect: () => {
+      row.act((latest) => {
+        void decide(holder.page.plugin, latest, item.id).then((words) => {
+          if (words !== undefined) holder.ask?.({ kind: 'said', title: name, text: words });
+        });
+      });
+    },
+  }));
+}
+
 export function nodeRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
   const row = rowOf(kind, listed);
   const route = row && pageRoute(kind, row);

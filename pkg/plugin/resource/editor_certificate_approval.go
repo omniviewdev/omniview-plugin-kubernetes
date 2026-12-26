@@ -37,7 +37,7 @@ func certificateApprovalDescriptors() []sdkaction.Descriptor {
 	}
 	return []sdkaction.Descriptor{
 		decide(certificateApproveAction, "Approve", "check", 50, "Approve certificate request {name}?", "The certificate can then be issued."),
-		decide(certificateDenyAction, "Deny", "x", 60, "Deny certificate request {name}?", "It cannot be approved afterwards."),
+		decide(certificateDenyAction, "Deny", "close", 60, "Deny certificate request {name}?", "It cannot be approved afterwards."),
 		{
 			ID: certificateAccessAction, Label: "Check approval access", Description: "Asks the cluster whether the person may approve or deny this certificate request.", Icon: "shield-check",
 			Group: "access", Order: 70, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead,
