@@ -47,6 +47,28 @@ func TestAPlanAsksOnceWhatTheClusterServes(t *testing.T) {
 	}
 }
 
+// The newest record is nearly always the deployed one too, and is read once.
+func TestAPlanReadsEachRecordOnce(t *testing.T) {
+	record := func(revision int) string { return "GET " + secretsAt + keyOf("web", revision) }
+	l := newLab(t)
+	asked := l.asks(func() {
+		if _, err := l.Plan(t.Context(), l.api, shop, options()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Logf("%d requests for a rollback", total(asked))
+	expect(t, []int{asked[record(1)], asked[record(2)]}, []int{1, 1})
+
+	o := options()
+	o.To = 2 // A repair: all three are one record.
+	asked = l.asks(func() {
+		if _, err := l.Plan(t.Context(), l.api, shop, o); err != nil {
+			t.Fatal(err)
+		}
+	})
+	expect(t, asked[record(2)], 1)
+}
+
 // A cluster that is too large to be read is not read again by each plan. Any other failure is.
 func TestAClusterThatIsTooLargeIsNotReadForEachPlan(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

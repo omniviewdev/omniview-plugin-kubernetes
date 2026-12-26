@@ -463,6 +463,10 @@ func (w *work) open() (err error) {
 		if r.mark.name == "" {
 			continue
 		}
+		if r.mark.name == w.headMark.name && r.to != &w.head { // It is the same record.
+			*r.to = w.head
+			continue
+		}
 		if *r.to, err = w.store.read(w.ctx, r.mark); err != nil && !errors.Is(err, errUnreadable) {
 			return err
 		}
