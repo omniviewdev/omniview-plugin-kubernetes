@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { ask, refusedOf, type Charts, type Refused } from './ask';
+import { ask, nextTurn, refusedOf, type Charts, type Refused } from './ask';
 import { contentsOf, newestIn, outlineOf, stateWords, versionsOf, type ChartVersions, type Contents, type Outline, type SourceState } from './model';
 import { readKey, type Picked } from './picks';
 
 /** What is known of one chart so far. Each part needs the one before it. */
-export type Beside = { readonly versions?: ChartVersions; readonly version?: string | undefined; readonly contents?: Contents; readonly outline?: Outline; readonly refused?: Refused };
+export type Beside = { readonly versions?: ChartVersions; /** When they were asked for. */ readonly turn?: number; readonly version?: string | undefined; readonly contents?: Contents; readonly outline?: Outline; readonly refused?: Refused };
 const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' }, noVersion: Refused = { code: 'NOT_FOUND', message: 'Version not found', field: '/version' };
 /** What this page itself refuses. All else comes from the host. */
 class Told extends Error { constructor(readonly refused: Refused) { super(refused.message); } }
@@ -29,8 +29,8 @@ export function useBeside(plugin: string, { subject }: Charts, picks: readonly P
     const load = async () => {
       if (signal.aborted) return;
       try {
-        const versions = await read('helm.charts.versions', {}, versionsOf), version = pick.version ?? newestIn(versions.items);
-        tell({ versions, version });
+        const turn = nextTurn(), versions = await read('helm.charts.versions', {}, versionsOf), version = pick.version ?? newestIn(versions.items);
+        tell({ versions, turn, version });
         if (!version) throw new Told(versions.state === 'ready' ? noVersion : silent(versions.state));
         const contents = await read('helm.charts.read', { version }, contentsOf);
         tell({ contents });

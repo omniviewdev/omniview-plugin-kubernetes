@@ -620,6 +620,28 @@ describe('what changes from one version to another', () => {
     expect(said()).toContain('Same: App, Kubernetes');
     expect(said()).not.toContain('Same: App, Kubernetes,');
   });
+  it('compares again where that did not work', async () => {
+    await open(outline(), outline());
+    expect(row('Objects')?.[1]).toContain('Unknown');
+    answer({ ...chartAnswers, 'helm.charts.compare': compared, 'helm.charts.render': ({ version }: Asked['input']) => version === '1.0.0' ? outline() : outline({ change: change({ same: without('Objects'), changed: 2 }) }) });
+    await press('Compare again');
+    expect(row('Objects')?.[1]).toContain('2 changed');
+    expect(button('Compare again')).toBeUndefined();
+    cleanup();
+    // There are too many objects, and that stays so.
+    await open(outline(), outline({ change: change({ partial: true, same: without('Objects') }) }));
+    expect(row('Objects')?.[1]).toContain('Unknown');
+    expect(button('Compare again')).toBeUndefined();
+  });
+  it('blames only the version that is missing', async () => {
+    const missing = Object.assign(refusal('NOT_FOUND'), { message: 'The chart has no such version.' });
+    answer({ ...chartAnswers, 'helm.charts.compare': missing, 'helm.charts.render': ({ version, from }: Asked['input']) => { if (version === '9.9.9' || from === '9.9.9') throw missing; return outline(); } });
+    await show('helm-chart', { ...web, version: '1.1.0', tab: 'versions', from: '9.9.9' });
+    const [, before, after] = [...document.querySelector('table[aria-label="What changes"] tbody tr')!.children].map(cell => cell.textContent);
+    expect(before).toContain('Version not found');
+    expect(after).toBe('');
+    expect(row('Objects')).toEqual(['', '5']);
+  });
   it('says at which object an upgrade fails, and that its claims go with it', async () => {
     await open(outline(), outline({ change: change({ fixedCount: 2, fixed: [{ kind: 'StatefulSet', name: 'release-name-db', parts: ['serviceName'], loses: true }, { kind: 'PersistentVolumeClaim', name: 'f', parts: ['storageClassName'], loses: false }] }) }));
     expect(row('Upgrade')).toEqual(['', 'Needs a new StatefulSet …-dbDeletes its claimsNeeds a new Claim f']);
@@ -689,6 +711,66 @@ describe('what changes from one version to another', () => {
     expect(row('Objects')).toEqual(['', '5']);
     expect(said()).not.toContain('Same:');
   });
+});
+
+/** The releases are read bit by bit. Nothing but them is answered to the question for them, and the source may be away by then. */
+const readLater = () => {
+  const at = { installs: 'unknown', releases: [] as readonly object[] };
+  let failed = false;
+  // The first question for them fails, and the next one is asked all the same.
+  return { at, 'helm.charts.versions': ({ releasesOnly }: Asked['input']) => { if (!releasesOnly) return versions({ ...at }); if (!failed) { failed = true; throw refusal('TIMEOUT'); } return { ...at }; } };
+};
+const passes = async (seconds: number) => { for (let at = 0; at < seconds; at += 1) await act(async () => { await vi.advanceTimersByTimeAsync(1000); }); };
+const released = () => asked.filter(({ input }) => input.releasesOnly), sourced = () => asked.filter(({ input }) => !input.releasesOnly);
+
+it('says on the page of a chart what is installed once all releases are read, and asks its source nothing again', async () => {
+  const { at, ...answers } = readLater();
+  answer({ ...chartAnswers, ...answers, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }) });
+  await show('helm-chart', web);
+  const before = sourced().length;
+  Object.assign(at, { installs: 'partial', releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] });
+  await passes(9);
+  expect(said()).toContain('front');
+  expect(said()).toContain('Partial');
+  // More of them are read, and still not all.
+  Object.assign(at, { releases: [...at.releases, { namespace: 'shop', name: 'side', version: '1.0.0' }] });
+  await passes(16);
+  expect(said()).toMatch(/front.*side/);
+  expect(said()).toContain('Partial');
+  Object.assign(at, { installs: 'known', releases: [...at.releases, { namespace: 'shop', name: 'back', version: '1.0.0' }] });
+  await passes(31);
+  expect(said()).toContain('back');
+  expect(said()).not.toContain('Partial');
+  // The versions of before are still there.
+  expect(document.querySelector('button[role="combobox"], select, [aria-haspopup="listbox"]')?.textContent).toContain('1.1.0');
+  // And what is newer is asked for once, because the versions that run are the same all along.
+  expect(sourced().slice(before).map(({ action }) => action)).toEqual(['helm.charts.newer']);
+  const all = released().length;
+  await passes(100);
+  expect(released()).toHaveLength(all);
+});
+
+it('says that a chart is not installed only by the newest answer, and by one that is full', async () => {
+  const { at, ...answers } = readLater();
+  let state = 'unreachable';
+  answer({ ...chartAnswers, ...answers, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }), 'helm.charts.versions': (input: Asked['input']) => ({ ...answers['helm.charts.versions'](input), ...(input.releasesOnly ? {} : { state }) }) });
+  const page = await show('helm-chart', { ...web, version: '1.1.0' });
+  at.installs = 'partial';
+  await passes(9);
+  expect(said()).not.toContain('Not installed');
+  at.installs = 'known';
+  await passes(9);
+  expect(said()).toContain('Not installed');
+  Object.assign(at, { installs: 'partial', releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] });
+  state = 'ready';
+  page.go({ ...web, version: '1.1.0', tab: 'versions' });
+  await settle();
+  await press('Retry');
+  page.go({ ...web, version: '1.1.0' });
+  await settle();
+  expect(said()).toContain('front');
+  expect(said()).toContain('Partial');
+  expect(said()).not.toContain('Not installed');
 });
 
 describe('charts beside each other', () => {
@@ -785,6 +867,60 @@ describe('charts beside each other', () => {
     answer(chartAnswers);
     await show('helm-chart-comparison', two);
     expect(row('Installed')).toBe('InstalledNoNo');
+  });
+
+  it('say what is installed once the releases are read, and ask for nothing else again', async () => {
+    const { at, ...answers } = readLater();
+    answer({ ...chartAnswers, ...answers });
+    await show('helm-chart-comparison', two);
+    expect(row('Installed')).toBeUndefined();
+    const before = sourced().length;
+    at.installs = 'partial';
+    await passes(9);
+    expect(row('Installed')?.match(/Unknown/g)).toHaveLength(2);
+    at.installs = 'known';
+    await passes(9);
+    expect(row('Installed')).toBe('InstalledNoNo');
+    expect(said()).toContain('Same: Version, App, Published');
+    expect(sourced()).toHaveLength(before);
+    const all = asked.length;
+    await passes(100);
+    expect(asked).toHaveLength(all);
+  });
+
+  it('forget what was told of the releases before a person tried again', async () => {
+    const { at, ...answers } = readLater();
+    let away = true;
+    answer({ ...chartAnswers, ...answers, 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'], 'repo:other': [] }), 'helm.charts.read': () => away ? refusal('UNAVAILABLE') : contents() });
+    await show('helm-chart-comparison', { charts: 'repo%3Alab/web/1.1.0' });
+    at.installs = 'known';
+    await passes(9);
+    expect(row('Installed')).toBe('InstalledNo');
+    away = false;
+    Object.assign(at, { installs: 'partial', releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] });
+    await press('Retry');
+    expect(row('Installed')).toMatch(/^Installedfront.*Unknown$/);
+    at.installs = 'known';
+    await passes(9);
+    expect(row('Installed')).toBe('Installedfront');
+  });
+
+  it('wait for releases that nobody reads with a few questions, and with none where there is no cluster', async () => {
+    answer({ ...chartAnswers, ...readLater() });
+    await show('helm-chart-comparison', two);
+    const before = sourced().length;
+    await passes(200);
+    expect(released()).toHaveLength(14);
+    expect(sourced()).toHaveLength(before);
+    window.dispatchEvent(new Event('focus'));
+    await passes(1);
+    expect(released()).toHaveLength(16);
+    cleanup();
+    among();
+    asked = [];
+    await show('helm-chart-comparison', two);
+    await passes(60);
+    expect(released()).toEqual([]);
   });
 
   it('have no empty row for what no chart could be rendered for', async () => {

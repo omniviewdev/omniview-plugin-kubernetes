@@ -132,14 +132,21 @@ export type ChartVersion = { readonly version: string; readonly app?: string | u
 /** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
 export type InstalledRelease = Pick<ReleaseRow, 'firstDeployed' | 'origin'> & { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly revision?: number | undefined };
 export type ChartVersions = { readonly state: SourceState; readonly hub?: HubFacts | undefined; /** What the newest version says of itself. */ readonly icon?: string | undefined; readonly sources: readonly string[]; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
+const releaseIn = (item: Readonly<Record<string, unknown>>): InstalledRelease | undefined => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion), revision: count(item.revision) || undefined, firstDeployed: instant(item.firstDeployed), origin: originOf(item.from) } : undefined; };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
     state, installs, hub: hubFactsOf(fields.hub), address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
-    releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion), revision: count(item.revision) || undefined, firstDeployed: instant(item.firstDeployed), origin: originOf(item.from) } : undefined; }),
+    releases: each(fields.releases, releaseIn),
   };
+}
+/** Which releases have a chart, as far as the plugin read them. */
+export type Installed = Pick<ChartVersions, 'installs' | 'releases'>;
+export function installedOf(body: unknown): Installed | undefined {
+  const fields = members(body), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
+  return fields && installs ? { installs, releases: each(fields.releases, releaseIn) } : undefined;
 }
 export const byName = (a: InstalledRelease, b: InstalledRelease) => a.name.localeCompare(b.name) || a.namespace.localeCompare(b.namespace);
 export const isOlder = ({ version }: InstalledRelease, next: string) => compareVersions(version, next) < 0;

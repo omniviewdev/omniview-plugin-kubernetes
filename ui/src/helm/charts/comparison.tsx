@@ -21,6 +21,7 @@ import { ClusterSheet } from './clusters';
 import { useCompared } from './compared';
 import { Data, Reaches, Requests } from './gets';
 import { allowChart } from './hub';
+import { useInstalled, withInstalled } from './installs';
 import { byName, catalogTarget, chartTarget, installTarget, markOf, isHub, sourceLabel, type InstalledRelease, type Outline, type Where } from './model';
 import { homesFor, releaseRow } from './origin';
 import type { Fact } from './outlines';
@@ -74,7 +75,9 @@ function sorted(rows: readonly Row[], columns: readonly Column[]) {
 
 export function ChartComparison({ context }: { readonly context: CustomPageContextV1 }) {
   const { plugin, route: { params }, connections, setParams, openPage } = context, compared = useCompared(context), { where } = compared, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState<Column>();
-  const picks = useMemo(() => picksIn(params.charts), [params.charts]), allowed = useMayAsk(plugin, charts, picks), { held, again } = useBeside(plugin, charts, picks, allowed), { id = '' } = compared;
+  const picks = useMemo(() => picksIn(params.charts), [params.charts]), allowed = useMayAsk(plugin, charts, picks), { held: found, again } = useBeside(plugin, charts, picks, allowed), { id = '' } = compared;
+  const told = useInstalled(plugin, charts, picks.flatMap(pick => { const key = readKey(pick), { versions, turn } = found[key] ?? {}; return versions && turn ? [{ key, pick, versions, turn }] : []; }));
+  const held = useMemo(() => Object.fromEntries(Object.entries(found).map(([key, one]) => [key, one.versions && one.turn ? { ...one, versions: withInstalled(one.versions, one.turn, told[key]) } : one])), [found, told]);
   const releases = useMemo(() => picks.flatMap(pick => (held[readKey(pick)]?.versions?.releases ?? []).map(release => releaseRow(id, pick.name, release))), [picks, held, id]);
   // A column that is read further asks for no more.
   const key = JSON.stringify(pairsOf(releases)), pairs = useMemo(() => JSON.parse(key) as ReturnType<typeof pairsOf>, [key]);
