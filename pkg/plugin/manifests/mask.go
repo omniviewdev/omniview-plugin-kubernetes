@@ -1,6 +1,7 @@
 package manifests
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -33,6 +34,11 @@ const (
 
 	maxName = 253
 )
+
+// ByContentOf is the end of a name where the files have more than one content for it.
+func ByContentOf(n int) string { return fmt.Sprintf("-<digest %d>", n) }
+
+var contentMark = regexp.MustCompile(`-<(?:other )?digest(?: [0-9]+)?>`)
 
 // Masker applies the rules. A closed one tells no value.
 type Masker struct {
@@ -105,10 +111,11 @@ func (m Masker) show(r *rule, value any) (string, bool) {
 	if r == nil || m.Closed {
 		return "", false
 	}
-	if text, ok := value.(string); ok && strings.HasSuffix(text, "digest>") {
-		name := strings.TrimSuffix(strings.TrimSuffix(text, ByContent), ByOther)
-		_, ok = m.show(r, name)
-		return text, ok && name != text
+	if text, ok := value.(string); ok && strings.Contains(text, "digest") {
+		if name := contentMark.ReplaceAllString(text, ""); name != text {
+			_, ok = m.show(r, name)
+			return text, ok
+		}
 	}
 	if r.show != nil {
 		return r.show(value)

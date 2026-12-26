@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -266,6 +267,7 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	}
 	out.Owner = ownerOf(found)
 	tells := maskerOf(found)
+	said := manifests.Normal(b.whole()) // With every name as it is: this is what a match is judged by.
 	b.Fields, _ = l.names.cut(b.whole(), true)
 	stated, live := manifests.Normal(b.Fields), numbered(found.Object)
 	if live == nil {
@@ -273,16 +275,29 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		return out
 	}
 	if ref.whole {
-		stated, b.Fields = homeless(stated), homeless(b.Fields)
+		said, stated, b.Fields = homeless(said), homeless(stated), homeless(b.Fields)
 	}
 	live = manifests.Own(live)
+	slips, unlisted, checked := l.slips(ctx, b, stated, live)
+	// The names are judged as they are, letter by letter. How a difference is written is a matter of the view below, which cannot make a match of it.
+	if manifests.Explained(b.id(), said, live, l.defaultsOf(ctx, b)) {
+		switch out.Fields, out.More = slips, unlisted; {
+		case len(slips) != 0:
+			out.State = differs
+		case !checked:
+			out.State = noSchema
+		default:
+			out.State = matches
+		}
+		return out
+	}
+	out.State = differs
 	is, earlier := l.names.cut(live, false)
-	whole := is
 	list := differences(tells, b, stated, is)
 	out.Fields, out.More = list.fields, list.more
 	if earlier {
 		// Such a name counts as another one here, and only where the files name the object.
-		whole, _ = l.names.cut(live, true)
+		whole, _ := l.names.cut(live, true)
 		all := differences(tells, b, stated, whole)
 		out.Renamed = len(all.fields)+all.more > len(list.fields)+list.more
 	}
@@ -291,18 +306,9 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		applied, _ = l.names.cut(applied, false)
 	}
 	extra := extras(tells, b, stated, is, applied, manifests.WritersOf(found.Object), l.defaultsOf(ctx, b))
-	slips, unlisted, checked := l.slips(ctx, b, stated, live)
-	if len(out.Fields)+out.More+len(extra.fields)+extra.more == 0 && !out.Renamed && !manifests.Explained(b.id(), stated, whole, l.defaultsOf(ctx, b)) {
-		// Nobody can say what it is, so it is no match.
+	if len(out.Fields)+out.More+len(extra.fields)+extra.more == 0 && !out.Renamed {
+		// Nobody can say what it is.
 		extra.fields = append(extra.fields, map[string]any{"path": "*", "change": manifests.HasMore, "hidden": true})
-	}
-	switch {
-	case len(slips)+len(out.Fields)+out.More+len(extra.fields)+extra.more != 0 || out.Renamed:
-		out.State = differs
-	case !checked:
-		out.State = noSchema
-	default:
-		out.State = matches
 	}
 	out.Fields, out.More = append(append(slips, out.Fields...), extra.fields...), out.More+extra.more+unlisted
 	return out
@@ -444,32 +450,47 @@ func ownerOf(object *unstructured.Unstructured) string {
 	return ""
 }
 
-// cutter shortens the digests of generated names, in the files and in live objects alike. What is left says that there was one, so that
-// a name without a digest stays another name.
+// cutter shortens the digests of generated names, in the files and in live objects alike. What is left says that there was one, and which
+// where the files have several of one name, so that no two names become the same.
 type cutter struct {
 	names *strings.Replacer
-	// stems are the names of the files that have a digest, without it.
-	stems map[string]bool
-	// own are the texts of the files that look like a name with a digest, and are what somebody wrote.
+	// stems are the names of the files that have a digest, without it, and how many digests each has.
+	stems map[string]int
+	// own are the names in the files that look like one with a digest, and are what somebody wrote.
 	own map[string]bool
 }
 
+// inText is each name in a text, such as one in an address.
+var inText = regexp.MustCompile(`[a-z0-9.-]+`)
+
 func newCutter(objects []built) cutter {
-	var pairs []string
-	stems, own := map[string]bool{}, map[string]bool{}
+	digests := map[string][]string{}
 	for _, b := range objects {
-		if parts := digested.FindStringSubmatch(b.Full); parts != nil {
-			pairs = append(pairs, b.Full, parts[1]+manifests.ByContent)
-			stems[parts[1]] = true
+		if parts := digested.FindStringSubmatch(b.Full); parts != nil && !slices.Contains(digests[parts[1]], b.Full) {
+			digests[parts[1]] = append(digests[parts[1]], b.Full)
 		}
 	}
-	c := cutter{strings.NewReplacer(longestFirst(pairs)...), stems, own}
+	var pairs []string
+	c := cutter{stems: map[string]int{}, own: map[string]bool{}}
+	for stem, all := range digests {
+		c.stems[stem] = len(all)
+		for i, full := range all {
+			mark := manifests.ByContent
+			if len(all) > 1 {
+				mark = manifests.ByContentOf(i + 1)
+			}
+			pairs = append(pairs, full, stem+mark)
+		}
+	}
+	c.names = strings.NewReplacer(longestFirst(pairs)...)
 	var walk func(any)
 	walk = func(value any) {
 		switch v := value.(type) {
 		case string:
-			if digested.MatchString(v) && c.names.Replace(v) == v {
-				own[v] = true
+			for _, name := range inText.FindAllString(c.names.Replace(v), -1) {
+				if digested.MatchString(name) {
+					c.own[name] = true
+				}
 			}
 		case []any:
 			for _, inner := range v {
@@ -504,18 +525,22 @@ func (c cutter) cut(fields map[string]any, apart bool) (map[string]any, bool) {
 	walk = func(value any) any {
 		switch v := value.(type) {
 		case string:
-			if now := c.names.Replace(v); now != v {
-				return now
-			}
-			parts := digested.FindStringSubmatch(v)
-			if parts == nil || c.own[v] {
-				return value
-			}
-			known := c.stems[parts[1]]
-			if other = other || known; known && !apart {
-				return parts[1] + manifests.ByContent
-			}
-			return parts[1] + manifests.ByOther
+			return inText.ReplaceAllStringFunc(c.names.Replace(v), func(name string) string {
+				parts := digested.FindStringSubmatch(name)
+				if parts == nil || c.own[name] {
+					return name
+				}
+				digests := c.stems[parts[1]]
+				switch {
+				case digests == 0 && name != v:
+					return name // A part of a text that is about none of these objects.
+				case digests == 1:
+					if other = true; !apart {
+						return parts[1] + manifests.ByContent
+					}
+				}
+				return parts[1] + manifests.ByOther
+			})
 		case []any:
 			out := make([]any, len(v))
 			for i := range v {
