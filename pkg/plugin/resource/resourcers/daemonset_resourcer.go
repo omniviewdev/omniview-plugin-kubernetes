@@ -55,6 +55,7 @@ func (d *DaemonSetResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
+			Cancellation: sdkaction.CancellationDetach,
 			Confirmation: rolloutRestartConfirmation(),
 		},
 		{
@@ -239,6 +240,9 @@ func (d *DaemonSetResourcer) streamRestart(
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				told := rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)
+				if ds.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
+					told.Message = waitsForDeletes
+				}
 				select {
 				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: told}:
 					diagnostic.told = told

@@ -56,6 +56,7 @@ func (s *StatefulSetResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
+			Cancellation: sdkaction.CancellationDetach,
 			Confirmation: rolloutRestartConfirmation(),
 		},
 		{
@@ -277,6 +278,9 @@ func (s *StatefulSetResourcer) streamRestart(
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				told := rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", false)
+				if sts.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
+					told.Message = waitsForDeletes
+				}
 				select {
 				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventProgress, Data: progress, Activity: told}:
 					diagnostic.told = told

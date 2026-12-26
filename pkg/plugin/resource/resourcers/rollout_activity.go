@@ -48,6 +48,8 @@ func rolloutActivity(kind, name string, updated, ready, current, desired, readyP
 const (
 	// reasonStalled is the word for work that is held up and that nobody holds: a host tells of it.
 	reasonStalled = "Stalled"
+	// waitsForDeletes is said of a restart whose controller replaces a Pod only once somebody deleted it.
+	waitsForDeletes = "Waits for you to delete the Pods"
 	// progressDeadlineExceeded is the reason that Kubernetes gives a rollout which made no progress in time.
 	progressDeadlineExceeded = "ProgressDeadlineExceeded"
 )
