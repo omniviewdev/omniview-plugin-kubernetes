@@ -32,6 +32,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 // api is an API server that stores what it is sent. It does so little of what the real one does that a test of what
@@ -139,6 +140,20 @@ func inNoNamespace(kind string) bool {
 	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || kind == "Node" || kind == "StorageClass" || kind == "IngressClass" || strings.HasSuffix(kind, "WebhookConfiguration")
 }
 
+// seen counts what is sent for the run of an action, as the client of a connection does.
+type seen struct{ base http.RoundTripper }
+
+func (s seen) RoundTrip(req *http.Request) (*http.Response, error) {
+	harmless, err := writeoutcome.Harmless(req)
+	if err == nil && !harmless {
+		_, err = writeoutcome.Sending(req.Context())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.base.RoundTrip(req)
+}
+
 func newAPI(t *testing.T) *api {
 	a := &api{t: t, objects: make(map[string]map[string]any), watchers: make(map[chan event]string)}
 	a.closed, a.close = context.WithCancel(context.Background())
@@ -149,6 +164,7 @@ func newAPI(t *testing.T) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.Transport = seen{client.Transport}
 	a.access = host.Access{Config: config, Client: client}
 	return a
 }

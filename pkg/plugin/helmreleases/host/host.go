@@ -35,6 +35,7 @@ type Facts interface {
 }
 
 // Access is the login of the connection for work that outlives one request: its transport has no limit for a body or a time.
+// The transport of Client counts each write for the run that its context names, as it is handed out (package writeoutcome).
 type Access struct {
 	Config *rest.Config
 	Client *http.Client

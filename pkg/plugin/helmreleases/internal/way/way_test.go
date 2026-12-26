@@ -61,6 +61,9 @@ func TestWhatAPlanCanSend(t *testing.T) {
 		{"POST", "/api/v1/namespaces/shop/services/x/proxy/apis/authentication.k8s.io/v1/selfsubjectreviews", "{}", false},
 		{"GET", "/api/v1/namespaces/shop/pods/x/exec?command=rm", "", false},
 		{"GET", "/api/v1/nodes/n/proxy/run", "", false},
+		{"GET", "/clusters/api/v1/x/api/v1/nodes/n/proxy/run", "", false},
+		{"GET", "/clusters/api/v1/x" + objects, "", true},
+		{"GET", "/api/v1/namespaces/shop/services/x/proxy/api/v1/query", "", false},
 		{"POST", "/api/v1/namespaces/shop/pods/x/proxy/x?dryRun=All", "", false},
 		{"CONNECT", objects, "", false},
 	} {
