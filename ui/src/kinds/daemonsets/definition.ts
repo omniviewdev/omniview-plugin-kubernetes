@@ -117,6 +117,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     // reach are the ones on the nodes that hold a pod of it, as Logs has them: the nodes it is meant to run on and the ones that run a pod it is not meant to have.
     useSections: workloadSections('DaemonSet', workloadProblem({
       kind: 'DaemonSet',
+      row: daemonSetRow,
       wanted: (_spec, status) => count(member(status, 'desiredNumberScheduled')) ?? 0,
       broken: (_spec, status) => (count(member(status, 'numberReady')) ?? 0) < (count(member(status, 'desiredNumberScheduled')) ?? 0) || (count(member(status, 'numberUnavailable')) ?? 0) > 0,
       faults: () => undefined,

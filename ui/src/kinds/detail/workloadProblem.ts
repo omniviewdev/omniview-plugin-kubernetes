@@ -9,6 +9,7 @@ import { problemsNow, type PodProblems } from '../../pod/overview/problems';
 import { useDue } from '../../pod/overview/usePodProblems';
 import type { KindSections, KindSectionsInput, Resolve } from '../definition';
 import { count, member, objects, text } from '../object';
+import type { KindStatus } from '../status';
 import { podDefinition } from '../pods/definition';
 import { authorityIssue, useKindSource } from '../useKindRows';
 
@@ -28,6 +29,8 @@ export type WorkloadShape = {
   readonly wanted: (spec: unknown, status: unknown) => number;
   /** Whether some of them are not there or not right. */
   readonly broken: (spec: unknown, status: unknown) => boolean;
+  /** The row its list shows of it: whether its state word is a fault is known before its Pods are read. */
+  readonly row: (host: HostRecord) => { readonly status: KindStatus | undefined };
   /** The conditions of the object that may be faults. */
   readonly faults: (conditions: readonly ConditionInput[] | undefined) => readonly ConditionInput[] | undefined;
 };
@@ -160,20 +163,24 @@ function PodsRead({ pluginID, connection, namespace, of, read }: Read<Pods> & { 
   const { target, collection } = useKindSource(podDefinition, { pluginID, connectionID: connection, scope });
   const { data, state } = collection;
   const denied = authorityIssue(target.error) === 'denied' || (state.phase === 'denied' && state.error?.code !== 'UNAUTHORIZED');
+  // A list that is empty while it loads says nothing yet.
+  const unread = data?.length === 0 && (state.phase === 'loading' || state.phase === 'idle');
   useEffect(() => {
-    const said = denied ? 'denied' : data;
+    const said = denied ? 'denied' : unread ? undefined : data;
     if (said !== undefined) {
       read(of, said);
     }
-  }, [denied, data, of, read]);
+  }, [denied, unread, data, of, read]);
   return null;
 }
 
 function EventsRead({ pluginID, record, of, read }: Read<readonly SignalEventRow[]> & { readonly pluginID: string; readonly record: HostRecord }) {
-  const { events } = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events', enabled: true });
+  const { events, phase } = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events', enabled: true });
   useEffect(() => {
-    read(of, events);
-  }, [events, of, read]);
+    if (phase !== 'loading' && phase !== 'idle') {
+      read(of, events);
+    }
+  }, [events, phase, of, read]);
   return null;
 }
 
@@ -214,8 +221,20 @@ function useReads<T>(): readonly [ReadonlyMap<string, T>, (of: string, value: T)
   return [all, read];
 }
 
+/** How many rows of Pods a faulted workload will have, as far as its status says: none while a rollout only replaces its Pods, which its state word says too. */
+function rowsToCome(role: KindStatus['role'] | undefined, wanted: number, status: unknown): number {
+  const updated = count(member(status, 'updatedReplicas')) ?? count(member(status, 'updatedNumberScheduled')) ?? wanted;
+  if ((role !== 'error' && role !== 'attention') || updated < wanted) {
+    return 0;
+  }
+
+  // A Job counts what failed; the others, what is not ready.
+  const absent = count(member(status, 'failed')) ?? wanted - (count(member(status, 'readyReplicas')) ?? count(member(status, 'numberReady')) ?? 0);
+  return Math.min(Math.max(absent, 1), SHOWN) + (absent > SHOWN ? 1 : 0);
+}
+
 /** The `useSections` of a kind that makes Pods: the table of what is wrong, first on the page. */
-export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape): (input: KindSectionsInput) => KindSections {
+export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadShape): (input: KindSectionsInput) => KindSections {
   return function useWorkloadProblem({ pluginID, shown, resolve }) {
     const body = shown?.record.body;
     const metadata = member(body, 'metadata');
@@ -225,6 +244,9 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     const spec = member(body, 'spec');
     const status = member(body, 'status');
     const unwell = shown !== undefined && broken(spec, status);
+    // A Deployment whose rollout is under way says so in its conditions, and is not yet faulted by what is missing.
+    const rolling = objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Progressing' && condition.status === 'True' && condition.reason !== 'NewReplicaSetAvailable') === true;
+    const places = unwell && !rolling ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
 
     const of = shown === undefined ? '' : JSON.stringify([shown.route.connection, namespace, name, uid]);
     const [answer, readPods] = useRead<Pods>(of);
@@ -294,7 +316,9 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     const sections = useMemo(() => {
       const refused = missing && events !== undefined ? latestOf(events.filter(({ severity, reason }) => severity === 'warning' && reason === 'FailedCreate')) : undefined;
       const conditions = faults(conditionInputs(member(status, 'conditions')));
-      const explained = failing.length > 0 || refused !== undefined || conditions?.some(({ type, status: is }) => type === 'ReplicaFailure' && is === 'True') === true;
+      // Until the Pods (and, where there are none, the events) are read, the rows to come hold their places: nothing moves when they arrive.
+      const reading = places > 0 && (answer === undefined || (missing && events === undefined));
+      const explained = reading || failing.length > 0 || refused !== undefined || conditions?.some(({ type, status: is }) => type === 'ReplicaFailure' && is === 'True') === true;
       const rest_ = failing.length > SHOWN ? [rest(failing.slice(SHOWN))] : [];
       const problems: Problem[] = [
         ...(denied ? [{ key: 'denied', word: 'Forbidden', role: 'attention' as const, subject: podDefinition.nouns.other, detail: 'You may not list Pods in this namespace.' }] : []),
@@ -303,12 +327,16 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
         ...(refused === undefined ? [] : [{ key: 'refused', word: refused.reason, role: 'error' as const, subject: kind, detail: refusal(refused.message), note: refused.message, at: refused.at }]),
         ...conditionProblems(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions)).map((problem) => (problem.word === 'FailedCreate' ? { ...problem, detail: refusal(problem.detail) } : problem)),
       ];
+      for (let at = problems.length; reading && at < places; at += 1) {
+        problems.push({ key: `reading:${String(at)}`, word: 'Reading', role: 'progress', subject: '' });
+      }
+
       // A Pod's name is told apart by its end.
-      const headings = failing.length > 0 ? { of: problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit', ofWidth: 300 }
+      const headings = failing.length > 0 || reading ? { of: reading || problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit', ofWidth: 300 }
         : refused === undefined && !denied ? CONDITION_HEADINGS : { of: 'Object', figure: 'Since' };
       const section = problemSection(problems, headings);
       return section === undefined ? [] : [section];
-    }, [denied, missing, events, status, failing, shownPods, namespace, words, kubelet, resolve]);
+    }, [denied, missing, places, answer, events, status, failing, shownPods, namespace, words, kubelet, resolve]);
     const layer = !asking || shown === undefined ? undefined : createElement(
       Fragment,
       null,

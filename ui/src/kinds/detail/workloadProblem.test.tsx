@@ -12,21 +12,22 @@ import { useKindSource } from '../useKindRows';
 
 import { hostRecord } from '../testing';
 
-const read = vi.hoisted(() => ({ none: [] as unknown[], pods: [] as unknown[], heard: [] as unknown[], lines: {} as Record<string, readonly string[]>, denied: { pods: false, logs: false } }));
+const read = vi.hoisted(() => ({ none: [] as unknown[], pods: [] as unknown[], heard: [] as unknown[], lines: {} as Record<string, readonly string[]>, denied: { pods: false, logs: false }, unread: false, broken: [] as boolean[] }));
 // The page's own listing of a workload's Pods (usage, rollout) is not what is under test here.
 vi.mock('./useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof import('@omniviewdev/runtime/ui/v2')>()),
-  useSignalEvents: ({ enabled }: { enabled: boolean }) => ({ events: enabled ? read.heard : [] }),
+  useSignalEvents: ({ enabled }: { enabled: boolean }) => ({ events: enabled ? read.heard : [], phase: enabled ? 'ready' : 'idle' }),
 }));
 vi.mock('../useKindRows', async (importActual) => ({
   ...(await importActual<typeof import('../useKindRows')>()),
-  useKindSource: vi.fn(() => ({ target: { error: null }, collection: { data: read.denied.pods ? read.none : read.pods, state: { phase: read.denied.pods ? 'denied' : 'ready' } } })),
+  useKindSource: vi.fn(() => ({ target: { error: null }, collection: { data: read.denied.pods || read.unread ? read.none : read.pods, state: { phase: read.denied.pods ? 'denied' : read.unread ? 'loading' : 'ready' } } })),
 }));
 vi.mock('../../pod/logs/target', async (importActual) => ({
   ...(await importActual<typeof import('../../pod/logs/target')>()),
-  openPodExcerpt: vi.fn(({ name }: { name: string }) => {
-    let lines = read.lines[name]?.map((text, seq) => ({ seq, text, source: '', origin: 'program' })) ?? [];
+  openPodExcerpt: vi.fn(({ name, previous }: { name: string; previous: boolean }) => {
+    const unreadable = read.broken.includes(previous);
+    let lines = unreadable ? [] : read.lines[name]?.map((text, seq) => ({ seq, text, source: '', origin: 'program' })) ?? [];
     return {
       read: () => {
         const taken = lines;
@@ -34,7 +35,7 @@ vi.mock('../../pod/logs/target', async (importActual) => ({
         return { lines: taken, held: 0 };
       },
       subscribe: () => () => undefined,
-      getSnapshot: () => (read.denied.logs ? { state: 'failed', cause: { failureClass: 'FORBIDDEN' }, sources: [] } : { state: 'ended', sources: [] }),
+      getSnapshot: () => (read.denied.logs || unreadable ? { state: 'failed', cause: { failureClass: read.denied.logs ? 'FORBIDDEN' : 'INTERNAL' }, sources: [] } : { state: 'ended', sources: [] }),
       close: async () => undefined,
     };
   }),
@@ -80,6 +81,8 @@ beforeEach(() => {
   read.heard = [];
   read.lines = {};
   read.denied = { pods: false, logs: false };
+  read.unread = false;
+  read.broken = [];
   vi.mocked(openPodExcerpt).mockClear();
   vi.mocked(useKindSource).mockClear();
 });
@@ -97,9 +100,55 @@ describe('a broken workload says why', () => {
     ]);
     expect(section.columns[1]).toMatchObject({ header: 'Pod' });
     expect(section.columns[1]!.cell(section.rows[0])).toEqual({ kind: 'ref', text: 'web-7d9-aaa', to: { href: 'Pod/web-7d9-aaa' } });
-    // The container waits to start again: its last run's log is the one before.
-    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => [asked.name, asked.container, asked.previous, asked.follow])).toEqual([['web-7d9-aaa', 'app', true, false]]);
+    // The container waits to start again: the log under its name is still that of its last run.
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => [asked.name, asked.container, asked.previous, asked.follow])).toEqual([['web-7d9-aaa', 'app', false, false]]);
     expect(vi.mocked(useKindSource).mock.calls.at(-1)![1]).toMatchObject({ connectionID: expect.any(String), scope: { kind: 'oneOf', namespaces: ['shop'] } });
+  });
+
+  // A log before the current one is not served by every cluster, and is gone once the node has collected it.
+  it.each([
+    ['the run before, where the log under the name cannot be read', [false], [false, true], 'panic: no database url'],
+    ['that the line could not be read, where neither log can', [false, true], [false, true], 'The last log line could not be read.'],
+  ])('says of a container that waits %s', (_, broken, asked, line) => {
+    read.pods = [pod('web-7d9-aaa')];
+    read.lines = { 'web-7d9-aaa': ['panic: no database url'] };
+    read.broken = broken;
+
+    expect(problem(sections(deployment()))!.rows[0]!.detail).toBe(`Exit 1 \u00b7 5 restarts \u00b7 ${line}`);
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([call]) => call.previous)).toEqual(asked);
+  });
+
+  it('reads the run before once the container runs again, and nothing else: its new run says nothing of the crash', () => {
+    // Running again seconds after a crash.
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:05:00Z') });
+    read.pods = [pod('web-7d9-aaa', { phase: 'Running', containerStatuses: [{ ...crashing, state: { running: { startedAt: '2026-01-01T00:04:55Z' } }, lastState: { terminated: { exitCode: 1, finishedAt: '2026-01-01T00:04:50Z' } } }] })];
+    read.broken = [true];
+
+    expect(problem(sections(deployment()))!.rows[0]!.detail).toBe('Exit 1 \u00b7 5 restarts \u00b7 The last log line could not be read.');
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([call]) => call.previous)).toEqual([true]);
+    vi.useRealTimers();
+  });
+
+  it('holds the places of its Pod rows from the status while the Pods are read, so that nothing moves when they are', () => {
+    read.pods = [pod('web-7d9-aaa'), pod('web-7d9-bbb')];
+    read.unread = true;
+    const page = sections(deployment());
+
+    expect(problem(page)!.rows.map(({ word, subject }) => [word, subject])).toEqual([['Reading', ''], ['Reading', '']]);
+    expect(problem(page)!.columns[1]).toMatchObject({ header: 'Pod' });
+
+    read.unread = false;
+    act(() => {
+      page.show(deployment());
+    });
+
+    expect(problem(page)!.rows.map(({ subject }) => subject)).toEqual(['web-7d9-aaa', 'web-7d9-bbb']);
+  });
+
+  it('holds no place while a rollout is under way: its Pods are only being replaced', () => {
+    read.unread = true;
+
+    expect(problem(sections(deployment({ replicas: 3, readyReplicas: 1, availableReplicas: 1, updatedReplicas: 1, conditions: [] })))).toBeUndefined();
   });
 
   it('shows three Pods and counts the others by their reasons', () => {

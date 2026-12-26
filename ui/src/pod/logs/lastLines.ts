@@ -22,11 +22,14 @@ type LastLineSubject = {
   readonly name: string;
   readonly container: string;
   readonly previous: boolean;
+  /** Whether the log of the run before may hold the same run, and is asked when this one cannot be read. */
+  readonly instead: boolean;
 };
 
 const MOST = 1000;
 const NONE: ReadonlyMap<string, string> = new Map();
 const DENIED = 'You may not read the logs of this Pod.';
+const UNREAD = 'The last log line could not be read.';
 
 /** A Pod as a page holds it, and what is wrong with it (`podProblems`). */
 export type WrongPod = { readonly record: HostRecord; readonly found: PodProblems };
@@ -40,9 +43,10 @@ function subjectOf({ record, found }: WrongPod): LastLineSubject | undefined {
     return undefined;
   }
 
-  // While it waits to start again or runs again, what it wrote last is in the log of the run before.
-  const previous = stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
-  return { key: JSON.stringify([metadata.uid, container]), end: stopped.restartCount, record, name: metadata.name ?? '', container, previous };
+  // Once it runs again, the run that crashed is the one before. Until then its log is the current one; not every cluster serves a previous log, and a node collects them.
+  const previous = stopped.state?.running !== undefined;
+  const instead = !previous && stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
+  return { key: JSON.stringify([metadata.uid, container]), end: stopped.restartCount, record, name: metadata.name ?? '', container, previous, instead };
 }
 
 /** The problems of each Pod, with what its stopped container wrote last in that container's row once it is read. */
@@ -56,37 +60,61 @@ export function useCrashWords(plugin: string, pods: readonly WrongPod[]): readon
 }
 
 /** Reads the last line of one container and tells it, until it is closed. */
-function lastLine(plugin: string, { record, name, container, previous }: LastLineSubject, tell: (line: string) => void): () => void {
-  const session = openPodExcerpt({ plugin, record, name, container, previous, follow: false });
-  let said: string | undefined;
-  let framed: string | undefined;
-  const take = () => {
-    for (let batch = session.read(MOST); ; batch = session.read(MOST)) {
-      for (const line of batch.lines) {
-        const text = readable(line.text);
-        if (line.origin === 'system' || text.trim() === '') {
-          continue;
+function lastLine(plugin: string, { record, name, container, previous, instead }: LastLineSubject, tell: (line: string) => void): () => void {
+  const closes: (() => void)[] = [];
+  const read = (before: boolean, unread: boolean) => {
+    const session = openPodExcerpt({ plugin, record, name, container, previous: before, follow: false });
+    let said: string | undefined;
+    let framed: string | undefined;
+    let missed = false;
+    const take = () => {
+      for (let batch = session.read(MOST); ; batch = session.read(MOST)) {
+        for (const line of batch.lines) {
+          const text = readable(line.text);
+          if (line.origin === 'system' || text.trim() === '') {
+            continue;
+          }
+
+          framed = text;
+          if (!FRAME.test(text)) {
+            said = text;
+          }
         }
 
-        framed = text;
-        if (!FRAME.test(text)) {
-          said = text;
-        }
+        if (batch.held === 0) break;
       }
 
-      if (batch.held === 0) break;
-    }
+      const last = said ?? framed;
+      if (last !== undefined) {
+        tell(last);
+        return;
+      }
 
-    const last = said ?? framed ?? (stateOf(session.getSnapshot(), false) === 'denied' ? DENIED : undefined);
-    if (last !== undefined) {
-      tell(last);
-    }
+      const snapshot = session.getSnapshot();
+      const state = stateOf(snapshot, false);
+      if (state === 'denied') {
+        tell(DENIED);
+      } else if (!missed && (state === 'failed' || (unread && snapshot.state === 'ended'))) {
+        missed = true;
+        if (instead && !before) {
+          read(true, true);
+        } else {
+          tell(UNREAD);
+        }
+      }
+    };
+    const leave = session.subscribe(take);
+    closes.push(() => {
+      leave();
+      void session.close().catch(() => undefined);
+    });
+    take();
   };
-  const leave = session.subscribe(take);
-  take();
+  read(previous, false);
   return () => {
-    leave();
-    void session.close().catch(() => undefined);
+    for (const close of closes) {
+      close();
+    }
   };
 }
 
