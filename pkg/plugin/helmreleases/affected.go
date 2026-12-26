@@ -8,7 +8,7 @@ const affectedAction = "helm.release.affected"
 func affectedDescriptor() sdkaction.Descriptor {
 	never := false
 	return sdkaction.Descriptor{
-		ID: affectedAction, Group: "inspection", Order: 115, Label: "Read what a plan affects", Description: "Say which other objects feel the change of a plan. Nothing is changed, and no value is told.",
+		ID: affectedAction, Group: "inspection", Order: 160, Label: "Read what a plan affects", Description: "Say which other objects feel the change of a plan. Nothing is changed, and no value is told.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 30,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 		ParamsSchema: sdkaction.Schema{
