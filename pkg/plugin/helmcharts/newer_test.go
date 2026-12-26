@@ -4,9 +4,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
@@ -14,6 +18,7 @@ import (
 	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
@@ -139,6 +144,104 @@ func TestARegistryIsComparedOnlyWithTagsThatSomebodyListed(t *testing.T) {
 	versions := l.must(versionsAction, map[string]any{"source": "oci:" + host + "/x", "name": "web"})
 	require.Equal(t, "oci://"+host+"/x", versions["address"])
 	require.EqualValues(t, 1, asked.Load())
+}
+
+// A restart takes nothing that a person saw: what a registry listed last is still there, with its age, and asks nobody.
+func TestWhatARegistryListedIsThereAfterARestart(t *testing.T) {
+	l := newLab(t)
+	folder := t.TempDir()
+	open := func() (*os.Root, error) { return os.OpenRoot(folder) }
+	l.more = []Registry{{ID: "oci:ghcr.test/x", Address: "oci://ghcr.test/x"}}
+	const web = "oci://ghcr.test/x/web"
+	read := time.Now().Add(-50 * time.Hour).Truncate(time.Second)
+	first := newTags(open)
+	first.keep(web, listed{Versions: []string{"1.1.0", "1.0.0"}, At: read})
+	for i := range maxKnown - 1 {
+		first.keep(fmt.Sprint("oci://ghcr.test/x/other", i), listed{Versions: slices.Repeat([]string{"1.0.0"}, maxTags+1), At: read.Add(time.Hour)})
+	}
+
+	l.module.tags = newTags(open)
+	registry := l.must(newerAction, running([3]string{"web", "1.0.0", "3"}))["sources"].([]any)[0].(map[string]any)
+	require.Equal(t, []string{"1.1.0 minor true"}, column(registry["installed"], "newest", "step", "has"))
+	at, err := time.Parse(time.RFC3339, registry["fetched"].(string))
+	require.NoError(t, err)
+	require.True(t, at.Equal(read))
+	require.Len(t, l.module.tags.known[tagKey("oci://ghcr.test/x/other1")].Versions, maxTags)
+
+	l.module.tags.keep("oci://ghcr.test/x/one-more", listed{Versions: []string{"1.0.0"}, At: time.Now()})
+	require.Len(t, l.module.tags.known, maxKnown)
+	require.NotContains(t, l.module.tags.known, tagKey(web), "the oldest goes")
+	stored, err := os.ReadFile(filepath.Join(folder, "helm-versions.json"))
+	require.NoError(t, err)
+	require.NotContains(t, string(stored), "ghcr.test", "an address can have a token in it")
+
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "helm-versions.json"), []byte(`{"version":1,"items":{"a"`), 0o600))
+	damaged := newTags(open)
+	versions, _ := damaged.held(web)
+	require.Nil(t, versions)
+	damaged.keep(web, listed{Versions: []string{"1.0.0"}, At: read})
+	again := newTags(open)
+	versions, _ = again.held(web)
+	require.Len(t, versions, 1)
+}
+
+// What a registry listed goes with the source, a time of the future is none, and two windows lose nothing of each other.
+func TestWhatIsKeptOfARegistryEndsWithIt(t *testing.T) {
+	folder := t.TempDir()
+	open := func() (*os.Root, error) { return os.OpenRoot(folder) }
+	one, other := newTags(open), newTags(open)
+	old := listed{Versions: []string{"1.0.0"}, At: time.Now().Add(-time.Hour)}
+	one.held("oci://a.test/x/web") // Both have read the file before the other wrote.
+	other.held("oci://a.test/x/web")
+	one.keep("oci://a.test/x/web", old)
+	other.keep("oci://b.test/x/web", old)
+	one.keep("oci://c.test/x/web", listed{Versions: []string{"1.0.0"}, At: time.Now().Add(time.Hour)})
+	has := func(reference string) bool { versions, _ := newTags(open).held(reference); return versions != nil }
+	require.Equal(t, []bool{true, true, false}, []bool{has("oci://a.test/x/web"), has("oci://b.test/x/web"), has("oci://c.test/x/web")})
+	newTags(open).only([]string{"oci:b.test/x"})
+	require.Equal(t, []bool{false, true}, []bool{has("oci://a.test/x/web"), has("oci://b.test/x/web")})
+}
+
+func TestAListThatCannotBeReadRemovesNothing(t *testing.T) {
+	l := newLab(t)
+	old := listed{Versions: []string{"1.0.0"}, At: time.Now().Add(-time.Hour)}
+	l.module.tags.keep("oci://a.test/x/web", old)
+	has := func() bool {
+		_, err := l.module.configured()
+		require.NoError(t, err)
+		versions, _ := l.module.tags.held("oci://a.test/x/web")
+		return versions != nil
+	}
+	l.part = true
+	require.True(t, has())
+	l.part = false
+	require.False(t, has())
+}
+
+func TestTheSourceOfARevisionIsOfNoOtherOne(t *testing.T) {
+	folder := t.TempDir()
+	open := func() (*os.Root, error) { return os.OpenRoot(folder) }
+	New(nil, open).TookFrom(2, "uid-a", host.Home{ID: "repo:mine", Mark: "m"})
+	m := New(nil, open)
+	require.Equal(t, host.Home{ID: "repo:mine", Mark: "m"}, m.Origin(2, "uid-a"))
+	require.Empty(t, m.Origin(3, "uid-a"))
+	require.Empty(t, m.Origin(2, "uid-b"))
+	m.TookFrom(4, "uid-c", host.Home{})
+	require.Empty(t, m.Origin(4, "uid-c"))
+}
+
+// The source of an install is known by its address, and not guessed by the name of the chart.
+func TestTheSourceOfAChartIsFoundByItsAddress(t *testing.T) {
+	l := newLab(t)
+	l.source("lab", "https://charts.lab.test", meta("web", "1.0.0"))
+	l.more = []Registry{{ID: "oci:ghcr.test/x", Address: "oci://ghcr.test/x"}, {ID: "oci:ghcr.test/x/y", Address: "oci://ghcr.test/x/y"}}
+	home := func(ref host.ChartRef, kept string) string { return l.module.Home(ref, kept).ID }
+	require.Equal(t, "repo:lab", home(host.ChartRef{Repository: "lab", Chart: "web"}, ""))
+	require.Empty(t, home(host.ChartRef{Repository: "lab", Mark: "of another address", Chart: "web"}, ""))
+	require.Equal(t, "oci:ghcr.test/x/y", home(host.ChartRef{Reference: "oci://ghcr.test/x/y/web"}, ""))
+	require.Empty(t, home(host.ChartRef{Reference: "oci://ghcr.test/z/web"}, ""))
+	require.Equal(t, "repo:lab", home(host.ChartRef{Repository: "org", Hub: true}, "repo:lab"))
+	require.Empty(t, home(host.ChartRef{Repository: "lab", Hub: true}, ""))
 }
 
 func TestInstalledChartsAreNamedWhole(t *testing.T) {

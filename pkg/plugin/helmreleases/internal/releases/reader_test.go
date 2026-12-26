@@ -18,6 +18,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -199,4 +200,39 @@ func next(t *testing.T, w *Watch) string {
 		out = append(out, word)
 	}
 	return strings.Join(out, ", ")
+}
+
+// The source is that of the record which holds the revision, and says nothing until that is deployed.
+func TestAReleaseHasTheSourceOfItsDeployedRecord(t *testing.T) {
+	server := kubetest.InMemory(t)
+	from := connected(t, server.Config)
+	from.Origins = func(revision int, uid string) host.Home {
+		return map[string]host.Home{"2 uid-2": {ID: "repo:mine", Mark: "m"}, "3 uid-3": {ID: "repo:other", Mark: "n"}}[fmt.Sprint(revision, " ", uid)]
+	}
+	put := func(revision int, status string) { server.Put(fixture("shop", revision, status)) }
+	origin := func() string {
+		rows, err := New(from, inSecrets).List(t.Context(), Scope{})
+		if err != nil || len(rows) != 1 {
+			t.Fatal(rows, err)
+		}
+		detail, err := New(from, inSecrets).Describe(t.Context(), "shop", "checkout")
+		if err != nil || detail.From != rows[0].From || detail.History[0].From != rows[0].From {
+			t.Fatalf("the list says %v, and the page %v (%v)", rows[0].From, detail.From, err)
+		}
+		return rows[0].From.ID
+	}
+	put(2, "deployed")
+	if got := origin(); got != "repo:mine" {
+		t.Fatal(got)
+	}
+	put(3, "failed") // An upgrade from another source that did not work.
+	if got := origin(); got != "" {
+		t.Fatal(got)
+	}
+	server.Delete("shop", "sh.helm.release.v1.checkout.v3")
+	server.Delete("shop", "sh.helm.release.v1.checkout.v2")
+	put(2, "deployed") // The release was removed and made anew, or it is of another cluster.
+	if got := origin(); got != "" {
+		t.Fatal(got)
+	}
 }

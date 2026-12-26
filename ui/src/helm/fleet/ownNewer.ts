@@ -10,7 +10,7 @@ import { newerIn, pairKey, pairsOf } from './newer';
 import type { FleetRow } from './rows';
 import { useOffers } from './sources';
 
-type Release = Pick<FleetRow, 'namespace' | 'name' | 'chart' | 'version' | 'app' | 'revision' | 'status' | 'firstDeployed'>;
+type Release = Pick<FleetRow, 'namespace' | 'name' | 'chart' | 'version' | 'app' | 'revision' | 'status' | 'firstDeployed' | 'origin'>;
 const nowhere: readonly HeldIn[] = [], none: readonly Release[] = [];
 /** What a person holds of the releases of one connection. `isFree`: it is known that nobody holds it. `holdLine`: what the page of a release says of it. `deployed`: the newest revision that is deployed of the release on the page, read now. It ends a hold that a later upgrade ended while no page saw it, also when a failed one stands over it since. */
 export function useOwnHolds(plugin: string, connection: string | undefined, deployed: readonly Release[] = none) {
@@ -25,7 +25,7 @@ export function useOwnHolds(plugin: string, connection: string | undefined, depl
 }
 /** The newer charts of the releases of one connection, as the indexes on this machine have them. One question for all of them, to the plugin alone: no source and no cluster is asked. Nothing newer is told of one that a person holds, or while that is not known. */
 export function useNewer(plugin: string, connection: string | undefined, releases: readonly Release[]): (release: Release) => Newer | undefined {
-  const { chosenFor } = useChoices(plugin), kube = useServerVersion(plugin, connection), { isFree } = useOwnHolds(plugin, connection);
+  const { chosenFor } = useChoices(plugin, useMemo(() => connection ? releases.map(release => ({ ...release, cluster: connection })) : [], [releases, connection])), kube = useServerVersion(plugin, connection), { isFree } = useOwnHolds(plugin, connection);
   // A list gives other rows each time that a Pod changes. What is asked is the same for as long as the charts are.
   const found = useMemo(() => { const pairs = pairsOf(releases.map(release => ({ ...release, kube }))); return { pairs, key: pairs.map(pairKey).join('\n') }; }, [releases, kube]);
   const [{ pairs, key }, keep] = useState(found);

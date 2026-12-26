@@ -3,7 +3,8 @@ import type { ChartLook } from '../look';
 import { INSTALL_PAGE } from '../releases';
 import { compareVersions } from '../fleet/semver';
 import type { Choice } from '../views/choice';
-import type { Params } from '../views/facts';
+import { originOf } from '../record';
+import type { Params, ReleaseRow } from '../views/facts';
 import { grantIds, type Grant } from '../views/operations';
 
 // A chart by its one identity, the pages about it, and what the plugin answers of it. An answer that is not what was asked for is none.
@@ -122,7 +123,7 @@ export type Fits = 'yes' | 'no' | 'unstated' | 'unknown';
 const fitsOf = (field: unknown): Fits => oneOf(field, 'yes', 'no', 'unstated') ?? 'unknown';
 export type ChartVersion = { readonly version: string; readonly app?: string | undefined; readonly kube?: string | undefined; readonly fits: Fits; readonly created?: string | undefined; readonly deprecated: boolean; readonly installed: number };
 /** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
-export type InstalledRelease = { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined };
+export type InstalledRelease = Pick<ReleaseRow, 'firstDeployed' | 'origin'> & { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly revision?: number | undefined };
 export type ChartVersions = { readonly state: SourceState; readonly hub?: HubFacts | undefined; /** What the newest version says of itself. */ readonly icon?: string | undefined; readonly sources: readonly string[]; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
@@ -130,7 +131,7 @@ export function versionsOf(body: unknown): ChartVersions | undefined {
   return {
     state, installs, hub: hubFactsOf(fields.hub), address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
-    releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion) } : undefined; }),
+    releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion), revision: count(item.revision) || undefined, firstDeployed: instant(item.firstDeployed), origin: originOf(item.from) } : undefined; }),
   };
 }
 export const byName = (a: InstalledRelease, b: InstalledRelease) => a.name.localeCompare(b.name) || a.namespace.localeCompare(b.namespace);

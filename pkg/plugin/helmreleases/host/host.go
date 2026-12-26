@@ -76,12 +76,23 @@ type Package struct {
 	Repository string
 }
 
+// Home is a source by its id, and by a mark that tells its address from another one under the same name. It is empty for a
+// chart of no source.
+type Home struct{ ID, Mark string }
+
 // Charts fetches charts with the logins that the Helm client of this machine has. No login is in an answer or an error.
 // An error that is an sdk error can be printed.
 type Charts interface {
 	Chart(ctx context.Context, ref ChartRef) (Package, error)
 	// KeepSource puts the repository of a chart of Artifact Hub into the list of sources, once its install starts.
-	KeepSource(name, address, chart, version string) error
+	// It answers the id of the source.
+	KeepSource(name, address, chart, version string) (id string, _ error)
+	// Home answers the source that a chart comes from. kept is what KeepSource answered of one of Artifact Hub.
+	Home(ref ChartRef, kept string) Home
+	// TookFrom remembers the source of a revision, by the uid of the object that holds its record. Origin answers it, or
+	// nothing for one that Omniview did not make.
+	TookFrom(revision int, uid string, home Home)
+	Origin(revision int, uid string) Home
 }
 
 // Connection is one login to one cluster.

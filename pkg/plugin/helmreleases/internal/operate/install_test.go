@@ -552,6 +552,7 @@ func TestAnInstallFromArtifactHubKeepsItsSourceWhenItStarts(t *testing.T) {
 	run = l.does(plan)
 	expect(t, run["state"] == succeeded, false)
 	expect(t, l.kept, []string{"org https://charts.org.test web 2.0.0"})
+	expect(t, l.originOf(1), "repo:org")
 
 	l = newInstallLab(t, nil) // Something else has the name since. The run is refused, and leaves nothing.
 	plan = ofHub(l)

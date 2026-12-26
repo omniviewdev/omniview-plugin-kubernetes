@@ -2,6 +2,7 @@ package operate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,6 +77,8 @@ type api struct {
 	// kept are the sources that were kept, and unkept has that fail.
 	kept   []string
 	unkept error
+	// origins are the sources of revisions, by their number and the uid of their record.
+	origins map[string]host.Home
 
 	closed context.Context
 	close  context.CancelFunc
@@ -198,11 +201,33 @@ func (a *api) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error
 	return a.charts(ref)
 }
 
-func (a *api) KeepSource(name, address, chart, version string) error {
+func (a *api) KeepSource(name, address, chart, version string) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.kept = append(a.kept, name+" "+address+" "+chart+" "+version)
-	return a.unkept
+	return "repo:" + name, a.unkept
+}
+
+func (a *api) Home(ref host.ChartRef, kept string) host.Home {
+	if kept == "" && ref.Repository == "" { // No source has it.
+		return host.Home{}
+	}
+	return host.Home{ID: cmp.Or(kept, "repo:"+ref.Repository), Mark: "m"}
+}
+
+func (a *api) TookFrom(revision int, uid string, home host.Home) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.origins == nil {
+		a.origins = make(map[string]host.Home)
+	}
+	a.origins[strconv.Itoa(revision)+" "+uid] = home
+}
+
+func (a *api) Origin(revision int, uid string) host.Home {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.origins[strconv.Itoa(revision)+" "+uid]
 }
 
 func (a *api) Operate(ctx context.Context, work func(context.Context, host.Access)) error {

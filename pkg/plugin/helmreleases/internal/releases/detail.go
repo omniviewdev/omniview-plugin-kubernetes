@@ -10,6 +10,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
@@ -280,7 +281,7 @@ func (r *Reader) reread(ctx context.Context, k Key, stored map[int]mark, before 
 		row, body := project(s, maxExpanded)
 		now.kept[revision] = Revision{Release: row, contents: contentsOf(texts, row, body)}
 	}
-	now.assemble()
+	now.assemble(r.origin)
 	return now, true, nil
 }
 
@@ -294,7 +295,7 @@ func contentsOf(texts *manifests.Documents, row Release, body []byte) contents {
 }
 
 // assemble puts the history of a detail together from its revisions.
-func (d *described) assemble() {
+func (d *described) assemble(origin func(row Release, at mark) host.Home) {
 	rows := make([]Revision, 0, len(d.kept))
 	size := 0
 	for _, row := range d.kept {
@@ -307,6 +308,10 @@ func (d *described) assemble() {
 		row, before := &rows[i], &rows[i+1]
 		row.Change = compare(row.contents, before.contents, before.Revision, &names)
 	}
+	for i := range rows {
+		rows[i].From = origin(rows[i].Release, d.stored[rows[i].Revision])
+	}
+	d.detail.From = rows[0].From
 	d.detail.templates = make(map[manifests.Object][]manifests.StoredTemplate)
 	for i := range rows {
 		if i < maxTemplated {
@@ -382,7 +387,7 @@ func (r *Reader) describe(ctx context.Context, k Key, known map[int]mark) (descr
 	for _, row := range newest(older, maxHistory-1) {
 		out.kept[row.Revision] = row
 	}
-	out.assemble()
+	out.assemble(r.origin)
 	return out, nil
 }
 

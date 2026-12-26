@@ -208,7 +208,9 @@ export type ChangeSet = {
   readonly withheld?: string | undefined;
   readonly unchanged?: readonly { readonly label: string; readonly value: Shown }[] | undefined;
 };
-export type Revision = {
+/** `origin`: the source that Omniview took the chart of this very revision from. */
+type Origins = { readonly origin?: { readonly id: string; readonly mark: string } | undefined };
+export type Revision = Origins & {
   readonly number: number; readonly status: HelmStatus; readonly at?: string | undefined;
   readonly chart?: string | undefined; readonly version?: string | undefined; readonly app?: string | undefined;
   /** Helm's own sentence about it. */
@@ -380,7 +382,7 @@ export type ReleaseViewProps = { readonly facts: ReleaseFacts; readonly act: Rel
 
 /** Another release under the same name and namespace, in the other kind of object that Helm can store releases in. */
 export type Twin = { readonly storage: string; readonly revision: number; readonly status: HelmStatus };
-export type ReleaseRow = ReleaseName & {
+export type ReleaseRow = ReleaseName & Origins & {
   readonly storage?: string | undefined; readonly also?: Twin | undefined;
   readonly key: string; readonly visual?: string | undefined;
   readonly revision: number; readonly status: HelmStatus; readonly note?: string | undefined; readonly updated?: string | undefined;

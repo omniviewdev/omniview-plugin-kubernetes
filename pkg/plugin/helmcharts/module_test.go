@@ -46,8 +46,10 @@ type lab struct {
 	installs Installs
 	cluster  string
 	more     []Registry
-	module   *Module
-	run      func(context.Context, *client, resource.ActionRequest) (resource.Value, error)
+	// part: the list of registries could not be read to the end.
+	part   bool
+	module *Module
+	run    func(context.Context, *client, resource.ActionRequest) (resource.Value, error)
 }
 
 func newLab(t testing.TB) *lab {
@@ -57,7 +59,7 @@ func newLab(t testing.TB) *lab {
 	} {
 		t.Setenv(name, value)
 	}
-	l.module = New(func() []Registry { return l.more })
+	l.module = New(func() ([]Registry, bool) { return l.more, !l.part }, nil)
 	l.run = Registration(resource.Registration[client]{}, l.module, Options[client]{
 		Installs: func(context.Context, *client, resource.AccessRoute) Installs { return l.installs },
 		Cluster:  func(context.Context, *client) string { return l.cluster },

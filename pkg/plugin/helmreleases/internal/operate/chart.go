@@ -105,7 +105,9 @@ type chartFacts struct {
 	digest, manifestDigest, signature string
 	// keep is the repository to keep when the plan starts: its name and its address.
 	keep, home string
-	from       identityOfChart
+	// asked is how a person chose it. A chart of the release itself was not chosen.
+	asked host.ChartRef
+	from  identityOfChart
 	described
 }
 
@@ -174,6 +176,7 @@ func (w *work) fetch() ([]byte, bool, error) {
 	}
 	asked := u.Source.ChartRef
 	asked.Hub, asked.Digest = u.Source.Kind == FromHub, u.Source.Digest
+	facts.asked = asked
 	found, err := u.charts.Chart(w.ctx, asked)
 	if err != nil {
 		return nil, false, err

@@ -260,7 +260,9 @@ func TestARegistryWithALogin(t *testing.T) {
 			id := "oci:" + strings.TrimPrefix(address, "oci://")
 			require.Equal(t, "login", w.do("", probeAction, map[string]any{"address": address})["cause"])
 			require.Equal(t, id, w.do("", addAction, map[string]any{"address": address, "name": "team", "untested": true})["id"])
-			require.Equal(t, []Registry{{id, "team", address}}, w.m.Registries())
+			registries, whole := w.m.Registries()
+			require.True(t, whole)
+			require.Equal(t, []Registry{{id, "team", address}}, registries)
 
 			checked := w.do(id, checkAction, map[string]any{"username": user, "password": secret})
 			require.Equal(t, helper == "", checked["storePlain"])
@@ -536,7 +538,8 @@ func TestARegistryInBothListsIsOne(t *testing.T) {
 	require.Equal(t, []string{"oci:ghcr.io/team"}, keysOf(list))
 	require.Equal(t, "ghcr", list["oci:ghcr.io/team"]["name"])
 	require.Equal(t, "helm", list["oci:ghcr.io/team"]["keptIn"])
-	require.Len(t, w.m.Registries(), 1)
+	registries, _ := w.m.Registries()
+	require.Len(t, registries, 1)
 	w.do("oci:ghcr.io/team", removeAction, nil)
 	require.Equal(t, []string{"oci:ghcr.io/team"}, keysOf(w.sources()), "the second entry of the file is still there")
 }

@@ -59,14 +59,22 @@ func (m *Module) newer(ctx context.Context, charts []wanted) (map[string]any, er
 	}
 	told := make([]any, len(sources))
 	for i, s := range sources {
-		found := make([]any, 0)
+		found, oldest := make([]any, 0), time.Time{}
 		for at, c := range charts {
 			if versions := m.known(s, c.name); versions != nil {
+				if s.registry() {
+					if _, read := m.tags.held(s.reference(c.name)); oldest.IsZero() || read.Before(oldest) {
+						oldest = read
+					}
+				}
 				found = append(found, look(versions, c, !s.registry()).answer(at, c.installed))
 			}
 		}
 		one := s.answer()
 		one["address"], one["installed"] = s.address, found
+		if !oldest.IsZero() { // A registry has no index. Its age is that of the oldest answer about one of these charts.
+			one["fetched"] = oldest.Format(time.RFC3339)
+		}
 		told[i] = one
 	}
 	return map[string]any{"sources": told}, nil
@@ -75,7 +83,8 @@ func (m *Module) newer(ctx context.Context, charts []wanted) (map[string]any, er
 // known are the versions of a chart that are on this machine, the newest first.
 func (m *Module) known(s searched, name string) []version {
 	if s.registry() {
-		return m.tags.held(s.reference(name))
+		versions, _ := m.tags.held(s.reference(name))
+		return versions
 	}
 	if s.index != nil {
 		if c := s.index.find(name); c != nil {
@@ -165,21 +174,6 @@ func look(versions []version, c wanted, described bool) offer {
 		out.step = minor
 	default:
 		out.step = patch
-	}
-	return out
-}
-
-// held answers the tags that somebody listed of a chart lately, or nil. Nobody is asked.
-func (t *tags) held(reference string) []version {
-	t.mu.Lock()
-	found, ok := t.known[reference]
-	t.mu.Unlock()
-	if !ok || len(found.versions) == 0 || time.Since(found.until) > tagsKept {
-		return nil
-	}
-	out := make([]version, len(found.versions))
-	for i, text := range found.versions {
-		out[i] = version{text: text}
 	}
 	return out
 }

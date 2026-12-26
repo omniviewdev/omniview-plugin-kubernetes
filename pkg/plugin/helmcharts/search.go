@@ -365,7 +365,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 			}
 		}
 		partial = found.partial
-		for _, text := range found.versions {
+		for _, text := range found.Versions {
 			list = append(list, version{text: text})
 		}
 	}
@@ -376,7 +376,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 			continue
 		}
 		counts[r.Version]++
-		releases = append(releases, map[string]any{"namespace": r.Namespace, "name": r.Name, "version": r.Version, "appVersion": r.App})
+		releases = append(releases, map[string]any{"namespace": r.Namespace, "name": r.Name, "version": r.Version, "appVersion": r.App, "revision": int64(r.Revision), "firstDeployed": r.First, "from": map[string]any{"source": r.From.ID, "mark": r.From.Mark}})
 	}
 	told := make([]any, 0, min(len(list), maxVersions))
 	for _, v := range list[:min(len(list), maxVersions)] {

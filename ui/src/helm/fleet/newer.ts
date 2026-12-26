@@ -73,11 +73,16 @@ export type Update = {
 type Asked = Pick<FleetRow, 'chart' | 'version' | 'app' | 'kube' | 'awaited'>;
 /** What a choice is of: a source and its address, because another source can take the name. */
 export const choiceId = ({ id, mark }: Pick<Source, 'id' | 'mark'>) => `${id} ${mark}`;
+/** Stands before what nobody chose: Omniview took the chart of the release from there. A person's choice stands also when it is gone. This one then says nothing, and the versions decide. */
+const TOOK = '~';
+export const tookId = (source: Pick<Source, 'id' | 'mark'>) => TOOK + choiceId(source);
+export const isByHand = (chosen: string | undefined) => chosen !== undefined && !chosen.startsWith(TOOK);
 /** What a person chose for a release: what that source has, or `gone` when it is no longer there or has the chart no more. */
 type Chosen = Offer | 'gone' | undefined;
 function chosenIn(offers: readonly Offer[], sources: readonly Source[], chosen: string | undefined): Chosen {
   if (chosen === undefined) return undefined;
-  const source = sources.find(item => choiceId(item) === chosen);
+  const source = sources.find(item => choiceId(item) === chosen || tookId(item) === chosen);
+  if (!source && !isByHand(chosen)) return undefined;
   return (source && offers.find(offer => offer.source === source.id)) ?? 'gone';
 }
 /** The sources that have the installed version. A registry tells only the number of it. */
@@ -129,11 +134,11 @@ export function updateOf(row: Asked, sources: readonly Source[], chosen?: string
   const verdict = (): Verdict => {
     if (from) return from.step;
     // The chosen source is there and cannot be read at the moment: the choice stands.
-    if (own === 'gone' && sources.some(source => source.state !== 'ready' && choiceId(source) === chosen)) return 'Unknown';
+    if (own === 'gone' && sources.some(source => source.state !== 'ready' && (choiceId(source) === chosen || tookId(source) === chosen))) return 'Unknown';
     if (why === 'Several sources') return candidates.some(isNewer) ? why : candidates.find(({ step }) => step !== 'Up to date')?.step ?? 'Up to date';
-    return (own === 'gone' ? offers.length > 0 : offers.some(isNewer)) ? 'Source?' : silent ? 'Unknown' : 'Not found';
+    return (own === 'gone' ? offers.length > 0 : offers.some(isNewer)) ? 'Source?' : silent || candidates.length ? 'Unknown' : 'Not found';
   };
-  return { verdict: verdict(), offers, from, chosen: from !== undefined && from === own, deprecated };
+  return { verdict: verdict(), offers, from, chosen: from !== undefined && from === own && isByHand(chosen), deprecated };
 }
 /** What is known of a chart in a registry that is no source: whether it has a tag of the installed version. */
 export const taggedOffer = (source: string, has: boolean): Offer => ({ source, label: sourceLabel(source), step: 'Unknown', deprecated: false, has, listed: false });
@@ -152,8 +157,8 @@ export function newerIn(sources: readonly Source[]) {
 }
 
 export type UpdateRow = FleetRow & Update;
-/** The source that a person chose for a release, as `choiceId` names it. */
-export type ChosenFor = (row: Pick<FleetRow, 'cluster' | 'namespace' | 'name' | 'chart'>) => string | undefined;
+/** The source that a person chose for a release, as `choiceId` names it, else the one that Omniview took it from (`tookId`). */
+export type ChosenFor = (row: Pick<FleetRow, 'cluster' | 'namespace' | 'name' | 'chart' | 'firstDeployed' | 'origin'> & { readonly revision?: number | undefined }) => string | undefined;
 /** The releases that have something to say, the largest step first. */
 export function updateRows(rows: readonly FleetRow[], sources: readonly Source[], chosenFor: ChosenFor, holdOf: HoldOf = nobody) {
   const answers = new Map<string, Update>();

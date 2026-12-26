@@ -40,7 +40,8 @@ func TestAnAddressOfAStrangerIsNeverPrivate(t *testing.T) {
 		_, err := FetchPublic(t.Context(), address, "1.0.0", "", "")
 		require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err), address)
 		if address != "https://169.254.169.254/latest" {
-			require.Error(t, KeepSource("x", address, "web", "1.0.0"), address)
+			_, err = KeepSource("x", address, "web", "1.0.0")
+			require.Error(t, err, address)
 		}
 	}
 	client, err := PublicClient()
@@ -123,7 +124,8 @@ func TestALaterInstallFetchesTheIndexOnceMore(t *testing.T) {
 		}}}, nil
 	}})
 	for _, version := range []string{"1.0.0", "2.0.0", "2.0.0"} {
-		require.NoError(t, KeepSource("good", "https://charts.good.test", "web", version))
+		_, err := KeepSource("good", "https://charts.good.test", "web", version)
+		require.NoError(t, err)
 		keeping.Wait()
 		index, ok, err := loadConfiguredIndex(t.Context(), sourceList.Own(nil)[0].Name)
 		require.NoError(t, err)

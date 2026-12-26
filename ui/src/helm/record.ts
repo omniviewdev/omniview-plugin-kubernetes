@@ -13,7 +13,7 @@ const notRead = {
   live: unknown('Its state is not read yet'), logs: unknown('Its logs are not read here'), change: unknown('What it changed is not read yet'),
 } as const;
 
-type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'comment' | 'unread' | 'by'>;
+type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'comment' | 'unread' | 'by' | 'origin'>;
 /** Why the record behind a label was not read. An answer from before there was such a word holds read records only. */
 function unreadOf({ payload, problem }: Fields): string | undefined {
   if (payload === undefined || payload === 'read' || payload === 'unreadable') return undefined;
@@ -30,20 +30,25 @@ function storedOf(fields: Fields): Stored | undefined {
   const unread = status === 'Not read' ? 'The record is not read yet' : unreadOf(fields);
   if (unread) return { number: revision, status, unread };
   const said = textOf(fields.description), note = said === 'Details withheld.' ? 'Withheld' : said;
-  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note, comment: textOf(fields.note), by: textOf(fields.by) };
+  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note, comment: textOf(fields.note), by: textOf(fields.by), origin: originOf(fields.from) };
 }
 const storageOf = (word: unknown) => word === 'configmap' ? 'ConfigMaps' : 'Secrets';
 function alsoOf(value: unknown): Twin | undefined {
   const fields = members(value), stored = fields && storedOf(fields);
   return stored && { storage: storageOf(fields.storage), revision: stored.number, status: stored.status };
 }
+/** The source of a chart, as the plugin names it. */
+export function originOf(value: unknown): { readonly id: string; readonly mark: string } | undefined {
+  const fields = members(value), id = textOf(fields?.source);
+  return id ? { id, mark: textOf(fields?.mark) ?? '' } : undefined;
+}
 export function rowOf(body: unknown, { key, visual }: { readonly key: string; readonly visual?: string }): ReleaseRow | undefined {
   const fields = members(body), metadata = members(fields?.metadata);
   const name = textOf(metadata?.name), namespace = textOf(metadata?.namespace);
   const stored = fields && storedOf(fields);
   if (!name || !namespace || !stored) return undefined;
-  const { number, status, at, chart, version, app, note, comment, unread } = stored;
-  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health) };
+  const { number, status, at, chart, version, app, note, comment, unread, origin } = stored;
+  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), origin, chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health) };
 }
 
 function refOf(item: Fields): ObjectRef | undefined {

@@ -40,7 +40,8 @@ func (x *execution) goBack(settled bool) (how, why string) {
 		return refused, text
 	}
 	back := newRun(x.from, p)
-	back.sees = x.sees
+	back.sees, back.charts = x.sees, x.charts
+	back.home = back.origin("")
 	x.change(func() { x.undo = back })
 	x.onStop(func(why error) { back.stop(why) })
 	func() {

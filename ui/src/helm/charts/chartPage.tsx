@@ -26,11 +26,11 @@ export function Chart({ context, objectVisual }: { readonly context: CustomPageC
   const versions = readyIn(listing), version = params.version ?? (versions && newestIn(versions.items)) ?? '';
   const { answer: reading, again: readAgain, stop: stopReading } = useAnswer(plugin, charts, 'helm.charts.read', useMemo(() => version && allowed ? { ...of, version } : undefined, [of, version, allowed]), contentsOf);
   const contents = readyIn(reading), digest = contents && (contents.manifestDigest ?? contents.digest);
-  const { chosenFor, choose } = useChoices(plugin), pairs = useMemo(() => versions?.releases.map(({ version: installed, app }) => ({ name, version: installed, app })) ?? [], [versions, name]);
+  const { chosenFor, choose } = useChoices(plugin, useMemo(() => id && versions ? versions.releases.map(({ name: release, ...rest }) => ({ ...rest, cluster: id, name: release, chart: name })) : [], [versions, id, name])), pairs = useMemo(() => versions?.releases.map(({ version: installed, app }) => ({ name, version: installed, app })) ?? [], [versions, name]);
   const { sources } = useOffers(plugin, pairs.length ? pairs : undefined);
   const origin = useMemo((): Origin => {
     if (ofHub) return { isChosen: () => false, standing: () => undefined, choose: () => Promise.resolve(undefined) };
-    const own = { id: source, address: versions?.address ?? '', mark: versions?.mark ?? '' }, rowOf = ({ namespace, name: release }: InstalledRelease) => ({ cluster: id ?? '', namespace, name: release, chart: name });
+    const own = { id: source, address: versions?.address ?? '', mark: versions?.mark ?? '' }, rowOf = ({ namespace, name: release, revision, firstDeployed, origin }: InstalledRelease) => ({ cluster: id ?? '', namespace, name: release, chart: name, revision, firstDeployed, origin });
     // A chart can be opened from a registry that is no source. What it has is what this page read.
     const all = sources && (sources.some(item => item.id === source) ? sources : [...sources, { ...own, label: sourceLabel(source), state: 'registry' as const, offers: new Map(pairs.map(pair => [pairKey(pair), taggedOffer(source, versions?.items.some(item => item.version === pair.version) === true)])) }]);
     const homeFor = (release: InstalledRelease) => all && homeAt({ name, version: release.version, app: release.app }, all, chosenFor(rowOf(release)), source);
