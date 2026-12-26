@@ -403,6 +403,12 @@ describe('the list', () => {
     pageOf(releases, { read: 'shop' });
     expect(new Set(reads(host.asked).map(item => JSON.stringify(item))).size).toBe(1);
     expect(reads(host.asked)[0]).toEqual([['shop'], [expect.stringMatching(/storefront|checkout/)]]);
+    // Its Pods alone can be refused. The row has a health then.
+    show(<i />);
+    host.asked = [];
+    answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'storefront', { health: { state: 'known', value: { word: 'degraded' }, refused: true } })] }));
+    pageOf(releases, { read: 'shop' });
+    expect(reads(host.asked)[0]).toEqual([['shop'], ['storefront']]);
     host.refreshed = [];
     await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh releases"]')!.click(); });
     expect(reads(host.refreshed)).toHaveLength(1);
@@ -689,6 +695,14 @@ describe('the page of a release', () => {
     expect(once(host.asked)).toContain('helm.release.live');
     await refresh();
     expect(once(host.refreshed)).toEqual(['helm.release.live']);
+    // A right can be missing for the Pods of a workload alone. Every object is followed then, and still nobody tells when the right comes back.
+    show(<i />);
+    host.asked = [];
+    host.answer = answering({ ...brokenAnswer, live: { ...live, refusedAt: old } } as never);
+    const pods = pageOf(release, of);
+    expect(pods).not.toContain('Live');
+    expect(pods).toContain(clock(old));
+    expect(once(host.asked)).toEqual(['helm.release.detail']);
     // A question with a login that was refused can start a program, so no opening asks it.
     refusedAs('unauthenticated');
     host.asked = [];

@@ -388,6 +388,8 @@ export type ReleaseViewProps = { readonly facts: ReleaseFacts; readonly act: Rel
 /** Another release under the same name and namespace, in the other kind of object that Helm can store releases in. */
 export type Twin = { readonly storage: string; readonly revision: number; readonly status: HelmStatus };
 export type ReleaseRow = ReleaseName & Origins & {
+  /** Something of it was refused, also where its health is known. */
+  readonly refused?: boolean | undefined;
   readonly storage?: string | undefined; readonly also?: Twin | undefined;
   readonly key: string; readonly visual?: string | undefined;
   readonly revision: number; readonly status: HelmStatus; readonly note?: string | undefined; readonly updated?: string | undefined;

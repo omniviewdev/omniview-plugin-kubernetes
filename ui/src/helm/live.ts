@@ -368,7 +368,8 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
 }
 
 const refused = ({ state }: Fields) => state === 'denied' || state === 'unauthenticated';
-const oldest = (body: unknown, of: (object: Fields) => boolean) => [...each(members(body)?.objects, object => of(object) ? instant(object.at) : undefined)].sort()[0];
+/** The answer says itself when a kind was refused that only tells something of an object, as the Pods of a workload. */
+const oldest = (body: unknown, of: (object: Fields) => boolean) => [instant(members(body)?.refusedAt), ...each(members(body)?.objects, object => of(object) ? instant(object.at) : undefined)].filter(at => at !== undefined).sort()[0];
 /** Since when nobody looked again at some object, of those that no watch tells about. A login that was refused is asked again only at a press: the question can start a program. */
 export const oldestRead = (body: unknown): string | undefined => oldest(body, object => object.state === 'denied' || (object.state === 'observed' && object.followed === false));
 /** Since when nobody asked again for something that was refused. */

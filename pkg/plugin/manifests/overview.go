@@ -236,6 +236,10 @@ func (v *Overview) judge(k Key, s *standing) bool {
 			s.health["pods"] = pods.object()
 		}
 	}
+	// The health does not say so where only a part of it was refused.
+	if pods.needs != "" || slices.ContainsFunc(live.Objects, func(o LiveObject) bool { return o.State == Denied }) {
+		s.health["refused"] = true
+	}
 	return !reflect.DeepEqual(before, s.health)
 }
 

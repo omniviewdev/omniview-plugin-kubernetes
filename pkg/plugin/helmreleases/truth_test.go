@@ -868,3 +868,35 @@ func TestAPodSaysWhichRevisionItIsOf(t *testing.T) {
 		t.Error("a value of the template left the plugin")
 	}
 }
+
+// A row can have a health although a kind that explains it is refused, and then the health is not what says so.
+func TestAListSaysThatSomethingInARowIsRefused(t *testing.T) {
+	for _, kind := range []string{"deployments", "pods", "replicasets"} {
+		t.Run(kind, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := kubetest.InMemory(t)
+				everyKind(server)
+				server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": oneDeployment}))
+				workload{server}.deployment("checkout", 1, 0, 1, 1, "ProgressDeadlineExceeded")
+				var allowed atomic.Bool
+				server.Deny = func(words string) bool { return !allowed.Load() && strings.HasPrefix(words, "list "+kind) }
+				p := testProviderOn(t, server.Config)
+				ctx, target := start(t, p)
+				target.Scope = resource.QueryScope{{Dimension: "namespace", Match: "any"}, {Dimension: "name", Match: "any"}}
+				target.Representation = healthFormat.ID
+				out := &page{}
+				follow(t, p, ctx, target, out)
+				out.until(t, `"refused":true`, "health")
+				allowed.Store(true)
+				time.Sleep(time.Minute)
+				if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); err != nil {
+					t.Fatal(err)
+				}
+				out.until(t, `"pods":{"state":"known"}`, "health")
+				if got := out.says("health"); strings.Contains(got, "refused") {
+					t.Errorf("still refused: %s", got)
+				}
+			})
+		})
+	}
+}

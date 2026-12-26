@@ -120,6 +120,18 @@ func (b *board) retry(i Interest) {
 	}
 }
 
+// refusedAt answers since when nobody asked again for a kind that was refused, and zero where none was.
+func (b *board) refusedAt() (oldest time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, t := range b.tables {
+		if t.state == tableDenied && (oldest.IsZero() || t.answered.Before(oldest)) {
+			oldest = t.answered
+		}
+	}
+	return oldest
+}
+
 func (b *board) drop(q cluster.Query) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
