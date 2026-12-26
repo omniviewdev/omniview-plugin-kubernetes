@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost } from '@omniviewdev/kit';
+import { LinkProvider, Markdown, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
@@ -69,6 +69,8 @@ function answer(answers: Readonly<Record<string, unknown>>) {
 }
 const refusal = (code: string, field?: string) => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: 'Refused' } } : {}) });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
+/** A long readme is drawn a part at a time, each after the one before, until no more comes. */
+const allParts = async () => { for (let drawn = -1; drawn !== document.querySelectorAll('section').length;) { drawn = document.querySelectorAll('section').length; await settle(); } };
 
 async function show(page: keyof typeof chartPages, given: Record<string, string>) {
   const opened: unknown[] = [], { Body } = chartPages[page];
@@ -111,6 +113,12 @@ beforeAll(() => {
   Element.prototype.scrollIntoView = () => undefined;
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
+// The kit loads the code that draws Markdown when the first text is there. On a busy machine that takes seconds, so it is here before a test begins.
+beforeAll(async () => {
+  render(<Markdown source="# Here" />);
+  while (!document.querySelector('h1')) await act(async () => { await new Promise(done => { setTimeout(done); }); });
+  cleanup();
+}, 60_000);
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; routes = []; refusing = ''; place.silent = false; connect.mockClear(); among(connection('work')); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
@@ -218,8 +226,6 @@ it('shows where a link of a readme leads, whatever its author says, and copies t
   const written = vi.fn(async (_text: string) => undefined);
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: written } } }));
   await show('helm-chart', web);
-  await vi.waitFor(() => { expect(document.querySelector('a[href="https://bad.test/x"]')).not.toBeNull(); });
-  await settle();
   const link = document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')!;
   expect(link.dataset.ovTip).toBe('https://bad.test/x');
   expect(fireEvent.click(link)).toBe(false);
@@ -232,10 +238,11 @@ it('shows where a link of a readme leads, whatever its author says, and copies t
 it('draws a long readme in parts, and says where it cuts one', async () => {
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `[a](https://bad.test/x "https://good.test")\n\n|a|b|\n|-|-|\n${'|a|b|\n'.repeat(70_000)}` } });
   await show('helm-chart', web);
-  await vi.waitFor(() => { expect(document.querySelectorAll('table').length).toBeGreaterThan(3); });
+  await allParts();
+  expect(document.querySelectorAll('table').length).toBeGreaterThan(3);
   await press('Show all as text');
   await press('Show formatted');
-  await vi.waitFor(() => { expect(document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')?.dataset.ovTip).toBe('https://bad.test/x'); });
+  expect(document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')?.dataset.ovTip).toBe('https://bad.test/x');
   expect(fireEvent.click(document.querySelector('a[href="https://bad.test/x"]')!)).toBe(false);
   await press('Show all as text');
   expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/\|a\|b\|\n$/);
