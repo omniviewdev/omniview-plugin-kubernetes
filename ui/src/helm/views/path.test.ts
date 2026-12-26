@@ -125,7 +125,7 @@ describe('the path of a release', () => {
   it('never puts a need whose read failed under the ones that are well', () => {
     const present = known({ state: { role: 'info' as const, label: 'Present' } }), own = Array.from({ length: 4 }, (_, i) => object('Secret', `own-${i}`, present));
     const quiet = Array.from({ length: 7 }, (_, i) => object('Deployment', `quiet-${i}`, known(ready())));
-    for (const [word, live] of [['No answer', { state: 'unknown', reason: 'timeout', word: 'No answer' }], ['Login expired', { state: 'unknown', reason: 'expired', word: 'Login expired' }], ['Pending', known({ state: { role: 'progress', label: 'Pending' } })]] as const) {
+    for (const [word, live] of [['No answer', { state: 'unknown', reason: 'timeout', word: 'No answer' }], ['Login not accepted', { state: 'unknown', reason: 'expired', word: 'Login not accepted' }], ['Pending', known({ state: { role: 'progress', label: 'Pending' } })]] as const) {
       const bad = object('Secret', 'bad', live as Member['live']), needs = [...own, bad];
       for (const users of [[web], quiet]) {
         const path = draw(facts([...users, ...needs]), needs.map(item => edge(users[0]!, item, 'needs')));

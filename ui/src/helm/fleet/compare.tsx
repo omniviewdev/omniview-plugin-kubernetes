@@ -97,7 +97,7 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
     return () => { window.clearTimeout(timer); };
   }, [settling, runs, count]); // eslint-disable-line react-hooks/exhaustive-deps
   const { last } = found, tick = useNow(newestOf([last?.at, a?.updated, b?.updated])), now = newestOf([fleet.now, tick])!;
-  const sideOf = (cluster: Cluster | undefined, row: FleetRow | undefined, gap: Gap | 'reading' | undefined, stored: Stored | undefined): Side => ({ kube: cluster?.kube ?? row?.kube, checking: health.checking || gap === 'reading' || (open && health.found.size === 0), reading: gap === 'reading' || (!gap && !stored && found.state === 'reading'), gap: gap === 'reading' ? undefined : gap, health: row && healthAt(health.found, row),
+  const sideOf = (cluster: Cluster | undefined, row: FleetRow | undefined, gap: Gap | 'reading' | undefined, stored: Stored | undefined): Side => ({ kube: cluster?.kube ?? row?.kube, checking: health.checking || gap === 'reading' || (open && !health.asked), reading: gap === 'reading' || (!gap && !stored && found.state === 'reading'), gap: gap === 'reading' ? undefined : gap, health: row && healthAt(health.found, row),
     // Until the records are read the list has what is known of the newest revision.
     stored: found.state !== 'ready' && row?.status === 'Deployed' ? { revision: row.revision, status: row.status, at: row.updated, chart: row.chart, version: row.version, app: row.app } : stored });
   const sides = [sideOf(of[0], a, gaps[0], last?.one), sideOf(of[1], b, gaps[1], last?.other)] as const;

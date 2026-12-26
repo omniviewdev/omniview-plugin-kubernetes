@@ -3,6 +3,7 @@ package helmreleases
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -320,6 +321,258 @@ func TestComingBackReadsEachObjectOnce(t *testing.T) {
 			if n := counts[fmt.Sprintf("get configmaps/c%d in payments metadata", i)]; n != 1 {
 				t.Errorf("c%d was read %d times: %v", i, n, counts)
 			}
+		}
+	})
+}
+
+// manyObjects is an open release of so many ConfigMaps.
+type manyObjects struct {
+	*testing.T
+	server *kubetest.Server
+	p      *provider
+	ctx    context.Context
+	target resource.ReadTarget
+	out    *page
+	close  context.CancelFunc
+}
+
+func openMany(t *testing.T, many int, deny func(string) bool) manyObjects {
+	server := kubetest.InMemory(t)
+	everyKind(server)
+	var manifest strings.Builder
+	for i := range many {
+		fmt.Fprintf(&manifest, "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: c%d}\n", i)
+		server.Object(fmt.Sprintf("/api/v1/namespaces/payments/configmaps/c%d", i), ofCheckout("ConfigMap", "v1", fmt.Sprintf("c%d", i), nil))
+	}
+	server.Deny = deny
+	server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": manifest.String()}))
+	p := testProviderOn(t, server.Config)
+	ctx, target := start(t, p)
+	target.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+	target.Representation = liveFormat.ID
+	m := manyObjects{T: t, server: server, p: p, ctx: ctx, target: target, out: &page{}}
+	own, cancel := context.WithCancel(ctx)
+	t.Cleanup(cancel)
+	m.close = cancel
+	follow(t, p, own, target, m.out)
+	return m
+}
+
+// once reads the release once, and answers how many records came and what they say.
+func (m manyObjects) once(format string) (int, string) {
+	m.Helper()
+	target := m.target
+	target.Representation = format
+	answer, err := m.p.Enumerate(m.ctx, resource.EnumerateRequest{Target: target})
+	if err != nil {
+		m.Fatal(err)
+	}
+	body, _ := json.Marshal(answer.Records)
+	return len(answer.Records), string(body)
+}
+
+// asked is how often the ConfigMaps were asked for since the last call, by name and by list.
+func (m manyObjects) asked() (names, lists int) {
+	synctest.Wait()
+	counts, _ := m.server.Requests()
+	for what, n := range counts {
+		if strings.HasPrefix(what, "get configmaps/c") {
+			names += n
+		} else if what == "list configmaps in payments metadata" {
+			lists += n
+		}
+	}
+	return names, lists
+}
+
+// What a person looks at inside of a release is no reason to ask again for all that was refused.
+func TestALookAtOneObjectAsksForNothingElse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := openMany(t, 30, func(words string) bool {
+			return strings.Contains(words, "configmaps/") || strings.HasPrefix(words, "list configmaps in payments")
+		})
+		m.out.until(t, "denied", "objects")
+		time.Sleep(time.Minute)
+		m.asked()
+		reference := m.p.from(m.target).reference(releases.Key{Namespace: "payments", Name: "checkout"})
+		for i := range 5 {
+			input, _ := resource.ValueFromNative(map[string]any{"revision": 1, "apiVersion": "v1", "kind": "ConfigMap", "name": fmt.Sprintf("c%d", i)})
+			if _, err := m.p.Action(m.ctx, resource.ActionRequest{Route: m.target.Route, Reference: reference, Action: manifestAction, Input: input}); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(time.Second)
+		}
+		if names, _ := m.asked(); names != 30 { // Once, because the refusal is a minute old.
+			t.Errorf("five looks read %d objects by name", names)
+		}
+	})
+}
+
+// A question with a login that expired can bring up a helper that opens a browser. So only a press asks it again.
+func TestALoginIsAskedAgainOnlyAtAPress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := kubetest.InMemory(t)
+		everyKind(server)
+		server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c0}\n---\n" + oneService}))
+		var asked atomic.Int32
+		p := testProviderOn(t, kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/configmaps/c0") || strings.Contains(r.URL.Path, "/services") {
+				asked.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = fmt.Fprint(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Unauthorized","code":401}`)
+				return
+			}
+			server.ServeHTTP(w, r)
+		})))
+		ctx, target := start(t, p)
+		target.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+		target.Representation = liveFormat.ID
+		m := manyObjects{T: t, server: server, p: p, ctx: ctx, target: target, out: &page{}}
+		follow(t, p, ctx, target, m.out)
+		m.out.until(t, "unauthenticated", "objects")
+		time.Sleep(time.Hour)
+		synctest.Wait()
+		asked.Store(0)
+		m.once(detailFormat.ID)
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if n := asked.Load(); n != 0 {
+			t.Errorf("an opening asked the login %d times", n)
+		}
+		m.once(liveFormat.ID)
+		synctest.Wait()
+		if asked.Load() == 0 {
+			t.Error("a press did not ask")
+		}
+	})
+}
+
+type noLogin struct{}
+
+func (noLogin) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("getting credentials: exec: executable login-helper failed with exit code 1")
+}
+
+// The program that makes the login can fail before any request is sent. That is no cluster that is away.
+func TestALoginThatNobodyCouldMakeIsRefused(t *testing.T) {
+	server := kubetest.InMemory(t)
+	server.Config.Wrap(func(http.RoundTripper) http.RoundTripper { return noLogin{} })
+	p := testProviderOn(t, server.Config)
+	ctx, target := start(t, p)
+	target.Scope = resource.QueryScope{{Dimension: "namespace", Match: "any"}, {Dimension: "name", Match: "any"}}
+	if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); resource.ErrorCode(err) != "UNAUTHORIZED" {
+		t.Errorf("a list says %v", err)
+	}
+}
+
+// Who asks once gets what is there now, also a moment after the page read it, and with nobody left to read it.
+func TestOneReadIsOfNow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := openMany(t, 3, nil)
+		m.out.until(t, "observed", "objects")
+		time.Sleep(3 * time.Second)
+		m.server.Object("/api/v1/namespaces/payments/configmaps/c0", nil)
+		if _, body := m.once(liveFormat.ID); !strings.Contains(body, "absent") {
+			t.Error("a deleted object is told as there")
+		}
+
+		m.server.Delete("payments", "sh.helm.release.v1.checkout.v1")
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		began := time.Now()
+		if n, _ := m.once(liveFormat.ID); n != 0 || time.Since(began) > time.Second {
+			t.Errorf("%d records of a release that is gone, after %v", n, time.Since(began))
+		}
+	})
+}
+
+func TestAPageThatClosesEndsNoOtherRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		slow := make(chan struct{})
+		var late atomic.Bool
+		m := openMany(t, 3, func(words string) bool {
+			if late.Load() && strings.Contains(words, "configmaps/") {
+				<-slow
+			}
+			return false
+		})
+		m.out.until(t, "observed", "objects")
+		time.Sleep(time.Minute)
+		late.Store(true)
+		done := make(chan int, 1)
+		go func() { n, _ := m.once(liveFormat.ID); done <- n }()
+		time.Sleep(time.Second)
+		m.close()
+		time.Sleep(time.Second)
+		close(slow)
+		if n := <-done; n != 1 {
+			t.Errorf("%d records", n)
+		}
+	})
+}
+
+// Many objects of one kind are one list of their metadata, and are read by name only where that is refused.
+func TestManyObjectsOfAKindAreListed(t *testing.T) {
+	for name, c := range map[string]struct {
+		many, others, names, lists int
+		refused                    bool
+	}{
+		"a few":                   {many: 20, names: 20},
+		"many":                    {many: 300, lists: 1},
+		"a list that is refused":  {many: 300, names: 300, lists: 1, refused: true},
+		"pages":                   {many: 700, lists: 2},
+		"a multitude beside them": {many: 30, others: 1500, names: 30, lists: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m := openMany(t, 0, func(words string) bool { return c.refused && words == "list configmaps in payments metadata" }) // Its kinds are known then.
+				var manifest strings.Builder
+				for i := range c.many {
+					fmt.Fprintf(&manifest, "---\napiVersion: v1\nkind: ConfigMap\nmetadata: {name: c%d}\n", i)
+					if i != 7 {
+						m.server.Object(fmt.Sprintf("/api/v1/namespaces/payments/configmaps/c%d", i), ofCheckout("ConfigMap", "v1", fmt.Sprintf("c%d", i), nil))
+					}
+				}
+				for i := range c.others {
+					m.server.Object(fmt.Sprintf("/api/v1/namespaces/payments/configmaps/a%d", i), ofCheckout("ConfigMap", "v1", fmt.Sprintf("a%d", i), nil))
+				}
+				m.asked()
+				m.server.Put(helmtest.Release("payments", "checkout", 2, "deployed", map[string]any{"manifest": manifest.String()}))
+				m.out.until(t, `"name":"c1"`, "objects")
+				m.out.until(t, "observed", "objects")
+				if names, lists := m.asked(); names != c.names || lists != c.lists {
+					t.Errorf("%d objects took %d reads by name and %d lists, want %d and %d", c.many, names, lists, c.names, c.lists)
+				}
+				told := m.out.says("objects")
+				if n := strings.Count(told, `"state":"observed"`); n != c.many-1 || strings.Count(told, `"state":"absent"`) != 1 {
+					t.Errorf("%d of %d objects are there", n, c.many)
+				}
+			})
+		})
+	}
+}
+
+// A cluster can take a connection and never answer.
+func TestAListOfReleasesEndsWithoutAnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := kubetest.InMemory(t)
+		everyKind(server)
+		hang := make(chan struct{})
+		defer close(hang)
+		server.Deny = func(string) bool { <-hang; return false }
+		p := testProviderOn(t, server.Config)
+		ctx, target := start(t, p)
+		target.Scope = resource.QueryScope{{Dimension: "namespace", Match: "any"}, {Dimension: "name", Match: "any"}}
+		ended := make(chan error, 1)
+		go func() { _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); ended <- err }()
+		select {
+		case err := <-ended:
+			if err == nil {
+				t.Error("it says that there are no releases")
+			}
+		case <-time.After(5 * time.Minute):
+			t.Error("it still waits after five minutes")
 		}
 	})
 }

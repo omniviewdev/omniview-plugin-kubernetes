@@ -162,7 +162,7 @@ func users(ctx context.Context, from cluster.Reader, client dynamic.Interface, q
 		return manifests.Listed{Objects: found.Items}
 	case apierrors.IsForbidden(err):
 		return manifests.Listed{Needs: "list " + q.String() + " in " + q.Namespace}
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		return manifests.Listed{Unread: "The cluster did not accept the login."}
 	case apierrors.IsNotFound(err):
 		return manifests.Listed{Unread: "The cluster does not serve " + q.String() + "."}

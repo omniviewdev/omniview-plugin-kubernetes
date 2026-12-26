@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -131,6 +130,12 @@ type answered struct {
 	err  error
 }
 
+// waiter waits since a turn of its session.
+type waiter struct {
+	next chan answered
+	turn int
+}
+
 // next has the session of an open release read it again, and answers where that comes. It is nil when there is none.
 func (r *Reader) next(k Key) <-chan answered {
 	r.mu.Lock()
@@ -138,7 +143,8 @@ func (r *Reader) next(k Key) <-chan answered {
 	for _, s := range r.sessions {
 		if s.key == k && s.read && s.rested.IsZero() {
 			next := make(chan answered, 1)
-			s.waiting = append(s.waiting, next)
+			s.waiting = append(s.waiting, waiter{next, s.turn})
+			s.interest = manifests.Asked
 			go s.poke() // It takes Reader.mu.
 			return next
 		}
@@ -161,14 +167,13 @@ type Session struct {
 	// live is nil while the session rests.
 	live   *manifests.Session
 	detail Detail
-	// opened says that somebody opened the release since the last answer.
-	opened atomic.Bool
-
-	// Of Reader.mu. rested is when it was told to rest, and read says that it answered once.
-	rested time.Time
-	read   bool
-	// waiting hears the next read that begins.
-	waiting []chan answered
+	// Of Reader.mu. interest is that of somebody since the last answer. rested is when it was told to rest, and read says that it answered once.
+	rested   time.Time
+	read     bool
+	interest manifests.Interest
+	// waiting hears the next read that begins. turn counts the turns of its reader.
+	waiting []waiter
+	turn    int
 }
 
 // OpenSession calls poke when Read can answer something new.
@@ -182,12 +187,13 @@ func (r *Reader) OpenSession(ctx context.Context, namespace, name string, poke f
 }
 
 // Touch says that somebody reads a release now. When its live state rests, it is followed again.
-func (r *Reader) Touch(namespace, name string) {
+func (r *Reader) Touch(namespace, name string, how manifests.Interest) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	k := Key{Namespace: namespace, Name: name}
 	for _, s := range r.sessions {
-		if s.key == k && s.read && s.rested.IsZero() && !s.opened.Swap(true) {
+		if s.key == k && s.read && s.rested.IsZero() && s.interest < how {
+			s.interest = how
 			go s.poke() // It takes Reader.mu.
 		}
 	}
@@ -248,9 +254,30 @@ func (s *Session) stop() {
 	}
 }
 
-func tell(waiting []chan answered, live Live, err error) {
-	for _, next := range waiting {
-		next <- answered{live, err}
+func tell(waiting []waiter, live Live, err error) {
+	for _, w := range waiting {
+		w.next <- answered{live, err}
+	}
+}
+
+// Turn begins a turn of who reads the session. Its end lets go of everybody who waited before it and heard nothing, because
+// there is no release to read any more: they look themselves.
+func (s *Session) Turn() (end func()) {
+	r := s.reader
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s.turn++
+	turn := s.turn
+	return func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		s.waiting = slices.DeleteFunc(s.waiting, func(w waiter) bool {
+			if w.turn >= turn {
+				return false
+			}
+			w.next <- answered{err: ErrResting}
+			return true
+		})
 	}
 }
 
@@ -261,7 +288,11 @@ func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
 	s.waiting = nil
 	s.reader.mu.Unlock()
 	live, err := s.now(ctx, record)
-	tell(waiting, live, err)
+	if ctx.Err() != nil {
+		tell(waiting, Live{}, ErrResting) // This reader leaves. The others do not.
+	} else {
+		tell(waiting, live, err)
+	}
 	return live, err
 }
 
@@ -282,8 +313,12 @@ func (s *Session) now(ctx context.Context, record bool) (Live, error) {
 		fresh = fresh || detail.UID != s.detail.UID || detail.Release != s.detail.Release
 		s.detail = detail
 	}
-	if s.opened.Swap(false) && !fresh {
-		s.live.Recheck()
+	s.reader.mu.Lock()
+	interest := s.interest
+	s.interest = 0
+	s.reader.mu.Unlock()
+	if !fresh {
+		s.live.Recheck(interest)
 	}
 	state, err := s.live.Read(ctx, s.detail.set(), fresh)
 	if err != nil {

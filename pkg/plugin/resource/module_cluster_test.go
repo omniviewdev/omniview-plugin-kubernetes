@@ -93,6 +93,11 @@ func TestAModuleReadsNoContentsItHasNoUseFor(t *testing.T) {
 		require.Equal(t, "login", object.GetName())
 		require.NotContains(t, fmt.Sprint(object.Object), "aHVudGVyMg")
 	}
+	page, next, err := c.Heads(t.Context(), cluster.Query{Kind: cluster.Kind{Resource: "configmaps"}, Namespace: "team"}, "")
+	require.NoError(t, err)
+	require.Empty(t, next)
+	require.Len(t, page, 1)
+	require.Equal(t, "login", page[0].Name)
 	workload, err := c.Get(t.Context(), cluster.Ref{Kind: cluster.Kind{Group: "apps", Resource: "deployments"}, Namespace: "team", Name: "web"})
 	require.NoError(t, err)
 	require.Contains(t, workload.Object, "status")

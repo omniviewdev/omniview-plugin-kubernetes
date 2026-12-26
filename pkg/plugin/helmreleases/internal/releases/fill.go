@@ -14,6 +14,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 // Rows come from the labels first. Payloads follow while somebody looks at a list: what changed and
@@ -171,7 +172,7 @@ func (r *Reader) fail(k Key, at mark, err error) {
 	switch {
 	case apierrors.IsForbidden(err):
 		payload, problem = PayloadDenied, problemDenied
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		payload, problem = PayloadLogin, problemLogin
 	}
 	r.lose(k, at, payload, problem)

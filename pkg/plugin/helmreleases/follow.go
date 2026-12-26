@@ -141,10 +141,15 @@ func (f *following) follow(ctx context.Context) error {
 	pause := time.Second
 	var failed, last time.Time
 	quick := 0
+	end := func() {}
 	for {
+		end()
 		keys, err := f.next(ctx, again, pause)
 		if err != nil {
 			return err
+		}
+		if f.session != nil {
+			end = f.session.Turn()
 		}
 		// The state is read after the rest, so the last one is always told.
 		if rest := time.Until(f.due); rest > 0 {

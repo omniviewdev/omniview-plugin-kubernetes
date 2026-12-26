@@ -127,7 +127,7 @@ func enumerateOpened(ctx context.Context, c *Client, target resource.ReadTarget)
 	if err != nil {
 		return resource.SourcePage{}, err
 	}
-	c.reader.Touch(k.Namespace, k.Name)
+	c.reader.Touch(k.Namespace, k.Name, interestIn(target.Representation))
 	page := resource.SourcePage{
 		Records:     []resource.Record{},
 		Coverage:    resource.Coverage{Kind: "complete"},

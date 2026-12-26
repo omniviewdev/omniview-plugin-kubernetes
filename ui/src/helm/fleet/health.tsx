@@ -51,7 +51,7 @@ const Checker = memo(function Checker({ plugin, id, only, names, turn, tell }: {
 });
 
 export type HealthCheck = {
-  readonly check: () => void; readonly checking: boolean;
+  readonly check: () => void; readonly checking: boolean; /** Somebody pressed already. */ readonly asked: boolean;
   /** What came of the last press for each cluster. */
   readonly found: ReadonlyMap<string, Checked>;
   /** Has to be on the page: it reads. */
@@ -101,7 +101,7 @@ export function useHealthCheck(plugin: string, clusters: readonly Checkable[], s
     return [[id, last?.turn === asked.turn ? last : late ? { state: 'slow', releases: none } : { ...(last ?? { releases: none }), state: 'reading' }]];
   })), [asked, here, told, late]);
   const waiting = asked.of.filter(id => { const state = found.get(id)?.state; return state === 'reading' || state === 'slow'; });
-  return { check, checking: waiting.length > 0, found, readers: waiting.map(id => <Checker key={`${id} ${asked.turn}`} plugin={plugin} id={id} only={here.get(id)?.only} names={here.get(id)?.names} turn={asked.turn} tell={tell} />) };
+  return { check, checking: waiting.length > 0, asked: asked.turn > 0, found, readers: waiting.map(id => <Checker key={`${id} ${asked.turn}`} plugin={plugin} id={id} only={here.get(id)?.only} names={here.get(id)?.names} turn={asked.turn} tell={tell} />) };
 }
 /** Of how many clusters with releases on the page the health is not known, or not of all of them. */
 export const uncheckedIn = (found: HealthCheck['found'], clusters: readonly Cluster[]) => clusters.filter(({ id, rows }) => rows.length > 0 && found.get(id)?.state !== 'ready').length;

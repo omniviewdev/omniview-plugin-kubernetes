@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { oldestRead } from './live';
 import { runOf } from './operations';
 import { OLD_AFTER } from './record';
-import { follows, inNamespaces, once, oneIn, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
+import { follows, inNamespaces, once, oneIn, openingOf, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
 import { isBroken, readingOf, type Snapshot } from './snapshot';
 import { denied, known, unknown, type Asked, type Connection, type Known, type ReleaseRow, valueOf } from './views/facts';
 
@@ -122,7 +122,7 @@ export function useAllowed(wide: ReleaseBinding | undefined, instead: readonly s
   const refused = first.state.phase === 'denied' && !isExpired(first.state);
   const again = useMemo(() => wide && refused && follows(wide) ? once(wide) : undefined, [wide, refused]);
   const second = useAnswer(again, fields, reach);
-  const none = refused && (!again || second.state.phase === 'denied');
+  const none = refused && (!again || (second.state.phase === 'denied' && !isExpired(second.state)));
   const narrow = none && wide?.scope[0].match === 'any' && instead.length ? instead : undefined;
   const own = useMemo(() => wide && narrow ? inNamespaces(wide, narrow) : undefined, [wide, narrow]);
   const third = useAnswer(own, fields, reach);
@@ -272,7 +272,9 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
     const at = oldestRead(records?.[0]?.record.body);
     setDoubted(at !== undefined && Date.now() - Date.parse(at) >= RECENT);
   }, [wanted, rows, records, key]);
-  const { refresh: revive, state: revival } = useAnswer(useMemo(() => (reviving || doubted) && binding ? once(binding) : undefined, [reviving, doubted, binding]), undefined, reach);
+  useBinding(useMemo(() => doubted && binding ? openingOf(binding) : undefined, [doubted, binding]));
+  const [pressed, setPressed] = useState(false);
+  const { refresh: revive, state: revival } = useAnswer(useMemo(() => (reviving || pressed) && binding ? once(binding) : undefined, [reviving, pressed, binding]), undefined, reach);
   const resting = lapsed && (quiet !== undefined || !(awake || (reviving && revival.phase === 'ready')));
   const broken = failed || reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (wanted && state.phase === 'ready' && (state.freshness === 'stale' || resting));
   const lost = useLost(broken, state.phase === 'ready', key);
@@ -302,7 +304,7 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
     return () => { window.removeEventListener('focus', look); document.removeEventListener('visibilitychange', look); };
   }, [old, asOf, refresh]);
   // What is followed comes by itself. A right that was refused does not, so a press asks for that.
-  const lookAgain = useCallback(() => { setDoubted(true); void revive().catch(() => undefined); }, [revive]), followed = wanted && live && !resting;
+  const lookAgain = useCallback(() => { setPressed(true); void revive().catch(() => undefined); }, [revive]), followed = wanted && live && !resting;
   return { answer, followed, refresh: followed ? lookAgain : refresh, refreshing: asking || (rows !== undefined && rows.length > 0 && state.phase === 'loading') };
 }
 

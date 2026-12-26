@@ -671,20 +671,34 @@ describe('the page of a release', () => {
     expect(document.querySelector('[aria-label="Refresh release"]')).toBeNull();
   });
 
-  it('does not call an answer about a missing right live, and asks for it again at an opening and at a press', async () => {
+  it('does not call an answer about a missing right live, has it asked for again at an opening, and asks for it at a press', async () => {
     const { live } = brokenAnswer, objects = live.objects as Record<string, unknown>[], old = '2026-12-23T19:00:00Z';
-    host.answer = answering({ ...brokenAnswer, live: { ...live, objects: [...objects, { apiVersion: 'v1', kind: 'Service', name: 'web', namespace: 'shop', id: '/Service//web', state: 'denied', needs: 'get services/web in shop', at: old }] } } as never);
-    const of = { namespace: 'shop', name: 'pull-broken' }, reads = (asked: readonly unknown[]) => asked.filter(item => (item as ReleaseBinding).representation === 'helm.release.live' && (item as ReleaseBinding).updates === 'none');
+    const refusedAs = (state: string) => { host.answer = answering({ ...brokenAnswer, live: { ...live, objects: [...objects.filter(({ kind }) => kind !== 'Service'), { apiVersion: 'v1', kind: 'Service', name: 'pull-broken', namespace: 'shop', id: '/Service//pull-broken', state, needs: 'get services/pull-broken in shop', reason: 'The cluster did not accept the login.', at: old }] } } as never); };
+    const of = { namespace: 'shop', name: 'pull-broken' }, once = (asked: readonly unknown[]) => [...new Set(asked.filter(item => (item as ReleaseBinding).updates === 'none').map(item => (item as ReleaseBinding).representation))];
+    refusedAs('denied');
     const page = pageOf(release, of);
     expect(page).not.toContain('Live');
     expect(page).toContain(clock(old));
     // What is followed beside it is still of now.
     expect(page).toContain('Degraded 0/1');
     expect(page).not.toContain('Was Degraded');
-    expect(reads(host.asked).length).toBeGreaterThan(0);
-    host.refreshed = [];
-    await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh release"]')!.click(); });
-    expect(reads(host.refreshed)).toHaveLength(1);
+    // The record is what a page reads that opens. The live state is what a person asks for.
+    expect(once(host.asked)).toEqual(['helm.release.detail']);
+    const refresh = async () => { host.asked = []; host.refreshed = []; await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh release"]')!.click(); }); };
+    await refresh();
+    expect(once(host.asked)).toContain('helm.release.live');
+    await refresh();
+    expect(once(host.refreshed)).toEqual(['helm.release.live']);
+    // A question with a login that was refused can start a program, so no opening asks it.
+    refusedAs('unauthenticated');
+    host.asked = [];
+    expect(pageOf(release, { ...of, tab: 'resources' })).toContain('Login not accepted');
+    act(() => { root.unmount(); });
+    root = createRoot(box);
+    host.asked = [];
+    pageOf(release, of);
+    expect(once(host.asked)).toEqual([]);
+    expect(document.querySelector('[aria-label="Refresh release"]')).not.toBeNull();
   });
 
   it('asks for the objects as it may ask for the record, and only for a release that is there', () => {
