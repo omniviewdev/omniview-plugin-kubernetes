@@ -94,8 +94,10 @@ describe('Debug container: the form', () => {
     const target = screen.getByRole('combobox', { name: 'Target container' });
     expect([...target.querySelectorAll('option')].map((option) => option.value)).toEqual(['app', 'proxy']);
     expect(target).toHaveValue('app');
-    expect(said()).toContain('It shares the Pod\u2019s network and can see the target\u2019s processes.');
-    expect(said()).toContain('It cannot be removed: it stays in the Pod until the Pod ends.');
+    expect(said()).toContain('shares the Pod\u2019s network and sees its processes.');
+    expect(said()).toContain('The debug container stays in the Pod until the Pod ends.');
+    // Only the consequence that cannot be undone stands as text.
+    expect(said()).not.toContain('A new container runs beside the target');
     expect(open).not.toHaveBeenCalled();
     expect(runAction).not.toHaveBeenCalled();
   });
@@ -108,6 +110,18 @@ describe('Debug container: the form', () => {
       result.current.container('proxy')?.onSelect();
     });
     expect(screen.getByRole('combobox', { name: 'Target container' })).toHaveValue('proxy');
+  });
+
+  it('starts nothing on Enter in the image: what it adds cannot be removed, so only the button does', async () => {
+    const { press } = mount();
+    await press();
+    await act(async () => {
+      for (const chord of [{}, { ctrlKey: true }, { metaKey: true }]) {
+        fireEvent.keyDown(image(), { key: 'Enter', ...chord });
+      }
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Debug cart-api' })).toBeInTheDocument();
   });
 
   it('opens the terminal in the press, on the object on screen, and then adds the container it named', async () => {
@@ -234,7 +248,7 @@ describe('Debug container: when it cannot be pressed', () => {
 
 describe('Debug container: access', () => {
   const access = () => screen.getByRole('combobox', { name: 'Access' });
-  const ROOT = 'Root: full control of the target\u2019s files, processes and secrets, and of every container that shares its processes, and can capture traffic.';
+  const ROOT = 'Root in this Pod: full control of the target\u2019s files, processes and secrets, and of every container that shares its processes; can capture traffic.';
 
   it('is restricted unless the person chooses root, which says all it gives, and is then another action', async () => {
     const { press, start } = mount();

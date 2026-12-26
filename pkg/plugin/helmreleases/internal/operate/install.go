@@ -145,10 +145,18 @@ func (w *work) lookNew(running bool) error {
 	if err := w.compareNew(infos, waiting); err != nil {
 		return err
 	}
+	asked, err := w.asksWhatPodsNeed()
+	if err != nil {
+		return err
+	}
+	defer asked.leaves()
 	if err := w.newHooks(); err != nil {
 		return err
 	}
 	w.takesAway()
+	if err := w.claimsNow(&w.undone); err != nil {
+		return err
+	}
 	if err := w.access(); err != nil {
 		return err
 	}
@@ -163,6 +171,7 @@ func (w *work) lookNew(running bool) error {
 	w.reaches()
 	w.warn()
 	w.besideNew()
+	asked.tells(w)
 	return nil
 }
 
@@ -200,7 +209,7 @@ func (w *work) newDefinitions() (bool, error) {
 	f, u := w.fresh, w.upgrade
 	f.brought = make(map[schema.GroupKind]broughtKind)
 	state := check{id: "crds", state: pass, blocks: true, text: "The chart has no definitions in its crds folder."}
-	makes, unread := 0, []string{}
+	makes, unread, blind := 0, []string{}, []string{}
 	refusals := make([]told, len(u.crds))
 	untried := make([]bool, len(u.crds))
 	infos := make([]kube.ResourceList, len(u.crds))
@@ -246,6 +255,7 @@ func (w *work) newDefinitions() (bool, error) {
 		switch {
 		case refusals[i].text == "":
 		case untried[i]:
+			blind = append(blind, c.name)
 			if state.state == pass {
 				state.state, state.text = unknown, "The API server did not try "+c.name+"."
 			}
@@ -260,6 +270,9 @@ func (w *work) newDefinitions() (bool, error) {
 	}
 	if len(unread) != 0 && state.state == pass {
 		state.state, state.text = unknown, "Nobody could read "+list(unread)+". It is left as it is."
+	}
+	if len(blind) != 0 && state.state != fail {
+		w.needsYes(&state, "No dry run of "+strings.Join(blind, ", "))
 	}
 	w.say(state)
 	return state.state != fail, nil
@@ -455,8 +468,10 @@ func (w *work) compareNew(infos kube.ResourceList, waiting []*object) error {
 			if unread[i].denied {
 				needs = append(needs, "get "+w.where(o))
 			}
-		case o.action == create && !o.tried && (refusals[i].text == "" || refusals[i].untried):
+		case o.action == create && !o.tried && refusals[i].text == "":
 			w.untried = append(w.untried, o)
+		case o.action == create && !o.tried && refusals[i].untried:
+			w.notTried(o, refusals[i])
 		case o.action == create && !o.tried:
 			w.refused = append(w.refused, o)
 		}
@@ -473,6 +488,7 @@ func (w *work) compareNew(infos kube.ResourceList, waiting []*object) error {
 		dry.state, dry.text, dry.objects = unknown, "Not tried yet: "+list(names(w.untried))+".", idsFrom(w.untried)
 	}
 	w.refusedBy(&dry)
+	w.asksOfDry(&dry)
 	w.say(dry)
 	return nil
 }
@@ -584,10 +600,12 @@ func (w *work) newHooks() error {
 				}
 			case !apierrors.IsNotFound(err):
 				untried++
+				w.blindHook(it)
 			default:
 				if _, err := w.dry.client.Create(kube.ResourceList{info}, kube.ClientCreateOptionServerSideApply(false, false)); err != nil {
 					if told := explain(err, whereIs(it.object)); told.untried {
 						untried++
+						w.blindHook(it)
 					} else {
 						refuse(it, "is refused. "+told.text)
 					}
@@ -601,6 +619,7 @@ func (w *work) newHooks() error {
 			state.state, state.text = unknown, "Not tried yet: "+count(untried, "hook")+"."
 		}
 	}
+	w.asksOfHooks(&state)
 	w.say(state)
 	w.say(w.shape.check())
 	return w.ctx.Err()
@@ -723,6 +742,9 @@ func (w *work) installAnswer(p *plan, answer map[string]any) {
 func (w *work) installInput(p *plan) {
 	delete(p.input, "from")
 	p.input["chart"], p.input["package"] = p.chart.title(), p.chart.digest
+	if p.chart.origin != "" {
+		p.input["source"] = p.chart.origin
+	}
 	var parts []string
 	if n := len(slices.DeleteFunc(slices.Clone(p.definitions), func(c *crd) bool { return c.action != create })); n != 0 {
 		parts = append(parts, count(n, "definition"))

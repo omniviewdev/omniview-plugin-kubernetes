@@ -1,6 +1,7 @@
 package operate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,6 +51,7 @@ type upgrade struct {
 	size     int // of what the separate process answered
 	crds     []*crd
 	unsteady map[string]bool // ids of the objects that render differently each time
+	renamed  map[string]bool // ids of those that get another name each time
 	lookups  int
 	// elsewhere is every Secret that the templates read, and then what they read in other namespaces.
 	elsewhere []string
@@ -139,7 +141,7 @@ func (w *work) compose() error {
 	if err != nil || out == nil {
 		return err
 	}
-	u.unsteady, u.clock, u.lookups = out.Unsteady, out.Clock, out.Lookups
+	u.unsteady, u.renamed, u.clock, u.lookups = out.Unsteady, out.Renamed, out.Clock, out.Lookups
 	w.learn(progress{Checks: out.Checks, Chart: out.Chart, Values: out.Values})
 	if out.Next == nil {
 		return nil
@@ -200,6 +202,9 @@ func (m *maker) fitsCluster(made *chart.Chart) bool {
 	return state.state == pass
 }
 
+// otherTime is a year, a month, a day, an hour, a minute and a second: a date in any format is another one.
+const otherTime = (365+31+1)*24*time.Hour + time.Hour + time.Minute + time.Second
+
 // maxRendered is more than a record can hold of a manifest that nobody could compress.
 const maxRendered = 16 << 20
 
@@ -230,9 +235,15 @@ func (m *maker) render(made *chart.Chart, config map[string]any, values common.V
 		m.say(check{id: "limits", state: fail, text: text})
 		return false
 	}
-	if again, err := m.templates(made, values); err == nil {
+	// The second time is another day, so that a template which uses the clock differs as well.
+	m.later = otherTime
+	again, err := m.templates(made, values)
+	if m.later = 0; err != nil { // Such as a chart that refuses to be used after a date.
+		again, err = m.templates(made, values)
+	}
+	if err == nil {
 		if others, text, err := sorted(again); err == nil {
-			m.Unsteady = differing(hooks, manifest, others, text)
+			m.Unsteady, m.Renamed = differing(hooks, manifest, others, text)
 		}
 	}
 	_, entries := idsOf(manifest, m.Namespace)
@@ -251,7 +262,7 @@ func (m *maker) templates(made *chart.Chart, values common.Values) (files map[st
 			files, err = nil, errRender
 		}
 	}()
-	renderer := engine.Engine{CustomTemplateFuncs: template.FuncMap{"lookup": m.lookup, "now": func() time.Time { m.Clock = true; return time.Now() }}}
+	renderer := engine.Engine{CustomTemplateFuncs: template.FuncMap{"lookup": m.lookup, "now": func() time.Time { m.Clock = true; return time.Now().Add(m.later) }}}
 	if files, err = renderer.RenderWithContext(context.Background(), made, values); err != nil {
 		return nil, err
 	}
@@ -288,8 +299,60 @@ func sorted(files map[string]string) ([]*release.Hook, string, error) {
 	return hooks, out.String(), nil
 }
 
-// differing answers the ids of what two renderings of the same templates disagree on.
-func differing(hooks []*release.Hook, manifest string, others []*release.Hook, again string) map[string]bool {
+// basis is what a plan was made of: the records, the chart, the values, what is live, and what the templates make of it.
+// What they draw anew for each plan is left out, so that two plans of one change are the same. So is what a person chose
+// or accepted for it: a choice that changes nothing else is no news to them.
+func (w *work) basis(objects, hooks []any) []any {
+	var unsteady map[string]bool
+	parts := []any{w.key, w.store.kind, w.headMark.revision, w.headMark.status, w.headMark.uid, w.deployedMark.revision, w.baseMark.revision, w.To, len(w.stored)}
+	if u := w.upgrade; u != nil {
+		unsteady = u.unsteady
+		parts = append(parts, u.asked, u.chart.digest)
+		for _, c := range u.crds {
+			parts = append(parts, c.name, c.state)
+		}
+	}
+	if w.head != nil {
+		body, _ := content(w.head)
+		parts = append(parts, string(body))
+	}
+	for i, it := range w.objects {
+		if !unsteady[it.id] {
+			parts = append(parts, objects[i], it.live, it.who.uid)
+		} else if it.exists {
+			parts = append(parts, it.id, it.live, it.who.uid)
+		}
+	}
+	for i, h := range w.hooks {
+		if !unsteady[h.id] {
+			parts = append(parts, hooks[i])
+		}
+	}
+	for _, c := range w.checks {
+		if !c.live {
+			parts = append(parts, c.id, cmp.Or(c.about, c.state), c.needs)
+		}
+	}
+	if w.target == nil {
+		return parts
+	}
+	manifest := []string{w.target.Manifest}
+	for _, h := range w.target.Hooks {
+		manifest = append(manifest, h.Manifest)
+	}
+	for _, text := range manifest {
+		_, entries := idsOf(text, "")
+		for _, e := range entries {
+			if !unsteady[e.ID()] {
+				parts = append(parts, e.ID(), e.Body)
+			}
+		}
+	}
+	return parts
+}
+
+// differing answers the ids of what two renderings of the same templates disagree on, and which of them only the first has.
+func differing(hooks []*release.Hook, manifest string, others []*release.Hook, again string) (unsteady, renamed map[string]bool) {
 	bodies := func(hooks []*release.Hook, manifest string) map[string]manifests.Digest {
 		out := make(map[string]manifests.Digest)
 		_, entries := idsOf(manifest, "")
@@ -302,14 +365,17 @@ func differing(hooks []*release.Hook, manifest string, others []*release.Hook, a
 		}
 		return out
 	}
-	out := make(map[string]bool)
+	unsteady, renamed = make(map[string]bool), make(map[string]bool)
 	one, two := bodies(hooks, manifest), bodies(others, again)
 	for id, body := range one {
 		if other, ok := two[id]; !ok || other != body {
-			out[id] = true
+			unsteady[id] = true
+			if !ok {
+				renamed[id] = true
+			}
 		}
 	}
-	return out
+	return unsteady, renamed
 }
 
 var renderedAt = regexp.MustCompile(`\(([A-Za-z0-9][A-Za-z0-9._/-]{0,250}\.[a-z]+(?::[0-9]+){0,2})\)|^([A-Za-z0-9][A-Za-z0-9._/-]{0,250}\.[a-z]+:[0-9]+(?::[0-9]+)?)|YAML parse error on ([A-Za-z0-9][A-Za-z0-9._/-]{0,250})`)
@@ -387,6 +453,9 @@ func (w *work) upgradeAnswer(p *plan, answer map[string]any) {
 
 func (w *work) upgradeInput(p *plan) {
 	p.input["chart"] = p.chart.title()
+	if p.chart.origin != "" {
+		p.input["source"] = p.chart.origin
+	}
 	if p.chart.digest != "" {
 		p.input["package"] = p.chart.digest
 	}
@@ -553,7 +622,7 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 		}
 	}
 	if len(left) != 0 {
-		warn("leftBehind", list(names(left))+" stays from a failed revision", "A revision after "+strconv.Itoa(w.baseMark.revision)+" made it. The new chart does not have it, and Helm does not delete it.", idsFrom(left)...)
+		warn("leftBehind", list(names(left))+number(len(left), " stays", " stay")+" from a failed revision", "A revision after "+strconv.Itoa(w.baseMark.revision)+" made "+number(len(left), "it. The new chart does not have it, and Helm does not delete it.", "them. The new chart does not have them, and Helm does not delete them."), idsFrom(left)...)
 	}
 	return w.ctx.Err()
 }
@@ -562,7 +631,7 @@ func (w *work) leftBehind(warn func(id, text, detail string, objects ...string))
 func (m *maker) renderValues(made *chart.Chart, config map[string]any) (common.Values, bool) {
 	state := check{id: "values", state: pass, text: "The values are valid. The chart has no schema."}
 	values, err := util.ToRenderValuesWithSchemaValidation(made, config, common.ReleaseOptions{
-		Name: m.Name, Namespace: m.Namespace, Revision: m.task.Next, IsInstall: m.Install, IsUpgrade: !m.Install,
+		Name: m.Name, Namespace: m.Namespace, Revision: m.task.Next, IsInstall: m.Install && !m.Again, IsUpgrade: !m.Install || m.Again,
 	}, m.Caps, true)
 	if err != nil {
 		state.state, state.text = fail, "The values of a subchart are no map, so Helm cannot merge them."
@@ -595,4 +664,9 @@ func copied(c *chart.Chart) (*chart.Chart, error) {
 	}
 	out := &chart.Chart{}
 	return out, json.Unmarshal(body, out)
+}
+
+// Excludes says that a chart asks for another Kubernetes than that of the cluster. What nobody stated excludes nothing.
+func Excludes(asks, cluster string) bool {
+	return asks != "" && cluster != "" && !chartutil.IsCompatibleRange(asks, cluster)
 }

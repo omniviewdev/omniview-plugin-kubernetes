@@ -30,18 +30,25 @@ import { useOverviewPage } from './useOverviewPage';
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 // What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
-const signals = vi.hoisted(() => ({ asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
+const signals = vi.hoisted(() => ({ off: false, last: false, asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
   const useSignalQuery = (options: SignalQueryOptions): SignalQuery => {
     signals.asked.push(options);
     return {
-      phase: 'ready',
+      phase: signals.off ? 'idle' : 'ready',
       error: undefined,
       stale: false,
+      off: signals.off,
       refresh: () => undefined,
+      // With `last`, what was read of a Node a moment ago is current.
+      lastOf: () => (signals.last ? { result: { status: 'ok', message: undefined, truncated: false, series: [{ labels: [], unit: undefined, display: undefined, times: [1], values: [1] }] }, readAt: Date.now(), old: false } : undefined),
       resultOf: (subject, signal) => {
+        if (signals.off) {
+          return undefined;
+        }
+
         const { status, value } = signals.of(subject.reference.address.id, signal);
         const series = value === undefined ? [] : [{ labels: [], unit: undefined, display: undefined, times: [1], values: [value] }];
         return { status: status as SignalStatus, message: undefined, series, truncated: false };
@@ -152,7 +159,8 @@ const attention = (page: DetailPageViewV1) => overview(page).sections.find((sect
 const workloads = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'workloads') as DetailTableSection<WorkloadRow> | undefined;
 const cluster = (page: DetailPageViewV1) => overview(page).sections.find((section) => section.id === 'cluster') as DetailKvSection;
 const clusterRow = (page: DetailPageViewV1, id: string) => say(cluster(page).rows.find((row) => row.id === id)?.cell);
-const titles = (page: DetailPageViewV1) => attention(page)?.rows.map((row) => say(row.title));
+/** The titles of the rows that say something: the section is filled up to its four places with empty lines. */
+const titles = (page: DetailPageViewV1) => attention(page)?.rows.filter((row) => !row.id.startsWith('blank-')).map((row) => say(row.title));
 
 const OBSERVED = '2026-11-25T11:56:00.000Z';
 const current = (value: unknown) => ({ state: 'current', value, observedAt: OBSERVED });
@@ -252,7 +260,7 @@ describe('the reads the page opens, and when', () => {
     expect(hooks.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: undefined, enabled: false });
   });
 
-  it('reads the connection the route names, and the plugin\'s first when it names none the plugin knows', () => {
+  it('reads the connection the route names, and no other when the plugin does not know that one', () => {
     fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
     mount({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-b' } });
     expect(new Set(fake.reads.map((read) => read.connection))).toEqual(new Set(['kind-b']));
@@ -261,7 +269,7 @@ describe('the reads the page opens, and when', () => {
     fake.reset(KINDS);
     fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
     mount({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-gone' } });
-    expect(new Set(fake.reads.map((read) => read.connection))).toEqual(new Set(['kind-a']));
+    expect(fake.reads).toEqual([]);
   });
 
   it('drops every read when the page goes: what is in flight is cancelled, and nothing is left observed', () => {
@@ -307,8 +315,9 @@ describe('the state of the page: the connection\'s, and nothing else', () => {
 
   it('says "No connections", with nothing to retry, when the plugin has none: the words the lists say', () => {
     fake.set({ connections: [] });
-    const { result } = mount();
-    const list = renderHook(() => listPage(podDefinition, detailTarget).usePage(CONTEXT)).result.current;
+    const unnamed: ContextV1 = { ...CONTEXT, route: { page: 'overview', params: {} } };
+    const { result } = mount(unnamed);
+    const list = renderHook(() => listPage(podDefinition, detailTarget).usePage(unnamed)).result.current;
 
     expect(state(result.current)).toEqual({ kind: 'failed', message: 'No connections' });
     expect(state(result.current)).toEqual(list.source.state);
@@ -421,6 +430,11 @@ describe('what the page says of a cluster', () => {
     facts();
     answer(TROUBLE);
 
+    // Four have a place; the others are asked for.
+    expect(titles(result.current)).toHaveLength(4);
+    act(() => {
+      attention(result.current)!.action!.onSelect();
+    });
     expect(titles(result.current)).toEqual([
       '1 Pod in CrashLoopBackOff',
       '1 Job failed',
@@ -459,7 +473,7 @@ describe('what the page says of a cluster', () => {
     expect(clusterRow(result.current, 'api-server')).toBe('https://ABC.gr7.eu-west-1.eks.amazonaws.com');
   });
 
-  it('says Everything is running when nothing fails and every read is whole: no Needs attention section at all', () => {
+  it('says nothing needs attention, in the place of the list, when nothing fails and every read is whole', () => {
     const { result } = mount();
     facts();
     answer({
@@ -467,7 +481,7 @@ describe('what the page says of a cluster', () => {
       [nodeDefinition.type]: records(nodeDefinition.type, [node('node-1', 'True')]),
     });
 
-    expect(attention(result.current)).toBeUndefined();
+    expect(titles(result.current)).toEqual(['Nothing needs attention']);
   });
 
   it('says Checking, and does not say everything runs, while only the first page of a kind is here: the first 256 Pods say nothing of the rest', () => {
@@ -501,7 +515,7 @@ describe('what the page says of a cluster', () => {
     const { result } = mount();
     facts();
     fail(jobDefinition.type, UNAVAILABLE);
-    answer(TROUBLE);
+    answer();
 
     expect(titles(result.current)).toContain('Jobs can\'t be listed');
     const section = attention(result.current);
@@ -517,7 +531,7 @@ describe('what the page says of a cluster', () => {
     const { result } = mount();
     facts();
     fail(nodeDefinition.type, FORBIDDEN);
-    answer(TROUBLE);
+    answer();
 
     const row = attention(result.current)?.rows.find((candidate) => say(candidate.title) === 'Nodes can\'t be listed');
     expect(say(row?.detail)).toBe('You don\'t have permission to list Nodes.');
@@ -651,12 +665,12 @@ describe('time: a claim that waits turns into a failure with nothing changing in
     facts();
     answer({ [persistentVolumeClaimDefinition.type]: records(persistentVolumeClaimDefinition.type, [claim('data', 'Pending', 4 * MINUTE)]) });
 
-    expect(attention(result.current)).toBeUndefined();
+    expect(titles(result.current)).toEqual(['Nothing needs attention']);
 
     act(() => {
       vi.advanceTimersByTime(MINUTE - 1);
     });
-    expect(attention(result.current)).toBeUndefined();
+    expect(titles(result.current)).toEqual(['Nothing needs attention']);
 
     act(() => {
       vi.advanceTimersByTime(2);
@@ -836,9 +850,9 @@ describe('the namespaces the host says are chosen', () => {
   });
 });
 
-// The CPU and memory of the cluster: the sum of what its Nodes use over the sum of their capacity, and no total that leaves a Node out.
+// The CPU and memory of the cluster: the sum of what its Nodes use over the sum of what they can allocate, and no total that leaves a Node out.
 describe('the CPU and memory of the cluster', () => {
-  const sized = (name: string, cpu = '4') => ({ metadata: { name }, status: { conditions: [{ type: 'Ready', status: 'True' }], capacity: { cpu, memory: '8Gi' } } });
+  const sized = (name: string, cpu = '4') => ({ metadata: { name }, status: { conditions: [{ type: 'Ready', status: 'True' }], capacity: { cpu: '64', memory: '64Gi' }, allocatable: { cpu, memory: '8Gi' } } });
   const USED: Readonly<Record<string, readonly [number, number]>> = { a: [1.2, 2 * 1024 ** 3], b: [1.5, 3 * 1024 ** 3], c: [0.5, 2 * 1024 ** 3] };
   const measured = (node: string, signal: string) => ({ status: 'ok', value: USED[node]?.[signal === 'cpu.usage' ? 0 : 1] });
   const THREE = [sized('a'), sized('b'), sized('c', '8')];
@@ -854,6 +868,17 @@ describe('the CPU and memory of the cluster', () => {
   beforeEach(() => {
     signals.asked.length = 0;
     signals.of = measured;
+    signals.off = false;
+    signals.last = false;
+  });
+
+  it('says live metrics are off, and totals what a person just asked for', () => {
+    signals.off = true;
+    expect(usage(shown(THREE).current)).toEqual(['Live metrics are off.', 'Live metrics are off.']);
+    cleanup();
+
+    signals.last = true;
+    expect(cluster(shown(THREE).current).rows.find((row) => row.id === 'cpu')?.cell).toMatchObject({ kind: 'ratio', text: '3 of 16 cores' });
   });
 
   it('the total is the sum of every node', () => {
@@ -996,4 +1021,20 @@ describe('the Pods by state and the recent warnings', () => {
     card.remove();
     outside.remove();
   });
+});
+
+it('reads and starts nothing for a route that names a connection which is not in the kubeconfig any more', () => {
+  fake.set({ phase: 'disconnected' });
+  const { result } = mount({ plugin: 'kubernetes', route: { page: 'overview', connection: 'prod-0123456789', params: {} } });
+  expect(fake.reads).toEqual([]);
+  expect(fake.connect).not.toHaveBeenCalled();
+  expect(result.current.source.state).toEqual({ kind: 'failed', message: 'prod is not in the kubeconfig any more. Choose another connection.' });
+});
+
+it('reads and starts none of several connections where the route names none, and asks for one', () => {
+  fake.set({ phase: 'disconnected', connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
+  const { result } = mount({ plugin: 'kubernetes', route: { page: 'overview', params: {} } });
+  expect(fake.reads).toEqual([]);
+  expect(fake.connect).not.toHaveBeenCalled();
+  expect(result.current.source.state).toEqual({ kind: 'failed', message: 'Choose a connection.' });
 });

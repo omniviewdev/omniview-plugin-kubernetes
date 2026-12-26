@@ -28,6 +28,72 @@ func ReadChart(ctx context.Context, data []byte) (ChartContents, error) {
 	return operate.ReadChart(ctx, data)
 }
 
+// ChartPackage and ChartDifference are what a person reads of a chart before it is chosen.
+type (
+	ChartPackage    = operate.Package
+	ChartDifference = operate.Difference
+	ChartMaintainer = operate.Maintainer
+	ChartPart       = operate.Part
+	ChartDefinition = operate.BroughtDefinition
+	ChartImage      = operate.Image
+	ChartField      = operate.Field
+	ChartFile       = operate.File
+	ChartChanges    = operate.Changes
+	ChartChange     = operate.Change
+	ChartOutline    = operate.Outline
+	ChartKind       = operate.OutlineKind
+	ChartSpace      = operate.OutlineSpace
+	ChartUpgrade    = operate.OutlineChange
+	ChartLoss       = operate.OutlineLoss
+	OutlinePackage  = operate.OutlinePackage
+	OutlineRelease  = operate.OutlineRelease
+)
+
+// DescribeChart and CompareCharts open packages as ReadChart does.
+func DescribeChart(ctx context.Context, data []byte) (*ChartPackage, error) {
+	return operate.DescribeChart(ctx, data)
+}
+func CompareCharts(ctx context.Context, from, to []byte) (*ChartDifference, error) {
+	return operate.CompareCharts(ctx, from, to)
+}
+
+// OutlineChart says what a package makes with its own values, rendered for a version of Kubernetes. No cluster is asked.
+func OutlineChart(ctx context.Context, data []byte, name, version, kube string) (*ChartOutline, error) {
+	return operate.OutlineChart(ctx, data, name, version, kube)
+}
+
+// OutlineUpgrade says what a package makes in the place of a former version, and what that upgrade does.
+func OutlineUpgrade(ctx context.Context, former, next OutlinePackage, name, kube string, release OutlineRelease) (out *ChartOutline, change, own *ChartUpgrade, _ error) {
+	return operate.OutlineUpgrade(ctx, former, next, name, kube, release)
+}
+
+// What can be wrong with an index.
+var ErrNoIndex, ErrIndexLimit = operate.ErrNoIndex, operate.ErrIndexLimit
+
+// ReadIndex answers the short form of the index in a file, as JSON with the names that Helm has and the newest version
+// first. Like a chart it is read in a process of its own, and the answer is bounded. What describes a chart (the
+// description, the keywords, the icon, the home page and the maintainers) stands only at its first version and at its
+// newest one that is no pre-release.
+func ReadIndex(ctx context.Context, path string) ([]byte, error) { return operate.ReadIndex(ctx, path) }
+
+// Stable says that a version is no pre-release.
+func Stable(version string) bool { return operate.Stable(version) }
+
+// Excludes says that a chart does not allow the Kubernetes of a cluster. A chart that names no range, and a cluster whose
+// version nobody knows, exclude nothing.
+func Excludes(asks, cluster string) bool { return operate.Excludes(asks, cluster) }
+
+// Offered says that a version can be chosen for a person who named none: no pre-release, not given up by its author, and
+// allowed on the cluster.
+func Offered(version, asks string, deprecated bool, cluster string) bool {
+	return Stable(version) && !deprecated && !Excludes(asks, cluster)
+}
+
+// ReadIndexNames answers only the names of its charts.
+func ReadIndexNames(ctx context.Context, path string) ([]string, error) {
+	return operate.ReadIndexNames(ctx, path)
+}
+
 const (
 	// RunType is a change of a release as it runs. Its address is that of the release: each has one run at most.
 	RunType = "helm:runs"
@@ -37,6 +103,7 @@ const (
 	planInstall  = "helm.release.install.plan"
 	planRecovery = "helm.release.recovery.plan"
 	stopRun      = "helm.run.stop"
+	readLogs     = "helm.run.logs"
 
 	planUninstall = "helm.release.uninstall.plan"
 
@@ -69,11 +136,10 @@ func changeActions() []sdkaction.Descriptor {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description, Enum: of}
 	}
 	storage := choice("The store that holds the records, when both hold a release of this name.", "secret", "configmap")
-	accept := func(ids ...string) sdkaction.SchemaProperty {
-		item := choice("", ids...)
-		return sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Items: &item, Description: "Accept the risk of these checks. The plan names what it is."}
-	}
+	yes := text("The accept of a check, as a plan had it.")
+	accept := sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Items: &yes, Description: "Accept the risk of these checks. Each holds for the objects and the data that the plan named, and for no others."}
 	accepted := text("The risks that were accepted.")
+	note := text("One line about this change, stored in the release and read by everybody who can read that. It is given with the start, and no plan has one.")
 	schema := func(required []string, properties map[string]sdkaction.SchemaProperty) *sdkaction.Schema {
 		return sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr()
 	}
@@ -81,10 +147,10 @@ func changeActions() []sdkaction.Descriptor {
 		ID: planRollback, Group: "inspection", Order: 110, Label: "Plan a rollback", Description: "Say what a rollback would change. Nothing is changed, and values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"to"}, map[string]sdkaction.SchemaProperty{
-			"to": number("The stored revision to go back to."), "wait": choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
+			"to": number("The stored revision to go back to."), "repair": {Type: sdkaction.SchemaBoolean, Description: "Refuse any revision but the deployed one."}, "wait": choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when applying fails.", operate.Leave, operate.RemoveCreated), "storage": storage,
-			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects", "unmarked", "manager"),
+			"accept": accept,
 		}),
 	}, {
 		ID: operate.RollbackAction, Group: "helm", Order: 20, Label: "Roll back", Description: "Roll a release back as a plan says. The run tells each step.", Icon: "undo",
@@ -97,21 +163,21 @@ func changeActions() []sdkaction.Descriptor {
 		ParamsSchema: schema([]string{"plan", "digest", "release", "from", "to", "result", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "from": number("The newest revision now."),
 			"to": number("The revision to go back to."), "result": number("The revision that is stored."), "summary": text("What the plan does."), "deletesData": text("What holds data and is deleted."),
-			"rights": text("What the release can do more than before."), "accepted": accepted,
+			"rights": text("What the release can do more than before."), "accepted": accepted, "note": note,
 		}),
 	}, {
 		ID: planUpgrade, Group: "inspection", Order: 130, Label: "Plan an upgrade", Description: "Fetch a chart, render it once, and say what an upgrade would change. Nothing is changed, and values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"source"}, map[string]sdkaction.SchemaProperty{
 			"source":     choice("Where the chart comes from: the release itself, a configured repository, or a registry.", operate.FromRelease, operate.FromRepository, operate.FromRegistry),
-			"repository": text("The name of the configured repository."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":         text("The values that change, as YAML. They are kept only as long as the plan."),
 			"strategy":       choice("What happens to the values of the release.", operate.ResetThenReuse, operate.Reset, operate.Reuse),
 			"wait":           choice("What to wait for.", operate.WaitHooks, operate.WaitWorkloads),
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":      choice("What to do when the upgrade fails.", operate.Leave, operate.RollBack), "storage": storage,
-			"deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."}, "accept": accept("otherStore", "hookObjects", "unmarked", "manager"),
+			"accept": accept,
 		}),
 	}, {
 		ID: operate.UpgradeAction, Group: "helm", Order: 10, Label: "Upgrade", Description: "Upgrade a release as a plan says. The run tells each step.", Icon: "arrow-up",
@@ -123,17 +189,17 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "from", "result", "chart", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "from": number("The newest revision now."),
-			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "package": text("The digest of the package."), "summary": text("What the plan does."),
+			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."),
 			"deletesData": text("What holds data and is deleted."), "onFailure": text("What a rollback after a failure deletes."), "rights": text("What the release can do more than before."),
-			"accepted": accepted,
+			"accepted": accepted, "note": note,
 		}),
 	}, {
 		ID: planInstall, Group: "inspection", Order: 140, Label: "Plan an install", Description: "Fetch a chart, render it once, and say what an install would make. Nothing is changed, and values that can be secret are hidden.",
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"name", "source", "version"}, map[string]sdkaction.SchemaProperty{
 			"name":       text("The name of the new release."),
-			"source":     choice("Where the chart comes from: a configured repository, or a registry.", operate.FromRepository, operate.FromRegistry),
-			"repository": text("The name of the configured repository."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
+			"source":     choice("Where the chart comes from: a configured repository, a registry, or a repository on Artifact Hub.", operate.FromRepository, operate.FromRegistry, operate.FromHub),
+			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":          text("The values, as YAML. They are kept only as long as the plan."),
 			"createNamespace": {Type: sdkaction.SchemaBoolean, Description: "Make the namespace when it is missing."},
@@ -142,8 +208,7 @@ func changeActions() []sdkaction.Descriptor {
 			"timeoutSeconds":  {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
 			"onFailure":       choice("What to do when the install fails.", operate.Leave, operate.Uninstall),
 			"storage":         choice("The store for the record.", "secret", "configmap"),
-			"deletesData":     {Type: sdkaction.SchemaBoolean, Description: "Accept that an uninstall after a failure deletes the data that the plan names."},
-			"accept":          accept("otherStore"),
+			"accept":          accept,
 		}),
 	}, {
 		ID: operate.InstallAction, Group: "helm", Order: 30, Label: "Install", Description: "Install a chart as a plan says. The run tells each step.", Icon: "package-plus",
@@ -155,8 +220,8 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "result", "chart", "package", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "result": number("The revision that is stored."),
-			"chart": text("The chart and its version."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
-			"clusterWide": text("What acts outside of the namespace."), "onFailure": text("What happens after a failure."), "accepted": accepted,
+			"chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
+			"clusterWide": text("What acts outside of the namespace."), "onFailure": text("What happens after a failure."), "accepted": accepted, "note": note,
 		}),
 	}, {
 		ID: planUninstall, Group: "inspection", Order: 150, Label: "Plan an uninstall", Description: "Say what an uninstall would delete and what it would leave. Nothing is changed.",
@@ -165,8 +230,8 @@ func changeActions() []sdkaction.Descriptor {
 			"keepHistory":    {Type: sdkaction.SchemaBoolean, Description: "Keep the records of the release."},
 			"skipHooks":      {Type: sdkaction.SchemaBoolean, Description: "Do not run the hooks of the chart."},
 			"timeoutSeconds": {Type: sdkaction.SchemaInteger, Description: "The limit of each wait.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")},
-			"storage":        storage, "deletesData": {Type: sdkaction.SchemaBoolean, Description: "Accept that the data in what the plan names is deleted."},
-			"accept": accept("otherStore", "hookObjects", "manager"),
+			"storage":        storage,
+			"accept":         accept,
 		}),
 	}, {
 		ID: operate.UninstallAction, Group: "helm", Order: 50, Label: "Uninstall", Description: "Uninstall a release as a plan says. The run tells each step.", Icon: "trash",
@@ -189,7 +254,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite, DeadlineSeconds: 60, Presentation: hidden(false),
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Mark the unfinished operation of {name} as failed?",
-			Message: "Marks the pending revision as failed. No other client may still work on it.",
+			Message: "No other client may still work on it. Marks the pending revision as failed.",
 			Label:   "Mark as failed",
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "revision", "summary"}, map[string]sdkaction.SchemaProperty{
@@ -229,7 +294,6 @@ func chosen(given map[string]any) (operate.Options, operate.Upgrade) {
 	if seconds, ok := given["timeoutSeconds"].(int64); ok {
 		options.Timeout = time.Duration(seconds) * time.Second
 	}
-	options.DeletesData, _ = given["deletesData"].(bool)
 	ids, _ := given["accept"].([]any)
 	for _, id := range ids {
 		if text, _ := id.(string); !slices.Contains(options.Accept, text) {
@@ -241,6 +305,7 @@ func chosen(given map[string]any) (operate.Options, operate.Upgrade) {
 		"wait": &options.Wait, "onFailure": &options.OnFailure, "storage": &options.Storage, "strategy": &options.Strategy,
 		"values": &asked.Values, "source": &asked.Source.Kind, "repository": &asked.Source.Repository, "chart": &asked.Source.Chart,
 		"reference": &asked.Source.Reference, "version": &asked.Source.Version, "digest": &asked.Source.Digest,
+		"mark": &asked.Source.Mark,
 	} {
 		if text, ok := given[name].(string); ok {
 			*value = text
@@ -262,6 +327,13 @@ func runActions() []sdkaction.Descriptor {
 		ParamsSchema: sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{"run": {Type: sdkaction.SchemaString, Description: "The run to stop."}}, Required: []string{"run"}, AdditionalProperties: &never,
 		}.Ptr(),
+	}, {
+		// A program can write a secret into its log, so no agent has this.
+		ID: readLogs, Group: "inspection", Order: 20, Label: "Read the last lines", Description: "Read the last log lines of the Pods that failed in this run.",
+		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, DeadlineSeconds: 10, Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{
+			Properties: map[string]sdkaction.SchemaProperty{"run": {Type: sdkaction.SchemaString, Description: "The run."}}, Required: []string{"run"}, AdditionalProperties: &never,
+		}.Ptr(),
 	}}
 }
 
@@ -280,10 +352,11 @@ func changeRelease(ctx context.Context, c *Client, k releases.Key, action string
 		options.Strategy = ""
 		to, _ := given["to"].(int64)
 		options.To = int(to)
+		options.Repair, _ = given["repair"].(bool)
 		return c.operations.Plan(ctx, c.from, k, options)
 	case planUninstall:
 		options, _ := chosen(given)
-		options = operate.Options{Timeout: options.Timeout, Storage: options.Storage, DeletesData: options.DeletesData, Accept: options.Accept, Away: &operate.Away{}}
+		options = operate.Options{Timeout: options.Timeout, Storage: options.Storage, Accept: options.Accept, Away: &operate.Away{}}
 		options.Away.KeepHistory, _ = given["keepHistory"].(bool)
 		options.Away.SkipHooks, _ = given["skipHooks"].(bool)
 		return c.operations.PlanUninstall(ctx, c.from, k, options)
@@ -404,10 +477,15 @@ func RunRegistration[T any](client func(context.Context, *T, resource.AccessRout
 			if err != nil {
 				return resource.Value{}, err
 			}
-			if req.Action != stopRun {
+			var answer map[string]any
+			switch id := req.Input.Map["run"].String; req.Action {
+			case stopRun:
+				answer, err = c.operations.Stop(k, id)
+			case readLogs:
+				answer, err = c.operations.Logs(ctx, c.from, k, id)
+			default:
 				return resource.Value{}, resource.NewError("UNSUPPORTED", "A run has no such action.")
 			}
-			answer, err := c.operations.Stop(k, req.Input.Map["run"].String)
 			if err != nil {
 				return resource.Value{}, classify(err)
 			}

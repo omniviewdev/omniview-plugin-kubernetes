@@ -296,8 +296,8 @@ Node `cordon` and `uncordon` remain finite actions. Node `drain` requires stream
 and publishes typed activity stages and removed, remaining, and skipped pod counts.
 Drain cordons first and completes only after the selected pod incarnations disappear, not when
 evictions are accepted. Mirror pods, completed pods, and optionally DaemonSet pods are skipped.
-The Node drain confirmation warns that evicting pods permanently deletes their emptyDir data.
-Setting `deleteEmptyDirData` to false refuses selected pods with emptyDir volumes.
+A drain refuses selected pods with emptyDir volumes, and names them, unless `deleteEmptyDirData` is true (it is
+false by default, as in `kubectl drain`); the confirmation says that the data is then lost.
 Grace defaults to 30 seconds; -1 preserves each pod's native termination grace period.
 Eviction rejection fails the activity unless explicit force deletion succeeds. Drain does not
 retry PDB rejection. Cancellation and observation errors fail without uncordoning or rollback.
@@ -314,6 +314,9 @@ Streaming rollout diagnostics identify the failed operation without logging each
 Helm action diagnostics record admission and execution, including release configuration and run
 phases. Failures report safe classifications and recognized Kubernetes status reasons when available;
 they do not record raw errors, action parameters, commands, output, credentials or resource contents.
+The chart catalog searches the repository indexes that Helm keeps on this computer, without a request
+to a repository or to the cluster. An index above 32 MiB is not read. Charts are opened in a process of
+their own.
 Interactive Pod exec diagnostics cover setup and stream lifecycle; native terminal execution after
 handoff is outside the plugin's visibility.
 
@@ -331,7 +334,7 @@ types that its own manifest names, on a connection that the person's window can 
 enforces the grant and the existing connection policy; credentials and native clients remain in the
 Kubernetes plugin. Flux-specific actions remain in the Flux plugin. This needs host 0.37.0 or later.
 
-Never shared are Secrets, ConfigMaps, Helm releases and Helm repositories, and these kinds of other
+Never shared are Secrets, ConfigMaps, Helm releases, Helm repositories and chart sources, and these kinds of other
 projects, whose published schema can hold a credential itself (AI agents do not read their values
 either):
 
@@ -455,8 +458,8 @@ so these controls remain visible and interactive inside the browser's top layer.
 ### Detail YAML editor
 
 The **Editor** tab on the detail page of each listed kind offers
-YAML, a diff, and **Save changes**. Omniview tries the change with a dry run and
-asks before it writes. Each open detail tab owns its draft; switching tabs keeps
+YAML, a diff, and **Save**. Save writes at once: Omniview tries the change with a
+dry run first. Each open detail tab owns its draft; switching tabs keeps
 it, but closing the detail tab or reloading discards it.
 
 The YAML and the **Data** tab follow one rule. Both are read-only, with the reason
@@ -464,7 +467,7 @@ on screen, for a Node, ComponentStatus, CSINode, CSIStorageCapacity or VolumeAtt
 Endpoints of a Service; the objects Kubernetes keeps for itself (`system:` roles,
 the default roles, `system-` PriorityClasses); and when the cluster does not let
 you update the object. For an object that Helm, Argo CD or Flux manages, or one in
-`kube-system` or `kube-node-lease`, a warning is shown and repeated before a save.
+`kube-system` or `kube-node-lease`, a warning is shown above the editor.
 
 If an object is deleted and made again while you edit it, the tab offers your
 draft to copy and to discard.
@@ -489,7 +492,7 @@ versions `ui/pnpm-lock.yaml` pins (see "The new UI on `feature/ui-next`").
 
 The resource provider uses one `resourcev2` domain and transport. Catalog operations are qualified by an explicit connection, type, and declared scope. Get, bounded enumeration, native queries, create, update, delete, actions, and advisory updates remain independent capabilities. Native label queries declare their language and input schema in the catalog.
 
-Native types use `k8s:<actual-api-group>/<resource>`. The core API group stays empty (`k8s:/pods`), so a custom group named `core` remains distinct (`k8s:core/pods`). Helm uses `helm:releases`, `helm:repositories`, and `helm:charts`; the Polaris audit uses `audit:polaris`. Synthetic types cannot collide with native API groups. Served API versions belong to representation and schema bindings, not logical identity. The catalog retains the UI default and separately declares a managed-field-free model representation. IDs are native object names; namespace is an adapter-declared scope dimension. UID is an optional incarnation, and resourceVersion is an opaque observation or mutation precondition.
+Native types use `k8s:<actual-api-group>/<resource>`. The core API group stays empty (`k8s:/pods`), so a custom group named `core` remains distinct (`k8s:core/pods`). Helm uses `helm:releases`, `helm:repositories`, `helm:sources` (the repositories and registries of the Helm client, and what came of the last request to each), and `helm:charts`; the Polaris audit uses `audit:polaris`. Synthetic types cannot collide with native API groups. Served API versions belong to representation and schema bindings, not logical identity. The catalog retains the UI default and separately declares a managed-field-free model representation. IDs are native object names; namespace is an adapter-declared scope dimension. UID is an optional incarnation, and resourceVersion is an opaque observation or mutation precondition.
 
 Only the host issues authority and row keys. A readable kube-system namespace UID supplies a nonauthoritative `kubernetes.namespace-uid.v1` hint with **connection-local** continuity on native resource Types and cluster-backed Helm releases. Local Helm repositories/charts have no cluster hint and remain isolated and unknown. Hints are Type-qualified, never catalog-wide; endpoints and credentials never establish backing identity.
 

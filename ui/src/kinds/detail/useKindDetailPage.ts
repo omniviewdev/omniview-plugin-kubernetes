@@ -54,8 +54,8 @@ export type ObjectWords = {
 };
 
 /**
- * What the page says of each failure. The runtime's own words are used only for a failure the data layer could not classify (`failed`): for a classified one they are the host's fixed sentence (a denial and a
- * sign-in always get the same generic text) or the raw detail of a connection that failed, so the page says the cause itself. A refusal is never said in the runtime's words: the plugin's own sentence
+ * What the page says of each failure. The runtime's own words are used for a server that does not answer (they name it and say since when, as the list does) and for a failure the data layer could not classify
+ * (`failed`): for the others they are the host's fixed sentence (a denial and a sign-in always get the same generic text), so the page says the cause itself. A refusal is never said in the runtime's words: the plugin's own sentence
  * names what the user may not read (decision on the lists, Q2), and asking again cannot change it, so it has no Retry.
  */
 function sentence(kind: Exclude<KindFailureKind | 'not-found', 'denied'>, { kind: noun, plural }: ObjectWords): string {
@@ -77,7 +77,7 @@ function failed(kind: KindFailureKind | 'not-found', message: string | undefined
     return { kind: 'failed', message: `You do not have permission to read ${words.kind} ${words.name} in ${whereOf(words)}.`, ...trace };
   }
 
-  const said = (kind === 'failed' || traceId !== undefined) && message ? message : sentence(kind, words);
+  const said = (kind === 'failed' || kind === 'unreachable' || traceId !== undefined) && message ? message : sentence(kind, words);
   // Where asking again cannot help (a cluster that serves no such kind, a connection that is gone) a Retry would be a button that does nothing.
   if (kind === 'unsupported' || kind === 'not-found') {
     return { kind: 'failed', message: said, ...trace };
@@ -145,7 +145,7 @@ export function useKindDetailPage(
   const inNamespace = kind.detail.identity.length === 2;
   const name = route.params.name ?? '';
   const namespace = inNamespace ? (route.params.namespace ?? '') : undefined;
-  const connection = useChosenConnection(plugin, route.connection, 'none');
+  const connection = useChosenConnection(plugin, route.connection);
   const view = useKindObject(kind, { pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { record, state, connect } = view;
   useEffect(() => {
@@ -163,7 +163,9 @@ export function useKindDetailPage(
     [overviewOf, podTemplateOf, record, resolve],
   );
   const age = useAge(overview?.createdAt, compactAge);
-  const status: DetailState = named
+  const status: DetailState = connection.unchosen !== undefined
+    ? { kind: 'not-found', title: connection.unchosen, message: 'Nothing was read.' }
+    : named
     ? detailState(view, { kind: kind.kind, plural: kind.nouns.other, name, namespace })
     : { kind: 'not-found' };
   // The key of the object's visual in the window's store, while the page shows the object.
@@ -195,7 +197,7 @@ export function useKindDetailPage(
     scope: connection.named ?? '',
   });
   const terminating = deletionInProgress(record);
-  const exactResource = actionable && connection.unambiguous &&
+  const exactResource = actionable && connection.chosen !== undefined &&
     (inNamespace || !Object.hasOwn(route.params, 'namespace'));
   const deleteTarget = exactResource ? view.deleteTarget : undefined;
   const danger = kind.detail.hostDelete ? detailDeleteCommand(deleteResources, deleteTarget, terminating) : undefined;
@@ -204,7 +206,7 @@ export function useKindDetailPage(
     : undefined;
   const placement = object && placeExtensions?.(object, capabilities);
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
-  const readable = readableRoute && connection.unambiguous && view.readableRecord !== undefined && view.readableTarget !== undefined;
+  const readable = readableRoute && connection.chosen !== undefined && view.readableRecord !== undefined && view.readableTarget !== undefined;
   // The person's Refresh reads the object's collection, and it is heard by the sections whose reads nothing follows, so that they are read again with it.
   const { onRefresh, refresh } = useRefreshes(view.refresh);
   const graph = usePageGraph(context, record?.route.connection ?? route.connection);
@@ -227,21 +229,23 @@ export function useKindDetailPage(
           commands: danger === undefined ? sessions.commands : { ...sessions.commands, danger },
           layer,
           operation: sessions.operation ?? (terminating ? DELETION_IN_PROGRESS : unfollowedOperation(view, kind.nouns.other, namespace)),
-          ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.unambiguous),
+          ownerTabs: primaryTab && objectTabContent(primaryTab, plugin, view, readableRoute, connection.chosen !== undefined),
           secondaryTabs: {
-            ...(secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.unambiguous)),
-            ...objectTabContent(kind.detail.podTemplate === undefined ? eventsTab : workloadEventsTab, plugin, view, readableRoute, connection.unambiguous),
+            ...(secondaryTab && objectTabContent(secondaryTab, plugin, view, readableRoute, connection.chosen !== undefined)),
+            ...objectTabContent(kind.detail.podTemplate === undefined ? eventsTab : workloadEventsTab, plugin, view, readableRoute, connection.chosen !== undefined),
           },
         })
       : undefined;
-  const source: DetailSource = {
+  // `readAt` is the host's member of a source (`DetailSource.readAt`); a host that does not know it draws nothing of it.
+  const source: DetailSource & { readonly readAt?: number | undefined } = {
+    ...(added.readAt === undefined ? {} : { readAt: added.readAt }),
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
     view: ordinary && placement ? placedView(ordinary, placement) : ordinary,
     refreshing: view.refreshing,
     refresh,
   };
-  const edited = useSource(source, view, kind, context, selected, current && connection.unambiguous);
+  const edited = useSource(source, view, kind, context, selected, current && connection.chosen !== undefined);
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
   const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: kind.kind });
   // The cards that follow the other objects of the connection (Used by), from the same history, and none where the page has no history or the kind has no such card.

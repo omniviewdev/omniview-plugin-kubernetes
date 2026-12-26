@@ -7,6 +7,7 @@ var titles = map[string]string{
 	"immutable": "Fixed fields", "kubeVersion": "Kubernetes version", "limits": "Chart limits", "manager": "Field owner", "ownership": "Object owner",
 	"pending": "Pending operation", "quiet": "Recent writes", "read": "Cluster objects", "record": "Stored record", "render": "Templates", "rollback": "Rollback on failure",
 	"run": "Running change", "served": "Served kinds", "signature": "Signature", "storage": "Record access", "target": "Target revision", "values": "Values",
+	"storageClass": "Storage class", "ingressClass": "Ingress class", "named": "Secrets and ConfigMaps", "pods": "Pod admission", "room": "Room",
 	"otherStore": "Other release store", "hookObjects": "Hook objects", "unmarked": "Unmarked objects",
 	"exists": "Existing objects", "shape": "Object shapes", "size": "Object too large", "name": "Release name", "namespace": "Namespace",
 }
@@ -18,7 +19,7 @@ var warningTitles = map[string]string{
 
 	"otherNamespaces": "Other namespaces", "notJudged": "Rights not judged",
 
-	"notOurs": "Not this release's", "stays": "Left in place", "hooksSkipped": "Hooks skipped",
+	"notOurs": "Not this release's", "stays": "Left in place", "added": "Stays", "additions": "Additions not known", "hooksSkipped": "Hooks skipped",
 
 	"deletesData": "Deletes data", "becomesHook": "Becomes a hook", "hookObjects": "Replaces existing objects", "hooks": "Hooks", "noDeployed": "Nothing deployed",
 

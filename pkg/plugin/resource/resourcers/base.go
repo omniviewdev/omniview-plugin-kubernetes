@@ -308,6 +308,49 @@ func sourceObservation(gvr schema.GroupVersionResource, target resource.ReadTarg
 	return result, nil
 }
 
+// initialAdds holds the initial objects of a source until its snapshot takes them. They can exceed the capacity of the live queue.
+type initialAdds struct {
+	mu      sync.Mutex
+	objects map[string]*unstructured.Unstructured // nil once taken
+}
+
+// handler sends every other event to live, and also an initial add that comes after the snapshot took the objects: the reader
+// gets it as a change.
+func (a *initialAdds) handler(ctx context.Context, live cache.ResourceEventHandlerFuncs) cache.ResourceEventHandlerDetailedFuncs {
+	return cache.ResourceEventHandlerDetailedFuncs{
+		AddFunc: func(obj any, isInitial bool) {
+			if !isInitial || !a.keep(ctx, obj) {
+				live.AddFunc(obj)
+			}
+		},
+		UpdateFunc: live.UpdateFunc,
+		DeleteFunc: live.DeleteFunc,
+	}
+}
+
+// keep reports whether the initial add needs nothing more.
+func (a *initialAdds) keep(ctx context.Context, obj any) bool {
+	u, ok := obj.(*unstructured.Unstructured)
+	if !ok || u == nil || ctx.Err() != nil {
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.objects == nil {
+		return false
+	}
+	a.objects[u.GetNamespace()+"/"+u.GetName()] = u
+	return true
+}
+
+func (a *initialAdds) take() map[string]*unstructured.Unstructured {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	objects := a.objects
+	a.objects = nil
+	return objects
+}
+
 func makeSourceHandler(ctx context.Context, queue *sourceQueue) cache.ResourceEventHandlerFuncs {
 	enqueue := func(obj interface{}, kind string) {
 		// Events after cancellation are intentionally dropped: the session is ending.
@@ -743,28 +786,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		names = []string{""}
 	}
 	queue := newSourceQueue(sourceQueueCapacity)
-	handler := makeSourceHandler(ctx, queue)
-	// Initial delivery can exceed the live-change queue. Retain its shared cache
-	// pointers directly; handler HasSynced guarantees all initial adds finished.
-	var initialMu sync.Mutex
-	initial := make(map[string]*unstructured.Unstructured)
-	initialHandler := cache.ResourceEventHandlerDetailedFuncs{
-		AddFunc: func(obj interface{}, isInitial bool) {
-			if !isInitial {
-				handler.AddFunc(obj)
-				return
-			}
-			u, ok := obj.(*unstructured.Unstructured)
-			if !ok || u == nil || ctx.Err() != nil {
-				return
-			}
-			initialMu.Lock()
-			initial[u.GetNamespace()+"/"+u.GetName()] = u
-			initialMu.Unlock()
-		},
-		UpdateFunc: handler.UpdateFunc,
-		DeleteFunc: handler.DeleteFunc,
-	}
+	initial := &initialAdds{objects: make(map[string]*unstructured.Unstructured)}
+	initialHandler := initial.handler(ctx, makeSourceHandler(ctx, queue))
 	var registered cache.ResourceEventHandler = initialHandler
 	if selection.names != nil {
 		registered = cache.FilteringResourceEventHandler{FilterFunc: hasName(selection.names), Handler: initialHandler}
@@ -838,10 +861,7 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	if queue.overflow() {
 		return reset()
 	}
-	initialMu.Lock()
-	staging := initial
-	initial = nil
-	initialMu.Unlock()
+	staging := initial.take()
 	for _, event := range queue.take() {
 		key := event.object.GetNamespace() + "/" + event.object.GetName()
 		if event.kind == "delete" {

@@ -28,9 +28,11 @@ var (
 	nativePhaseField   = resourcev2.FieldPath{"status", "phase"}
 	// The paths the server owns: a person never writes them, and a diff of an edit leaves them out. A status is one of them only
 	// where a subresource of its own writes it.
-	nativeReadOnlyWithStatus = append([]resourcev2.FieldPath{{"status"}}, nativeServerMetadata...)
-	nativeConditionsPath     = resourcev2.FieldPath{"status", "conditions"}
-	nativeBuiltinConditions  = &resourcev2.ConditionsHint{
+	nativeReadOnlyWithStatus = append([]resourcev2.FieldPath{{"status"}}, nativeReadOnly...)
+	// What names a record's own type is the server's too: an update cannot change it.
+	nativeReadOnly          = append([]resourcev2.FieldPath{{"apiVersion"}, {"kind"}}, nativeServerMetadata...)
+	nativeConditionsPath    = resourcev2.FieldPath{"status", "conditions"}
+	nativeBuiltinConditions = &resourcev2.ConditionsHint{
 		Path: nativeConditionsPath, Type: "type", Status: "status", Reason: "reason", Message: "message", Time: "lastTransitionTime",
 	}
 	// The status word of a custom resource with conditions: its Ready condition's, else its Available condition's. With neither
@@ -68,7 +70,7 @@ var nativeBuiltinStatus = map[[2]string]struct{ phase, conditions bool }{
 
 // nativeBasePresentation is what a type declares whatever its definition says of it: where its creation time is, what the server owns and its grouping word.
 func nativeBasePresentation(binding nativeType) *resourcev2.TypePresentation {
-	presentation := &resourcev2.TypePresentation{CreatedField: nativeCreatedField, ReadOnlyPaths: nativeServerMetadata}
+	presentation := &resourcev2.TypePresentation{CreatedField: nativeCreatedField, ReadOnlyPaths: nativeReadOnly}
 	if nativeStatusSubresource(binding) {
 		presentation.ReadOnlyPaths = nativeReadOnlyWithStatus
 	}
@@ -87,7 +89,8 @@ func nativeTypePresentation(binding nativeType) *resourcev2.TypePresentation {
 			presentation.Columns = definition.Columns
 			presentation.ConditionsField = definition.Conditions
 			phase = definition.Phase
-			if definition.Conditions != nil {
+			// Conditions with no status give no word of the type's.
+			if definition.Conditions != nil && !definition.Conditions.WithoutStatus {
 				presentation.StatusConditions, presentation.StatusRoles = nativeStatusConditions, nativeStatusRoles
 			}
 		}
@@ -101,7 +104,40 @@ func nativeTypePresentation(binding nativeType) *resourcev2.TypePresentation {
 	if conditions {
 		presentation.ConditionsField = nativeBuiltinConditions
 	}
+	if binding.GVR.Group == "argoproj.io" && binding.GVR.Resource == "applications" {
+		nativeArgoStatus(presentation)
+	}
 	return presentation
+}
+
+// Argo CD's applications say how they are in two words of their status: whether they are as their source says (sync), and
+// whether what they made works (health). The roles are of those words; the health is the application's status.
+var (
+	nativeArgoSync   = resourcev2.FieldPath{"status", "sync", "status"}
+	nativeArgoHealth = resourcev2.FieldPath{"status", "health", "status"}
+	nativeArgoRoles  = map[string]string{
+		"Synced": resourcev2.StatusRoleHealthy, "OutOfSync": resourcev2.StatusRoleAttention,
+		"Healthy": resourcev2.StatusRoleHealthy, "Progressing": resourcev2.StatusRoleProgress, "Degraded": resourcev2.StatusRoleError,
+		"Missing": resourcev2.StatusRoleError, "Suspended": resourcev2.StatusRoleStopped, "Unknown": resourcev2.StatusRoleAttention,
+	}
+)
+
+// nativeArgoStatus draws the two words as statuses, where the definition has a column of them.
+func nativeArgoStatus(presentation *resourcev2.TypePresentation) {
+	// The columns are the definition's, which other catalogs read.
+	presentation.Columns = slices.Clone(presentation.Columns)
+	for i := range presentation.Columns {
+		column := &presentation.Columns[i]
+		health := slices.Equal(column.Path, nativeArgoHealth)
+		if !health && !slices.Equal(column.Path, nativeArgoSync) {
+			continue
+		}
+		column.Cell = resourcev2.CellKindStatus
+		presentation.StatusRoles = nativeArgoRoles
+		if health {
+			presentation.StatusField = nativeArgoHealth
+		}
+	}
 }
 
 // nativeCatalogRoom is what a catalog that declares no presentation leaves of the frame that carries it. The transport refuses a whole catalog of more than

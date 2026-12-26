@@ -21,9 +21,12 @@ import (
 // told is what may be said of an error. The text of a server, a webhook and a template can hold a value, so nothing
 // of it is repeated but names that Kubernetes itself writes in a known form.
 type told struct {
-	text string
+	// holder is the program that owns what a server-side apply would change.
+	holder string
+	text   string
 	// immutable says that a field cannot change, and untried that the answer says nothing about the real request.
-	immutable, untried bool
+	// own says of the latter that only what Helm does with its own fields could not be tried, which is no risk.
+	immutable, untried, own bool
 	// denied says that the login lacks a permission, and away that the cluster did not answer.
 	denied, away bool
 }
@@ -107,10 +110,10 @@ func conflict(details *metav1.StatusDetails, manager string) told {
 			}
 		}
 		if manager == kube.ManagedFieldsManager {
-			return told{text: "Helm takes over its own fields first, which a dry run cannot show.", untried: true}
+			return told{text: "Helm takes over its own fields first, which a dry run cannot show.", untried: true, own: true}
 		}
 	}
-	return told{text: manager + " manages what would change" + places(details, others) + "."}
+	return told{text: manager + " manages what would change" + places(details, others) + ".", holder: manager}
 }
 
 // said is an error whose text is safe to print. Helm writes some errors to the log of the process.

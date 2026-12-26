@@ -60,7 +60,7 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 		Order:       10,
 		Confirmation: &sdkaction.Confirmation{
 			Title:   "Add a debug container to pod {name}?",
-			Message: "This container cannot be removed from the pod. An elevated profile grants additional access. The sysadmin profile is privileged, with root on the node and no time limit.",
+			Message: "Cannot be removed from the pod. Sysadmin profile: privileged, root on the node, no time limit. An elevated profile grants more access.",
 			Label:   "Add Debug Container",
 		},
 		ParamsSchema: &sdkaction.Schema{
@@ -70,9 +70,9 @@ func (p *PodResourcer) GetActions(context.Context, *clients.ClientSet) ([]sdkact
 				"targetContainerName":  {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Name of the existing container to inspect"},
 				"image":                {Type: sdkaction.SchemaString, MinLength: new(uint64(1)), Description: "Debug container image reference"},
 				"command":              {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments (default: sh)"},
-				"profile":              {Type: sdkaction.SchemaString, Enum: []string{"restricted", "netadmin", "sysadmin"}, Description: "Security profile (default: restricted)"},
+				"profile":              {Type: sdkaction.SchemaString, Title: "Security profile", Enum: []string{"restricted", "netadmin", "sysadmin"}, Default: json.RawMessage(`"restricted"`)},
 				"elevatedAcknowledged": {Type: sdkaction.SchemaBoolean, Description: "Set true to acknowledge additional access for netadmin or sysadmin"},
-				"imagePullPolicy":      {Type: sdkaction.SchemaString, Enum: []string{"IfNotPresent", "Always"}, Description: "Image pull policy (default: IfNotPresent)"},
+				"imagePullPolicy":      {Type: sdkaction.SchemaString, Title: "Image pull policy", Enum: []string{"IfNotPresent", "Always"}, Default: json.RawMessage(`"IfNotPresent"`)},
 				"env":                  {Type: sdkaction.SchemaObject, Description: "Environment variable names and string values"},
 				"volumeMounts": {
 					Type:        sdkaction.SchemaArray,

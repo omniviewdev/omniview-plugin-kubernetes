@@ -13,6 +13,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/exec"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/klogconfig"
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 	"github.com/omniview/kubernetes/pkg/plugin/logbridge"
 	pluginlogs "github.com/omniview/kubernetes/pkg/plugin/logs"
 	pluginmetric "github.com/omniview/kubernetes/pkg/plugin/metric"
@@ -64,8 +65,9 @@ func init() {
 }
 
 func main() {
-	// In a process that opens charts this does that, without anything else of the plugin. It comes first.
-	if helmreleases.Worker() {
+	// In a process that opens charts or renders a kustomization this does that, without anything else of the plugin. It
+	// comes first.
+	if helmreleases.Worker() || kustomize.Worker() {
 		return
 	}
 	defer klog.Flush()
@@ -104,12 +106,13 @@ func main() {
 
 	// Register the capabilities
 	retireMetrics, metricReader := pluginmetric.Register(plugin)
-	borrowLogClient, borrowConnection := resource.Register(plugin, retireMetrics, broker, exec.SweepLeftNodeShells)
+	borrowLogClient, borrowConnection, servedGroups := resource.Register(plugin, retireMetrics, broker, exec.SweepLeftNodeShells)
+	pluginmetric.RefuseMovedWith(borrowConnection)
 	exec.Register(plugin, borrowConnection)
-	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient); err != nil {
+	if err := pluginsignals.Register(plugin, metricReader, borrowConnection, borrowLogClient, servedGroups); err != nil {
 		log.Fatalf("failed to register signals: %v", err)
 	}
-	networker.Register(plugin)
+	networker.Register(plugin, borrowConnection)
 	// Logs are contract v2 only (the capability log.v2). The SDK refuses a registration that cannot
 	// work; like the resource provider, that is a defect of the plugin, found at its start.
 	if err := pluginlogs.Register(plugin, borrowLogClient); err != nil {

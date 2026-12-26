@@ -33,6 +33,8 @@ type rollbackLab struct {
 	store string
 	// cancel is the stop of the host for what was started last.
 	cancel func()
+	// activity is the last run that the host was told of what was started last, once that ended.
+	activity *resourcev2.ActivityRun
 }
 
 const rollbackChart = `
@@ -189,13 +191,40 @@ func (l *rollbackLab) call(typ, action string, input map[string]any) (map[string
 	return native.(map[string]any), nil
 }
 
+// planned says yes to the checks that accept names, as a page does it: with what a plan without them asks for. A whole yes is
+// sent as it is.
+func (l *rollbackLab) planned(action string, input map[string]any) (map[string]any, error) {
+	l.t.Helper()
+	ids, _ := input["accept"].([]any)
+	if len(ids) == 0 || strings.Contains(ids[0].(string), "@") {
+		return l.call(helm.ReleaseType, action, input)
+	}
+	delete(input, "accept")
+	plan, err := l.call(helm.ReleaseType, action, input)
+	if err != nil {
+		return nil, err
+	}
+	input["accept"] = yesesOf(plan, ids)
+	return l.call(helm.ReleaseType, action, input)
+}
+
+func yesesOf(plan map[string]any, ids []any) []any {
+	yes := []any{}
+	for _, c := range plan["checks"].([]any) {
+		if c := c.(map[string]any); slices.Contains(ids, c["id"]) && c["accept"] != nil {
+			yes = append(yes, c["accept"])
+		}
+	}
+	return yes
+}
+
 func (l *rollbackLab) plan(to int, options map[string]any) map[string]any {
 	l.t.Helper()
 	input := map[string]any{"to": to, "timeoutSeconds": 60}
 	for name, value := range options {
 		input[name] = value
 	}
-	plan, err := l.call(helm.ReleaseType, "helm.release.rollback.plan", input)
+	plan, err := l.planned("helm.release.rollback.plan", input)
 	require.NoError(l.t, err)
 	return plan
 }
@@ -216,6 +245,9 @@ func (l *rollbackLab) start(plan map[string]any) <-chan error {
 		ready := false
 		for last = range events {
 			ready = ready || last.Type == sdkaction.EventReady
+			if last.Activity != nil && last.Activity.Run != nil {
+				l.activity = last.Activity.Run
+			}
 		}
 		if err := <-told; !ready {
 			done <- err
@@ -249,6 +281,7 @@ func (l *rollbackLab) start(plan map[string]any) <-chan error {
 func (l *rollbackLab) streams(ctx context.Context, action string, input map[string]any) (<-chan helmreleases.Event, <-chan error) {
 	l.t.Helper()
 	client, request := nativeBoundaryGRPCClient(l.t, l.provider), l.request(helm.ReleaseType, action, input)
+	client.Announce(resourcev2.FeatureActivityRun)
 	request.OperationID = "one"
 	catalog, err := client.Catalog(ctx, resourcev2.CatalogRequest{Route: l.route})
 	require.NoError(l.t, err)

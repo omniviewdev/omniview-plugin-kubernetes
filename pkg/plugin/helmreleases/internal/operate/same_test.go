@@ -3,7 +3,9 @@ package operate
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"helm.sh/helm/v4/pkg/release/common"
 )
@@ -31,11 +33,13 @@ func TestAnObjectCanBecomeAHook(t *testing.T) {
 		"helm.sh/hook: pre-rollback": {"delete", "none"},
 	} {
 		t.Run(notes, func(t *testing.T) {
-			l := thingLab(t, notes)
-			plan := l.plans(upgradeOptions(), ofRepository(""))
-			expect(t, []any{actionOf(plan, "thing"), stateOf(plan, "hookObjects"), plan["ready"]}, []any{c.does, pass, true})
-			run := l.does(plan)
-			expect(t, []any{run["state"], outcomeOf(run)["text"] != "", l.color("thing")}, []any{succeeded, true, c.color})
+			synctest.Test(t, func(t *testing.T) {
+				l := thingLab(t, notes)
+				plan := l.plans(upgradeOptions(), ofRepository(""))
+				expect(t, []any{actionOf(plan, "thing"), stateOf(plan, "hookObjects"), plan["ready"]}, []any{c.does, pass, true})
+				run := l.does(plan)
+				expect(t, []any{run["state"], outcomeOf(run)["text"] != "", l.color("thing")}, []any{succeeded, true, c.color})
+			})
 		})
 	}
 }
@@ -44,12 +48,11 @@ func TestAnObjectCanBecomeAHook(t *testing.T) {
 func TestAnUpgradeThatMadeAHookOfAnObjectCanGoBackAndTryAgain(t *testing.T) {
 	const pre = "helm.sh/hook: pre-upgrade"
 	fails := func(l *upgradeLab) {
-		failed := false
+		var failed atomic.Bool
 		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-			if it.String() != "patch configmaps a" || it.dry || failed { // The rollback may patch it.
+			if it.String() != "patch configmaps a" || it.dry || !failed.CompareAndSwap(false, true) { // The rollback may patch it.
 				return false
 			}
-			failed = true
 			answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
 			return true
 		}
@@ -148,7 +151,7 @@ func TestAnUninstallNamesAnObjectOfTwoGroupsOnce(t *testing.T) {
 	l.record(3, common.StatusFailed, second+"---\n"+strings.Replace(thing("", "one"), "v1", mirrored, 1)+"---\n"+thing("", "one"))
 	l.install(thing("", "one"))
 	o := awayOptions()
-	o.DeletesData = true // Nobody knows what a custom kind holds.
+	o.Accept = []string{"deletesData"} // Nobody knows what a custom kind holds.
 	plan := l.plansAway(o)
 	expect(t, []any{len(rowsOf(plan, "thing")), plan["ready"]}, []any{1, true})
 	expect(t, []any{l.goesAway(plan)["state"], l.color("thing")}, []any{succeeded, "none"})
@@ -177,7 +180,7 @@ func TestAnObjectCanBecomeAHookOfAnotherGroup(t *testing.T) {
 	}
 	l := made()
 	o := upgradeOptions()
-	o.DeletesData = true // Nobody knows what a custom kind holds.
+	o.Accept = []string{"deletesData"} // Nobody knows what a custom kind holds.
 	plan := l.plans(o, ofRepository(""))
 	expect(t, []any{rowsOf(plan, "thing"), stateOf(plan, "hookObjects"), plan["ready"]}, []any{[]string(nil), pass, true})
 	run := l.does(plan)
@@ -186,12 +189,11 @@ func TestAnObjectCanBecomeAHookOfAnotherGroup(t *testing.T) {
 	l = made()
 	o.OnFailure = RollBack
 	plan = l.plans(o, ofRepository(""))
-	once := false
+	var once atomic.Bool
 	l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-		if it.String() != "patch configmaps a" || it.dry || once {
+		if it.String() != "patch configmaps a" || it.dry || !once.CompareAndSwap(false, true) {
 			return false
 		}
-		once = true
 		answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
 		return true
 	}

@@ -31,6 +31,14 @@ func TestThreeStatesTellWhatDiffersAndNoValue(t *testing.T) {
 			"Service", `{"spec":{"ports":[{"port":80}]}}`, `{"spec":{"clusterIP":"10.0.0.1","ports":[{"port":80,"protocol":"TCP","targetPort":80}]}}`, `{"spec":{"clusterIP":"10.0.0.1","ports":[{"port":80,"protocol":"TCP","targetPort":80}]}}`,
 			nil, false,
 		},
+		"a probe that goes takes its defaults along": {
+			"Pod", `{"spec":{"containers":[{"name":"a","readinessProbe":{"periodSeconds":2}}]}}`, `{"spec":{"containers":[{"name":"a","readinessProbe":{"failureThreshold":3,"periodSeconds":2}}]}}`, `{"spec":{"containers":[{"name":"a"}]}}`,
+			[]string{"changes spec.containers[a].readinessProbe.periodSeconds 2 2"}, false,
+		},
+		"what somebody added to a part that stays, and that goes": {
+			"Pod", `{"spec":{"containers":[{"name":"a","readinessProbe":{"periodSeconds":2}}]}}`, `{"spec":{"containers":[{"name":"a","readinessProbe":{"failureThreshold":9,"periodSeconds":2}}]}}`, `{"spec":{"containers":[{"name":"a","readinessProbe":{"periodSeconds":2}}]}}`,
+			[]string{"changes spec.containers[a].readinessProbe.failureThreshold 9"}, false,
+		},
 		"a port that somebody changed": {
 			"Service", `{"spec":{"ports":[{"port":80,"targetPort":80}]}}`, `{"spec":{"ports":[{"port":80,"protocol":"TCP","targetPort":81}]}}`, `{"spec":{"ports":[{"port":80,"protocol":"TCP","targetPort":81}]}}`,
 			[]string{"drift spec.ports[80/TCP].targetPort 80 81 81"}, true,

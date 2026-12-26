@@ -117,7 +117,7 @@ export function useBoundTo(
   plugin: string,
   record: HostRecord | undefined,
   onRefresh?: (listener: () => void) => () => void,
-): { readonly read: BackendRead<RoleBindings>; readonly retry: () => void } {
+): { readonly read: BackendRead<RoleBindings>; readonly retry: () => void; readonly readAt: number | undefined } {
   const route = record?.route;
   const reference = record?.record.reference;
   const binding = useMemo<Extract<PluginGraphBinding, { readonly read: 'neighbourhood' }> | undefined>(
@@ -153,5 +153,7 @@ export function useBoundTo(
 
     return fresh;
   }, [fresh, held, identity, state.phase, rejected]);
-  return { read, retry: run };
+  // When what the card draws was read, where nothing keeps it current.
+  const confirmed = read.kind === 'loading' || read.value === undefined || state.freshness === 'live' || state.asOf === undefined ? Number.NaN : Date.parse(state.asOf);
+  return { read, retry: run, readAt: Number.isNaN(confirmed) ? undefined : confirmed };
 }

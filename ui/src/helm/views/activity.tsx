@@ -8,7 +8,7 @@ import { Word } from './parts';
 import { OpenRun } from './release';
 import { isRunning, sinceOf } from './standing';
 import styles from './views.module.css';
-import { age, clock, face, hookFace, QUIET_MS, rev, statusProps, workOf } from './words';
+import { age, face, hookFace, rev, statusProps, workOf } from './words';
 
 // What moves in a release while an operation runs or its Pods are replaced, whoever began it. All of it is in the facts of the page: nothing is asked for it.
 
@@ -61,13 +61,6 @@ const PodList = ({ label, set, act }: { readonly label: string; readonly set: Se
   }), ...(set.pods.length > SHOWN ? [{ id: 'more', title: <Text tone="muted">{`+${set.pods.length - SHOWN} more`}</Text> } satisfies ListRow] : [])]} />
 </div>;
 
-/** From when a recovery is possible. It is said once nothing was heard for a minute: a client that is at work leaves traces. */
-function recoveryAt({ pending, now }: ReleaseFacts): string | undefined {
-  if (!pending?.quietAt || pending.stuck || pending.run) return undefined;
-  const left = Date.parse(pending.quietAt) - Date.parse(now);
-  return left > 0 && left <= QUIET_MS - 60_000 ? `Recovery from ${clock(pending.quietAt)}` : undefined;
-}
-
 /** The operation or the rollout as it stands: its hooks, each workload with its old and its new Pods, and how long it has been going on. */
 export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { members, head, now, connection } = facts, running = isRunning(facts), since = running ? sinceOf(facts) : undefined, work = workOf(head.status);
@@ -84,7 +77,7 @@ export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonl
       return <Word face={failing ? valueOf(failing.live)!.state : isReplacing(item) && state.role !== 'error' ? { role: 'progress', label: 'Rolling out', motion: 'auto' } : { ...state, label: state.label.replace(/\s\d+\/\d+$/, '') }} />;
     } },
   ], [act, connection]);
-  return <SectionCard title={title} meta={[since && age(since, now), recoveryAt(facts)].filter(Boolean).join(' · ') || undefined} actions={running && <OpenRun act={act} />}>
+  return <SectionCard title={title} meta={since && age(since, now)} actions={running && <OpenRun act={act} />}>
     {!hooks.length && !moving.length && <ListRows label={title} rows={[{ id: 'none', title: <Text tone="muted">Nothing to show yet</Text> }]} />}
     {hooks.length > 0 && <ListRows label="Hooks of this operation" rows={hooks.map(({ id, ref, hook: { status, events, from, to } }) => {
       const shown = status === 'Running' ? { ...face('progress', status), motion: 'auto' as const } : hookFace(status);

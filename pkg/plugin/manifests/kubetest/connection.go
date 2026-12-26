@@ -116,7 +116,7 @@ func (c *Connection) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Un
 	if held := c.Held(ref); held != nil {
 		return held, nil
 	}
-	if ref.Judged() {
+	if ref.Whole() {
 		return c.objects.Resource(c.version(ref.Kind)).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 	}
 	found, err := c.metadata.Resource(c.version(ref.Kind)).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
@@ -125,6 +125,19 @@ func (c *Connection) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Un
 	}
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(found)
 	return &unstructured.Unstructured{Object: object}, err
+}
+
+func (c *Connection) List(ctx context.Context, query cluster.Query, visit func(*unstructured.Unstructured) error) error {
+	list, err := c.objects.Resource(c.version(query.Kind)).Namespace(query.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return err
+	}
+	for i := range list.Items {
+		if err := visit(&list.Items[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Connection) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {

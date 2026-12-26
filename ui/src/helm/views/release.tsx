@@ -1,14 +1,16 @@
-import { Button, CodeEditor, EmptyState, KeyValue, PageHeader, Sheet, Stack, TabPanel, Tabs, Text, ViewFrame, type PageHeaderCommand, type PageHeaderCommands, type PageHeaderFact, type PageHeaderMenuItem, type PageHeaderState } from '@omniviewdev/kit';
+import { Button, CodeEditor, EmptyState, KeyValue, Notice, PageHeader, Sheet, Stack, TabPanel, Tabs, Text, ViewFrame, type MenuItem, type PageHeaderCommand, type PageHeaderCommands, type PageHeaderFact, type PageHeaderMenuItem, type PageHeaderState } from '@omniviewdev/kit';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import type { AskedText } from './compared';
-import { healthFaceOf, managerWord, match, releaseSheets, releaseTabs, valueOf, type HookMember, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
+import { ownObjects } from './contents';
+import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTabs, toolOf, valueOf, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
-import { releaseTile } from './objects';
-import { FactsCard, HookDetails, Masked, When } from './parts';
-import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld } from './standing';
+import { loggedKind, releaseTile, restarts, titleOf } from './objects';
+import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
+import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
-import { absolute, amount, clock, face, isPending, rev, runningWord, when, type Face } from './words';
+import { waysOut } from './wayOut';
+import { absolute, amount, clock, face, isPending, makerWord, rev, runningWord, when, type Face } from './words';
 
 /** An operation that runs leads. Otherwise health does, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
 function chipOf(facts: ReleaseFacts): Face | undefined {
@@ -18,8 +20,15 @@ function chipOf(facts: ReleaseFacts): Face | undefined {
   return match(health, { known: () => read, stale: () => read, denied: () => own ?? read, absent: () => own, unknown: (_, word) => own ?? (word ? undefined : face('stopped', 'Unknown')) });
 }
 
-function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
-  const { head, deployed, health, rollback: back, newer, members, record, pending } = facts;
+/** As many workloads as a menu names. The others are on the tab of the resources. */
+const NAMED = 20;
+function choicesOf(workloads: readonly Member[], act: ReleaseAct, choose: (member: Member) => void): readonly MenuItem[] {
+  return [...workloads.slice(0, NAMED).map((item): MenuItem => ({ kind: 'action', id: item.id, label: `${titleOf(item.ref)}${item.ref.namespace ? ` in ${item.ref.namespace}` : ''}`, onSelect: () => { choose(item); } })),
+    ...(workloads.length > NAMED ? [{ kind: 'separator', id: 'more' }, { kind: 'action', id: 'all', label: 'All resources', onSelect: () => { act.openTab('resources'); } }] as const : [])];
+}
+
+function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): PageHeaderCommands {
+  const { head, deployed, health, rollback: back, newer, members, record, pending, manager } = facts;
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
   const against = valueOf(head.change)?.against;
   const hooks = members.some(item => item.relation === 'hook');
@@ -31,46 +40,59 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
   const recovery: PageHeaderMenuItem[] = recover ? [{ id: 'recover', icon: 'undo', label: 'Review recovery…', onSelect: recover }] : [];
   const busy = isRunning(facts) ? runningWord(head.status) : undefined;
   const rollback: PageHeaderCommand[] = back && goBack ? [{ id: 'rollback', label: `Review rollback to ${rev(back.to)}…`, icon: 'undo', disabledReason: busy, onSelect: () => { goBack(back.to); } }] : [];
+  const { logs: read, restart: again, working } = act, speaking = read ? ownObjects(members, loggedKind) : [], turning = again ? ownObjects(members, restarts) : [];
+  const logs: PageHeaderCommand[] = read && speaking[0] ? [{ id: 'logs', label: 'Logs', icon: 'scroll-text', busy: working === 'logs', onSelect: () => { read(speaking[0]); }, ...(speaking.length > 1 ? { menu: choicesOf(speaking, act, read) } : {}) }] : [];
+  const held = busy ?? (working && 'Not done yet'), restart: PageHeaderMenuItem[] = !again || !turning[0] ? []
+    : [turning.length > 1 ? { id: 'restart', icon: 'rotate-cw', label: 'Restart…', disabled: held, items: choicesOf(turning, act, again) } : { id: 'restart', icon: 'rotate-cw', label: `Restart ${turning[0].ref.name}…`, disabled: held, onSelect: () => { again(turning[0]); } }];
   const reads: PageHeaderMenuItem[] = [
     ...(valueOf(record.notes) ? [{ id: 'notes', icon: 'file-text', label: 'Release notes', onSelect: sheet('notes') } as const] : []),
     ...(hooks ? [{ id: 'hooks', icon: 'workflow', label: 'Hooks', onSelect: sheet('hooks') } as const] : []),
     ...(act.openManifest ? [{ id: 'manifest', icon: 'file-code', label: 'Stored manifest', onSelect: sheet('manifest') } as const] : []),
-    ...(deployed && compareLive ? [{ id: 'live', icon: 'file-diff', label: 'Compare with live', onSelect: compareLive } as const] : []),
+    ...(deployed && compareLive ? [{ id: 'live', icon: 'file-diff', label: 'Compare with live', onSelect: () => { compareLive(); } } as const] : []),
     { id: 'record', icon: 'database', label: 'Release record', onSelect: sheet('record') },
   ];
   const disabled = busy ?? (pending ? `${rev(head.number)} has no result` : undefined), noUpgrade = cannotUpgrade(head) ?? disabled;
-  const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: 'Upgrade…', disabledReason: noUpgrade, onSelect: goUp }] : [];
-  const upgradeItem = upgrade.map(({ id, icon, label, onSelect }): PageHeaderMenuItem => ({ id, icon, label: newer ? `Upgrade to ${newer.version}…` : label, disabled: noUpgrade, onSelect }));
+  const upgrade: PageHeaderCommand[] = goUp ? [{ id: 'upgrade', icon: 'arrow-up', label: newer ? `Upgrade to ${newer.version}…` : 'Upgrade…', disabledReason: noUpgrade, onSelect: () => { goUp(newer); } }] : [];
+  const upgradeItem = upgrade.map(({ id, icon, label, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: noUpgrade, onSelect }));
+  // Better values are the usual way out of a failure, so that upgrade is in sight, after the way back.
+  const failed = head.status === 'Failed', [seen, listed] = failed ? [upgrade, []] : [[], upgradeItem];
   const only = head.status === 'Uninstalled', takeAway = uninstall && ({ id: 'uninstall', icon: 'trash', label: only ? 'Delete history…' : 'Uninstall…', onSelect: uninstall } as const);
   const last: PageHeaderMenuItem[] = takeAway ? [{ ...takeAway, disabled: busy, destructive: true, separatorBefore: true }] : [];
   // A first install without success has nothing to go back to.
-  const next: PageHeaderCommand | undefined = takeAway && !back && (head.status === 'Failed' || isPending(head.status)) ? { ...takeAway, disabledReason: busy } : undefined;
+  const next: PageHeaderCommand | undefined = takeAway && !back && (failed || isPending(head.status)) ? { ...takeAway, disabledReason: busy } : undefined;
   if (!deployed) return {
     primary: openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun },
-    danger: next, secondary: [...rollback, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
-      ...(install && head.status === 'Failed' ? [{ id: 'install', label: 'Review new install…', icon: 'plus', onSelect: install } as const] : compare)],
-    menu: [...recovery, ...upgradeItem, ...reads, ...(next ? [] : last)], utility,
+    danger: next, secondary: [...rollback, ...seen, ...logs, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
+      ...(install && failed ? [{ id: 'install', label: 'Review new install…', icon: 'plus', onSelect: install } as const] : compare)],
+    menu: [...recovery, ...listed, ...restart, ...reads, ...(next ? [] : last)], utility,
   };
   const view: PageHeaderCommand | undefined = openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun };
-  // A release in trouble offers the way back in sight, and no write as the strongest command.
+  // The notice offers the way back where the newest revision is proven to be the cause. Where it is deployed and that is not proven, going back is no advice: it stays in the menu.
+  const ways = waysOut(facts, act), offered = ways.some(({ id }) => id === 'rollback'), aside = offered ? onOverview : ways.length > 0 && head === deployed;
+  const [shown, folded] = aside ? [[], rollback.map(({ id, icon, label, disabledReason, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: disabledReason, onSelect }))] : [rollback, []];
+  // A release in trouble has no write as the strongest command.
   const word = valueOf(health)?.word;
   if (head !== deployed || (word !== undefined && word !== 'Ready')) return {
-    primary: view, secondary: [...rollback, ...compare], utility,
-    menu: [...recovery, ...upgradeItem, ...reads, ...last],
+    primary: view, secondary: [...shown, ...seen, ...logs, ...compare], utility,
+    menu: [...recovery, ...folded, ...listed, ...restart, ...reads, ...last],
   };
+  // The tool that works on it would undo an upgrade beside it, so that one is no button here.
+  if (toolOf(manager)) return { primary: view, secondary: [...logs, ...compare], menu: [...upgradeItem, ...restart, ...rollback, ...reads, ...last], utility };
   const leads = newer !== undefined || !view;
-  return { primary: leads ? upgrade[0] : view, secondary: compare, menu: [...rollback, ...(leads ? [] : upgradeItem), ...reads, ...last], utility };
+  return { primary: leads ? upgrade[0] : view, secondary: [...(leads ? [] : upgrade), ...logs, ...compare], menu: [...restart, ...rollback, ...reads, ...last], utility };
 }
 
 type FrameProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly params: Params; readonly tab: ReleaseTab; readonly refreshing?: boolean | undefined; readonly children: ReactNode;
+  /** What a press here could not do. */
+  readonly fault?: { readonly title: string; readonly dismiss: () => void } | undefined;
   /** The stored text that the parameters ask for (`askedText`), and what came of it. */
   readonly asked?: AskedText | undefined; readonly texts?: Texts | undefined;
 };
 /** The same header, tabs and sheets for every page of a release, so no page can move them. It fills the box it is given. */
-export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts = {}, children }: FrameProps) {
+export function ReleaseFrame({ facts, act, params, tab, refreshing, fault, asked, texts = {}, children }: FrameProps) {
   const { connection, release, visual, head, deployed, reading, observedAt, now } = facts;
   const stale = isStale(facts), chip = chipOf(facts), stored = headFace(facts), chart = chartLine(head);
-  const commands = commandsOf(facts, act);
+  const commands = commandsOf(facts, act, tab === 'overview');
   const last = useRef(tab);
   useLayoutEffect(() => {
     // The control that opened another tab goes away with its own. Its focus goes on to the tab that is open now.
@@ -79,10 +101,12 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts
   }, [tab]);
   // The chip can be Helm's own state. Then the fact after it does not say it again.
   const said = chip?.label === stored.label;
+  const recovery = recoveryAt(facts, now), managed = managerLine(facts.manager);
   const lines: PageHeaderFact[] = [
     { text: `${rev(head.number)}${said ? '' : ` ${stored.label}`}${deployed && deployed !== head ? ` · ${rev(deployed.number)} last deployed` : ''}`, icon: stored.role === 'error' && !said ? 'status-error' : undefined },
-    ...(chart ? [{ text: chart }] : []),
-    ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : []),
+    // Four facts have room, and the last one says from when all of this is. The record card has the others too.
+    ...[...(recovery ? [{ text: recovery, icon: 'undo' as const }] : []), ...(chart ? [{ text: chart }] : []), ...(managed ? [{ text: managed, icon: 'git-branch' as const }] : []), ...(release.installedIn ? [{ text: `Runs in ${release.installedIn}` }] : [])].slice(0, 2),
+    ...(facts.held ? [{ text: facts.held, icon: 'pin' as const }] : []),
     // Where the objects are not followed, the moment that they are from stands for both.
     ...(reading.state === 'stale' ? [{ text: stale!, icon: 'history' as const }]
       : observedAt && reading.state === 'live' ? [{ text: absolute(observedAt, now), icon: isStateOld(facts) ? 'history' as const : 'clock' as const }] : [reading.state === 'live' ? { text: 'Live' } : { text: clock(reading.at), icon: 'clock' as const }]),
@@ -93,7 +117,7 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, asked, texts
   return <>
     <ViewFrame label={`${release.name} ${releaseTabs.find(({ id }) => id === tab)!.label}`} header={header} fill={tab === 'resources' || tab === 'topology'} resetKey={tab}
       tabs={<Tabs id="release-sections" label="Release sections" tabs={releaseTabs} selected={tab} onSelect={id => { act.openTab(id as ReleaseTab); }} />}>
-      <TabPanel id="release-sections" selected={tab}>{children}</TabPanel>
+      <TabPanel id="release-sections" selected={tab}>{fault ? <Stack gap={16}><Notice tone="error" live="alert" title={fault.title} actions={<Button size="compact" onClick={fault.dismiss}>Dismiss</Button>} />{children}</Stack> : children}</TabPanel>
     </ViewFrame>
     <ReleaseSheets facts={facts} act={act} params={params} asked={asked} texts={texts} />
   </>;
@@ -136,6 +160,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
   return <KeyValue rows={[
     { label: 'Connection', value: connection.label }, { label: 'Storage', value: record.storage },
     { label: 'Latest', value: `${rev(head.number)} · ${head.status}` },
+    ...(head.comment ? [{ label: 'Note', value: head.comment }] : []),
     ...(head.note ? [{ label: 'Message', value: head.note }] : []),
     { label: 'Last deployed', value: deployed ? `${rev(deployed.number)}${deployed.at ? ` · ${when(deployed.at, now)}` : ''}` : 'None' },
     { label: 'First deployed', value: firstDeployed && <When at={firstDeployed} now={now} /> },
@@ -144,9 +169,9 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
     ...(description ? [{ label: 'Description', value: description }] : []),
     ...(record.deprecated ? [{ label: 'Deprecated', value: 'Yes' }] : []),
     { label: 'Revisions', value: [`${amount(items.filter(item => !item.unread).length)} read`, omitted > 0 && `${amount(omitted)} older not read`, missing.length > 0 && `not stored: ${missing.join(', ')}`].filter(Boolean).join(' · ') },
-    ...(valueOf(manager) ? [{ label: 'Managed by', value: managerWord(manager) }] : []), ...(head.actor ? [{ label: 'Actor', value: head.actor }] : []),
+    ...(valueOf(manager) ? [{ label: 'Marked by', value: managerLine(manager) ?? managerWord(manager) }] : []), ...(head.by ? [{ label: 'Stored by', value: makerWord(head.by) }] : []),
     ...(record.more ?? []), { label: 'Record', value: reading.state === 'stale' ? isStale(facts) : reading.state === 'live' ? 'Live' : [clock(reading.at, true), reading.needs && `live needs ${reading.needs}`].filter(Boolean).join(' · ') },
-    ...(facts.observedAt ? [{ label: 'Live state', value: clock(facts.observedAt, true) }] : []),
+    ...(facts.observedAt ? [{ label: 'Live state', value: <Clock at={facts.observedAt} /> }] : []),
   ]} />;
 }
 function NotesSheet({ facts: { record: { notes }, release, head } }: { readonly facts: ReleaseFacts }) {

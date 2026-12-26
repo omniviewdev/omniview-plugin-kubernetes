@@ -25,6 +25,9 @@ func (k Kind) String() string {
 // only that it is there, so a named read asks for its metadata, and the contents of a Secret stay in the cluster.
 func (k Kind) Judged() bool { return health.JudgedResource(k.Group, k.Resource) }
 
+// Whole says that the body of the kind is read: it is judged, or it says what its Pods need.
+func (k Kind) Whole() bool { return k.Judged() || k == Kind{Group: "batch", Resource: "cronjobs"} }
+
 type Ref struct {
 	Kind
 	Namespace, Name string
@@ -56,12 +59,15 @@ var (
 // Reader reads live objects through what the connection holds already.
 type Reader interface {
 	// Get answers from a held watch, else with one named read. NotFound and Forbidden keep their
-	// Kubernetes meaning. Of a kind that is not Judged only the metadata is sure to be there.
+	// Kubernetes meaning. Of a kind that is not Whole only the metadata is sure to be there.
 	Get(context.Context, Ref) (*unstructured.Unstructured, error)
 	// Follow shares the watch of whoever reads the kind, and opens one when nobody does. It calls emit in
 	// order until the context ends or the watch is lost. It answers Forbidden when the kind may be listed and
 	// not watched, and ErrMoved: what was told until then still holds. It never polls.
 	Follow(ctx context.Context, query Query, emit func(Event) error) error
+	// List reads the objects once, page by page, and leaves no watch behind. visit may keep an object, and nobody
+	// changes one.
+	List(ctx context.Context, query Query, visit func(*unstructured.Unstructured) error) error
 	// Join is Follow of a watch that another reader holds. It answers ErrNotShared when there is none, and
 	// when the last of those readers leaves: it never keeps a watch open.
 	Join(ctx context.Context, query Query, emit func(Event) error) error

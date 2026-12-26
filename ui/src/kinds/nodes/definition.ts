@@ -2,13 +2,14 @@ import type { Cell } from '@omniviewdev/kit';
 import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
 import { nodePlacement } from '../../extensions/details';
-import { nodeBound } from '../../metrics/bounds';
+import { nodeReferences } from '../../metrics/bounds';
 import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
 import { nodeRowMenu } from '../rowActions';
+import { NODE_ROW_ACTIONS } from '../rowItems';
 
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
@@ -92,12 +93,14 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     '/status/conditions/*/type',
     '/status/conditions/*/status',
     '/status/addresses',
+    '/status/allocatable/cpu',
+    '/status/allocatable/memory',
     '/status/capacity/cpu',
     '/status/capacity/memory',
     '/status/nodeInfo/kubeletVersion',
     '/status/nodeInfo/osImage',
   ],
-  metrics: { before: 'version', bound: (row, resource) => nodeBound(nodeRecord(row), resource) },
+  metrics: { before: 'version', references: (row, resource) => nodeReferences(nodeRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -112,6 +115,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => nodeRowMenu(nodeDefinition, row),
+    rowActions: NODE_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters,
   },

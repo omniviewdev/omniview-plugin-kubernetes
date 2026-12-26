@@ -16,7 +16,6 @@ import type { BoundBinding, RoleBindings } from './boundTo';
 export const SHOWN = 8;
 
 export type SectionState = {
-  readonly live: boolean;
   readonly expanded: boolean;
   readonly toggle: () => void;
   readonly retry: () => void;
@@ -76,11 +75,8 @@ const refOf = ({ kind, namespace, name }: RbacObject, resolve: Resolve | undefin
   refCell({ kind, name, ...(namespace === '' ? {} : { namespace }) }, `${kind} ${qualified({ namespace, name })}`, 'No object', resolve);
 
 /** The rows that say what is not whole about an answer, after the rows of the answer. */
-function notes(issues: readonly CoverageIssue[], live: boolean): readonly DetailListRow[] {
-  return [
-    ...(issues.length === 0 ? [] : [say('issues', 'Some bindings could not be read', issues.map(issueWords).join('; '))]),
-    ...(live ? [] : [say('snapshot', 'Not kept current', 'Live updates are unavailable. This is a snapshot.')]),
-  ];
+function notes(issues: readonly CoverageIssue[]): readonly DetailListRow[] {
+  return issues.length === 0 ? [] : [say('issues', 'Some bindings could not be read', issues.map(issueWords).join('; '))];
 }
 
 /** A card that says one thing: the read is on its way, failed, or found nothing. `detail` is the tip of its words; `action` is the section's Retry. */
@@ -128,7 +124,7 @@ function accountRows(bindings: readonly AccountBinding[], resolve: Resolve | und
 }
 
 /** The card of a ServiceAccount: the bindings that name it, and the role of each. */
-export function accessSection(read: BackendRead<Access>, { live, expanded, toggle, retry, resolve }: SectionState): DetailSection {
+export function accessSection(read: BackendRead<Access>, { expanded, toggle, retry, resolve }: SectionState): DetailSection {
   const ID = 'access';
   const TITLE = 'Access';
   const PRIORITY = 18;
@@ -146,13 +142,12 @@ export function accessSection(read: BackendRead<Access>, { live, expanded, toggl
   const whole = value.issues.length === 0;
   const rows = accountRows(value.bindings, resolve);
   const refreshFailed = read.kind === 'failed' ? [say('refresh', "Couldn't read it again", failureWords(read.failure, 'access').detail)] : [];
-  const extra = [...notes(value.issues, live), ...refreshFailed];
+  const extra = [...notes(value.issues), ...refreshFailed];
   if (rows.length === 0) {
     const none = say('none', whole ? 'No binding names this account' : 'No binding found', whole ? 'No RoleBinding or ClusterRoleBinding gives it a role.' : issueNote(value.issues));
     const retryAction = read.kind === 'failed' ? { label: 'Retry', onSelect: retry } : undefined;
-    // An empty answer that is a snapshot, or that could not be read again, says so beside the conclusion: the person would otherwise take "no binding" for what is true now.
-    const kept = [...notes([], live), ...refreshFailed];
-    return kept.length === 0 ? stated(ID, TITLE, PRIORITY, none, retryAction) : listing(ID, TITLE, PRIORITY, [none, ...kept], null, retryAction);
+    // An empty answer that could not be read again says so beside the conclusion: the person would otherwise take "no binding" for what is true now.
+    return refreshFailed.length === 0 ? stated(ID, TITLE, PRIORITY, none, retryAction) : listing(ID, TITLE, PRIORITY, [none, ...refreshFailed], null, retryAction);
   }
 
   const shown = expanded ? rows : rows.slice(0, SHOWN);

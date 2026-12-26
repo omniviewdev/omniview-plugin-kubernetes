@@ -1,3 +1,4 @@
+import { addressKey, resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -13,7 +14,7 @@ import { GENERIC_TILE, typeOf } from './definition';
 import { listDefinition } from './list';
 import { hostRecord, type Capture } from './testing';
 
-import {
+import { objectVisual,
   ACCESS,
   ADMISSION,
   CLUSTER,
@@ -904,4 +905,11 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
       entries.map((entry) => [entry.id, entry.keywords]),
     );
   });
+});
+
+it('gives one object the key that the host gives its record, and none to a kind without a page', () => {
+  const one = { authority: 'uid-1', namespace: 'shop', name: 'web' };
+  const key = resourceVisualKey(addressKey({ provider: 'kubernetes', authority: 'uid-1', type: 'k8s:apps/deployments', scope: [{ dimension: 'namespace', value: 'shop' }], id: 'web' })!);
+  expect(objectVisual({ group: 'apps', kind: 'Deployment' }, one)).toBe(key);
+  expect(objectVisual({ group: 'example.com', kind: 'Widget' }, one)).toBeUndefined();
 });

@@ -977,6 +977,7 @@
     ]
   },
   "planDeletesData": {
+    "basis": "1c70189d05415ca96f31f254ba4bde09",
     "apply": "client",
     "checks": [
       {"blocks": false, "id": "record", "objects": [], "state": "pass", "text": "Revision 2 is the newest one."},
@@ -991,7 +992,7 @@
       {"blocks": false, "id": "hooks", "objects": [], "state": "unknown", "text": "1 hook could not be tried. None ran."},
       {"blocks": false, "id": "access", "objects": [], "state": "pass", "text": "This login has every permission that the rollback needs."},
       {"blocks": false, "id": "storage", "objects": [], "state": "pass", "text": "The new record can be stored in a Secret."},
-      {"blocks": true, "id": "deletesData", "objects": ["/PersistentVolumeClaim//data"], "state": "fail", "text": "Deletes PersistentVolumeClaim/data and the data in it. This needs a yes of its own."}
+      {"accept": "deletesData@1", "blocks": true, "id": "deletesData", "objects": ["/PersistentVolumeClaim//data"], "state": "fail", "text": "Deletes PersistentVolumeClaim/data and the data in it. This needs a yes of its own."}
     ],
     "counts": {"change": 1, "create": 1, "delete": 1, "gone": 0, "keep": 0, "same": 1, "unknown": 0},
     "deployed": {"appVersion": "", "chart": "web", "chartVersion": "1.0.2", "revision": 2, "status": "deployed", "updated": "1970-01-01T00:00:02Z"},
@@ -999,7 +1000,7 @@
     "expires": "2026-12-24T06:50:25Z",
     "head": {"appVersion": "", "chart": "web", "chartVersion": "1.0.2", "revision": 2, "status": "deployed", "updated": "1970-01-01T00:00:02Z"},
     "hooks": [{"apiVersion": "v1", "deletePolicies": [], "event": "pre-rollback", "exists": true, "id": "/PersistentVolumeClaim//data", "kind": "PersistentVolumeClaim", "name": "data", "namespace": "shop", "versus": "new", "weight": 0}],
-    "limits": [{"id": "others", "text": "The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "hooks", "text": "Nothing undoes what a hook does, and a stop does not end a hook that runs."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
+    "limits": [{"id": "others", "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "hooks", "text": "Nothing undoes what a hook does, and a stop does not end a hook that runs."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
     "made": "2026-12-24T06:35:25Z",
     "notUndone": [],
     "notUndoneMore": 0,
@@ -1021,6 +1022,7 @@
     "warnings": [{"detail": "Deletes PersistentVolumeClaim/data and the data in it. The volumes are deleted with their claims, and a rollback does not bring data back.", "id": "deletesData", "objects": ["/PersistentVolumeClaim//data"], "text": "Deletes PersistentVolumeClaim/data"}, {"detail": "Omniview cannot tell what a hook changes. Nothing undoes it.", "id": "hooks", "objects": ["/PersistentVolumeClaim//data"], "text": "Runs 1 hook"}, {"detail": "The rollback can end as deployed while new Pods fail.", "id": "noWait", "objects": [], "text": "Does not wait for Pods to become ready"}]
   },
   "planDeletesDataAccepted": {
+    "basis": "1c70189d05415ca96f31f254ba4bde09",
     "apply": "client",
     "checks": [
       {"blocks": false, "id": "record", "objects": [], "state": "pass", "text": "Revision 2 is the newest one."},
@@ -1035,7 +1037,7 @@
       {"blocks": false, "id": "hooks", "objects": [], "state": "unknown", "text": "1 hook could not be tried. None ran."},
       {"blocks": false, "id": "access", "objects": [], "state": "pass", "text": "This login has every permission that the rollback needs."},
       {"blocks": false, "id": "storage", "objects": [], "state": "pass", "text": "The new record can be stored in a Secret."},
-      {"blocks": false, "id": "deletesData", "objects": ["/PersistentVolumeClaim//data"], "state": "pass", "text": "Deletes PersistentVolumeClaim/data and the data in it. This was accepted."}
+      {"accept": "deletesData@1", "blocks": false, "id": "deletesData", "objects": ["/PersistentVolumeClaim//data"], "state": "pass", "text": "Deletes PersistentVolumeClaim/data and the data in it. This was accepted."}
     ],
     "counts": {"change": 1, "create": 1, "delete": 1, "gone": 0, "keep": 0, "same": 1, "unknown": 0},
     "deployed": {"appVersion": "", "chart": "web", "chartVersion": "1.0.2", "revision": 2, "status": "deployed", "updated": "1970-01-01T00:00:02Z"},
@@ -1044,7 +1046,7 @@
     "expires": "2026-12-24T06:50:25Z",
     "head": {"appVersion": "", "chart": "web", "chartVersion": "1.0.2", "revision": 2, "status": "deployed", "updated": "1970-01-01T00:00:02Z"},
     "hooks": [{"apiVersion": "v1", "deletePolicies": [], "event": "pre-rollback", "exists": true, "id": "/PersistentVolumeClaim//data", "kind": "PersistentVolumeClaim", "name": "data", "namespace": "shop", "versus": "new", "weight": 0}],
-    "limits": [{"id": "others", "text": "The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "hooks", "text": "Nothing undoes what a hook does, and a stop does not end a hook that runs."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
+    "limits": [{"id": "others", "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "hooks", "text": "Nothing undoes what a hook does, and a stop does not end a hook that runs."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
     "made": "2026-12-24T06:35:25Z",
     "notUndone": [],
     "notUndoneMore": 0,
@@ -1055,7 +1057,7 @@
       {"action": "delete", "after": "manifest", "apiVersion": "v1", "drift": false, "fields": [], "id": "/ConfigMap//new", "kind": "ConfigMap", "moreFields": 0, "name": "new", "namespace": "shop", "reason": ""}
     ],
     "operation": "rollback",
-    "options": {"deletesData": true, "onFailure": "leave", "timeoutSeconds": 5, "wait": "hooks"},
+    "options": {"accept": ["deletesData@1"], "deletesData": true, "onFailure": "leave", "timeoutSeconds": 5, "wait": "hooks"},
     "plan": "BSNYZ3EWY43H7QTEMDWGU5DCO5",
     "ready": true,
     "release": {"name": "web", "namespace": "shop"},
@@ -1223,6 +1225,7 @@
     "waiting": null
   },
   "planDeletesUnknown": {
+    "basis": "b07203f288879248b3c037990505e198",
     "apply": "client",
     "checks": [
       {"blocks": false, "id": "record", "objects": [], "state": "pass", "text": "Revision 4 is the newest one."},
@@ -1237,7 +1240,7 @@
       {"blocks": false, "id": "hooks", "objects": [], "state": "pass", "text": "No hooks run."},
       {"blocks": false, "id": "access", "objects": [], "state": "pass", "text": "This login has every permission that the rollback needs."},
       {"blocks": false, "id": "storage", "objects": [], "state": "pass", "text": "The new record can be stored in a Secret."},
-      {"blocks": true, "id": "deletesData", "objects": ["/PersistentVolumeClaim/shop/data-db-1"], "state": "unknown", "text": "Nobody can tell what goes with PersistentVolumeClaim/data-db-1. This needs a yes of its own."}
+      {"accept": "deletesData@1", "blocks": true, "id": "deletesData", "objects": ["/PersistentVolumeClaim/shop/data-db-1"], "state": "unknown", "text": "Nobody can tell what goes with PersistentVolumeClaim/data-db-1. This needs a yes of its own."}
     ],
     "counts": {"change": 1, "create": 0, "delete": 0, "gone": 0, "keep": 0, "same": 3, "unknown": 0},
     "deployed": {"appVersion": "", "chart": "web", "chartVersion": "1.0.4", "revision": 4, "status": "deployed", "updated": "1970-01-01T00:00:04Z"},
@@ -1245,7 +1248,7 @@
     "expires": "2026-12-24T06:50:25Z",
     "head": {"appVersion": "", "chart": "web", "chartVersion": "1.0.4", "revision": 4, "status": "deployed", "updated": "1970-01-01T00:00:04Z"},
     "hooks": [],
-    "limits": [{"id": "others", "text": "The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "operators", "text": "An operator can answer to a changed custom resource with changes and deletions of its own. Omniview does not see them before."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
+    "limits": [{"id": "others", "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "operators", "text": "An operator can answer to a changed custom resource with changes and deletions of its own. Omniview does not see them before."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
     "made": "2026-12-24T06:35:25Z",
     "notUndone": [],
     "notUndoneMore": 0,
@@ -1267,6 +1270,7 @@
     "warnings": [{"detail": "Nobody can tell what goes with PersistentVolumeClaim/data-db-1.", "id": "deletesData", "objects": ["/PersistentVolumeClaim/shop/data-db-1"], "text": "Can delete data"}, {"detail": "The rollback can end as deployed while new Pods fail.", "id": "noWait", "objects": [], "text": "Does not wait for Pods to become ready"}]
   },
   "planDeletesUnknownAccepted": {
+    "basis": "b07203f288879248b3c037990505e198",
     "apply": "client",
     "checks": [
       {"blocks": false, "id": "record", "objects": [], "state": "pass", "text": "Revision 4 is the newest one."},
@@ -1281,7 +1285,7 @@
       {"blocks": false, "id": "hooks", "objects": [], "state": "pass", "text": "No hooks run."},
       {"blocks": false, "id": "access", "objects": [], "state": "pass", "text": "This login has every permission that the rollback needs."},
       {"blocks": false, "id": "storage", "objects": [], "state": "pass", "text": "The new record can be stored in a Secret."},
-      {"blocks": false, "id": "deletesData", "objects": ["/PersistentVolumeClaim/shop/data-db-1"], "state": "unknown", "text": "Nobody can tell what goes with PersistentVolumeClaim/data-db-1. This was accepted."}
+      {"accept": "deletesData@1", "blocks": false, "id": "deletesData", "objects": ["/PersistentVolumeClaim/shop/data-db-1"], "state": "unknown", "text": "Nobody can tell what goes with PersistentVolumeClaim/data-db-1. This was accepted."}
     ],
     "counts": {"change": 1, "create": 0, "delete": 0, "gone": 0, "keep": 0, "same": 3, "unknown": 0},
     "deployed": {"appVersion": "", "chart": "web", "chartVersion": "1.0.4", "revision": 4, "status": "deployed", "updated": "1970-01-01T00:00:04Z"},
@@ -1290,7 +1294,7 @@
     "expires": "2026-12-24T06:50:25Z",
     "head": {"appVersion": "", "chart": "web", "chartVersion": "1.0.4", "revision": 4, "status": "deployed", "updated": "1970-01-01T00:00:04Z"},
     "hooks": [],
-    "limits": [{"id": "others", "text": "The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "operators", "text": "An operator can answer to a changed custom resource with changes and deletions of its own. Omniview does not see them before."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
+    "limits": [{"id": "others", "text": "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change."}, {"id": "release", "text": "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then."}, {"id": "operators", "text": "An operator can answer to a changed custom resource with changes and deletions of its own. Omniview does not see them before."}, {"id": "closing", "text": "When the connection or Omniview is closed, the rollback stops. If there is no time to store that, the release stays pending, and a recovery is offered."}],
     "made": "2026-12-24T06:35:25Z",
     "notUndone": [],
     "notUndoneMore": 0,
@@ -1301,7 +1305,7 @@
       {"action": "change", "after": "dryRun", "apiVersion": "db.test/v1", "drift": false, "fields": [{"change": "changes", "hidden": true, "path": "*"}], "id": "db.test/Database//db", "kind": "Database", "moreFields": 0, "name": "db", "namespace": "shop", "reason": ""}
     ],
     "operation": "rollback",
-    "options": {"deletesData": true, "onFailure": "leave", "timeoutSeconds": 5, "wait": "hooks"},
+    "options": {"accept": ["deletesData@1"], "deletesData": true, "onFailure": "leave", "timeoutSeconds": 5, "wait": "hooks"},
     "plan": "FTKJ7QNCXSWGFNLEF4MVRXNRFG",
     "ready": true,
     "release": {"name": "web", "namespace": "shop"},

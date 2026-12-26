@@ -1,0 +1,105 @@
+import type { SignalEvents } from '@omniviewdev/runtime/ui/v2';
+import * as runtime from '@omniviewdev/runtime/ui/v2';
+import { renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+
+import { deploymentDefinition } from './deployments/definition';
+import { nodeOverview } from './nodes/detail';
+import { useMakingProblem } from '../pod/overview/making';
+import { persistentVolumeClaimDefinition } from './persistentvolumeclaims/definition';
+import { hostRecord } from './testing';
+
+// The pages of a broken Deployment, Node and claim say what is wrong before anything else.
+
+const events = vi.hoisted(() => ({ asked: [] as unknown[], heard: [] as unknown[] }));
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
+  ...(await importActual<typeof runtime>()),
+  useSignalEvents: (options: unknown) => {
+    events.asked.push(options);
+    return { phase: 'ready', error: undefined, events: events.heard, incomplete: false, refresh: () => undefined } as unknown as SignalEvents;
+  },
+}));
+
+const problem = (sections: ReadonlyArray<{ readonly id: string }> | undefined) => sections?.find((section) => section.id === 'problem');
+const resolve = () => undefined;
+
+describe('the page of a broken object', () => {
+  it('says why a Node is not ready, and nothing of one that is', () => {
+    const node = (status: string) => hostRecord({ metadata: { name: 'worker' }, status: { conditions: [{ type: 'Ready', status, reason: 'KubeletNotReady', message: 'network not ready' }] } }, undefined, 'k8s:/nodes');
+
+    expect(problem(nodeOverview(node('False'), resolve).sections)).toMatchObject({ priority: 1, rows: [{ word: 'KubeletNotReady', role: 'error', subject: 'Ready', detail: 'network not ready' }] });
+    expect(problem(nodeOverview(node('True'), resolve).sections)).toBeUndefined();
+  });
+
+  const workloadOf = (record: ReturnType<typeof hostRecord>) => renderHook(() => deploymentDefinition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined })).result.current.sections;
+
+  it('says why a Deployment is not available', () => {
+    const record = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { replicas: 2 }, status: { conditions: [{ type: 'Available', status: 'False', reason: 'MinimumReplicasUnavailable', message: 'Deployment does not have minimum availability.' }, { type: 'Progressing', status: 'True', reason: 'NewReplicaSetAvailable' }] } }, undefined, 'k8s:apps/deployments');
+
+    expect(problem(workloadOf(record))).toMatchObject({ title: 'Problem', rows: [{ word: 'MinimumReplicasUnavailable', subject: 'Available' }] });
+  });
+
+  it('calls no Problem what a Deployment does as it should: paused, or still rolling out', () => {
+    const of = (...conditions: object[]) => problem(workloadOf(hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { replicas: 2 }, status: { conditions } }, undefined, 'k8s:apps/deployments')));
+    const unavailable = { type: 'Available', status: 'False', reason: 'MinimumReplicasUnavailable' };
+
+    expect(of({ type: 'Progressing', status: 'Unknown', reason: 'DeploymentPaused' })).toBeUndefined();
+    expect(of(unavailable, { type: 'Progressing', status: 'True', reason: 'NewReplicaSetCreated' })).toBeUndefined();
+    expect(of(unavailable, { type: 'Progressing', status: 'True', reason: 'ReplicaSetUpdated' })).toBeUndefined();
+    expect(of(unavailable, { type: 'Progressing', status: 'False', reason: 'ProgressDeadlineExceeded' })).toMatchObject({ title: 'Problems', count: 2 });
+  });
+
+  const claim = (phase: string, spec: object = { storageClassName: 'fast' }) => hostRecord({ metadata: { name: 'data', namespace: 'shop' }, spec, status: { phase } }, undefined, 'k8s:/persistentvolumeclaims');
+  const sectionsOf = (record: ReturnType<typeof claim>) => renderHook(() => persistentVolumeClaimDefinition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined })).result.current.sections;
+
+  it('says why a claim waits, from what the cluster last said of it', () => {
+    events.heard = [{ id: 'old', at: 1, severity: 'warning', reason: 'Other', message: 'older' }, { id: 'new', at: 2, severity: 'warning', reason: 'ProvisioningFailed', message: 'storageclass.storage.k8s.io "fast" not found' }];
+
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ priority: 1, rows: [{ word: 'Pending', role: 'attention', subject: 'fast', detail: 'storageclass.storage.k8s.io "fast" not found' }] });
+  });
+
+  it('calls no Problem a claim that waits as it should, or one nothing was said of yet', () => {
+    events.heard = [];
+    expect(problem(sectionsOf(claim('Pending')))).toBeUndefined();
+    events.heard = [{ id: 'a', at: 1, severity: 'info', reason: 'WaitForFirstConsumer', message: 'waiting for first consumer to be created before binding' }];
+    expect(problem(sectionsOf(claim('Pending')))).toBeUndefined();
+  });
+
+  it('lets what was said last win: a claim that waits for its consumer again is no problem', () => {
+    const failed = { id: 'f', at: 1, severity: 'warning', reason: 'ProvisioningFailed', message: 'quota exceeded' };
+    const waits = { id: 'w', at: 2, severity: 'info', reason: 'WaitForFirstConsumer', message: 'waiting for first consumer to be created before binding' };
+
+    events.heard = [failed, waits];
+    expect(problem(sectionsOf(claim('Pending')))).toBeUndefined();
+    events.heard = [waits, { ...failed, at: 3 }];
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ rows: [{ detail: 'quota exceeded' }] });
+    // A provisioner says that it is at work beside what fails, so that says nothing against it.
+    events.heard = [failed, { id: 'e', at: 2, severity: 'info', reason: 'ExternalProvisioning', message: 'waiting for a volume to be created' }];
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ rows: [{ detail: 'quota exceeded' }] });
+  });
+
+  it('says a claim without a class has none, and asks nothing of a bound claim', () => {
+    events.heard = [{ id: 'a', at: 1, severity: 'info', reason: 'FailedBinding', message: 'no persistent volumes available for this claim and no storage class is set' }];
+    events.asked.length = 0;
+    expect(problem(sectionsOf(claim('Pending', {})))).toMatchObject({ rows: [{ subject: 'None' }] });
+    expect(events.asked.at(-1)).toMatchObject({ signal: 'events', enabled: true });
+
+    expect(problem(sectionsOf(claim('Bound')))).toBeUndefined();
+    expect(events.asked.at(-1)).toMatchObject({ enabled: false });
+  });
+
+  it('says why a container that is still being made is not there yet, from the cluster\'s warnings', () => {
+    const record = hostRecord({ metadata: { name: 'web', namespace: 'shop' } });
+    const creating = { word: 'ContainerCreating', subject: 'app' };
+    const made = (heard: unknown[], making: typeof creating | undefined) => {
+      events.heard = heard;
+      return renderHook(() => useMakingProblem('kubernetes', record, making)).result.current;
+    };
+    const mount = { id: 'm', at: 2, severity: 'warning', reason: 'FailedMount', message: 'MountVolume.SetUp failed for volume "conf" : configmap "conf" not found' };
+
+    expect(made([mount], creating)).toEqual({ key: 'making', word: 'ContainerCreating', role: 'attention', subject: 'app', detail: mount.message, note: mount.message, at: 2 });
+    expect(made([{ ...mount, severity: 'info' }, { ...mount, reason: 'FailedScheduling' }], creating)).toBeUndefined();
+    expect(made([mount], undefined)).toBeUndefined();
+    expect(events.asked.at(-1)).toMatchObject({ enabled: false });
+  });
+});

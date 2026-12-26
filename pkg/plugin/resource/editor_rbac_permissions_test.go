@@ -76,10 +76,15 @@ func newRBACConsumerWithTargets(t testing.TB, roleVerbs metav1.Verbs, extra, tar
 
 func connectNativeActionTestProvider(t testing.TB, ctx context.Context, provider *kubernetesProvider, connection types.Connection, client *clients.ClientSet) {
 	t.Helper()
+	var ofPlugin *resourcev2.PluginActionRegistration
+	if provider.helmCharts != nil {
+		ofPlugin = provider.pluginActions()
+	}
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		Catalog:             provider.catalog,
 		ResolveRegistration: provider.registration,
 		ConnectionActions:   &editorConnectionActions,
+		PluginActions:       ofPlugin,
 		ErrorClassifier:     &kubeErrorClassifier{},
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
 			LoadConnections: func(context.Context) ([]types.Connection, error) { return []types.Connection{connection}, nil },

@@ -1,4 +1,4 @@
-import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation } from '@omniviewdev/kit';
+import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
@@ -6,7 +6,6 @@ import type { ComponentType, ReactNode } from 'react';
 import type { ObjectPlacement } from '../extensions/details';
 import type { LocatedObject } from '../extensions/object';
 import type { PageGraph } from '../history/pageGraph';
-import type { Bound } from '../metrics/bounds';
 import type { Resource } from '../metrics/words';
 import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
@@ -125,11 +124,13 @@ export type KindDefinition<TRow extends KindRow> = {
   /** CPU and Memory columns (`../metrics/`): the column they stand before, and what a row's usage is measured against. */
   readonly metrics?: {
     readonly before: string;
-    readonly bound: (row: TRow, resource: Resource) => Bound | undefined;
+    readonly references: (row: TRow, resource: Resource) => readonly MeterReference[];
   };
   readonly list: {
     /** The plugin's own items of a row's context menu (the contract's `rowMenu`), made when the menu opens. */
     readonly rowMenu?: (row: TRow) => readonly MenuItem[];
+    /** The items of `rowMenu` a person can add to the rows as buttons (the contract's `rowActions`). */
+    readonly rowActions?: ReadonlyArray<{ readonly id: string; readonly label: string; readonly icon: string }>;
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {
@@ -208,6 +209,8 @@ export type KindSectionsInput = {
 export type KindSections = {
   readonly sections: readonly DetailSection[];
   readonly layer?: ReactNode;
+  /** When the oldest read of these sections that nothing keeps current was answered, in epoch milliseconds; the host says it in the page's header. Left out while all of them are followed. */
+  readonly readAt?: number | undefined;
 };
 
 export type DetailTabContribution = {

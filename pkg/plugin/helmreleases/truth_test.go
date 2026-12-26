@@ -359,7 +359,18 @@ func TestOnlyTheLastOpenedReleasesAreFollowed(t *testing.T) {
 	}
 	// One watch of its records for each release, and those of the cluster for a few.
 	want := visited + follows*(perRelease+1)
-	until(t, func() bool { return server.Watches() == want }, func() string { return fmt.Sprintf("%d watches, want %d", server.Watches(), want) })
+	// A page closes its watches before it says that it rests.
+	resting := func() (n int) {
+		for _, page := range pages {
+			if page.stale() != "" {
+				n++
+			}
+		}
+		return n
+	}
+	until(t, func() bool { return server.Watches() == want && resting() == visited-follows }, func() string {
+		return fmt.Sprintf("%d watches, want %d, and %d releases rest", server.Watches(), want, resting())
+	})
 	for i, page := range pages {
 		if rests := i < visited-follows; (page.stale() != "") != rests || rests && !strings.Contains(page.stale(), "only the 4 releases opened last are followed") {
 			t.Errorf("release %d: %q", i, page.stale())
@@ -483,4 +494,39 @@ func (m *marks) Changes(_ context.Context, changes []resource.SourceChange, _ *r
 		}
 	}
 	return nil
+}
+
+// During a rollout the Pods of two revisions run beside each other, and each says which one it is of.
+func TestAPodSaysWhichRevisionItIsOf(t *testing.T) {
+	const web = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}\nspec: {template: {spec: {containers: [{name: app, image: 'web:%d', env: [{name: KEY, value: hunter2}]}]}}}"
+	set := func(server *kubetest.Server, name string, image int) {
+		server.Object("/apis/apps/v1/namespaces/payments/replicasets/"+name, map[string]any{
+			"apiVersion": "apps/v1", "kind": "ReplicaSet",
+			"metadata": map[string]any{
+				"name": name, "uid": name, "annotations": map[string]any{"deployment.kubernetes.io/revision": fmt.Sprint(image)},
+				"ownerReferences": []any{map[string]any{"uid": "Deployment/web", "controller": true}},
+			},
+			"spec": map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"restartPolicy": "Always", "containers": []any{
+				map[string]any{"name": "app", "image": fmt.Sprintf("web:%d", image), "imagePullPolicy": "IfNotPresent", "env": []any{map[string]any{"name": "KEY", "value": "hunter2"}}},
+			}}}},
+		})
+	}
+	_, page := openPage(t, liveFormat.ID, fmt.Sprintf(web, 1), func(server *kubetest.Server) {
+		server.Put(helmtest.Release("payments", "checkout", 2, "deployed", map[string]any{"manifest": fmt.Sprintf(web, 2)}))
+		server.Object("/apis/apps/v1/namespaces/payments/deployments/web", ofCheckout("Deployment", "apps/v1", "web", map[string]any{"spec": map[string]any{"replicas": 1}}))
+		set(server, "web-1", 1)
+		set(server, "web-2", 2)
+		set(server, "web-9", 9) // Changed by hand.
+	})
+	page.mu.Lock()
+	defer page.mu.Unlock()
+	said := fmt.Sprint(page.body["objects"])
+	for _, want := range []string{"name:web-1 newest:false ready:0 revision:1 template:1", "name:web-2 newest:false ready:0 revision:2 template:2", "name:web-9 newest:true ready:0 revision:9 uid"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("%q is missing: %s", want, said)
+		}
+	}
+	if strings.Contains(said, "hunter2") {
+		t.Error("a value of the template left the plugin")
+	}
 }

@@ -1,0 +1,45 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { known, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
+import { LifeCard } from './life';
+import type { Life } from './living';
+
+beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const at = (time: string) => `2026-12-26T${time}Z`, ms = (time: string) => Date.parse(at(time));
+const checkout = { id: 'apps/Deployment//checkout', relation: 'manifest', ref: { group: 'apps', version: 'v1', kind: 'Deployment', name: 'checkout' }, live: known({ state: { label: '', role: 'error' }, replicas: { ready: 1, desired: 3 } }) } as unknown as Member;
+const facts = { now: at('14:40:00'), connection: { label: 'work' }, release: { namespace: 'shop', name: 'checkout' }, head: { number: 7 }, members: [checkout], revisions: { items: [{ number: 7, status: 'Deployed', at: at('14:31:00'), chart: 'checkout', version: '2.8.1' }], missing: [], omitted: 0 }, record: { firstDeployed: at('09:00:00') } } as unknown as ReleaseFacts;
+const write = { id: '/ConfigMap//conf', ref: { group: '', version: 'v1', kind: 'ConfigMap', name: 'conf' }, by: 'kubectl-patch', at: at('14:26:00'), fields: ['data.TIMEOUT'], more: 0 };
+const life = (over: Partial<Life> = {}): Life => ({ again: vi.fn(), outside: known({ writes: [write], more: 0, unread: 0, needs: [] }),
+  recorded: new Map([[checkout.id, { state: 'ready', since: ms('13:00:00'), proven: true, gaps: [], stretches: [{ from: ms('13:00:00'), to: ms('14:33:00'), ready: 3, desired: 3 }, { from: ms('14:33:00'), to: Infinity, ready: 1, desired: 3 }] }]]), ...over });
+const act = () => ({ setParams: vi.fn(), compareLive: vi.fn(), copy: vi.fn() }) as unknown as ReleaseAct;
+const rows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => row.textContent);
+
+it('shows what came before the Pods went missing without a press, and leads to the comparison at the object', () => {
+  const does = act(); render(<LifeCard life={life()} facts={facts} act={does} />);
+  expect(screen.getByRole('button', { pressed: true, name: /^1 of 3 ready/ })).toBeTruthy();
+  expect(rows()).toEqual([expect.stringContaining('1 of 3 ready'), expect.stringContaining('r7'), expect.stringContaining('kubectl-patchConfigMap confdata.TIMEOUT')]);
+  fireEvent.click(screen.getByRole('button', { name: /Compare/ }));
+  expect(does.compareLive).toHaveBeenCalledWith('/ConfigMap//conf');
+  fireEvent.click(screen.getByRole('button', { name: 'Show r7' }));
+  expect(does.setParams).toHaveBeenCalledWith({ to: 'r7', from: undefined });
+});
+
+it('shows what came before another time when a person chooses it, and forgets it in a range that does not have it', () => {
+  render(<LifeCard life={life()} facts={facts} act={act()} />);
+  fireEvent.click(screen.getByRole('button', { name: /^kubectl-patch · / }));
+  expect(rows()).toHaveLength(1);
+  // What is not in the list is said, and one press away.
+  fireEvent.click(screen.getByRole('button', { name: 'Show all · 3' }));
+  expect(rows()).toHaveLength(3);
+});
+
+it('says why a part is missing, and never that nothing changed', () => {
+  const { rerender } = render(<LifeCard life={life({ outside: { state: 'denied', needs: 'x' }, recorded: undefined })} facts={facts} act={act()} />);
+  expect(document.body.textContent).toContain('No access');
+  expect(document.body.textContent).not.toMatch(/nothing|no change/i);
+  rerender(<LifeCard life={life({ outside: known({ writes: [], more: 0, missing: 1, stored: new Map(), unread: 2, needs: ['get secrets in shop'] }) })} facts={facts} act={act()} />);
+  expect(document.body.textContent).toContain('2 not read');
+  expect(document.body.textContent).toContain('No trace since r7 · 1 missing');
+});

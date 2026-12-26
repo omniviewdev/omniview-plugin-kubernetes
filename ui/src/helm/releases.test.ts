@@ -91,8 +91,12 @@ describe('release discovery', () => {
   it('asks the host for every field that a row reads: without its payload a row would look like a release without a chart', () => {
     const fields = projection.fields!;
     const body = { metadata: { name: 'checkout', namespace: 'shop' }, revision: 2, status: 'deployed', payload: 'pending', problem: '' };
-    for (const key of Object.keys(body)) expect(fields.some(field => field.startsWith(`/${key}`))).toBe(true);
-    expect(rowOf(body, { key: 'a' })).toMatchObject({ unread: 'The record is not read yet', awaited: true });
+    const asked = new Set<string>(), watched = (from: object) => new Proxy(from, { get: (of, key, me) => { asked.add(String(key)); return Reflect.get(of, key, me); } });
+    expect(rowOf(watched(body), { key: 'a' })).toMatchObject({ unread: 'The record is not read yet', awaited: true });
+    rowOf(watched({ ...body, payload: 'read' }), { key: 'a' });
+    // Who made a revision stands on the page of the release alone.
+    asked.delete('by');
+    expect([...asked].filter(key => !fields.some(field => field === `/${key}` || field.startsWith(`/${key}/`)))).toEqual([]);
   });
 
   it('keeps a filter value whole, whatever it holds', () => {

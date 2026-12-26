@@ -4,18 +4,24 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
+	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 const (
@@ -28,6 +34,9 @@ const (
 
 	// Runs that ended and can still be read, for one connection.
 	maxRuns = 64
+
+	// The most characters that Helm takes as a note.
+	maxNote = 256
 
 	// Changes of this process at once, over all connections. Each holds requests and memory of its own.
 	maxTogether = 8
@@ -54,12 +63,17 @@ var together atomic.Int32
 // Operations are the plans and runs of one connection. They live in memory alone, and outlive a reconnect.
 type Operations struct {
 	secret []byte
+	// clock is the one on the wall. It goes on while the computer sleeps.
+	clock limit.Clock
 
 	mu       sync.Mutex
 	plans    []*plan
+	touches  []*touching
 	runs     []*Run // the newest last, one for each release
 	busy     map[Key]bool
 	watching map[chan struct{}]bool
+
+	occupied occupied
 }
 
 func New() *Operations {
@@ -70,17 +84,16 @@ func New() *Operations {
 
 func (o *Operations) remember(p *plan) {
 	// A plan of an upgrade holds the values that a person typed. They go when it cannot be used any more.
-	time.AfterFunc(time.Until(p.expires), func() {
+	time.AfterFunc(p.expires.Left(), func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		o.plans = slices.DeleteFunc(o.plans, func(other *plan) bool { return other == p })
 	})
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	now := time.Now()
 	held := o.plans[:0]
 	for _, other := range o.plans {
-		if now.Before(other.expires) {
+		if !other.expires.Over() {
 			held = append(held, other)
 		}
 	}
@@ -103,9 +116,19 @@ func (o *Operations) running(key Key) bool {
 }
 
 // approve takes the plan that an input names, once, and holds its release for one change. An input that says
-// anything else than the plan is refused, because a person was asked about the input.
+// anything else than the plan is refused, because a person was asked about the input. Only a note comes with the start:
+// it changes nothing that a plan says.
 func (o *Operations) approve(key Key, input map[string]any, op *operation) (*plan, error) {
 	id, _ := input["plan"].(string)
+	note := ""
+	if given, ok := input["note"]; ok && op != uninstalls && op != recoveries {
+		text, _ := given.(string)
+		if note = strings.TrimSpace(text); utf8.RuneCountInString(note) > maxNote || strings.ContainsAny(note, "\n\t") || manifests.Plain(note) != note {
+			return nil, invalid("note", "The note has to be one line of at most 256 characters. Nothing was changed.")
+		}
+		input = maps.Clone(input)
+		delete(input, "note")
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	var found *plan
@@ -116,7 +139,7 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 		}
 	}
 	switch {
-	case found == nil || !time.Now().Before(found.expires):
+	case found == nil || found.expires.Over():
 		return nil, refusal("CONFLICT", "plan", "This plan was used, is older than 15 minutes, or Omniview was restarted. Plan again. Nothing was changed.")
 	case found.key != key || found.op != op || !reflect.DeepEqual(found.input, input):
 		return nil, invalid("plan", "This is not what the plan says. Nothing was changed.")
@@ -129,6 +152,7 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 	}
 	o.plans = slices.Delete(o.plans, at, at+1)
 	o.busy[key] = true
+	found.options.Note = note
 	return found, nil
 }
 
@@ -138,7 +162,7 @@ func (o *Operations) giveBack(p *plan) {
 	o.release(p.key)
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if time.Now().Before(p.expires) {
+	if !p.expires.Over() {
 		o.plans = append(o.plans, p)
 	}
 }
@@ -219,6 +243,7 @@ func (o *Operations) add(r *Run) {
 // changes nothing.
 func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *Run {
 	r := newRun(o, p)
+	r.sees, r.keep, r.charts = from, from.KeepSource, from
 	o.add(r)
 	go func() {
 		defer close(r.done)
@@ -232,7 +257,12 @@ func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *
 			return nil
 		})
 		if err != nil && !r.ended() {
-			r.finish(refused, "clusterLost", "The connection is not available.")
+			said := "The connection is not available."
+			// A connection that hands out no clients for a change says why, such as that its file leads to another cluster now.
+			if why := new(sdk.ResourceOperationError); errors.As(err, &why) && why.Code == "CONFLICT" {
+				said = why.Message
+			}
+			r.finish(refused, "clusterLost", said)
 		}
 	}()
 	return r
@@ -260,7 +290,10 @@ func (o *Operations) Stop(key Key, id string) (map[string]any, error) {
 }
 
 var (
-	errByPerson  = errors.New("stopped in Omniview")
+	errByPerson = errors.New("stopped in Omniview")
+	// errBySleep ends a run whose time passed while the computer slept. Hours later the cluster is not what it was, so
+	// nothing is changed by itself any more, and no rollback starts.
+	errBySleep   = errors.New("timed out while the computer slept")
 	errByClosing = errors.New("the connection was closed in Omniview")
 	errByOther   = errors.New("another client changed the record")
 )

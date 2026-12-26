@@ -31,7 +31,8 @@ const (
 type ScanOperation string
 
 const (
-	// ScanNamespace lists one namespace's PodMetrics, following continuation pages.
+	// ScanNamespace lists PodMetrics, of one namespace or of all of them in one list, following continuation pages. The
+	// two are one operation: the counter holds no series for another.
 	ScanNamespace ScanOperation = "namespace"
 	// ScanNode lists the cluster's NodeMetrics, following continuation pages.
 	ScanNode ScanOperation = "node"

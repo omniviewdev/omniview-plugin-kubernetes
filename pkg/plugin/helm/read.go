@@ -2,6 +2,7 @@ package helm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v3/pkg/cli"
@@ -79,26 +81,38 @@ func loadIndex(ctx context.Context, name string) (*repo.IndexFile, error) {
 	if index := parsedIndexes.get(path, info); index != nil {
 		return index, nil
 	}
-	index, err := parseIndex(path)
+	// The server that wrote it, or the Helm client, checked nothing that protects this process. The reading goes on for
+	// the next one when its reader leaves.
+	data, err := readIndex(context.WithoutCancel(ctx), path)
 	if err != nil {
 		return nil, err
 	}
-	parsedIndexes.put(path, info, index)
+	index := new(repo.IndexFile)
+	if err := json.Unmarshal(data, index); err != nil {
+		return nil, helmreleases.ErrNoIndex
+	}
+	weight := int64(len(data))
+	for _, versions := range index.Entries {
+		weight += int64(len(versions)) * versionBytes
+	}
+	parsedIndexes.put(path, info, index, weight)
 	return index, nil
 }
 
-// The parsed index cache is bounded by the total size of the index files it
-// holds, since a parsed index occupies several times its file size, and by entry
-// count. The least recently used entries are dropped first; an index larger than
-// the byte budget by itself is not retained.
+// The parsed index cache is bounded by about what the indexes in it occupy, and by
+// entry count. The least recently used entries are dropped first; an index larger
+// than the byte budget by itself is not retained.
 const (
-	maxParsedIndexBytes = 32 << 20
-	maxParsedIndexes    = 16
+	maxParsedIndexBytes = 64 << 20
+	// versionBytes is what a version occupies beside its texts.
+	versionBytes     = 768
+	maxParsedIndexes = 64 // Reading one again starts a process.
 )
 
 type parsedIndex struct {
 	modTime time.Time
 	size    int64
+	weight  int64
 	index   *repo.IndexFile
 	used    uint64
 }
@@ -115,8 +129,8 @@ var parsedIndexes parsedIndexCache
 // parsing is held by the one reader that parses. A channel, so that a reader who leaves need not wait.
 var parsing = make(chan struct{}, 1)
 
-// parseIndex reads an index file. A test counts how often.
-var parseIndex = repo.LoadIndexFile
+// readIndex reads an index file in a process of its own. A test counts how often.
+var readIndex = helmreleases.ReadIndex
 
 func (c *parsedIndexCache) get(path string, info os.FileInfo) *repo.IndexFile {
 	c.mu.Lock()
@@ -130,17 +144,17 @@ func (c *parsedIndexCache) get(path string, info os.FileInfo) *repo.IndexFile {
 	return entry.index
 }
 
-func (c *parsedIndexCache) put(path string, info os.FileInfo, index *repo.IndexFile) {
+func (c *parsedIndexCache) put(path string, info os.FileInfo, index *repo.IndexFile, weight int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = make(map[string]*parsedIndex, maxParsedIndexes)
 	}
 	c.removeLocked(path)
-	if info.Size() > maxParsedIndexBytes {
+	if weight > maxParsedIndexBytes {
 		return
 	}
-	for len(c.entries) > 0 && (len(c.entries) >= maxParsedIndexes || c.bytes+info.Size() > maxParsedIndexBytes) {
+	for len(c.entries) > 0 && (len(c.entries) >= maxParsedIndexes || c.bytes+weight > maxParsedIndexBytes) {
 		var oldest string
 		var oldestUse uint64
 		for key, entry := range c.entries {
@@ -151,13 +165,13 @@ func (c *parsedIndexCache) put(path string, info os.FileInfo, index *repo.IndexF
 		c.removeLocked(oldest)
 	}
 	c.clock++
-	c.entries[path] = &parsedIndex{modTime: info.ModTime(), size: info.Size(), index: index, used: c.clock}
-	c.bytes += info.Size()
+	c.entries[path] = &parsedIndex{modTime: info.ModTime(), size: info.Size(), weight: weight, index: index, used: c.clock}
+	c.bytes += weight
 }
 
 func (c *parsedIndexCache) removeLocked(path string) {
 	if entry, ok := c.entries[path]; ok {
-		c.bytes -= entry.size
+		c.bytes -= entry.weight
 		delete(c.entries, path)
 	}
 }

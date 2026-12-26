@@ -35,6 +35,9 @@ import (
 //   - Confirmation and no agent exposure. Revealing a credential is a sensitive read, not a change to the Secret.
 const secretValueAction = "kubernetes.secret-value.v1"
 
+// secretCopyAction is the same read for a value that goes to the clipboard and is not shown. The question of an action is one text, and who answers it later has to know what a yes does.
+const secretCopyAction = "kubernetes.secret-copy.v1"
+
 // secretValueEncoding is how the bytes of a value travel: a Secret's data is bytes, and bytes that are not text must arrive whole. The page decodes them, and shows what is text as text.
 const secretValueEncoding = "base64"
 
@@ -50,16 +53,17 @@ func secretValueDescriptor() sdkaction.Descriptor {
 		Effect:       sdkaction.EffectRead,
 		Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 		Confirmation: &sdkaction.Confirmation{
-			Title:   "Reveal a value from Secret {name}?",
+			Title:   "Reveal {params.key} of Secret {params.namespace}/{name}?",
 			Message: "This displays the selected key's value. It may contain credentials; do not share it.",
 			Label:   "Reveal Value",
 		},
 		ParamsSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
 				"key":             {Type: sdkaction.SchemaString, Description: "The key of the entry of the Secret's data to read."},
+				"namespace":       {Type: sdkaction.SchemaString, Description: "The namespace of the Secret, for the question. Another one than that of the Secret is refused."},
 				"resourceVersion": {Type: sdkaction.SchemaString, Description: "The version of the Secret the person was shown: the value is handed out only for it."},
 			},
-			Required: []string{"key"},
+			Required: []string{"key", "namespace"},
 		},
 		OutputSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
@@ -73,17 +77,32 @@ func secretValueDescriptor() sdkaction.Descriptor {
 	}
 }
 
-// secretValueInput is what a request asks for: the one key, and the version of the Secret it was shown, which it may leave out. The key is a name the API accepts for a key of a Secret's data (it validates them with the same rule), and a version is a
-// non-empty string. Any member besides these two is refused, and so is anything that is not an object: a request is refused whole, and not read as far as it goes.
-func secretValueInput(input resourcev2.Value) (key, version string, err error) {
-	invalid := resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: the input is its key and, optionally, the version it was shown")
+func secretCopyDescriptor() sdkaction.Descriptor {
+	d := secretValueDescriptor()
+	d.ID, d.Label, d.Icon, d.Order = secretCopyAction, "Copy value", "copy", 70
+	d.Hidden = true // A page asks for it, for the key that it shows.
+	d.Confirmation = &sdkaction.Confirmation{
+		Title:   "Copy {params.key} of Secret {params.namespace}/{name}?",
+		Message: "The value goes to the clipboard and is not shown. Other programs can read the clipboard.",
+		Label:   "Copy Value",
+	}
+	return d
+}
+
+// secretValueInput is what a request asks for: the one key, the namespace that the question named, which has to be the one of the Secret, and the version of the Secret it was shown, which it may leave out. The key is a name the API accepts for a key of a Secret's data (it validates them with the same rule), and a version is a
+// non-empty string. Any member besides these is refused, and so is anything that is not an object: a request is refused whole, and not read as far as it goes.
+func secretValueInput(input resourcev2.Value, namespace string) (key, version string, err error) {
+	invalid := resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: the input is its key, its namespace and, optionally, the version it was shown")
 	if input.Kind != "map" {
 		return "", "", invalid
 	}
 	for member := range input.Map {
-		if member != "key" && member != "resourceVersion" {
+		if member != "key" && member != "namespace" && member != "resourceVersion" {
 			return "", "", invalid
 		}
+	}
+	if asked := input.Map["namespace"]; asked.Kind != "string" || asked.String != namespace {
+		return "", "", invalid
 	}
 	named, ok := input.Map["key"]
 	if !ok || named.Kind != "string" || len(validation.IsConfigMapKey(named.String)) != 0 {
@@ -107,7 +126,7 @@ func secretValue(ctx context.Context, client *clients.ClientSet, binding nativeT
 	if name == "" {
 		return result, resourcev2.NewError("INVALID_REQUEST", "Reveal reads one key of one Secret: it needs the Secret's name")
 	}
-	key, version, err := secretValueInput(request.Input)
+	key, version, err := secretValueInput(request.Input, namespace)
 	if err != nil {
 		return result, err
 	}

@@ -13,6 +13,7 @@ import (
 	"helm.sh/helm/v4/pkg/kube"
 	release "helm.sh/helm/v4/pkg/release/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -62,6 +63,21 @@ type object struct {
 
 	target, former *resource.Info
 	is, after      map[string]any
+	// before is what the former manifest states, as the API server keeps it.
+	before map[string]any
+	// unseen says that a repair of it could not be tried, and that it is not as the manifest states it.
+	unseen bool
+	// scaled says what an autoscaler does with the number of Pods that this writes over its own.
+	scaled string
+	// beside is what a repair looks at to say what it leaves, and stays is that.
+	beside *compared
+	stays  manifests.ThreeList
+}
+
+// leaves says that a repair leaves something of the object as others made it.
+func (o *object) leaves() bool {
+	drifts := func(f manifests.ThreeField) bool { return f.Change == manifests.Drift }
+	return len(o.stays.Fields)+o.stays.More != 0 || o.beside != nil && slices.ContainsFunc(o.fields.Fields, drifts)
 }
 
 func (o *object) name() string { return o.Kind + "/" + o.Name }
@@ -193,6 +209,32 @@ func own(fields map[string]any) map[string]any {
 	return out
 }
 
+// own does the same for an object of a kind that the cluster serves. Only where a kind has its status apart, as all built-in ones have,
+// the API server drops it from what somebody writes. Elsewhere it is a field like any other, and a manifest can state it.
+func (w *work) own(info *resource.Info, fields map[string]any) map[string]any {
+	out := own(fields)
+	if status, ok := fields["status"]; ok && w.keepsStatus(info.Mapping.GroupVersionKind) {
+		out["status"] = status
+	}
+	return out
+}
+
+func compiledIn(kind schema.GroupVersionKind) bool { return scheme.Scheme.Recognizes(kind) }
+
+func (w *work) keepsStatus(kind schema.GroupVersionKind) bool {
+	if compiledIn(kind) {
+		return false
+	}
+	client, err := w.dry.getter.ToDiscoveryClient()
+	if err != nil {
+		return false
+	}
+	served, err := client.ServerResourcesForGroupVersion(kind.GroupVersion().String()) // It is kept since the kinds were read.
+	return err == nil && !slices.ContainsFunc(served.APIResources, func(r metav1.APIResource) bool {
+		return r.Kind == kind.Kind && strings.HasSuffix(r.Name, "/status")
+	})
+}
+
 // normal writes an object of a manifest as the API server would: 1000m is 1 there, and stringData is data. An
 // object of a kind that is not built in stays as it is.
 func normal(fields map[string]any) map[string]any {
@@ -286,7 +328,7 @@ func guess(live, former, target any) any {
 		}
 		if held, ok := have[name]; ok {
 			out[name] = guess(held, was[name], value)
-		} else if !manifests.Holds(nil, value) {
+		} else {
 			out[name] = value
 		}
 	}
@@ -294,7 +336,11 @@ func guess(live, former, target any) any {
 }
 
 // shape is the places that a manifest states, without what it states there.
-type shape struct{ fields map[string]*shape }
+type shape struct {
+	fields map[string]*shape
+	// status says that the status of the kind is a field like any other.
+	status bool
+}
 
 func shapeOf(values ...map[string]any) *shape {
 	out := &shape{fields: make(map[string]*shape)}
@@ -343,8 +389,12 @@ func (s *shape) seen(live map[string]any) [sha256.Size]byte {
 	}
 	metadata, _ := live["metadata"].(map[string]any)
 	notes, _ := metadata["annotations"].(map[string]any)
+	fields := own(live)
+	if status, ok := live["status"]; ok && s.status {
+		fields["status"] = status
+	}
 	body, _ := json.Marshal([]any{
-		metadata["uid"], metadata["deletionTimestamp"], notes[releaseName], notes[releaseNamespace], notes[kube.ResourcePolicyAnno], s.of(own(live)),
+		metadata["uid"], metadata["deletionTimestamp"], notes[releaseName], notes[releaseNamespace], notes[kube.ResourcePolicyAnno], s.of(fields),
 	})
 	return sha256.Sum256(body)
 }

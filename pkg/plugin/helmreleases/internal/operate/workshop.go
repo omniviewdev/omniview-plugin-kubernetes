@@ -20,13 +20,16 @@ import (
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/rest"
 
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/confined"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/confined"
 )
 
 // Everything that a chart can make endless is done in a process of its own: unpacking it, merging and checking the
 // values, rendering, and reading what came out. The process has no login. It gets what the plan knows, asks for what
 // templates look up, and answers a revision that is ready to be compared.
+
+// chartWork is what Worker does.
+const chartWork confined.Work = "charts"
 
 // chartLimits are what one plan may take for its chart. The largest public charts take about 130 MiB
 // and half a second.
@@ -45,34 +48,58 @@ const (
 // Worker does the work of the process that a plan starts. It is the first call of the program, and answers false when
 // this is the program itself.
 func Worker() bool {
-	return confined.Main(func(p *confined.Process, input []byte) []byte {
-		m := &maker{process: p, looked: make(map[lookup]json.RawMessage)}
-		if err := json.Unmarshal(input, &m.task); err != nil {
-			panic("no task")
-		}
-		switch m.Do {
-		case toRead:
-			m.read()
-		default:
-			m.compose()
-			m.made.Values = m.values.valuesTold
-		}
-		var out bytes.Buffer
-		body := json.NewEncoder(&out)
-		body.SetEscapeHTML(false)
-		if err := body.Encode(m.made); err != nil {
-			panic("no answer")
-		}
-		return out.Bytes()
-	})
+	return chartWork.Main(func(p *confined.Process, input []byte) []byte { return makes(p, input) })
+}
+
+// program is what the process knows of the one that started it.
+type program interface {
+	Note(body []byte)
+	Ask(question []byte) []byte
+}
+
+// makes does the task that a process got.
+func makes(p program, input []byte) []byte {
+	m := &maker{program: p, looked: make(map[lookup]json.RawMessage)}
+	if err := json.Unmarshal(input, &m.task); err != nil {
+		panic("no task")
+	}
+	switch m.Do {
+	case toRead:
+		m.read()
+	case toDescribe:
+		m.describe()
+	case toDiffer:
+		m.differ()
+	case toOutline:
+		m.outline()
+	case toIndex, toNames:
+		m.index()
+	default:
+		m.compose()
+		m.made.Values = m.values.valuesTold
+	}
+	var out bytes.Buffer
+	body := json.NewEncoder(&out)
+	body.SetEscapeHTML(false)
+	if err := body.Encode(m.made); err != nil {
+		panic("no answer")
+	}
+	return out.Bytes()
 }
 
 // task is what the process gets.
 type task struct {
 	// Do is empty for a new revision.
 	Do string
+	// File is the index to read, on this machine.
+	File string
 	// Package is the fetched chart. Without one, the chart of Base is taken.
-	Package   []byte
+	Package []byte
+	// Former is another version of it, when two are compared.
+	Former        []byte
+	FormerVersion string
+	// Both compares also with the name of the chart as that of the release.
+	Both      bool
 	Source    Source
 	Base      formerRevision
 	Values    string
@@ -84,6 +111,8 @@ type task struct {
 	// Install is set for a new release, which has no Base.
 	Install  bool
 	SkipCRDs bool
+	// Again renders the chart of an install as for a release that is there already.
+	Again bool
 }
 
 type formerRevision struct {
@@ -104,12 +133,25 @@ type made struct {
 	// Next is missing when a check blocks.
 	Next     *madeRevision
 	Unsteady map[string]bool
-	Clock    bool
-	Lookups  int
+	// Renamed are those of them that the other rendering does not have: their names are drawn each time.
+	Renamed map[string]bool
+	Clock   bool
+	Lookups int
 	// NotesTold are the notes of an install without what a template filled in.
 	NotesTold string
 	// Contents is the answer when a chart is only read.
 	Contents Contents
+	// Outline is what a chart makes with its own values, Change what the upgrade from its former version does, and Own the
+	// same for a release that has the name of the chart, where that differs.
+	Outline     *Outline
+	Change, Own *OutlineChange
+	// About and Difference are the answers when somebody looks into charts.
+	About      *Package
+	Difference *Difference
+	// Index and Names are the answers for an index, and Refused is why there is none.
+	Index   json.RawMessage
+	Names   []string
+	Refused string
 }
 
 type madeCheck struct {
@@ -138,11 +180,16 @@ type madeRevision struct {
 type maker struct {
 	task
 	made
-	process *confined.Process
+	program program
 	values  valuesReport
 	looked  map[lookup]json.RawMessage
 	// refused is why a template got no answer to what it looked up.
 	refused string
+	// had are the objects that a template finds when no cluster is asked, and asks what it did not find among them.
+	had  []present
+	asks []lookup
+	// later is how far ahead the clock of the templates is.
+	later time.Duration
 }
 
 func (m *maker) say(c check) {
@@ -159,7 +206,7 @@ type progress struct {
 
 func (m *maker) reach(stage string) {
 	if body, err := json.Marshal(progress{stage, m.Checks, m.Chart, m.values.valuesTold}); err == nil {
-		m.process.Note(body)
+		m.program.Note(body)
 	}
 }
 
@@ -284,6 +331,9 @@ type found struct {
 // same answer in both renderings.
 func (m *maker) lookup(apiVersion, kind, namespace, name string) (map[string]any, error) {
 	what := lookup{apiVersion, kind, namespace, name}
+	if m.Do == toOutline {
+		return m.supposed(what), nil
+	}
 	body, known := m.looked[what]
 	if !known {
 		answer, err := m.ask(what)
@@ -316,7 +366,7 @@ func (m *maker) ask(what lookup) (answer found, err error) {
 	if err != nil {
 		return answer, err
 	}
-	return answer, json.Unmarshal(m.process.Ask(question), &answer)
+	return answer, json.Unmarshal(m.program.Ask(question), &answer)
 }
 
 // beyond says that a chart asks for more than it gets.
@@ -441,19 +491,25 @@ func (f *finder) find(ctx context.Context, what lookup) (json.RawMessage, error)
 // end is a limit that the process reached, with how far it was.
 type end struct {
 	text string
+	// why is a word of package confined. It is empty when the program itself ended the work.
+	why string
 	progress
 }
 
-// runConfined starts the process. A test that plans the same hundreds of times keeps its answer.
-var runConfined = confined.Run
+// runConfined starts the process. Most tests do its work without one.
+var runConfined = chartWork.Run
 
 // confineTask has a process of its own do a task. It answers what that made with its size, or the limit that it reached.
 func confineTask(ctx context.Context, t *task, answers func(context.Context, []byte) ([]byte, error)) (*made, int, *end, error) {
+	return confineWithin(ctx, chartLimits, t, answers)
+}
+
+func confineWithin(ctx context.Context, limits confined.Limits, t *task, answers func(context.Context, []byte) ([]byte, error)) (*made, int, *end, error) {
 	input, err := json.Marshal(t)
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	body, err := runConfined(ctx, chartLimits, input, answers)
+	body, err := runConfined(ctx, limits, input, answers)
 	var ended *confined.Ended
 	var over beyond
 	switch {
@@ -468,7 +524,7 @@ func confineTask(ctx context.Context, t *task, answers func(context.Context, []b
 		_ = json.Unmarshal(body, &at.progress) // Without it, less is told.
 		return nil, 0, at, nil
 	case errors.As(err, &ended):
-		at := &end{}
+		at := &end{why: ended.Why}
 		_ = json.Unmarshal(ended.Note, &at.progress)
 		at.text = whereEnded(ended.Why, at.Stage)
 		return nil, 0, at, nil

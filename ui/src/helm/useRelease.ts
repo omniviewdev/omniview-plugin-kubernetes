@@ -7,7 +7,8 @@ import { momentsOf } from './live';
 import { factsOf, storedTextOf } from './record';
 import { liveOf, manifestOf, releaseOf, RELEASES_PAGE } from './releases';
 import { newestOf, useAsked, useLive, useNow, useRows, type PageConnection } from './source';
-import { valueOf, type Params, type StoredObject } from './views/facts';
+import { valueOf, type ObjectRef, type Params, type StoredObject } from './views/facts';
+import { isWorkload } from './views/objects';
 
 // What every page about one release reads: its record, and its objects as the cluster has them.
 
@@ -23,13 +24,13 @@ export const listTarget = (connection: string | undefined) => ({ page: RELEASES_
 
 /** The connection that every page of the plugin reads for this route, by the name that all of them say. */
 export function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
-  const { chosen, named, pending } = useChosenConnection(plugin, route.connection, 'none');
+  const { chosen, named, pending, unchosen } = useChosenConnection(plugin, route.connection);
   const id = chosen?.id, label = named ?? '', home = homeIn(chosen);
-  return useMemo(() => ({ id, label, home, pending }), [id, label, home, pending]);
+  return useMemo(() => ({ id, label, home, pending, unchosen }), [id, label, home, pending, unchosen]);
 }
 
-/** `counting`: the clock moves each second. */
-export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVisual, counting = false) {
+/** `counting`: the clock moves each second. `looks`: the page shows the objects in the cluster, so they are followed. */
+export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVisual, counting = false, looks = true) {
   const { plugin, route: { params: { namespace = '', name = '' } } } = context;
   const connected = usePageConnection(context);
   const { id } = connected;
@@ -38,22 +39,27 @@ export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVis
   const [row] = snapshot.rows;
   // The objects are read as the record is, and only for a release that is there.
   const there = row !== undefined;
-  const { answer: live, followed, refresh: readAgain, refreshing: readingAgain } = useLive(useMemo(() => there && binding ? liveOf(binding) : undefined, [there, binding]), reach);
+  const { answer: live, followed, refresh: readAgain, refreshing: readingAgain } = useLive(useMemo(() => looks && there && binding ? liveOf(binding) : undefined, [looks, there, binding]), reach);
   const record = row && records?.[0];
   const body = record?.record.body;
   // Every delivery of the record is another object. The questions about it stay the same ones.
   const [subject, setSubject] = useState(record);
   if (record && subject?.key !== record.key) setSubject(record);
-  const connection = useMemo(() => ({ ...connectedTo, objectVisual }), [connectedTo, objectVisual]);
+  const authority = subject?.record.reference.address.authority;
+  const connection = useMemo(() => ({
+    ...connectedTo, objectVisual, logo: authority ? (ref: ObjectRef) => isWorkload(ref) ? objectVisual(ref, { authority, namespace: ref.namespace ?? namespace, name: ref.name }) : undefined : undefined,
+  }), [connectedTo, objectVisual, authority, namespace]);
   const answer = valueOf(live);
   const now = useNow(useMemo(() => newestOf([read, ...momentsOf(answer)]), [read, answer]), counting);
   const facts = useMemo(() => row && factsOf(row, body, { connection, now, reading, live, followed }), [row, body, connection, now, reading, live, followed]);
-  return { id, connection, facts, subject, snapshot, needs, reach, now, reading, followed, refresh, readAgain, refreshing: refreshing || readingAgain };
+  // A change is asked of the cluster the page reads, and of none while it reads none.
+  return { id, connection, facts, subject: subject && subject.route.connection === id ? subject : undefined, snapshot, needs, reach, now, reading, followed, refresh, readAgain, refreshing: refreshing || readingAgain };
 }
 
-/** The stored text of one object of one revision. Nothing is asked until a person opens it. */
-export function useStored(plugin: string, record: Parameters<typeof manifestOf>[1] | undefined, release: { readonly namespace: string; readonly name: string }, revision: number | undefined, object: StoredObject | undefined) {
+/** The stored text of one object of one revision. Nothing is asked until a person opens it. `older`: a hook can have another name there. */
+export function useStored(plugin: string, record: Parameters<typeof manifestOf>[1] | undefined, release: { readonly namespace: string; readonly name: string }, revision: number | undefined, given: StoredObject | undefined, older = false) {
   const { namespace, name } = release;
+  const object = useMemo(() => older && given?.was ? { ...given, ref: { ...given.ref, name: given.was } } : given, [older, given]);
   const binding = useMemo(() => record && revision && object ? manifestOf(plugin, record, revision, object) : undefined, [plugin, record, revision, object]);
   const read = useCallback((body: unknown) => revision && object ? storedTextOf(body, { namespace, name }, revision, object) : undefined, [namespace, name, revision, object]);
   const answer = useAsked(binding, `list secrets in ${namespace}`, read);

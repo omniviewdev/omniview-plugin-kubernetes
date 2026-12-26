@@ -16,6 +16,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
@@ -47,6 +48,9 @@ func helmResourceDefinitions() map[string]resourcev2.ResourceDefinition {
 func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clients.ClientSet] {
 	registrations := p.helmAncillary.Registrations()
 	for i := range registrations {
+		if registrations[i].Type == helm.ChartType {
+			registrations[i] = p.chartCatalog(registrations[i])
+		}
 		if registrations[i].Type == helm.ReleaseType {
 			registrations[i] = helmreleases.Registration(registrations[i], p.helmClient)
 			registrations[i].Source = labelSource(untilInformersStop(registrations[i].Source))
@@ -137,10 +141,12 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 		}
 		p.helmClients.operations[route.Connection] = operations
 	}
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), rand.Text()}, operations), stop: stop}
+	session := rand.Text()
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), session}, operations), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop
+		operations.Forget(session) // The next opening can have another login.
 		p.helmClients.mu.Lock()
 		defer p.helmClients.mu.Unlock()
 		if p.helmClients.open[client] == opened {
@@ -173,6 +179,9 @@ func (c *helmConnection) Operate(ctx context.Context, work func(context.Context,
 	return c.provider.WithClient(context.WithoutCancel(ctx), resourcev2.AccessRoute{Connection: c.connection}, func(ctx context.Context, client *clients.ClientSet) error {
 		if client != c.client || client.RESTConfig == nil || client.StreamingHTTPClient == nil {
 			return resourcev2.NewError("RESET_REQUIRED", "The connection was opened again. Read the release once more.")
+		}
+		if err := client.RefuseWrite(); err != nil {
+			return err
 		}
 		work(ctx, host.Access{Config: client.RESTConfig, Client: client.StreamingHTTPClient, Session: c.session})
 		return nil
@@ -240,7 +249,27 @@ func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) 
 	return facts.Derive(release, c.provider.nativeKinds(c.connection))
 }
 
-// Chart fetches a chart as the Helm client of this machine would.
+func (*helmConnection) Look(icon string, sources []string) (string, []string) {
+	return facts.IconAddress(icon), facts.SourceLocations(sources)
+}
+
+// Chart answers a package as the Helm client of this machine would fetch it. The pages of charts share it.
 func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
-	return helm.FetchChart(ctx, ref)
+	return c.provider.helmCharts.Chart(ctx, ref)
+}
+
+func (c *helmConnection) KeepSource(name, address, chart, version string) (string, error) {
+	return helm.KeepSource(name, address, chart, version)
+}
+
+func (c *helmConnection) Home(ref host.ChartRef, kept string) host.Home {
+	return c.provider.helmCharts.Home(ref, kept)
+}
+
+func (c *helmConnection) TookFrom(revision int, uid string, home host.Home) {
+	c.provider.helmCharts.TookFrom(revision, uid, home)
+}
+
+func (c *helmConnection) Origin(revision int, uid string) host.Home {
+	return c.provider.helmCharts.Origin(revision, uid)
 }

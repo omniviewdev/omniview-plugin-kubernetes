@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -86,7 +87,7 @@ func (d Detail) set() manifests.Set {
 	}
 	out.Objects = make([]manifests.Planned, len(d.Objects))
 	for i, object := range d.Objects {
-		out.Objects[i] = manifests.Planned{Object: object, Expires: expires[object]}
+		out.Objects[i] = manifests.Planned{Object: object, Expires: expires[object], Templates: d.templates[object]}
 	}
 	return out
 }
@@ -123,6 +124,8 @@ type Session struct {
 	// live is nil while the session rests.
 	live   *manifests.Session
 	detail Detail
+	// opened says that somebody opened the release since the last answer.
+	opened atomic.Bool
 
 	// Of Reader.mu. rested is when it was told to rest, and read says that it answered once.
 	rested time.Time
@@ -143,7 +146,13 @@ func (r *Reader) OpenSession(ctx context.Context, namespace, name string, poke f
 func (r *Reader) Touch(namespace, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.touch(Key{Namespace: namespace, Name: name})
+	k := Key{Namespace: namespace, Name: name}
+	for _, s := range r.sessions {
+		if s.key == k && s.read && s.rested.IsZero() && !s.opened.Swap(true) {
+			go s.poke() // It takes Reader.mu.
+		}
+	}
+	r.touch(k)
 }
 
 // touch makes a release the last one that was opened. It is called with Reader.mu held.
@@ -216,6 +225,9 @@ func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
 		fresh = fresh || detail.UID != s.detail.UID || detail.Release != s.detail.Release
 		s.detail = detail
 	}
+	if s.opened.Swap(false) && !fresh {
+		s.live.Recheck()
+	}
 	state, err := s.live.Read(ctx, s.detail.set(), fresh)
 	if err != nil {
 		s.detail = Detail{} // The next read starts again.
@@ -228,6 +240,15 @@ func (s *Session) Read(ctx context.Context, record bool) (Live, error) {
 		s.reader.turnOver()
 	}
 	return Live{s.detail.Row, state}, nil
+}
+
+// Check judges the workloads of these releases once, and names the kinds that gave no answer. It opens no watch.
+func (r *Reader) Check(ctx context.Context, rows []Row, wide bool) (health map[Key]map[string]any, silent []string, err error) {
+	sets := make([]manifests.Set, len(rows))
+	for i, row := range rows {
+		sets[i] = row.Set()
+	}
+	return manifests.Check(ctx, r.from, wide, sets)
 }
 
 // OpenOverview follows the health of the releases of some scopes.

@@ -174,12 +174,26 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 		StreamingClientset: streamingClientset, StreamingHTTPClient: &streamingHTTP, Metadata: meta}, nil
 }
 
+// GuardWrites has every write of a resource-only bundle ask refuse first, and fail with its answer without being sent. It is called before the clients are used.
+// A review, which is a POST that persists nothing, is no write.
+func (b *KubeClientBundle) GuardWrites(refuse func() error) {
+	b.WriteRefusal = refuse
+	if b.HTTPClient == nil {
+		return
+	}
+	if t, ok := b.HTTPClient.Transport.(*resourceResponseTransport); ok {
+		t.refuse = refuse
+	}
+}
+
 type resourceResponseTransport struct {
 	base      http.RoundTripper
 	lifetime  context.Context
 	apiServer *url.URL
 	// finiteTimeout, when positive, bounds every non-watch request.
 	finiteTimeout time.Duration
+	// refuse, when set, is asked before every write (GuardWrites).
+	refuse func() error
 }
 
 // WrappedRoundTripper lets client-go utilities (for example
@@ -199,6 +213,17 @@ func (t *resourceResponseTransport) CloseIdleConnections() {
 }
 
 func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	switch req.Method {
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		if t.refuse != nil && !t.isReviewCreate(req) {
+			if err := t.refuse(); err != nil {
+				if req.Body != nil {
+					_ = req.Body.Close()
+				}
+				return nil, err
+			}
+		}
+	}
 	watch := req.URL.Query().Get("watch")
 	watchRequest := watch == "true" || watch == "1"
 	var release func()

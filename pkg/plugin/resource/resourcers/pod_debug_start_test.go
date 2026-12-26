@@ -234,6 +234,6 @@ func TestTheDebugCreateQuestionSaysThatSysadminIsPrivileged(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "debug-create", actions[0].ID)
 	require.NotNil(t, actions[0].Confirmation)
-	assert.Contains(t, actions[0].Confirmation.Message, "The sysadmin profile is privileged, with root on the node and no time limit.")
-	assert.Contains(t, actions[0].Confirmation.Message, "cannot be removed")
+	assert.Contains(t, actions[0].Confirmation.Message, "Sysadmin profile: privileged, root on the node, no time limit.")
+	assert.Contains(t, actions[0].Confirmation.Message, "Cannot be removed")
 }

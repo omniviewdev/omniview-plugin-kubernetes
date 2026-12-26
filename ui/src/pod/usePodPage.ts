@@ -17,7 +17,8 @@ import { deletedTitle } from '../kinds/detail/text';
 import { objectTabContent, unfollowedOperation } from '../kinds/detail/view';
 import { podDefinition } from '../kinds/pods/definition';
 import type { KindFailureKind } from '../kinds/state';
-import { podBound } from '../metrics/bounds';
+import { problemSection } from '../kinds/detail/problemSection';
+import { podReferences, podUnbounded } from '../metrics/bounds';
 import { usePodHistory, useUsageNow } from '../metrics/usage';
 import type { PodSubject } from '../podspec/subject';
 import { containersTab } from '../podspec/tab/view';
@@ -29,6 +30,10 @@ import { usePod, type PodView } from './data/usePod';
 import { useDebugContainer } from './debug/useDebugContainer';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
+import { useCrashWords } from './logs/lastLines';
+import { useMakingProblem } from './overview/making';
+import { useProbeWords } from './overview/probes';
+import { usePodProblems } from './overview/usePodProblems';
 import { podOverview } from './overview/model';
 import { podView } from './overview/view';
 import { usePodShell } from './terminal/command';
@@ -38,9 +43,8 @@ import { usePodShell } from './terminal/command';
 // the lane's faces, and the object's source. The page never reads a data layer itself: the providers the hooks read are the host's (the QueryClient, the theme above the page).
 
 /**
- * What the page says of each failure. The runtime's own words are used only for a failure the data layer could not classify (`failed`): for a classified one they are the host's fixed
- * sentence (a denial and a sign-in always get the same generic text) or the raw detail of a connection that failed, so the page says the cause itself (the interim of B-02 and B-07 in
- * the host's docs/ui-next/status/D1b.md).
+ * What the page says of each failure. The runtime's own words are used for a server that does not answer (they name it and say since when, as the list does) and for a failure the data
+ * layer could not classify (`failed`): for the others they are the host's fixed sentence (a denial and a sign-in always get the same generic text), so the page says the cause itself.
  */
 const SENTENCE: Readonly<Record<KindFailureKind | 'not-found', string>> = {
   'needs-sign-in': 'The connection needs you to sign in.',
@@ -52,7 +56,7 @@ const SENTENCE: Readonly<Record<KindFailureKind | 'not-found', string>> = {
 };
 
 function failed(kind: KindFailureKind | 'not-found', message: string | undefined, view: PodView): DetailState {
-  const said = kind === 'failed' && message !== undefined && message !== '' ? message : SENTENCE[kind];
+  const said = (kind === 'failed' || kind === 'unreachable') && message !== undefined && message !== '' ? message : SENTENCE[kind];
   // Where asking again cannot help (a cluster that serves no Pods, a connection that is gone) a Retry would be a button that does nothing.
   if (kind === 'unsupported' || kind === 'not-found') {
     return { kind: 'failed', message: said };
@@ -103,12 +107,18 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const { plugin, route, panel, deleteResources } = context;
   const namespace = route.params.namespace ?? '';
   const name = route.params.name ?? '';
-  const connection = useChosenConnection(plugin, route.connection, 'none');
+  const connection = useChosenConnection(plugin, route.connection);
   const view = usePod({ pluginID: plugin, connectionID: connection.chosen?.id, namespace, name });
   const { pod, record, state, connect } = view;
   const forward = usePodForward({ plugin, panel, record, pod, name });
-  const usageNow = useUsageNow(plugin, record, podBound);
+  // What is wrong, from the Pod's own status. A Pod of which no container runs has nothing to measure.
+  const found = usePodProblems(pod);
+  const wrong = useMemo(() => (record === undefined || found === undefined ? [] : [{ record, found }]), [record, found]);
+  const [logged] = useCrashWords(plugin, wrong);
+  const words = useProbeWords(plugin, record, found, logged);
+  const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded, found?.idle !== true);
   const usageHistory = usePodHistory(plugin, record);
+  const making = useMakingProblem(plugin, record, found?.making);
   useEffect(() => {
     if (state.kind === 'disconnected') {
       void connect();
@@ -119,9 +129,11 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const named = namespace !== '' && name !== '' &&
     (route.connection === undefined || connection.pending || connection.chosen !== undefined);
   const age = useAge(pod?.metadata.creationTimestamp, compactAge);
-  const status = named
-    ? detailState(view, namespace, name)
-    : ({ kind: 'not-found' } satisfies DetailState);
+  let status: DetailState = named ? detailState(view, namespace, name) : { kind: 'not-found' };
+  if (connection.unchosen !== undefined) {
+    status = { kind: 'not-found', title: connection.unchosen, message: 'Nothing was read.' };
+  }
+
   // The Pod's address key while the page shows it: the key of its visual in the window's store, and the base of its containers' keys.
   const addressKey = status.kind === 'ready' ? record?.addressKey : undefined;
   const visual = addressKey === undefined ? undefined : resourceVisualKey(addressKey);
@@ -132,7 +144,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const actionable = readableRoute && !view.refreshing;
   const current = actionable && route.connection === selected;
   const terminating = deletionInProgress(record);
-  const exactResource = actionable && connection.unambiguous;
+  const exactResource = actionable && connection.chosen !== undefined;
   const deleteTarget = exactResource ? view.deleteTarget : undefined;
   const remove = detailDeleteCommand(deleteResources, deleteTarget, terminating);
   const shellObject = useMemo(
@@ -171,6 +183,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           scope: connection.named ?? '',
           route,
         });
+  // The way to mend the first crash: the log of the container that stopped.
+  const logsOf = found?.crashed === undefined ? undefined : logs?.container(found.crashed);
   // The Containers tab: the Pod as the subject of the tab, and the page's own commands asked for one container or one port. The element holds nothing until the host shows the tab.
   const subject = useMemo((): PodSubject | undefined => (pod === undefined ? undefined : { mode: 'pod', pod, addressKey }), [pod, addressKey]);
   const containers =
@@ -203,11 +217,17 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           resolve: detailTarget,
           release: releaseFact(release, pod.metadata.labels),
           usage: [...usageNow, ...usageHistory],
+          problem: problemSection(
+            making === undefined ? words ?? [] : [making],
+            { of: 'Container', figure: 'Last exit' },
+            logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect },
+            found?.covers,
+          ),
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),
           secondaryTabs: {
-            ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.unambiguous),
-            ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.unambiguous),
+            ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.chosen !== undefined),
+            ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.chosen !== undefined),
           },
         })
       : undefined;
@@ -217,7 +237,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
     refreshing: view.refreshing,
     refresh: view.refresh,
   };
-  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.unambiguous);
+  const edited = useDetailEditor(source, view, podDefinition, context, selected, current && connection.chosen !== undefined);
   // The history's tabs, where the window has a history of this connection and the host records Pods: the view's `extraTabs`.
   const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: podDefinition.kind });
   const displayedDeleteTarget = presented === undefined ? undefined : deleteTarget;

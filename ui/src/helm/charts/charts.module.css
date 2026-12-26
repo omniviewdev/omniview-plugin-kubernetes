@@ -1,0 +1,534 @@
+@layer ov.plugin {
+  /* The catalog: its header and search, then the charts, which take what is left of the pane. */
+  .page {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .results {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .cards {
+    flex: 1 1 0;
+    padding: var(--ov-spacing-4);
+    overflow: auto;
+    min-block-size: 0;
+  }
+
+  .table {
+    display: grid;
+    flex: 1 1 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-block-size: 0;
+  }
+
+  /* Where the charts of Artifact Hub would stand: what it can be asked, or how it answers. It follows the cards, and stays in sight below many. */
+  .hub {
+    padding: 0 var(--ov-spacing-4) var(--ov-spacing-12);
+  }
+
+  .hub > .heading {
+    margin-block-start: var(--ov-spacing-12);
+  }
+
+  .cards[data-short] {
+    flex: 0 1 auto;
+  }
+
+  .footer {
+    margin-block-start: auto;
+  }
+
+  /* On a low window, as with 200 % zoom, the page scrolls as a whole. */
+  @media (height < 640px) {
+    .page {
+      overflow-y: auto;
+    }
+
+    .page > * {
+      flex: none;
+    }
+
+    .page > .results {
+      block-size: 100%;
+    }
+  }
+
+  /* Its line goes across. */
+  .footer > div > :first-child {
+    flex: 1 1 auto;
+  }
+
+  /* One look and one space above for every heading. */
+  .heading {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    min-block-size: 28px;
+    margin: var(--ov-spacing-24) 0 var(--ov-spacing-12);
+  }
+
+  .cards > .heading:first-child,
+  .browse > .heading {
+    margin-block-start: 0;
+  }
+
+  .heading > h2 {
+    margin: 0;
+    font-size: var(--ov-fs-16);
+    font-weight: 600;
+    line-height: var(--ov-lh-20);
+  }
+
+  .count {
+    color: var(--ov-fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .browse {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--ov-spacing-4);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 256px), 1fr));
+    gap: var(--ov-spacing-12);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .grid > li {
+    display: grid;
+    min-inline-size: 0;
+  }
+
+  .card {
+    position: relative;
+    display: grid;
+    grid-template: auto 1fr auto / minmax(0, 1fr);
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    padding: var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-tab);
+    background: var(--ov-bg-inline);
+  }
+
+  .card:hover {
+    border-color: var(--ov-border-rest);
+    background: var(--ov-bg-feedback);
+  }
+
+  /* The link is the whole card, and so is its focus. What has a tip stands over it. */
+  .name a::after {
+    position: absolute;
+    border-radius: inherit;
+    content: '';
+    inset: 0;
+  }
+
+  .name a:focus-visible {
+    outline: none;
+  }
+
+  .card:has(.name a:focus-visible) {
+    outline: 2px solid var(--ov-accent);
+    outline-offset: 2px;
+  }
+
+  .head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: var(--ov-spacing-8);
+  }
+
+  .names {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    min-inline-size: 0;
+  }
+
+  .name {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .name a {
+    color: var(--ov-fg) !important; /* The whole card is the link. */
+  }
+
+  .under {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+  }
+
+  .number {
+    flex: none;
+    max-inline-size: 60%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Two lines, also where there are fewer words. */
+  .text {
+    display: -webkit-box;
+    overflow: hidden;
+    min-block-size: calc(2 * var(--ov-lh-16));
+    margin: 0;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  .end {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+
+  .by {
+    display: inline-flex;
+    vertical-align: middle;
+    max-inline-size: 100%;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  .by > :global(svg),
+  .tick {
+    flex: none;
+  }
+
+  .repository {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The repository gives way to it. Cut on the left: the end of an address says whose it is. */
+  .host {
+    flex: none;
+    max-inline-size: 100%;
+    direction: rtl;
+    overflow: hidden;
+    color: var(--ov-fg-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tick + .host {
+    max-inline-size: calc(100% - 16px);
+  }
+
+  .tick {
+    display: inline-flex;
+    color: var(--ov-link);
+  }
+
+  .message {
+    display: grid;
+    flex: 1;
+    place-content: center;
+  }
+
+  .search {
+    inline-size: clamp(200px, 22vw, 320px);
+  }
+
+  .pick {
+    inline-size: clamp(140px, 11vw, 208px);
+  }
+
+  /* For a screen reader alone. */
+  .through {
+    display: contents;
+  }
+
+  .unseen {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .stand {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+  }
+
+  /* What a press on the row of a cluster does. */
+  .next {
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+    gap: var(--ov-spacing-4);
+    color: var(--ov-link);
+  }
+
+  /* The line under the title, from where its words begin. */
+  .summary {
+    overflow: hidden;
+    padding-inline-start: 44px;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .more {
+    padding: var(--ov-spacing-4) var(--ov-spacing-8);
+  }
+
+  .version {
+    inline-size: 240px;
+  }
+
+  .chips {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  /* What a chart is stands before what it does, and only the second gives way. */
+  .about {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+  }
+
+  .about > .chips {
+    flex: none;
+  }
+
+  .about > .chips:not(:empty) {
+    margin-inline-end: var(--ov-spacing-8);
+  }
+
+  .faults {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-8) var(--ov-spacing-16);
+  }
+
+  .foot {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    min-block-size: 22px;
+    min-inline-size: 0;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+  }
+
+  .foot > .chips {
+    flex: none;
+  }
+
+  .clip {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .copied {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    max-inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .mono {
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+  }
+
+  /* A text beside the facts about it. */
+  .detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    align-items: start;
+    gap: var(--ov-spacing-24);
+  }
+
+  .prose {
+    max-inline-size: 860px;
+  }
+
+  .column {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ov-spacing-20);
+    min-inline-size: 0;
+  }
+
+  /* Two versions beside each other: the facts, and a column for each. */
+  .versus {
+    max-inline-size: 100%;
+    border-collapse: collapse;
+  }
+
+  .versus :is(th, td) {
+    max-inline-size: 520px;
+    padding: var(--ov-spacing-4) var(--ov-spacing-24) var(--ov-spacing-4) 0;
+    text-align: start;
+    vertical-align: baseline;
+    overflow-wrap: anywhere;
+  }
+
+  .versus tr > :first-child {
+    inline-size: 104px;
+    color: var(--ov-fg-muted);
+    font-weight: normal;
+  }
+
+  .versus thead th {
+    font-weight: 600;
+  }
+
+  .alike {
+    margin-block-start: var(--ov-spacing-8);
+    color: var(--ov-fg-muted);
+  }
+
+  /* What the chart makes. */
+  .gets {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+    align-items: start;
+    gap: var(--ov-spacing-16) var(--ov-spacing-24);
+  }
+
+  .objects {
+    margin-block-end: var(--ov-spacing-8);
+    color: var(--ov-fg-muted);
+  }
+
+  .objects b {
+    color: var(--ov-fg);
+    font-size: var(--ov-fs-18);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kinds ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+    gap: var(--ov-spacing-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .kinds li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+    padding: var(--ov-spacing-4) var(--ov-spacing-8);
+    border-radius: var(--ov-radius-control);
+    background: var(--ov-bg-feedback);
+  }
+
+  .kinds li a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .facts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  }
+
+  .images {
+    display: grid;
+    justify-items: start;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  .images code {
+    overflow-wrap: anywhere;
+  }
+
+  /* Two panes that fill the tab: the values and their fields, or the files and one of them. */
+  .panes {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--ov-spacing-16);
+    block-size: 100%;
+    min-block-size: 0;
+  }
+
+  .panes[data-files] {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+
+  .pane {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .whole {
+    composes: pane;
+    block-size: 100%;
+  }
+
+  .body {
+    display: grid;
+    flex: 1 1 0;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    min-block-size: 0;
+    overflow: hidden;
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-control);
+  }
+
+  .document {
+    display: grid;
+    block-size: 60vh;
+  }
+}

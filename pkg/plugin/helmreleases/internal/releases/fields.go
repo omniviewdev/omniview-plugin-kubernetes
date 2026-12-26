@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"sigs.k8s.io/yaml"
@@ -72,6 +73,9 @@ func (c Comparison) Object() map[string]any {
 			"change": o.Change, "hook": o.Hook, "apiVersion": o.APIVersion, "kind": o.Kind, "namespace": o.Namespace, "name": o.Name,
 			"fields": o.List(), "moreFields": o.More,
 		}
+		if o.Was != "" {
+			objects[i].(map[string]any)["was"] = o.Was
+		}
 	}
 	return map[string]any{
 		"metadata": map[string]any{"name": c.Key.Name, "namespace": c.Key.Namespace},
@@ -89,6 +93,9 @@ type opened struct {
 	record    record
 	documents map[part][]manifests.Entry
 	order     []part
+	// hooks are its hooks, and hookParts what each of them is among the documents.
+	hooks     []manifests.Hook
+	hookParts []part
 	values    map[string]any
 	// unidentified counts what names no object, or could not be read.
 	unidentified bool
@@ -136,7 +143,12 @@ func (r *Reader) openRevision(ctx context.Context, k Key, revision int) (opened,
 	}
 	large, cut := manifests.Split(out.record.Manifest, func(document []byte) { keep(document, false) })
 	for _, hook := range out.record.Hooks {
+		before := len(out.order)
 		more, short := manifests.Split(hook.Manifest, func(document []byte) { keep(document, true) })
+		if len(out.order) == before+1 { // It is one object, with a name of its own.
+			out.hooks = append(out.hooks, manifests.NewHook(hook.Kind, hook.Name, hook.Path, hook.Events, hook.Manifest))
+			out.hookParts = append(out.hookParts, out.order[before])
+		}
 		large, cut = large+more, cut || short
 	}
 	if ctx.Err() != nil {
@@ -212,9 +224,17 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 }
 
 func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, older, newer *opened, left *int) {
-	parts := slices.Clone(newer.order)
+	parts, was, renamed := slices.Clone(newer.order), make(map[part]part), make(map[part]bool)
+	for place, former := range manifests.Renamed(older.hooks, newer.hooks) {
+		p, old := newer.hookParts[place], older.hookParts[former]
+		if renamed[old] = true; newer.hooks[place].Body == older.hooks[former].Body {
+			parts = slices.DeleteFunc(parts, func(other part) bool { return other == p })
+			continue
+		}
+		was[p] = old
+	}
 	for _, p := range older.order {
-		if newer.documents[p] == nil {
+		if newer.documents[p] == nil && !renamed[p] {
 			parts = append(parts, p)
 		}
 	}
@@ -225,6 +245,9 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 		}
 		before, after := older.documents[p], newer.documents[p]
 		item := ObjectFields{ObjectChange{part: p, Change: manifests.Differs}, manifests.NewFieldList(maxObjectFields, left)}
+		if old, ok := was[p]; ok {
+			item.Was, before = old.Name, called(older.documents[old], p.Name)
+		}
 		switch {
 		case before == nil:
 			item.Change = manifests.Added
@@ -244,6 +267,21 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 		}
 		c.Objects = append(c.Objects, item)
 	}
+}
+
+// called answers the same documents under another name, so that the name itself is no difference.
+func called(documents []manifests.Entry, name string) []manifests.Entry {
+	out := slices.Clone(documents)
+	for i, e := range out {
+		metadata, _ := e.Fields["metadata"].(map[string]any)
+		fields := maps.Clone(e.Fields)
+		if metadata = maps.Clone(metadata); metadata != nil {
+			metadata["name"] = name
+			fields["metadata"] = metadata
+		}
+		out[i].Fields = fields
+	}
+	return out
 }
 
 // Masked is the stored manifest of one object of one revision.

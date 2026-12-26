@@ -1,6 +1,6 @@
-import { MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
+import { MiddleEllipsis, MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
 
-import type { Connection, Member, ReleaseAct, Shown } from './facts';
+import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
 import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf } from './objects';
 import { Masked, Word } from './parts';
 import styles from './views.module.css';
@@ -14,6 +14,9 @@ const kindOrder = { controller: 0, manifest: 1, hook: 2 } as const;
 export const bySeverity = (members: readonly Member[]) => members.map((member, index) => ({ member, index, rank: severity[stateOf(member).role] ?? 3 }))
   .sort((a, b) => a.rank - b.rank || (a.rank < 3 ? kindOrder[a.member.relation] - kindOrder[b.member.relation] : Number(a.member.relation === 'hook') - Number(b.member.relation === 'hook') || stepOf(a.member.ref) - stepOf(b.member.ref)) || a.index - b.index).map(({ member }) => member);
 
+/** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
+export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
+
 export const resourceColumn = (act: ReleaseAct, connection: Connection): DataTableColumn<Member> => ({
   id: 'resource', header: 'Resource', fit: 'id', lead: 24, sortKey: member => titleOf(member.ref), text: member => titleOf(member.ref),
   cell: member => <ResourceRef kind={member.ref.kind} name={member.ref.name} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
@@ -23,7 +26,7 @@ export const resourceColumn = (act: ReleaseAct, connection: Connection): DataTab
 export const stateColumn = (members: readonly Member[]): DataTableColumn<Member> => ({
   id: 'state', header: 'Status', fit: 'fixed', width: stateWidth(members, 196), sortKey: member => stateOf(member).label,
   // Present, Minimum 2 or an address are facts without a verdict. A glyph on them would say nothing.
-  cell: member => { const face = stateOf(member); return face.role === 'info' ? face.label : <Word face={face} />; },
+  cell: member => { const face = stateOf(member); return face.role === 'info' ? <MiddleEllipsis tail={0}>{face.label}</MiddleEllipsis> : <Word face={face} />; },
 });
 
 /** The object of a row of differences, and the place in it. */
@@ -43,6 +46,15 @@ export function SideCell({ side, strong }: { readonly side: Side; readonly stron
 }
 export const sideColumn = <T,>(id: string, header: string, read: (row: T) => Side, strong = false): DataTableColumn<T> =>
   ({ id, header, fit: 'flex', text: row => sideText(read(row)), cell: row => <SideCell side={read(row)} strong={strong} /> });
+
+/** The images on both sides of a step: of the same place in a registry only the names are said. */
+export function imagesOf<T extends string | undefined>(from: T, to: T): readonly [T, T] {
+  const at = (image: T) => image?.slice(0, image.lastIndexOf('/') + 1);
+  return from && to && at(from) === at(to) ? [from.slice(at(from)!.length) as T, to.slice(at(to)!.length) as T] : [from, to];
+}
+export const isImage = (path: string) => /(?:^|\.)image$/.test(path);
+/** An image is cut in front of its name, and its tag stays whole. */
+export const ImageName = ({ children }: { readonly children: string }) => <MiddleEllipsis tail={Math.min(children.length, Math.max(children.length - children.lastIndexOf('/') - 1, 12), 48)}>{children}</MiddleEllipsis>;
 
 /** Nothing is known of the present state of any member, so a column for it would hold one repeated word. */
 export const hasState = (members: readonly Member[]) => members.some(item => item.relation === 'hook' || item.live.state !== 'unknown' || item.live.word !== undefined);

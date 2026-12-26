@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -24,6 +26,8 @@ func serveAll(server *kubetest.Server) {
 	server.Serve("discovery.k8s.io/v1", "EndpointSlice", "endpointslices", true)
 	server.Serve("networking.k8s.io/v1", "Ingress", "ingresses", true)
 	server.Serve("policy/v1", "PodDisruptionBudget", "poddisruptionbudgets", true)
+	server.Serve("apps/v1", "StatefulSet", "statefulsets", true)
+	server.Serve("v1", "PersistentVolumeClaim", "persistentvolumeclaims", true)
 	server.Serve("autoscaling/v1", "HorizontalPodAutoscaler", "horizontalpodautoscalers", true)
 }
 
@@ -65,6 +69,10 @@ func putBroken(server *kubetest.Server, namespace, name string) {
 }
 
 func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
+	synctest.Test(t, anOpenReleaseFollows)
+}
+
+func anOpenReleaseFollows(t *testing.T) {
 	reader, server := serving(t, stored(t, 1, map[string]any{"manifest": manifestOf(
 		"apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: web}", "apiVersion: v1\nkind: Service\nmetadata: {name: web}", "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: settings}",
 	)}))
@@ -104,7 +112,7 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 	}
 	public := string(raw)
 	for _, want := range []string{
-		`"cause":{"container":"app","exitCode":2,"image":"x:1","init":false,"message":"The container ended with exit code 2.","pod":"web-2-a","problem":true,"reason":"CrashLoopBackOff","restarts":4,"since":"2026-12-23T19:01:10Z","workload":"apps/Deployment//web"}`,
+		`"cause":{"container":"app","exitCode":2,"image":"x:1","init":false,"message":"The container ended with exit code 2.","neverReady":true,"pod":"web-2-a","problem":true,"reason":"CrashLoopBackOff","restarts":4,"since":"2026-12-23T19:01:10Z","workload":"apps/Deployment//web"}`,
 		`"word":"degraded"`, `"endpoints":{"state":"known","value":{"notReady":1,"pods":[{"name":"web-a","ready":true},{"name":"web-b","ready":false}],"ready":1}}`, `"hosts":["web.example.com"]`, `"target":"Deployment/web"`, `"allowed":0`, `"newest":true`, `"ports":[{"name":"http","port":8443,"protocol":"TCP"}]`,
 	} {
 		if !strings.Contains(public, want) {
@@ -119,6 +127,7 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 
 	// A change of a Pod is told without any request.
 	eventually(t, "not every watch is open", func() bool { return server.Watches() == 8 })
+	synctest.Wait() // The reader knows it too.
 	server.Requests()
 	server.Object("/apis/apps/v1/namespaces/payments/deployments/web", running("web"))
 	server.Object("/api/v1/namespaces/payments/pods/web-2-a", nil)
@@ -127,15 +136,28 @@ func TestAnOpenReleaseFollowsWhatRunsAndWhatStandsAroundIt(t *testing.T) {
 		got, err = session.Read(t.Context(), false)
 		return err == nil && got.State.Health.Word == "ready"
 	})
+	synctest.Wait()
 	if counts, _ := server.Requests(); len(counts) != 0 {
 		t.Errorf("a change cost %v", counts)
 	}
+
+	// No watch tells that a ConfigMap is gone. Somebody who opens the release has it read again.
+	server.Object("/api/v1/namespaces/payments/configmaps/settings", nil)
+	time.Sleep(time.Minute)
+	reader.Touch("payments", "checkout")
+	eventually(t, "the ConfigMap is still there", func() bool {
+		<-poked
+		got, err = session.Read(t.Context(), false)
+		return err == nil && slices.ContainsFunc(got.State.Objects, func(o manifests.LiveObject) bool { return o.Kind == "ConfigMap" && o.State == manifests.Absent })
+	})
 	session.Close()
 	eventually(t, "a watch is left", func() bool { return server.Watches() == 0 })
 }
 
 // A list looks into the Pods of a bounded number of releases, in a bounded number of namespaces.
-func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
+func TestAListExplainsTheFirstBrokenReleases(t *testing.T) { synctest.Test(t, aListExplains) }
+
+func aListExplains(t *testing.T) {
 	server := kubetest.InMemory(t)
 	serveAll(server)
 	const namespaces, each = 14, 4
@@ -176,6 +198,7 @@ func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
 		overview.Observe(t.Context(), nil, nil)
 		return len(explained()) == 20
 	})
+	synctest.Wait() // A list is told before its watch is open.
 	counts, _ := server.Requests()
 	watched := 0
 	for words, n := range counts {
@@ -205,6 +228,10 @@ func TestAListExplainsTheFirstBrokenReleases(t *testing.T) {
 }
 
 func TestRecordsComeFromSecretsThatAnotherReaderHolds(t *testing.T) {
+	synctest.Test(t, recordsOfAnotherReader)
+}
+
+func recordsOfAnotherReader(t *testing.T) {
 	reader, server := serving(t)
 	object := func(revision int, version string) *unstructured.Unstructured {
 		secret := stored(t, revision, nil)
@@ -237,6 +264,7 @@ func TestRecordsComeFromSecretsThatAnotherReaderHolds(t *testing.T) {
 	if rows := settled(t, watch); rows[0].Revision != 1 {
 		t.Fatalf("%+v", rows)
 	}
+	synctest.Wait()
 	requests(t, server, map[string]int{})
 	// The other reader leaves, and the index goes on by itself.
 	server.Put(stored(t, 5, nil))
@@ -271,4 +299,51 @@ func TestARedactedRecordKeepsItsShapeAndNoValue(t *testing.T) {
 	if config["replicaCount"] != manifests.HiddenText || !manifests.Redacted(config) || manifests.Redacted(map[string]any{"replicaCount": 2}) {
 		t.Errorf("%v", config)
 	}
+}
+
+func TestAReleaseTellsTheClaimsThatHoldItsData(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, server := serving(t, stored(t, 1, map[string]any{"manifest": manifestOf("apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: db}")}))
+		serveAll(server)
+		set := running("db")
+		set["kind"] = "StatefulSet"
+		set["spec"].(map[string]any)["volumeClaimTemplates"] = []any{map[string]any{"metadata": map[string]any{"name": "data"}}}
+		server.Object("/apis/apps/v1/namespaces/payments/statefulsets/db", set)
+		claim := func(name, phase string) {
+			server.Object("/api/v1/namespaces/payments/persistentvolumeclaims/"+name, controlled("PersistentVolumeClaim", name, "", map[string]any{
+				"spec":   map[string]any{"storageClassName": "standard", "resources": map[string]any{"requests": map[string]any{"storage": "8Gi"}}},
+				"status": map[string]any{"phase": phase},
+			}))
+		}
+		claim("data-db-0", "Bound")
+		claim("data-theirs-0", "Bound")
+
+		session := reader.OpenSession(t.Context(), "payments", "checkout", func() {})
+		defer session.Close()
+		says := func(want string) func() bool {
+			return func() bool {
+				got, err := session.Read(t.Context(), false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(got.Object()["claims"])
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw) == want
+			}
+		}
+		item := func(name, phase string) string {
+			return `{"class":"standard","deleting":false,"manifest":false,"name":"` + name + `","namespace":"payments","phase":"` + phase + `","size":"8Gi","usedBy":"StatefulSet/db"}`
+		}
+		// The first answer has them, so that no card comes late.
+		if !says(`{"state":"known","value":{"items":[` + item("data-db-0", "Bound") + `],"more":0}}`)() {
+			got, _ := session.Read(t.Context(), false)
+			t.Fatalf("%v", got.Object()["claims"])
+		}
+		claim("data-db-1", "Pending")
+		eventually(t, "a claim that comes later is not told", says(`{"state":"known","value":{"items":[`+item("data-db-0", "Bound")+`,`+item("data-db-1", "Pending")+`],"more":0}}`))
+		session.Close()
+		eventually(t, "a watch stays open", func() bool { return server.Watches() == 0 })
+	})
 }

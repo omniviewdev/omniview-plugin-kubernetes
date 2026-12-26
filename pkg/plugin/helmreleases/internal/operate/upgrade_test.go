@@ -8,14 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -25,7 +25,6 @@ import (
 	release "helm.sh/helm/v4/pkg/release/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/confined"
 )
 
 // packed is a package with these files.
@@ -92,7 +91,8 @@ func ofRepository(values string) Upgrade {
 
 func (l *upgradeLab) plans(o Options, asked Upgrade) map[string]any {
 	l.t.Helper()
-	answer, err := l.PlanUpgrade(l.t.Context(), l.api, shop, o, asked)
+	plan := func(o Options) (map[string]any, error) { return l.PlanUpgrade(l.t.Context(), l.api, shop, o, asked) }
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -213,6 +213,58 @@ data: {color: {{ randAlphaNum 12 | quote }}, at: {{ now | date "2006" | quote }}
 	}
 }
 
+// A chart can render something else each time, with a password or a name that it draws. Two plans of the same change are
+// the same change then. What somebody did in between is not.
+func TestARenderThatIsRandomByItselfIsNoChange(t *testing.T) {
+	files := map[string]string{
+		"web/templates/password.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: drawn}\nstringData: {password: {{ randAlphaNum 12 | quote }}}\n",
+		"web/templates/named.yaml":    "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: \"drawn-{{ randAlphaNum 6 | lower }}\"}\ndata: {color: red}\n",
+		"web/templates/test.yaml":     "apiVersion: v1\nkind: Pod\nmetadata: {name: \"test-{{ randAlphaNum 6 | lower }}\", annotations: {helm.sh/hook: test}}\nspec: {containers: [{name: x, image: x}]}\n",
+		"web/templates/pre.yaml":      "apiVersion: batch/v1\nkind: Job\nmetadata: {name: \"pre-{{ randAlphaNum 6 | lower }}\", annotations: {helm.sh/hook: pre-upgrade}}\nspec: {template: {spec: {containers: [{name: x, image: x}]}}}\n",
+		"web/templates/clock.yaml":    "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: clock}\ndata: {day: {{ now | date \"2006-01-02\" | quote }}}\n",
+		"web/templates/found.yaml":    "{{ $b := lookup \"v1\" \"ConfigMap\" \"shop\" \"b\" }}\napiVersion: v1\nkind: Secret\nmetadata: {name: found}\nstringData: {color: {{ $b.data.color | quote }}}\n",
+	}
+	synctest.Test(t, func(t *testing.T) {
+		l := newUpgradeLab(t, files)
+		first := l.plans(upgradeOptions(), ofRepository(""))
+		time.Sleep(30 * time.Hour)
+		second := l.plans(upgradeOptions(), ofRepository(""))
+		if first["digest"] == second["digest"] {
+			t.Error("the two renders are the same, so this shows nothing")
+		}
+		if first["basis"] == nil {
+			t.Fatal("the plan has no basis")
+		}
+		expect(t, second["basis"], first["basis"])
+		for _, o := range second["objects"].([]any) {
+			o := o.(map[string]any)
+			drawn := o["name"] == "clock" || strings.HasPrefix(o["name"].(string), "drawn")
+			if (o["renders"] == "once") != drawn {
+				t.Errorf("%v renders %v", o["name"], o["renders"])
+			}
+		}
+		if hook := second["hooks"].([]any)[0].(map[string]any); hook["renders"] != "once" {
+			t.Error(hook)
+		}
+		for name, change := range map[string]func() map[string]any{
+			"another value": func() map[string]any { return l.plans(upgradeOptions(), ofRepository("password: canary-other")) },
+			"a live object": func() map[string]any {
+				l.put(objectsAt+"a", func(o map[string]any) { o["data"] = map[string]any{"color": "theirs"} })
+				return l.plans(upgradeOptions(), ofRepository(""))
+			},
+		} {
+			if change()["basis"] == first["basis"] {
+				t.Error(name, "is no change")
+			}
+		}
+		before := l.plans(upgradeOptions(), ofRepository(""))
+		l.put(objectsAt+"b", func(o map[string]any) { o["data"] = map[string]any{"color": "canary-found"} })
+		if l.plans(upgradeOptions(), ofRepository(""))["basis"] == before["basis"] {
+			t.Error("what a template found in the cluster is no change")
+		}
+	})
+}
+
 func TestStrategiesOfValues(t *testing.T) {
 	l := newUpgradeLab(t, nil)
 	for strategy, want := range map[string]struct {
@@ -242,6 +294,7 @@ func TestStrategiesOfValues(t *testing.T) {
 }
 
 func TestValuesAreNamedAndNeverTold(t *testing.T) {
+	inProcesses(t) // What Helm prints goes with the process.
 	l := newUpgradeLab(t, map[string]string{
 		"web/values.yaml": "color: green\npassword: ''\nextra: false\nservice: {port: 80}\ngroup: {}\n",
 	})
@@ -322,32 +375,32 @@ func TestAPackageThatIsNotTheOneOfItsSource(t *testing.T) {
 }
 
 func TestHostilePackages(t *testing.T) {
+	t.Parallel()
 	inside := packed(map[string]string{"deep/Chart.yaml": "apiVersion: v2\nname: deep\nversion: 1.0.0\n"})
 	for range 40 {
 		inside = packed(map[string]string{"deep/Chart.yaml": "apiVersion: v2\nname: deep\nversion: 1.0.0\n", "deep/charts/deep.tgz": string(inside)})
 	}
-	zeros := func(n int) io.Reader { return io.LimitReader(zero{}, int64(n)) }
-	var bomb bytes.Buffer
-	zip := gzip.NewWriter(&bomb)
-	archive := tar.NewWriter(zip)
-	_ = archive.WriteHeader(&tar.Header{Name: "web/big", Mode: 0o600, Size: 200 << 20, Typeflag: tar.TypeReg})
-	_, _ = io.Copy(archive, zeros(200<<20))
-	_ = archive.Close()
-	_ = zip.Close()
+	// 200 MiB of zeros. One MiB is packed once, and gzip reads what follows the end of a member as well.
+	member := func(body []byte) []byte {
+		var out bytes.Buffer
+		zip := gzip.NewWriter(&out)
+		_, _ = zip.Write(body)
+		_ = zip.Close()
+		return out.Bytes()
+	}
+	var head bytes.Buffer
+	_ = tar.NewWriter(&head).WriteHeader(&tar.Header{Name: "web/big", Mode: 0o600, Size: 200 << 20, Typeflag: tar.TypeReg})
+	bomb := append(member(head.Bytes()), bytes.Repeat(member(make([]byte, 1<<20)), 201)...)
 	many := make(map[string]string)
 	for i := range maxPackageFiles + 1 {
 		many["web/f"+hex.EncodeToString([]byte{byte(i >> 16), byte(i >> 8), byte(i)})] = ""
 	}
-	for name, data := range map[string][]byte{"deep": inside, "bomb": bomb.Bytes(), "many": packed(many)} {
+	for name, data := range map[string][]byte{"deep": inside, "bomb": bomb, "many": packed(many)} {
 		if _, problem := load(data); !strings.HasPrefix(problem, "The package is larger than Omniview unpacks") {
 			t.Errorf("%s: %q", name, problem)
 		}
 	}
 }
-
-type zero struct{}
-
-func (zero) Read(b []byte) (int, error) { clear(b); return len(b), nil }
 
 // The one that is deployed is what Helm goes on from, also when a newer one failed.
 func TestAnUpgradeAfterAFailedOne(t *testing.T) {
@@ -426,6 +479,13 @@ func broken(l *upgradeLab) {
 	}
 }
 
+// says is the last message of a run for the host, which is also the text of the run.
+func (l *upgradeLab) says(want string) {
+	l.t.Helper()
+	r := l.Run(shop)
+	expect(l.t, []any{r.shown(releaseAt).Message, r.Object()["text"]}, []any{want, want})
+}
+
 func TestAFailedUpgradeIsRolledBack(t *testing.T) {
 	l := newUpgradeLab(t, nil)
 	o := upgradeOptions()
@@ -439,6 +499,7 @@ func TestAFailedUpgradeIsRolledBack(t *testing.T) {
 	expect(t, []string{l.status(2), l.status(3), l.status(4)}, []string{"superseded", "failed", "deployed"})
 	expect(t, run["rollback"].(map[string]any)["state"], succeeded)
 	expect(t, run["recovery"], map[string]any{"possible": false})
+	l.says(outcomeOf(run)["text"].(string) + " Rolled back to r2 (r4).")
 	t.Log(outcomeOf(run)["text"])
 }
 
@@ -448,6 +509,7 @@ func TestAFailedUpgradeIsLeft(t *testing.T) {
 	broken(l)
 	run := l.does(plan)
 	expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"]}, []any{failed, "no", nil})
+	l.says(outcomeOf(run)["text"].(string))
 	expect(t, []string{l.color("a"), l.status(2), l.status(3)}, []string{"green", "deployed", "failed"})
 }
 
@@ -455,81 +517,108 @@ func TestARollbackAfterAFailureKeepsItsPromises(t *testing.T) {
 	o := upgradeOptions()
 	o.OnFailure = RollBack
 	t.Run("nothing changed, so nothing is rolled back", func(t *testing.T) {
-		l := newUpgradeLab(t, map[string]string{"web/templates/hook.yaml": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: pre, annotations: {helm.sh/hook: pre-upgrade}}\nspec: {template: {spec: {containers: [{name: x, image: x}]}}}\n"})
-		plan := l.plans(o, ofRepository(""))
-		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-			if it.dry || it.verb != "create" || it.resource != "jobs" {
-				return false
-			}
-			answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
-			return true
-		}
-		run := l.does(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "hookFailed", "no"})
-		expect(t, []string{l.color("a"), l.status(2), l.status(3), l.status(4)}, []string{"blue", "deployed", "failed", "none"})
-	})
-	t.Run("a stop leaves what is there", func(t *testing.T) {
-		l := newUpgradeLab(t, nil)
-		plan := l.plans(o, ofRepository("extra: true"))
-		l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
-			if !it.dry && it.verb == "create" && it.name == "extra" {
-				_, _ = l.Stop(shop, l.Run(shop).id)
-			}
-			return false
-		}
-		run := l.does(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"]}, []any{stopped, "no", nil})
-		expect(t, []string{l.status(2), l.status(3), l.status(4)}, []string{"deployed", "failed", "none"})
-	})
-	t.Run("a stop during the rollback", func(t *testing.T) {
-		l := newUpgradeLab(t, nil)
-		plan := l.plans(o, ofRepository("extra: true"))
-		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-			switch {
-			case it.dry:
-			case it.verb == "delete" && it.name == "new":
+		synctest.Test(t, func(t *testing.T) {
+			l := newUpgradeLab(t, map[string]string{"web/templates/hook.yaml": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: pre, annotations: {helm.sh/hook: pre-upgrade}}\nspec: {template: {spec: {containers: [{name: x, image: x}]}}}\n"})
+			plan := l.plans(o, ofRepository(""))
+			l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+				if it.dry || it.verb != "create" || it.resource != "jobs" {
+					return false
+				}
 				answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
 				return true
-			case it.verb == "patch" && it.name == "a" && l.status(4) != "none":
-				_, _ = l.Stop(shop, l.Run(shop).id)
 			}
-			return false
-		}
-		run := l.does(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "applyFailed", stopped})
-		expect(t, []string{l.status(3), l.status(4), l.color("extra")}, []string{"failed", "failed", "extra"})
+			run := l.does(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "hookFailed", "no"})
+			l.says(outcomeOf(run)["text"].(string) + " Rollback not needed. r3 failed, r2 deployed.")
+			expect(t, []string{l.color("a"), l.status(2), l.status(3), l.status(4)}, []string{"blue", "deployed", "failed", "none"})
+		})
 	})
-	t.Run("an object without an answer", func(t *testing.T) {
-		lookFor = 50 * time.Millisecond
-		defer func() { lookFor = 5 * time.Second }()
-		l := newUpgradeLab(t, nil)
-		plan := l.plans(o, ofRepository("extra: true"))
-		l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
-			if !it.dry && it.verb == "delete" && it.name == "new" {
-				panic(http.ErrAbortHandler)
-			}
-			return false
-		}
-		run := l.does(plan)
-		expect(t, []any{outcomeOf(run)["unknown"], outcomeOf(run)["rolledBack"], l.status(4)}, []any{int64(1), refused, "none"})
-	})
-	t.Run("another client in between", func(t *testing.T) {
-		l := newUpgradeLab(t, nil)
-		plan := l.plans(o, ofRepository("extra: true"))
-		once := false
-		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-			if it.dry || it.verb != "delete" || it.name != "new" || once {
+	t.Run("a stop leaves what is there", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newUpgradeLab(t, nil)
+			plan := l.plans(o, ofRepository("extra: true"))
+			l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
+				if !it.dry && it.verb == "create" && it.name == "extra" {
+					_, _ = l.Stop(shop, l.Run(shop).id)
+				}
 				return false
 			}
-			once = true
-			l.record(4, common.StatusDeployed, second)
-			answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
-			return true
-		}
-		run := l.does(plan)
-		if state := run["state"]; state != stopped || l.color("a") != "green" || run["rollback"] != nil {
-			t.Errorf("%s", printed(run))
-		}
+			run := l.does(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], run["rollback"]}, []any{stopped, "no", nil})
+			expect(t, []string{l.status(2), l.status(3), l.status(4)}, []string{"deployed", "failed", "none"})
+			l.says("Stopped in Omniview. No rollback. r3 failed, r2 deployed.")
+		})
+	})
+	t.Run("a stop during the rollback", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newUpgradeLab(t, nil)
+			plan := l.plans(o, ofRepository("extra: true"))
+			l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+				switch {
+				case it.dry:
+				case it.verb == "delete" && it.name == "new":
+					answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
+					return true
+				case it.verb == "patch" && it.name == "a" && l.status(4) != "none":
+					_, _ = l.Stop(shop, l.Run(shop).id)
+				}
+				return false
+			}
+			run := l.does(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["rolledBack"]}, []any{failed, "applyFailed", stopped})
+			expect(t, []string{l.status(3), l.status(4), l.color("extra")}, []string{"failed", "failed", "extra"})
+			l.says(outcomeOf(run)["text"].(string) + " Rollback stopped. r4 failed, r2 deployed.")
+		})
+	})
+	t.Run("an object without an answer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			lookFor = 50 * time.Millisecond
+			defer func() { lookFor = 5 * time.Second }()
+			l := newUpgradeLab(t, nil)
+			plan := l.plans(o, ofRepository("extra: true"))
+			l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
+				if !it.dry && it.verb == "delete" && it.name == "new" {
+					panic(http.ErrAbortHandler)
+				}
+				return false
+			}
+			run := l.does(plan)
+			expect(t, []any{outcomeOf(run)["unknown"], outcomeOf(run)["rolledBack"], l.status(4)}, []any{int64(1), refused, "none"})
+			l.says(outcomeOf(run)["text"].(string) + " Rollback refused. A request without an answer can still change 1 object. r3 failed, r2 deployed.")
+		})
+	})
+	t.Run("another client in between", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newUpgradeLab(t, nil)
+			plan := l.plans(o, ofRepository("extra: true"))
+			var once atomic.Bool
+			l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+				if it.dry || it.verb != "delete" || it.name != "new" || !once.CompareAndSwap(false, true) {
+					return false
+				}
+				l.record(4, common.StatusDeployed, second)
+				answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
+				return true
+			}
+			run := l.does(plan)
+			if state := run["state"]; state != stopped || l.color("a") != "green" || run["rollback"] != nil {
+				t.Errorf("%s", printed(run))
+			}
+			l.says(outcomeOf(run)["text"].(string))
+		})
+	})
+	t.Run("another client during the rollback", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newUpgradeLab(t, nil)
+			plan := l.plans(o, ofRepository("extra: true"))
+			broken(l)
+			l.once("patch configmaps a", func() { // The upgrade's own patch comes first.
+				l.once("patch configmaps a", func() { l.record(5, common.StatusDeployed, second) })
+			})
+			run := l.does(plan)
+			expect(t, outcomeOf(run["rollback"].(map[string]any))["code"], "takenOver")
+			l.says(outcomeOf(run)["text"].(string) + " Rollback stopped.")
+		})
 	})
 }
 
@@ -543,7 +632,7 @@ func TestTheDataThatARollbackDeletesIsNamedBefore(t *testing.T) {
 	plan := l.plans(o, ofRepository(""))
 	expect(t, []any{plan["ready"], stateOf(plan, "deletesData")}, []any{false, fail})
 	expect(t, plan["rollback"].(map[string]any)["deletesData"], []any{"/PersistentVolumeClaim//data"})
-	o.DeletesData = true
+	o.Accept = []string{"deletesData"}
 	plan = l.plans(o, ofRepository(""))
 	if text, _ := input(t, plan)["onFailure"].(string); !strings.Contains(text, "PersistentVolumeClaim/data") {
 		t.Errorf("the question does not name it: %v", input(t, plan))
@@ -559,7 +648,7 @@ func TestARollbackDeletesNoDataThatWasNotNamed(t *testing.T) {
 	// The person said yes to the claim of the chart, and to no other one.
 	l := newUpgradeLab(t, map[string]string{"web/templates/claim.yaml": claimOf})
 	o := upgradeOptions()
-	o.OnFailure, o.DeletesData = RollBack, true
+	o.OnFailure, o.Accept = RollBack, []string{"deletesData"}
 	plan := l.plans(o, ofRepository("extra: true"))
 	l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
 		if it.dry || it.verb != "delete" || it.name != "new" {
@@ -644,16 +733,18 @@ func TestAnUpgradeThatPanicsEndsAlone(t *testing.T) {
 }
 
 func TestAPlanIsForgottenWhenItExpires(t *testing.T) {
-	l := newUpgradeLab(t, nil)
-	l.plans(upgradeOptions(), ofRepository("password: canary-typed"))
-	p := l.Operations.plans[0]
-	l.Operations.plans = nil
-	p.expires = time.Now().Add(20 * time.Millisecond)
-	l.remember(p)
-	time.Sleep(200 * time.Millisecond)
-	l.Operations.mu.Lock()
-	defer l.Operations.mu.Unlock()
-	expect(t, len(l.Operations.plans), 0)
+	synctest.Test(t, func(t *testing.T) {
+		l := newUpgradeLab(t, nil)
+		l.plans(upgradeOptions(), ofRepository("password: canary-typed"))
+		p := l.Operations.plans[0]
+		l.Operations.plans = nil
+		p.expires = l.clock.For(20 * time.Millisecond)
+		l.remember(p)
+		time.Sleep(200 * time.Millisecond)
+		l.Operations.mu.Lock()
+		defer l.Operations.mu.Unlock()
+		expect(t, len(l.Operations.plans), 0)
+	})
 }
 
 func TestWhatAnUpgradeIsAskedFor(t *testing.T) {
@@ -741,73 +832,59 @@ func hard(t *testing.T, fails bool) (*upgradeLab, map[string]any) {
 	return l, given
 }
 
-// onceConfined starts one process for all plans with the same input. Starting one takes a second with the race detector.
-func onceConfined(t *testing.T) {
-	var mu sync.Mutex
-	answers := make(map[string][]byte)
-	runConfined = func(ctx context.Context, limits confined.Limits, input []byte, ask func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
-		mu.Lock()
-		known, ok := answers[string(input)]
-		mu.Unlock()
-		if ok {
-			return known, nil
-		}
-		out, err := confined.Run(ctx, limits, input, ask)
-		if err == nil {
-			mu.Lock()
-			answers[string(input)] = out
-			mu.Unlock()
-		}
-		return out, err
-	}
-	t.Cleanup(func() { runConfined = confined.Run })
-}
-
-func TestAStopAtEveryRequestOfAnUpgrade(t *testing.T) {
-	onceConfined(t)
-	patiently(t, 200*time.Millisecond)
+func stopUpgrade(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hard(t, fails)
-			var before []string
-			took := false
-			hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
-			_, _ = l.Upgrade(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				if n < 40 {
-					t.Error("only", n, "requests")
+		first := 1
+		if fails { // Before the request that fails, a stop leaves nothing that the other half did not see.
+			first = numberOf(t, "delete configmaps new", func(t *testing.T) (lab, func()) {
+				l, given := hard(t, true)
+				return l.lab, func() { _, _ = l.Upgrade(t.Context(), l.api, shop, given); <-l.Run(shop).done }
+			})
+		}
+		for n, more := first, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hard(t, fails)
+				var before []string
+				took := false
+				hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
+				_, _ = l.Upgrade(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					if n < 40 {
+						t.Error("only", n, "requests")
+					}
+					more = false
+					return
 				}
-				return false
-			}
-			time.Sleep(10 * time.Millisecond)
-			late := objectWrites(l.wrote()[len(before):])
-			if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
-				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
-			}
-			l.agrees(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+				time.Sleep(10 * time.Millisecond)
+				synctest.Wait() // The request that stopped it is over.
+				late := objectWrites(l.wrote()[len(before):])
+				if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
+					t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
+				}
+				l.agrees(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }
 
-func TestEveryAnswerOfAnUpgradeIsLostInTurn(t *testing.T) {
-	onceConfined(t)
-	patiently(t, 300*time.Millisecond)
+func loseUpgrade(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hard(t, fails)
-			var target atomic.Bool
-			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
-			l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
-			_, _ = l.Upgrade(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				return false
-			}
-			l.agrees(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+		for n, more := 1, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hard(t, fails)
+				var target atomic.Bool
+				hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
+				l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
+				_, _ = l.Upgrade(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					more = false
+					return
+				}
+				l.agrees(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }
 
@@ -854,4 +931,75 @@ func TestSubchartsOfAChart(t *testing.T) {
 	expect(t, plan["values"].(map[string]any)["issues"], []any{})
 	expect(t, l.does(plan)["state"], succeeded)
 	expect(t, []string{l.color("first"), l.color("two")}, []string{"typed", "none"})
+}
+
+// A hook with a random name is the one from before under a new name. Only another text makes it a changed one.
+func TestAHookWithARandomNameIsNotNew(t *testing.T) {
+	hook := func(value string) map[string]string {
+		return map[string]string{"web/templates/pre.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: \"pre-{{ randAlphaNum 6 | lower }}\", annotations: {helm.sh/hook: pre-upgrade}}\ndata: {v: " + value + "}\n"}
+	}
+	l := newUpgradeLab(t, hook("one"))
+	expect(t, l.does(l.plans(upgradeOptions(), ofRepository("")))["state"], succeeded)
+	before := l.stored(3).Hooks[0].Name
+	for value, want := range map[string]string{"one": "same", "two": "changed"} {
+		l.serve(next(hook(value)))
+		again := l.plans(upgradeOptions(), ofRepository(""))["hooks"].([]any)[0].(map[string]any)
+		expect(t, []any{again["versus"], again["was"], again["name"] == before}, []any{want, before, false})
+	}
+}
+
+// originOf is the source that was remembered of a revision.
+func (a *api) originOf(revision int) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, home := range a.origins {
+		if number, uid, _ := strings.Cut(key, " "); number == strconv.Itoa(revision) && uid != "" {
+			return home.ID
+		}
+	}
+	return ""
+}
+
+// A release keeps the source of the revision that it has, and never that of one which it has no more.
+func TestARevisionHasTheSourceOfItsOwnChart(t *testing.T) {
+	mine := host.Home{ID: "repo:mine", Mark: "m"}
+	begins := func(t *testing.T, o Options, asked Upgrade) (*upgradeLab, map[string]any) {
+		l := newUpgradeLab(t, nil)
+		plan := l.plans(o, asked)
+		base := l.Operations.plans[len(l.Operations.plans)-1].base
+		l.TookFrom(base.revision, base.uid, mine)
+		return l, plan
+	}
+	t.Run("another source", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l, plan := begins(t, upgradeOptions(), ofRepository(""))
+			expect(t, l.does(plan)["state"], succeeded)
+			expect(t, []string{l.originOf(2), l.originOf(3)}, []string{"repo:mine", "repo:lab"})
+		})
+	})
+	t.Run("the chart of the release", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l, plan := begins(t, upgradeOptions(), Upgrade{Source: Source{Kind: FromRelease}})
+			expect(t, l.does(plan)["state"], succeeded)
+			expect(t, l.originOf(3), "repo:mine")
+		})
+	})
+	t.Run("no known source", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l, plan := begins(t, upgradeOptions(), Upgrade{Source: Source{Kind: FromRegistry, ChartRef: host.ChartRef{Reference: "oci://ghcr.test/x/web", Version: "2.0.0"}}})
+			expect(t, l.does(plan)["state"], succeeded)
+			expect(t, l.originOf(3), "")
+		})
+	})
+	t.Run("a rollback after a failure", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			o := upgradeOptions()
+			o.OnFailure = RollBack
+			l, plan := begins(t, o, ofRepository("extra: true"))
+			broken(l)
+			run := l.does(plan)
+			expect(t, []any{run["state"], outcomeOf(run)["rolledBack"], l.status(4)}, []any{failed, "succeeded", "deployed"})
+			expect(t, l.originOf(4), "repo:mine")
+		})
+	})
 }

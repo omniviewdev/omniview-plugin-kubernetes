@@ -1,6 +1,8 @@
 package resource
 
 import (
+	"k8s.io/client-go/rest"
+	"net"
 	"context"
 	"errors"
 	"fmt"
@@ -43,14 +45,41 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
+	// answerBy brings the end of a request forward, so that there is time to say why it has no answer. It is beforeTheCallerStops when it is nil.
+	answerBy func(context.Context) (context.Context, context.CancelFunc)
+	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
+	stale     chan struct{}
+	staleOnce sync.Once
+}
+
+// listStale is signalled when a start finds that the list the host holds is not what the files say, which the watch may not have heard of: a file that an entry
+// names can lie outside every watched folder.
+func (p *kubeConnectionProvider) listStale() chan struct{} {
+	p.staleOnce.Do(func() { p.stale = make(chan struct{}, 1) })
+	return p.stale
 }
 
 // loadClients builds the clients of the connection from its kubeconfig.
 func (p *kubeConnectionProvider) loadClients(ctx context.Context, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
-	if p.build != nil {
-		return p.build(ctx, conn)
+	// Read ahead of the clients: a file that changes in between has them refuse to write rather than write elsewhere.
+	built, guard := writeGuard(conn)
+	// What a person opens is the cluster that is listed: its grants and its drafts are of that one.
+	if conn.Target != "" && built != "" && built != conn.Target {
+		select {
+		case p.listStale() <- struct{}{}:
+		default:
+		}
+		return nil, errClusterChanged
 	}
-	return LoadBoundedResourceClients(ctx, conn)
+	build := p.build
+	if build == nil {
+		build = LoadBoundedResourceClients
+	}
+	bundle, err := build(ctx, conn)
+	if bundle != nil {
+		bundle.GuardWrites(guard)
+	}
+	return bundle, err
 }
 
 // connectionLogger returns the SDK logger for connection diagnostics.
@@ -128,6 +157,7 @@ func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.Cli
 		HTTPClient:          bundle.HTTPClient,
 		StreamingClientset:  bundle.StreamingClientset,
 		StreamingHTTPClient: bundle.StreamingHTTPClient,
+		WriteRefusal:        bundle.WriteRefusal,
 	}
 	if generation != nil {
 		set.Credential = generation
@@ -182,14 +212,14 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 		connectionID = conn.ID
 	}
 	result, cause, err := p.checkConnection(checktrace.WithOperation(ctx), conn, client)
-	if err == nil {
+	if ctx.Err() == nil {
 		diag.ConnectionChecked(connectionID, result.Status)
 	}
 	span.SetAttributes(attribute.String("status", string(result.Status)), attribute.String("cause", cause))
 	c := diag.EndSpan(span, err, false)
 	fields := append([]any{"status", string(result.Status), "cause", cause,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
-	if result.Status != types.ConnectionStatusConnected && err == nil {
+	if result.Status != types.ConnectionStatusConnected && ctx.Err() == nil {
 		connectionLogger().Debugw(ctx, "connection check did not succeed", "connection", connectionID)
 		connectionLogger().Warnw(ctx, "connection check did not succeed", fields...)
 	} else {
@@ -216,6 +246,11 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		}, "no_client", nil
 	}
 
+	// A connection that the host still holds as connected, such as a saved one with a configuration of its own, leads elsewhere than its file does: it is not healthy.
+	if err := client.RefuseWrite(); err != nil {
+		return types.ConnectionStatus{Connection: conn, Status: types.ConnectionStatusError, Details: err.Error(), Error: err.Error()}, "cluster_changed", nil
+	}
+
 	if client.DiscoveryClient == nil {
 		return types.ConnectionStatus{
 			Connection: conn,
@@ -238,7 +273,14 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		Status:     types.ConnectionStatusUnknown,
 	}
 
-	response := client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx)
+	response, sent := p.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
+		// One request: client-go would ask a server that limits requests again until the check's time was over, and the check would read as unanswered.
+		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
+	})
+	if !sent {
+		result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, loginPending+signInAgain, loginPending
+		return result, "login_pending", nil
+	}
 	var decode trace.Span
 	if body, _ := response.Raw(); len(body) != 0 && trace.SpanFromContext(ctx).IsRecording() {
 		decode = checktrace.StartDecode(ctx)
@@ -297,6 +339,33 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Status = types.ConnectionStatusError
 			result.Error = "Error"
 			result.Details = fmt.Sprintf("Error checking connection: %v", err)
+		}
+		// The host words a cluster as silent by TIMEOUT and UNAVAILABLE alone: no answer, or a refused or broken connection. Whatever else failed keeps its own words.
+		var answered k8serrors.APIStatus
+		var lookup *net.DNSError
+		failure, transport := diag.ClassifyTransport(err)
+		switch {
+		case result.Status == types.ConnectionStatusForbidden || result.Status == types.ConnectionStatusNotFound:
+		case diag.LoginFailed(err):
+			result.Status, result.Error = types.ConnectionStatusUnauthorized, signInAgain
+		case transport && failure.Class == diag.ClassCertificate: // a status has no word for it, and it may be another server than the one that was trusted
+			result.Status = types.ConnectionStatusError
+			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}
+		case result.Status == types.ConnectionStatusUnauthorized:
+		case errors.As(err, &answered):
+			result.Error = fmt.Sprintf("The server answered with status %d.", answered.Status().Code)
+		default:
+			if _, network := networkFailure(err); !network || errors.As(err, &lookup) {
+				break
+			}
+			if failure.Code == "TIMEOUT" { // a window that learns of it by this check shows these words
+				result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+				break
+			}
+			result.Status = types.ConnectionStatusUnavailable
+			if result.Error == "Error" {
+				result.Error = sentenceOf(failure)
+			}
 		}
 		return result, cause, nil
 	}
@@ -475,6 +544,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		<-timer.C
 	}
 
+	stale := p.listStale()
+
 	go func() {
 		defer func() {
 			cancelSubscription()
@@ -496,6 +567,9 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			select {
 			case <-ctx.Done():
 				return
+
+			case <-stale:
+				pushRefresh()
 
 			case <-configChanged:
 				paths, err := session.PluginConfig.GetStringSlice("kubeconfigs")
@@ -558,6 +632,7 @@ func (p *kubeConnectionProvider) RefreshClient(ctx context.Context, client *clie
 	client.Clientset = fresh.Clientset
 	client.KubeClient = fresh.Clientset
 	client.DiscoveryClient = fresh.Discovery
+	client.WriteRefusal = fresh.WriteRefusal
 	client.DynamicClient = fresh.Dynamic
 	client.MetadataClient = fresh.Metadata
 	client.RESTConfig = fresh.RestConfig

@@ -1,5 +1,5 @@
 import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ChangeLine, PlaceTable } from './changes';
 import { hasPlaces, pairOf } from './compared';
@@ -8,14 +8,17 @@ import { changeRows, changeText } from './differences';
 import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type ChangeSet, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Revision } from './facts';
 import { shownText } from './objects';
 import { BlockedNotice } from './overview';
+import { LiveCard, type LiveReading } from './live';
+import { LifeCard } from './life';
+import type { Life } from './living';
 import { FactsCard, Masked, Unknown, When, Word } from './parts';
 import { chartLine, headFace, isRunning } from './standing';
-import { amount, differences, helmFace, helmRank, hookFace, rev, runningWord, statusProps, when } from './words';
+import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, runningWord, statusProps, when } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
-const line = (row: Revision) => [failure(row), changeText(row.change)].filter(Boolean).join(' · ');
+const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
 /** What a revision changed, and before it why it failed. */
-const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} /></>;
+const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
 const changedColumns: readonly DataTableColumn<ChangedObject>[] = [
   { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
   { id: 'kind', header: 'Kind', fit: 'flex', text: row => row.ref.kind, cell: row => row.hook ? `${row.ref.kind} (hook)` : row.ref.kind },
@@ -31,6 +34,7 @@ function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, sh
       cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={row === head ? headFace(facts) : helmFace(row.status)} /> },
     { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} /> },
     { id: 'updated', header: 'Updated', fit: 'fixed', width: 258, sortKey: row => row.at, cell: row => row.at ? <When at={row.at} now={now} /> : <MissingValue name="No time" reason={row.unread} /> },
+    ...(facts.revisions.items.some(row => row.by) ? [{ id: 'by', header: 'By', fit: 'flex', text: row => row.by ? makerWord(row.by) : '', sortKey: row => row.by && makerWord(row.by), cell: row => row.by ? makerWord(row.by) : <MissingValue name="No name" reason={row.unread} /> } satisfies DataTableColumn<Revision>] : []),
     ...(rollback ? [{ id: 'rollback', header: 'Rollback', fit: 'fixed', width: 126, align: 'end', cell: row => row === deployed && row === head ? <Text tone="muted">Current</Text>
       : row.unusable === undefined ? <Button size="row" variant="ghost" icon="undo" disabledReason={busy} description={`Review a rollback to ${rev(row.number)}`} onClick={() => { rollback(row.number); }}>{`Review ${rev(row.number)}…`}</Button>
       : <MissingValue name="No rollback" reason={row.unusable} /> } satisfies DataTableColumn<Revision>] : []),
@@ -40,13 +44,20 @@ function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, sh
 /** `compared` is what came of the comparison of those two. Without it only neighbours are compared. */
 type HistoryProps = ReleaseViewProps & {
   readonly compared?: Asked<ChangeSet> | undefined;
+  /** The comparison with the cluster, once a person asked for it. */
+  readonly live?: LiveReading | undefined;
   /** A revision that came while a person reads another pair. The page offers it, and never goes to it by itself. */
   readonly arrived?: { readonly number: number; readonly show: () => void } | undefined;
+  /** What happened over time. Absent where a page does not ask for it. */
+  readonly life?: Life | undefined;
 };
 /** Every stored revision, and under them what the chosen one changed. */
-export function History({ facts, act, params, compared, arrived }: HistoryProps) {
+export function History({ facts, act, params, compared, arrived, live, life }: HistoryProps) {
   const { revisions: { items, missing, omitted }, head, deployed, now, release } = facts;
   const { link, rollback, setParams, compareLive } = act;
+  // Who comes from an object that was changed wants to see the answer about it, which stands further down.
+  const place = useRef<HTMLDivElement>(null), came = live?.first, answered = live?.diff !== undefined;
+  useEffect(() => { if (came) place.current?.scrollIntoView?.({ block: 'nearest' }); }, [came, answered]);
   const { shown, from } = pairOf(facts, params, compared !== undefined);
   const own = valueOf(shown.change);
   const answer = !from || !compared || compared.state === 'reading' ? undefined : compared;
@@ -73,11 +84,13 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
   return <Stack gap={16}>
     {arrived && <Notice tone="info" live="status" title={`${rev(arrived.number)} arrived`} actions={<Button size="compact" onClick={arrived.show}>{`Show ${rev(arrived.number)}`}</Button>} />}
     {deployed && <BlockedNotice facts={facts} act={act} />}
+    {life && <LifeCard life={life} facts={facts} act={act} />}
     <SectionCard title="Revisions" count={items.length} meta={lost || undefined}
-      actions={deployed && compareLive && <Button size="row" variant="ghost" icon="file-diff" onClick={compareLive}>{`Compare ${rev(deployed.number)} with live`}</Button>}>
+      actions={deployed && compareLive && <Button size="row" variant="ghost" icon="file-diff" onClick={() => { compareLive(); }}>{`Compare ${rev(deployed.number)} with live`}</Button>}>
       <DataTable label={`Revisions of ${release.name}`} columns={columns} rows={items} getRowKey={row => rev(row.number)} maxHeight={256}
         sort={sortIn(params) ?? { column: 'revision', direction: 'descending' }} onSortChange={sort => { setParams(sortParam(sort)); }} onRowActivate={row => { setParams({ to: rev(row.number), from: undefined }); }} />
     </SectionCard>
+    {live && <div ref={place}><LiveCard live={live} facts={facts} act={act} /></div>}
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
         meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}
@@ -100,7 +113,7 @@ export function History({ facts, act, params, compared, arrived }: HistoryProps)
       record: <FactsCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
         <KeyValue rows={[
           ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
-            { label: 'Message', value: shown.note }, { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.actor ? [{ label: 'Actor', value: shown.actor }] : [])]),
+            ...(shown.comment ? [{ label: 'Note', value: shown.comment }] : []), ...(shown.note || !shown.comment ? [{ label: 'Message', value: shown.note }] : []), { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
           ...(shown.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
         ]} />
       </FactsCard>,

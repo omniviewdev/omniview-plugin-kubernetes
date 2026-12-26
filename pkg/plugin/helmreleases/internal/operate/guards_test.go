@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"helm.sh/helm/v4/pkg/kube"
 	"helm.sh/helm/v4/pkg/release/common"
@@ -41,10 +43,8 @@ func (l lab) refusesShape(name string, plan map[string]any) {
 }
 
 func TestADocumentHidesNoObject(t *testing.T) {
-	onceConfined(t)
 	for name, text := range oddShapes {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
 			l := newInstallLab(t, map[string]string{"web/templates/x.yaml": text})
 			l.refusesShape("install, "+name, l.plans(installOptions(), ""))
 			up := newUpgradeLab(t, map[string]string{"web/templates/x.yaml": text})
@@ -217,22 +217,26 @@ func undoing() Options {
 }
 
 func TestALostRequestStopsTheUninstall(t *testing.T) {
-	patiently(t, 200_000_000)
-	l := newInstallLab(t, nil)
-	plan := l.plans(undoing(), "")
-	l.aborts("create configmaps b", nil)
-	run := l.does(plan)
-	expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"], l.color("a"), l.status(1)}, []any{refused, "A request without an answer can still make 1 object.", "green", "failed"})
+	synctest.Test(t, func(t *testing.T) {
+		patiently(t, 200_000_000)
+		l := newInstallLab(t, nil)
+		plan := l.plans(undoing(), "")
+		l.aborts("create configmaps b", nil)
+		run := l.does(plan)
+		expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"], l.color("a"), l.status(1)}, []any{refused, "A request without an answer can still make 1 object.", "green", "failed"})
+	})
 }
 
 func TestWithoutAStoredResultNothingIsUninstalled(t *testing.T) {
-	patiently(t, 200_000_000)
-	l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": lateHook})
-	plan := l.plans(undoing(), "")
-	l.ends("Failed")
-	l.deny = func(verb, resource, _ string) bool { return verb == "update" && resource == "secrets" }
-	run := l.does(plan)
-	expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"], l.color("a")}, []any{refused, "The result of the install could not be stored.", "green"})
+	synctest.Test(t, func(t *testing.T) {
+		patiently(t, 200_000_000)
+		l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": lateHook})
+		plan := l.plans(undoing(), "")
+		l.ends("Failed")
+		l.deny = func(verb, resource, _ string) bool { return verb == "update" && resource == "secrets" }
+		run := l.does(plan)
+		expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"], l.color("a")}, []any{refused, "The result of the install could not be stored.", "green"})
+	})
 }
 
 func TestTheRecordOfATakenReleaseStays(t *testing.T) {
@@ -268,21 +272,23 @@ func TestARecordThatChangedIsNotDeleted(t *testing.T) {
 }
 
 func TestAnObjectThatDoesNotGoIsLeft(t *testing.T) {
-	l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": lateHook})
-	o := undoing()
-	o.Timeout = 1_000_000_000
-	plan := l.plans(o, "")
-	l.ends("Failed")
-	next := l.on
-	l.on = func(w http.ResponseWriter, r *http.Request, it call) bool {
-		if it.String() == "delete configmaps a" {
-			answer(w, 200, map[string]any{"kind": "Status", "status": "Success"})
-			return true
+	synctest.Test(t, func(t *testing.T) {
+		l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": lateHook})
+		o := undoing()
+		o.Timeout = 1_000_000_000
+		plan := l.plans(o, "")
+		l.ends("Failed")
+		next := l.on
+		l.on = func(w http.ResponseWriter, r *http.Request, it call) bool {
+			if it.String() == "delete configmaps a" {
+				answer(w, 200, map[string]any{"kind": "Status", "status": "Success"})
+				return true
+			}
+			return next(w, r, it)
 		}
-		return next(w, r, it)
-	}
-	run := l.does(plan)
-	expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"], outcomeOf(run)["left"], l.status(1)}, []any{failed, "ConfigMap/a is still being deleted.", []any{"ConfigMap/a"}, "failed"})
+		run := l.does(plan)
+		expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"], outcomeOf(run)["left"], l.status(1)}, []any{failed, "ConfigMap/a is still being deleted.", []any{"ConfigMap/a"}, "failed"})
+	})
 }
 
 func TestWhatWasMadeBeforeAnObjectWasTakenIsLeft(t *testing.T) {
@@ -312,24 +318,28 @@ func TestALostAnswerProvesNoOwner(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newInstallLab(t, nil)
-			plan := l.plans(undoing(), "")
-			l.aborts("create configmaps b", func() { before(l) })
-			run := l.does(plan)
-			if got := printed(outcomeOf(run)["left"]); strings.Contains(got, "ConfigMap/b") || outcomeOf(run)["uninstalled"] != refused || l.get(objectsAt+"b") == nil {
-				t.Errorf("left %s, %v", got, outcomeOf(run))
-			}
+			synctest.Test(t, func(t *testing.T) {
+				l := newInstallLab(t, nil)
+				plan := l.plans(undoing(), "")
+				l.aborts("create configmaps b", func() { before(l) })
+				run := l.does(plan)
+				if got := printed(outcomeOf(run)["left"]); strings.Contains(got, "ConfigMap/b") || outcomeOf(run)["uninstalled"] != refused || l.get(objectsAt+"b") == nil {
+					t.Errorf("left %s, %v", got, outcomeOf(run))
+				}
+			})
 		})
 	}
 }
 
 func TestAResultThatIsNotStoredIsNoSuccess(t *testing.T) {
-	patiently(t, 200_000_000)
-	l := newInstallLab(t, nil)
-	plan := l.plans(installOptions(), "")
-	l.deny = func(verb, resource, _ string) bool { return verb == "update" && resource == "secrets" }
-	run := l.does(plan)
-	expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(1)}, []any{unknown, "recordUnknown", "pending-install"})
+	synctest.Test(t, func(t *testing.T) {
+		patiently(t, 200_000_000)
+		l := newInstallLab(t, nil)
+		plan := l.plans(installOptions(), "")
+		l.deny = func(verb, resource, _ string) bool { return verb == "update" && resource == "secrets" }
+		run := l.does(plan)
+		expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(1)}, []any{unknown, "recordUnknown", "pending-install"})
+	})
 }
 
 func TestAHookThatAppearsAfterThePlan(t *testing.T) {
@@ -383,22 +393,26 @@ func TestAHookIsNoNamespace(t *testing.T) {
 // The deletion of a hook's object is accepted, and something holds it.
 func TestAHookThatDoesNotGoIsLeft(t *testing.T) {
 	for _, how := range []string{Leave, Uninstall} {
-		l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: held, annotations: {helm.sh/hook: pre-install, helm.sh/hook-delete-policy: hook-succeeded}}\ndata: {color: held}\n"})
-		o := installOptions()
-		o.OnFailure, o.Timeout = how, 1_000_000_000
-		plan := l.plans(o, "")
-		l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
-			if it.String() != "delete configmaps held" {
-				return false
-			}
-			answer(w, 200, map[string]any{"kind": "Status", "status": "Success"})
-			return true
-		}
-		run := l.does(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["text"], outcomeOf(run)["left"]}, []any{failed, "hookFailed", "The object of the hook ConfigMap/held is still being deleted.", []any{"ConfigMap/held"}})
-		if how == Uninstall {
-			expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"]}, []any{failed, "ConfigMap/held is still being deleted."})
-		}
+		t.Run(how, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: held, annotations: {helm.sh/hook: pre-install, helm.sh/hook-delete-policy: hook-succeeded}}\ndata: {color: held}\n"})
+				o := installOptions()
+				o.OnFailure, o.Timeout = how, 5*time.Second
+				plan := l.plans(o, "")
+				l.on = func(w http.ResponseWriter, _ *http.Request, it call) bool {
+					if it.String() != "delete configmaps held" {
+						return false
+					}
+					answer(w, 200, map[string]any{"kind": "Status", "status": "Success"})
+					return true
+				}
+				run := l.does(plan)
+				expect(t, []any{run["state"], outcomeOf(run)["code"], outcomeOf(run)["text"], outcomeOf(run)["left"]}, []any{failed, "hookFailed", "The object of the hook ConfigMap/held is still being deleted.", []any{"ConfigMap/held"}})
+				if how == Uninstall {
+					expect(t, []any{outcomeOf(run)["uninstalled"], outcomeOf(run)["uninstallReason"]}, []any{failed, "ConfigMap/held is still being deleted."})
+				}
+			})
+		})
 	}
 }
 

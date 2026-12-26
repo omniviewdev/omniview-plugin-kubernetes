@@ -53,7 +53,7 @@ func (l *installLab) plan(values string, options map[string]any) map[string]any 
 			delete(input, name)
 		}
 	}
-	plan, err := l.call(helm.ReleaseType, "helm.release.install.plan", input)
+	plan, err := l.planned("helm.release.install.plan", input)
 	require.NoError(l.t, err)
 	return plan
 }
@@ -222,7 +222,7 @@ func TestKindInstallDefinitions(t *testing.T) {
 	l.keep("plan-definitions", plan)
 	require.Equal(t, false, plan["ready"], "nobody knows what goes with a custom object")
 	require.Contains(t, checkOf(plan, "dryRun"), "unknown: Not tried yet: Thing/one.")
-	plan = l.plan("event: post-install\nhook: exit 1\n", map[string]any{"onFailure": "uninstall", "deletesData": true})
+	plan = l.plan("event: post-install\nhook: exit 1\n", map[string]any{"onFailure": "uninstall", "accept": []any{"deletesData"}})
 	run := l.follow()
 	require.Error(t, <-l.start(plan))
 	last := l.ends(run, "failed", "hookFailed")

@@ -64,7 +64,7 @@ function readAsTheList<TRow extends KindRow>(kind: KindDefinition<TRow>, record:
   }
 
   for (const { id } of RESOURCES) {
-    kind.metrics?.bound(row, id);
+    kind.metrics?.references(row, id);
   }
 
   kind.list.identity.tail(row);

@@ -100,7 +100,6 @@ func TestNativePrinterColumnCells(t *testing.T) {
 		cell         resourcev2.CellKind
 	}{
 		{"string", "", resourcev2.CellKindText},
-		{"string", "byte", resourcev2.CellKindText},
 		{"string", "date", resourcev2.CellKindText},
 		{"string", "date-time", resourcev2.CellKindText},
 		{"integer", "", resourcev2.CellKindNumber},

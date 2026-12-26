@@ -22,6 +22,9 @@ const (
 	maxValueNames = 20
 	// Images and counts that one object may tell in a history.
 	maxMain = 20
+	// Workloads of one revision whose Pod template is kept, and the newest revisions for which it is. Pods of an older one
+	// run nowhere any more.
+	maxTemplates, maxTemplated = 100, 30
 )
 
 // The top-level names of values are the ones a chart's templates ask for. Below them a
@@ -50,6 +53,8 @@ type Change struct {
 type ObjectChange struct {
 	part
 	Change string
+	// Was is the name of a hook in the older revision, where its template gave it another one.
+	Was string
 	// Main holds the images and the replicas that differ, of what runs Pods.
 	Main manifests.FieldList
 }
@@ -63,6 +68,9 @@ func (c Change) object() map[string]any {
 	objects := make([]any, len(c.Objects))
 	for i, o := range c.Objects {
 		objects[i] = map[string]any{"change": o.Change, "hook": o.Hook, "apiVersion": o.APIVersion, "kind": o.Kind, "name": o.Name, "namespace": o.Namespace}
+		if o.Was != "" {
+			objects[i].(map[string]any)["was"] = o.Was
+		}
 		if len(o.Main.Fields) != 0 {
 			objects[i].(map[string]any)["fields"] = o.Main.List()
 		}
@@ -96,6 +104,9 @@ type contents struct {
 	main                                    map[part]map[string]any
 	settings                                map[manifests.Digest]setting
 	objectsKnown, valuesKnown, unidentified bool
+	// templates is what the Pods of its workloads are made from.
+	templates map[manifests.Object]manifests.Print
+	hooks     []manifests.Hook
 }
 
 func compare(newer, older contents, against int, names *int) Change {
@@ -106,7 +117,7 @@ func compare(newer, older contents, against int, names *int) Change {
 		Unidentified: newer.unidentified || older.unidentified,
 	}
 	if change.ObjectsKnown {
-		change.compareObjects(newer.objects, older.objects, names)
+		change.compareObjects(newer, older, names)
 		mask := manifests.Masker{Closed: change.Unidentified}
 		for i, o := range change.Objects {
 			before, after := older.main[o.part], newer.main[o.part]
@@ -123,9 +134,23 @@ func compare(newer, older contents, against int, names *int) Change {
 	return change
 }
 
-func (c *Change) compareObjects(newer, older map[part]manifests.Digest, names *int) {
+func (c *Change) compareObjects(now, then contents, names *int) {
+	newer, older := now.objects, then.objects
 	var found []ObjectChange
+	renamed := make(map[part]bool)
+	for place, former := range manifests.Renamed(then.hooks, now.hooks) {
+		is, was := now.hooks[place], then.hooks[former]
+		object := part{manifests.Object{Kind: is.Kind, Name: is.Name}, true}
+		renamed[object], renamed[part{manifests.Object{Kind: was.Kind, Name: was.Name}, true}] = true, true
+		if is.Body != was.Body {
+			c.Differs++
+			found = append(found, ObjectChange{part: object, Change: manifests.Differs, Was: was.Name})
+		}
+	}
 	for object, body := range newer {
+		if renamed[object] {
+			continue
+		}
 		if before, ok := older[object]; !ok {
 			c.Added++
 			found = append(found, ObjectChange{part: object, Change: manifests.Added})
@@ -135,7 +160,7 @@ func (c *Change) compareObjects(newer, older map[part]manifests.Digest, names *i
 		}
 	}
 	for object := range older {
-		if _, ok := newer[object]; !ok {
+		if _, ok := newer[object]; !ok && !renamed[object] {
 			c.Removed++
 			found = append(found, ObjectChange{part: object, Change: manifests.Removed})
 		}
@@ -171,11 +196,14 @@ func (c *Change) compareValues(newer, older map[manifests.Digest]setting, names 
 // kept answers what is remembered of a record to compare it.
 func kept(m *manifests.Documents, r *record) contents {
 	out := contents{objects: make(map[part]manifests.Digest), main: make(map[part]map[string]any), objectsKnown: true}
+	twice := make(map[manifests.Object]bool)
 	keep := func(object part, body manifests.Digest) {
 		// Two documents of one identity are one entry that depends on both.
 		if first, ok := out.objects[object]; ok {
 			body = sha256.Sum256(append(first[:], body[:]...))
 			delete(out.main, object)
+			delete(out.templates, object.Object)
+			twice[object.Object] = true
 		} else if len(out.objects) == maxCompared {
 			out.objectsKnown = false
 			return
@@ -188,9 +216,18 @@ func kept(m *manifests.Documents, r *record) contents {
 			out.main[object] = e.Main
 		}
 		keep(object, e.Body)
+		if e.Template != 0 && !twice[e.Object] && len(out.templates) < maxTemplates {
+			if out.templates == nil {
+				out.templates = make(map[manifests.Object]manifests.Print)
+			}
+			out.templates[e.Object] = e.Template
+		}
 	})
 	for _, h := range r.Hooks {
 		if object := (manifests.Object{Kind: h.Kind, Name: h.Name}); object.Identified() {
+			if len(out.hooks) < maxCompared {
+				out.hooks = append(out.hooks, manifests.NewHook(h.Kind, h.Name, h.Path, h.Events, h.Manifest))
+			}
 			keep(part{object, true}, sha256.Sum256([]byte(strings.TrimSpace(h.Manifest))))
 		} else {
 			skipped++

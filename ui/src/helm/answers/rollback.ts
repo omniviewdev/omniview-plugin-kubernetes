@@ -22,7 +22,7 @@ export const plan = (more: Fields = {}) => ({
     { id: '/Secret//checkout', apiVersion: 'v1', kind: 'Secret', name: 'checkout', namespace: 'shop', action: 'same', after: 'dryRun', drift: false, moreFields: 0, reason: '', fields: [] }],
   hooks: [{ id: 'batch/Job//checkout-restore', apiVersion: 'batch/v1', event: 'pre-rollback', kind: 'Job', name: 'checkout-restore', namespace: 'shop', weight: -5, deletePolicies: ['before-hook-creation'], versus: 'new', exists: false }],
   notUndone: [{ kind: 'hook', revision: 6, id: 'batch/Job//checkout-migrate', name: 'Job/checkout-migrate', event: 'pre-upgrade', phase: 'Succeeded', started: '2026-12-23T18:00:00Z' }, { kind: 'data', id: '/PersistentVolumeClaim//data', name: 'PersistentVolumeClaim/data' }],
-  notUndoneMore: 0, limits: [{ id: 'others', text: 'The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted.' }],
+  notUndoneMore: 0, limits: [{ id: 'others', text: 'What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change.' }],
   warnings: [{ id: 'hooks', text: 'Runs 1 hook', detail: 'Omniview cannot tell what a hook changes. Nothing undoes it.', objects: [] }],
   checks: [check('record'), check('access'), check('dryRun', 'unknown', { blocks: false, text: 'The API server did not try ConfigMap/checkout-old.' })],
   execute, ...more,

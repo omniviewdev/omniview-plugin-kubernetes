@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/cli-runtime/pkg/resource"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -90,6 +93,23 @@ type execution struct {
 	who    map[string]*identity // and to which object it is, as the plan or this run left it
 }
 
+// origin is the source of the chart that a run stores. A chart of the release itself has that of the revision which it is
+// taken from.
+func (r *Run) origin(kept string) host.Home {
+	if r.charts == nil {
+		return host.Home{}
+	}
+	switch p := r.plan; {
+	case p.chart.asked != (host.ChartRef{}):
+		return r.charts.Home(p.chart.asked, kept)
+	case p.op == upgrades:
+		return r.charts.Origin(p.base.revision, p.base.uid)
+	case p.op == rollbacks:
+		return r.charts.Origin(p.target.revision, p.target.uid)
+	}
+	return host.Home{}
+}
+
 // work does the whole run. leased ends when the connection is being closed.
 func (r *Run) work(leased context.Context, access way.Changing) {
 	whole, end := context.WithCancel(context.Background())
@@ -97,6 +117,7 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	acting, cut := context.WithCancel(whole)
 	defer cut()
 	defer context.AfterFunc(leased, func() {
+		r.forget() // Also when somebody had stopped it before.
 		r.stop(errByClosing)
 		time.AfterFunc(answerFor, cut)
 		time.AfterFunc(closeFor, end)
@@ -104,7 +125,15 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	waits, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	x := &execution{Run: r, leased: leased, access: access, acting: acting, reads: newLane(whole, access.Looking(), r.Key.Namespace), open: make(map[int]*release.Release), until: waits, names: make(map[string]string), who: make(map[string]*identity)}
-	x.acts = newActor(acting, access, r.Key.Namespace, x.still)
+	r.rolls = newRolls(leased, r, r.sees, access.Looking())
+	defer r.rolls.end()
+	x.acts = newActor(acting, access, r.Key.Namespace, func() error {
+		if err := x.still(); err != nil {
+			return err
+		}
+		return x.wakes() // The computer can have slept during that question too.
+	})
+	go r.looksAwake(whole)
 	r.onStop(func(why error) {
 		x.acts.close(why)
 		cancel()
@@ -128,7 +157,7 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 	if differs, err := fence(waits); err != nil || differs != "" {
 		switch {
 		case r.stoppedBy() != nil:
-			r.finish(stopped, stopCode(r.stoppedBy()), "Stopped before the first change.")
+			r.nothingDone(r.stoppedBy())
 		case err != nil:
 			r.finish(refused, "clusterLost", because(explain(err, "the objects of the release"), "the plan could not be checked again"))
 		default:
@@ -136,6 +165,16 @@ func (r *Run) work(leased context.Context, access way.Changing) {
 		}
 		return
 	}
+	from, kept := r.plan.chart, ""
+	if from.home != "" {
+		// The release needs its source for the next upgrade, whatever comes of this run.
+		var err error
+		if kept, err = r.keep(from.keep, from.home, from.Name, from.Version); err != nil {
+			r.finish(refused, "sourceNotKept", "The source of the chart could not be kept. Nothing was changed.")
+			return
+		}
+	}
+	r.home = r.origin(kept)
 	r.end(atCheck, passed, "", "")
 	r.change(func() {
 		if r.why == nil {
@@ -168,14 +207,14 @@ func (x *execution) breaks(why any) error {
 	return errBroken
 }
 
-func stopCode(why error) string {
-	switch why {
-	case errByClosing:
-		return "connectionClosed"
-	case errByOther:
-		return "takenOver"
+// nothingDone ends a run that was stopped before it changed anything.
+func (r *Run) nothingDone(why error) {
+	state, code, _ := toldStop(why)
+	if why == errBySleep {
+		r.finish(refused, code, "Timed out while the computer slept. Nothing was changed.")
+		return
 	}
-	return "stoppedByPerson"
+	r.finish(state, code, "Stopped before the first change.")
 }
 
 func (o *object) place() string {
@@ -295,9 +334,30 @@ func (x *execution) fence(ctx context.Context) (differs string, err error) {
 		return "", err
 	}
 	if !lost.same(p.lost) {
-		return "Other data goes with this than when the plan was made.", nil
+		return dataChanged, nil
 	}
 	return "", nil
+}
+
+// losesTheSame looks once more at the data that goes, when hooks ran since the last look: they can take minutes.
+func (x *execution) losesTheSame() error {
+	if !x.hooked || len(x.plan.risks) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(x.until, readFor)
+	defer cancel()
+	lost, err := losses(ctx, x.reads.plain, x.Key, x.plan.risks)
+	switch {
+	case x.wakes() != nil:
+		return x.wakes()
+	case err != nil:
+		x.failure = outcome{code: "clusterLost", text: because(explain(err, "the volume claims"), "nobody could look at the data that goes with this")}
+		return err
+	case !lost.within(x.plan.lost):
+		x.failure = outcome{code: "planDiffers", text: dataChanged}
+		return errOthers
+	}
+	return nil
 }
 
 const notInPlan = " would be sent, and the plan does not name it so."
@@ -319,7 +379,7 @@ func (x *execution) helm() error {
 	config.RESTClientGetter = x.acts.getter
 	config.KubeClient = &client{Client: x.acts.client, x: x}
 	config.HookOutputFunc = func(_, _, _ string) io.Writer { return io.Discard }
-	x.seen = &revisions{seen: make(map[string]string), patient: true, ends: x.reads.ends, lost: func(string) { x.lose() }, halted: func() bool { return x.stoppedBy() != nil }}
+	x.seen = &revisions{seen: make(map[string]string), patient: true, ends: x.reads.ends, lost: func(string) { x.lose() }, halted: func() bool { return x.wakes() != nil }}
 	x.records = x.store.driver(x.seen)
 	config.Releases = storage.Init(recorder{x.records, x})
 	config.Releases.SetLogger(silent)
@@ -434,7 +494,7 @@ func (d recorder) Create(key string, given releaser.Releaser) error {
 		x.last = r
 		return nil
 	}
-	if why := x.stoppedBy(); why != nil {
+	if why := x.wakes(); why != nil {
 		return why
 	}
 	x.last = r
@@ -451,6 +511,8 @@ func (d recorder) Create(key string, given releaser.Releaser) error {
 	}
 	x.made = true
 	x.change(func() { x.status, x.record = r.Info.Status.String(), x.seen.uids[key] })
+	// It counts only while this record says that it is deployed.
+	x.charts.TookFrom(r.Version, string(x.seen.uids[key]), x.home)
 	working.Store(x.record, true) // Another connection can lead to the same cluster.
 	x.end(atRecord, passed, "", "")
 	return nil
@@ -483,8 +545,26 @@ func (d recorder) Update(key string, given releaser.Releaser) (err error) {
 	}
 	if r.Version == x.plan.result() && r.Info.Status == common.StatusDeployed {
 		x.begin(atResult, atResult)
+		x.notes(r)
 	}
 	return x.put(r)
+}
+
+// notes puts the note of the person into the record that says that the change worked. That of a rollback still says where it went.
+func (x *execution) notes(r *release.Release) {
+	text := x.plan.options.Note
+	if text == "" {
+		return
+	}
+	if x.plan.options.To != 0 {
+		text = r.Info.Description + ": " + text
+	}
+	r.Info.Description = text
+	r.Labels = maps.Clone(r.Labels)
+	if r.Labels == nil {
+		r.Labels = make(map[string]string, 1)
+	}
+	r.Labels[releases.NoteLabel] = releases.NoteMark(text)
 }
 
 // put stores a record while the release still is the one of this run.
@@ -506,7 +586,7 @@ func (x *execution) wrote(r *release.Release) {
 	x.change(func() {
 		switch r.Version {
 		case x.plan.result():
-			x.status, x.settled = r.Info.Status.String(), !r.Info.Status.IsPending()
+			x.status, x.settled = r.Info.Status.String(), !pending(r.Info.Status.String())
 		case x.plan.deployed.revision:
 			x.former = r.Info.Status.String()
 		}
@@ -516,7 +596,7 @@ func (x *execution) wrote(r *release.Release) {
 // settle leaves no record pending that this run made, and says how it ended.
 func (x *execution) settle(err error) {
 	defer working.Delete(x.record)
-	why := x.stoppedBy()
+	why := x.wakes()
 	if !x.made {
 		x.nothing(err, why)
 		return
@@ -539,11 +619,9 @@ func (x *execution) settle(err error) {
 		x.end(atResult, failed, "", "The release is another client's now.")
 		x.finish(stopped, "takenOver", "The release was uninstalled, or another client changed it, so Omniview stopped.")
 		return
+	case why == errBySleep && first != "": // It had failed before. Only what follows a failure is left out.
 	case why != nil:
-		code, first = stopCode(why), "Stopped in Omniview."
-		if why == errByClosing {
-			first = "The connection was closed."
-		}
+		_, code, first = toldStop(why)
 	case first == "":
 		told := explain(err, x.store.resource()+" in "+x.Key.Namespace)
 		if code, first = "applyFailed", because(told, "the "+x.plan.op.name+" failed"); told.away {
@@ -582,10 +660,12 @@ func (x *execution) settle(err error) {
 		x.end(atResult, failed, "", "The result could not be stored.")
 	}
 	x.recounts()
+	x.rolls.end() // What follows a failure is another rollout.
 	how := &outcome{code: code, notReady: x.failure.notReady}
 	state := failed
 	if why != nil {
-		state = stopped
+		state, _, _ = toldStop(why)
+		x.leavesUndo(why, how)
 	} else if x.plan.options.OnFailure == RollBack {
 		how.rolledBack, how.reason = x.goBack(settled)
 	} else if x.plan.options.OnFailure == Uninstall && len(x.built) != 0 {
@@ -632,12 +712,27 @@ func (x *execution) write() {
 	}
 }
 
+// leavesUndo says that what was chosen for a failure is left to a person.
+func (x *execution) leavesUndo(why error, how *outcome) {
+	switch {
+	case why != errBySleep:
+	case x.plan.options.OnFailure == RollBack && x.touched():
+		how.rolledBack, how.reason = refused, notAlone
+	case x.plan.options.OnFailure == Uninstall && len(x.built) != 0:
+		how.uninstalled, how.reason = refused, notAlone
+	}
+}
+
 // nothing ends a run that did not even store its record.
 func (x *execution) nothing(err, why error) {
 	made := len(x.built) != 0 // The namespace of an install.
 	switch {
 	case made && why != nil:
-		x.finish(stopped, stopCode(why), "Stopped. Only the namespace was made.")
+		state, code, text := toldStop(why)
+		if why != errBySleep {
+			text = "Stopped."
+		}
+		x.finish(state, code, text+" Only the namespace was made.")
 	case made && !errors.Is(err, errUnsure):
 		x.finish(failed, "denied", because(explain(err, x.store.resource()+" in "+x.Key.Namespace), "only the namespace was made"))
 	case x.failure.text != "": // The namespace could not be made.
@@ -650,7 +745,7 @@ func (x *execution) nothing(err, why error) {
 		x.change(func() { x.status = unknown })
 		x.finish(unknown, "recordUnknown", "The answer of the cluster was lost, so revision "+strconv.Itoa(x.plan.result())+" can be stored as "+x.plan.op.pending.String()+".")
 	case why != nil:
-		x.finish(stopped, stopCode(why), "Stopped before the first change.")
+		x.nothingDone(why)
 	case x.plan.op == uninstalls && x.taken:
 		x.finish(refused, "recordTaken", "Another client changed the release. Nothing was deleted.")
 	case errors.Is(err, errTaken):
@@ -679,7 +774,7 @@ func (c *client) halted() error {
 	if c.x.stuck { // Helm would go on with the last hooks of an uninstall.
 		return errNotGone
 	}
-	return c.x.stoppedBy()
+	return c.x.wakes()
 }
 
 func (c *client) step(list kube.ResourceList) string {
@@ -765,6 +860,7 @@ func (c *client) Create(list kube.ResourceList, options ...kube.ClientCreateOpti
 	}
 	switch {
 	case err == nil:
+		x.follows(id, x.who[placeOf(list[0])].uid)
 		return made, nil
 	case attempt.other != "":
 		c.hookFailed(id, failed, "objectTaken", " "+attempt.other+", so it was not started.")
@@ -786,7 +882,8 @@ func (c *client) phase() string {
 func (c *client) hookFailed(id, result, code, text string) {
 	x := c.x
 	if x.stoppedBy() != nil {
-		x.end(id, failed, stopped, "It was stopped.")
+		result, text := x.stoppedStep()
+		x.end(id, failed, result, text)
 		return
 	}
 	x.mu.Lock()
@@ -814,6 +911,9 @@ func (c *client) Update(former, target kube.ResourceList, options ...kube.Client
 			told := explain(err, x.store.resource()+" in "+x.Key.Namespace)
 			x.failure = outcome{code: "clusterLost", text: because(told, "the release could not be checked before the first change")}
 		}
+		return all, err
+	}
+	if err := x.losesTheSame(); err != nil {
 		return all, err
 	}
 	for _, info := range target {
@@ -1057,6 +1157,9 @@ func (c *client) deleteHook(list kube.ResourceList, policy metav1.DeletionPropag
 	if len(list) != 1 {
 		return nil, []error{errNoPlan}
 	}
+	if x.failure.code == "hookFailed" {
+		x.rolls.settle(x.names[placeOf(list[0])]) // Its Pods go with it, and their logs say why.
+	}
 	attempt := c.touch(list[0])
 	if attempt.at != nil {
 		attempt.at.ours = false // A hook has no marks. Its identity is that of the plan, or of what this run made.
@@ -1099,12 +1202,11 @@ type waiter struct {
 
 func (w waiter) await(what string, list kube.ResourceList, limit time.Duration) func() {
 	x := w.c.x
-	now := time.Now()
 	objects := make([]string, len(list))
 	for i, info := range list {
 		objects[i] = x.names[placeOf(info)]
 	}
-	x.await(&waiting{what, objects, now, now.Add(limit)})
+	x.await(&waiting{what, objects, x.from.clock.For(limit)})
 	return func() { x.await(nil) }
 }
 
@@ -1152,6 +1254,7 @@ func (w waiter) WaitWithJobs(targets kube.ResourceList, limit time.Duration) (er
 		return nil
 	}
 	x.begin(atWait, atWait)
+	x.rolls.add(x.plan.rolling()...)
 	done := w.await("workloads", targets, limit)
 	err = w.Waiter.WaitWithJobs(targets, limit)
 	done()
@@ -1160,7 +1263,8 @@ func (w waiter) WaitWithJobs(targets kube.ResourceList, limit time.Duration) (er
 		return nil
 	}
 	if x.stoppedBy() != nil {
-		x.end(atWait, failed, stopped, "It was stopped.")
+		result, text := x.stoppedStep()
+		x.end(atWait, failed, result, text)
 		return err
 	}
 	var open, named []string

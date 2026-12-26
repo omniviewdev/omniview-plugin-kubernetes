@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -176,7 +177,8 @@ func options() Options {
 
 func (l lab) planned(o Options) map[string]any {
 	l.t.Helper()
-	answer, err := l.Plan(l.t.Context(), l.api, shop, o)
+	plan := func(o Options) (map[string]any, error) { return l.Plan(l.t.Context(), l.api, shop, o) }
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -360,8 +362,8 @@ func TestAPlanIsBlocked(t *testing.T) {
 			o.To = c.to
 			plan := l.planned(o)
 			expect(t, stateOf(plan, c.check), c.state)
-			expect(t, plan["ready"], c.state != fail)
-			expect(t, plan["execute"] != nil, c.state != fail)
+			expect(t, plan["ready"], false)
+			expect(t, plan["execute"] != nil, false)
 			expect(t, l.wrote(), []string(nil))
 		})
 	}
@@ -498,24 +500,26 @@ func TestAnAnswerIsLost(t *testing.T) {
 		"of a deletion never received": {"delete configmaps new", "ConfigMap/a changed, ConfigMap/b unchanged, ConfigMap/old created, ConfigMap/new unknown", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newLab(t)
-			given := input(t, l.planned(options()))
-			if c.reached {
-				l.lose = func(it call) bool { return it.String() == c.lost }
-			} else {
-				l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
-					if it.String() == c.lost {
-						panic(http.ErrAbortHandler)
+			synctest.Test(t, func(t *testing.T) {
+				l := newLab(t)
+				given := input(t, l.planned(options()))
+				if c.reached {
+					l.lose = func(it call) bool { return it.String() == c.lost }
+				} else {
+					l.on = func(_ http.ResponseWriter, _ *http.Request, it call) bool {
+						if it.String() == c.lost {
+							panic(http.ErrAbortHandler)
+						}
+						return false
 					}
-					return false
 				}
-			}
-			if _, err := l.Rollback(t.Context(), l.api, shop, given); err == nil {
-				t.Error("a lost answer passed")
-			}
-			run := l.seen()
-			expect(t, results(run), c.result)
-			expect(t, []any{run["state"], l.status(3)}, []any{failed, "failed"})
+				if _, err := l.Rollback(t.Context(), l.api, shop, given); err == nil {
+					t.Error("a lost answer passed")
+				}
+				run := l.seen()
+				expect(t, results(run), c.result)
+				expect(t, []any{run["state"], l.status(3)}, []any{failed, "failed"})
+			})
 		})
 	}
 }
@@ -563,17 +567,19 @@ func TestHooks(t *testing.T) {
 		"after hangs":  {release.HookPostRollback, "Suspended", "hookTimedOut", "Job/hook timedOut", "red", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l := newLab(t, hooked(c.event))
-			l.ends(c.condition)
-			o := options()
-			o.Timeout = 1500 * time.Millisecond
-			run, err := l.run(o)
-			expect(t, sdk.ErrorCode(err), "PARTIAL_RESULT")
-			if !strings.Contains(results(run), c.said) {
-				t.Error(results(run))
-			}
-			expect(t, []any{outcomeOf(run)["code"], l.color("a"), l.status(3), l.status(2)}, []any{c.code, c.objects, "failed", "deployed"})
-			expect(t, len(outcomeOf(run)["stillRunning"].([]any)), c.still)
+			synctest.Test(t, func(t *testing.T) {
+				l := newLab(t, hooked(c.event))
+				l.ends(c.condition)
+				o := options()
+				o.Timeout = 1500 * time.Millisecond
+				run, err := l.run(o)
+				expect(t, sdk.ErrorCode(err), "PARTIAL_RESULT")
+				if !strings.Contains(results(run), c.said) {
+					t.Error(results(run))
+				}
+				expect(t, []any{outcomeOf(run)["code"], l.color("a"), l.status(3), l.status(2)}, []any{c.code, c.objects, "failed", "deployed"})
+				expect(t, len(outcomeOf(run)["stillRunning"].([]any)), c.still)
+			})
 		})
 	}
 }
@@ -608,60 +614,68 @@ func TestAStop(t *testing.T) {
 		"while a hook is started":    {"create jobs hook", release.HookPreRollback, "Job/hook stopped, ConfigMap/a notApplied, ConfigMap/b notApplied, ConfigMap/old notApplied, ConfigMap/new notApplied", "failed", "deployed", "blue"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var l lab
-			if c.hook != "" {
-				l = newLab(t, hooked(c.hook))
-			} else {
-				l = newLab(t)
-			}
-			given := input(t, l.planned(options()))
-			l.reset()
-			var after []string
-			l.at(c.at, func() { l.halt(); after = l.wrote() })
-			_, err := l.Rollback(t.Context(), l.api, shop, given)
-			expect(t, sdk.ErrorCode(err), "CANCELLED")
-			run := l.seen()
-			expect(t, results(run), c.result)
-			expect(t, []any{run["state"], outcomeOf(run)["code"]}, []any{stopped, "stoppedByPerson"})
-			expect(t, []string{l.status(3), l.status(2), l.color("a")}, []string{c.third, c.second, c.color})
-			late := slices.DeleteFunc(l.wrote()[len(after):], func(w string) bool { return strings.Contains(w, " secrets ") })
-			// The request that was on its way is the only one.
-			if len(late) > 1 || len(late) == 1 && late[0] != c.at {
-				t.Errorf("after the stop: %v", late)
-			}
-			time.Sleep(200 * time.Millisecond)
-			expect(t, len(slices.DeleteFunc(l.wrote()[len(after):], func(w string) bool { return strings.Contains(w, " secrets ") })), len(late))
+			synctest.Test(t, func(t *testing.T) {
+				var l lab
+				if c.hook != "" {
+					l = newLab(t, hooked(c.hook))
+				} else {
+					l = newLab(t)
+				}
+				given := input(t, l.planned(options()))
+				l.reset()
+				var after []string
+				l.at(c.at, func() { l.halt(); after = l.wrote() })
+				_, err := l.Rollback(t.Context(), l.api, shop, given)
+				expect(t, sdk.ErrorCode(err), "CANCELLED")
+				run := l.seen()
+				expect(t, results(run), c.result)
+				expect(t, []any{run["state"], outcomeOf(run)["code"]}, []any{stopped, "stoppedByPerson"})
+				expect(t, []string{l.status(3), l.status(2), l.color("a")}, []string{c.third, c.second, c.color})
+				late := slices.DeleteFunc(l.wrote()[len(after):], func(w string) bool { return strings.Contains(w, " secrets ") })
+				// The request that was on its way is the only one.
+				if len(late) > 1 || len(late) == 1 && late[0] != c.at {
+					t.Errorf("after the stop: %v", late)
+				}
+				time.Sleep(200 * time.Millisecond)
+				expect(t, len(slices.DeleteFunc(l.wrote()[len(after):], func(w string) bool { return strings.Contains(w, " secrets ") })), len(late))
+			})
 		})
 	}
 	t.Run("while a hook runs", func(t *testing.T) {
-		l := newLab(t, hooked(release.HookPreRollback))
-		given := input(t, l.planned(options()))
-		l.on = func(_ http.ResponseWriter, _ *http.Request, c call) bool {
-			if c.String() == "watch jobs" && l.get(jobsAt+"hook") != nil {
-				l.halt()
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t, hooked(release.HookPreRollback))
+			given := input(t, l.planned(options()))
+			l.on = func(_ http.ResponseWriter, _ *http.Request, c call) bool {
+				if c.String() == "watch jobs" && l.get(jobsAt+"hook") != nil {
+					l.halt()
+				}
+				return false
 			}
-			return false
-		}
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		run := l.seen()
-		expect(t, []any{run["state"], strings.HasPrefix(results(run), "Job/hook stopped, ConfigMap/a notApplied"), outcomeOf(run)["stillRunning"], l.status(3), l.status(2)}, []any{stopped, true, []any{"batch/Job//hook"}, "failed", "deployed"})
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			run := l.seen()
+			expect(t, []any{run["state"], strings.HasPrefix(results(run), "Job/hook stopped, ConfigMap/a notApplied"), outcomeOf(run)["stillRunning"], l.status(3), l.status(2)}, []any{stopped, true, []any{"batch/Job//hook"}, "failed", "deployed"})
+		})
 	})
 	t.Run("when the connection is closed", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		l.at("patch configmaps a", func() { l.close(); time.Sleep(50 * time.Millisecond) })
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		run := l.seen()
-		expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(3)}, []any{stopped, "connectionClosed", "failed"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			l.at("patch configmaps a", func() { l.close(); time.Sleep(50 * time.Millisecond) })
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			run := l.seen()
+			expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(3)}, []any{stopped, "connectionClosed", "failed"})
+		})
 	})
 	t.Run("a caller that goes away does not stop it", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		ctx, leave := context.WithCancel(t.Context())
-		l.at("create secrets "+keyOf("web", 3), func() { leave(); time.Sleep(50 * time.Millisecond) })
-		_, _ = l.Rollback(ctx, l.api, shop, given)
-		<-l.Run(shop).done
-		expect(t, []any{l.seen()["state"], l.status(3)}, []any{succeeded, "deployed"})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			ctx, leave := context.WithCancel(t.Context())
+			l.at("create secrets "+keyOf("web", 3), func() { leave(); time.Sleep(50 * time.Millisecond) })
+			_, _ = l.Rollback(ctx, l.api, shop, given)
+			<-l.Run(shop).done
+			expect(t, []any{l.seen()["state"], l.status(3)}, []any{succeeded, "deployed"})
+		})
 	})
 }
 
@@ -671,42 +685,52 @@ func TestARecordThatCannotBeWritten(t *testing.T) {
 	settleFor = time.Second
 	third := "update secrets " + keyOf("web", 3)
 	t.Run("for a moment", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		times := 0
-		l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
-			if c.String() == third && times < 2 {
-				times++
-				answer(w, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
-				return true
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			var times atomic.Int32
+			l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
+				if c.String() == third && times.Add(1) <= 2 {
+					answer(w, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
+					return true
+				}
+				return false
 			}
-			return false
-		}
-		_, err := l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, []any{err, l.status(3), l.seen()["state"]}, []any{nil, "deployed", succeeded})
+			_, err := l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, []any{err, l.status(3), l.seen()["state"]}, []any{nil, "deployed", succeeded})
+		})
 	})
 	t.Run("at all", func(t *testing.T) {
-		l := newLab(t)
-		given := input(t, l.planned(options()))
-		l.on = refuse(third, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
-		_, err := l.Rollback(t.Context(), l.api, shop, given)
-		expect(t, sdk.ErrorCode(err), "UNAVAILABLE") // Nobody knows the result.
-		run := l.seen()
-		expect(t, []any{l.status(3), run["record"].(map[string]any)["settled"], run["recovery"]}, []any{"pending-rollback", false, map[string]any{"possible": true}})
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			l.on = refuse(third, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
+			_, err := l.Rollback(t.Context(), l.api, shop, given)
+			expect(t, sdk.ErrorCode(err), "UNAVAILABLE") // Nobody knows the result.
+			run := l.seen()
+			expect(t, []any{l.status(3), run["record"].(map[string]any)["settled"], run["recovery"]}, []any{"pending-rollback", false, map[string]any{"possible": true}})
+		})
 	})
 	t.Run("because another client changed it", func(t *testing.T) {
-		l := newLab(t, hooked(release.HookPreRollback))
-		given := input(t, l.planned(options()))
-		at := secretsAt + keyOf("web", 3)
-		l.at("watch jobs", func() {
-			l.put(at, func(o map[string]any) { metadataOf(o)["labels"].(map[string]any)["status"] = "failed" })
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t, hooked(release.HookPreRollback))
+			given := input(t, l.planned(options()))
+			at := secretsAt + keyOf("web", 3)
 			l.ends("Complete")
+			ends := l.on
+			var once atomic.Bool
+			l.on = func(w http.ResponseWriter, r *http.Request, c call) bool {
+				if c.String() == "watch jobs" && once.CompareAndSwap(false, true) {
+					l.put(at, func(o map[string]any) { metadataOf(o)["labels"].(map[string]any)["status"] = "failed" })
+				}
+				return ends(w, r, c)
+			}
+			_, _ = l.Rollback(t.Context(), l.api, shop, given)
+			version := metadataOf(l.get(at))["resourceVersion"]
+			time.Sleep(100 * time.Millisecond)
+			expect(t, metadataOf(l.get(at))["resourceVersion"], version)
+			expect(t, outcomeOf(l.seen())["code"], "takenOver")
 		})
-		_, _ = l.Rollback(t.Context(), l.api, shop, given)
-		version := metadataOf(l.get(at))["resourceVersion"]
-		time.Sleep(100 * time.Millisecond)
-		expect(t, metadataOf(l.get(at))["resourceVersion"], version)
-		expect(t, outcomeOf(l.seen())["code"], "takenOver")
 	})
 }
 
@@ -757,7 +781,7 @@ func TestARecoveryMarksOnlyWhatWasReviewed(t *testing.T) {
 func TestAPlanExpires(t *testing.T) {
 	l := newLab(t)
 	given := input(t, l.planned(options()))
-	l.plans[0].expires = time.Now()
+	l.plans[0].expires = l.clock.For(0)
 	_, err := l.Rollback(t.Context(), l.api, shop, given)
 	expect(t, sdk.ErrorCode(err), "CONFLICT")
 	expect(t, l.wrote(), []string(nil))

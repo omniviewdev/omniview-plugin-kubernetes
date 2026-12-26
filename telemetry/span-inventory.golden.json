@@ -204,6 +204,7 @@
       "name": "kubernetes.helm.action",
       "files": [
         "pkg/plugin/helm/operations.go",
+        "pkg/plugin/helmsources/type.go",
         "pkg/plugin/resource/helm_releases.go"
       ],
       "attributes": [
@@ -379,6 +380,22 @@
         "outcome",
         "trigger",
         "wait_ms"
+      ]
+    },
+    {
+      "name": "kubernetes.kustomize.action",
+      "files": [
+        "pkg/plugin/resource/kustomize.go"
+      ],
+      "attributes": [
+        "action",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "outcome",
+        "plugin"
       ]
     },
     {

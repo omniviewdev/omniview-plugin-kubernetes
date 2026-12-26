@@ -106,7 +106,7 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		}
 	case "k8s:/secrets":
 		if verbSliceContains(binding.API.Verbs, "get") {
-			result = append(result, secretValueDescriptor())
+			result = append(result, secretValueDescriptor(), secretCopyDescriptor())
 		}
 		result = append(result, dataDescriptors(binding)...)
 		result = append(result, dataInspectDescriptors(binding)...)
@@ -262,7 +262,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
+	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -299,7 +299,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 	switch request.Action {
 	case "kubernetes.references.v1":
 		return editorReferences(ctx, client, binding, namespace, request.Input)
-	case secretValueAction:
+	case secretValueAction, secretCopyAction:
 		return secretValue(ctx, client, binding, request, namespace)
 	case dataUpdateAction:
 		return dataUpdate(ctx, client, binding, request, namespace)

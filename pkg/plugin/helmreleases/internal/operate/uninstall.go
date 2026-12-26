@@ -256,7 +256,7 @@ func (w *work) compareAway() (bool, error) {
 			}
 		case o.action != remove || o.tried:
 		case states[i].untried:
-			w.untried = append(w.untried, o)
+			w.notTried(o, states[i])
 		default:
 			w.refused = append(w.refused, o)
 		}
@@ -272,6 +272,7 @@ func (w *work) compareAway() (bool, error) {
 		dry.state, dry.text, dry.objects = unknown, "The API server did not try "+list(names(w.untried))+".", idsFrom(w.untried)
 	}
 	w.refusedBy(&dry)
+	w.asksOfDry(&dry)
 	w.say(dry)
 	var going []manifests.Entry
 	for i := range entries {
@@ -617,7 +618,7 @@ func (x *execution) fenceAway(ctx context.Context) (differs string, err error) {
 		return "", err
 	}
 	if !lost.same(p.lost) {
-		return "Other data goes with this than when the plan was made.", nil
+		return dataChanged, nil
 	}
 	x.toDelete = infos[:objects]
 	return "", nil
@@ -634,7 +635,7 @@ func (x *execution) uninstall(config *action.Configuration) error {
 	x.begin(atRecord, atRecord)
 	x.was = x.last.Info
 	x.change(func() { x.marker = x.was.LastDeployed })
-	if why := x.stoppedBy(); why != nil {
+	if why := x.wakes(); why != nil {
 		return why
 	}
 	info := *x.was
@@ -736,6 +737,9 @@ func (c *client) passedOver(list kube.ResourceList) error {
 func (c *client) takeAll(list kube.ResourceList, policy metav1.DeletionPropagation) (*kube.Result, []error) {
 	x := c.x
 	all := &kube.Result{}
+	if err := x.losesTheSame(); err != nil {
+		return all, []error{err}
+	}
 	if err := c.passedOver(list); err != nil {
 		return all, []error{err}
 	}
@@ -782,7 +786,7 @@ func (c *client) areGone(limit time.Duration) error {
 		ids[i] = x.names[placeOf(made.Info)]
 	}
 	now := time.Now()
-	x.await(&waiting{"deletion", ids, now, now.Add(limit)})
+	x.await(&waiting{"deletion", ids, x.from.clock.For(limit)})
 	defer x.await(nil)
 	for {
 		for _, made := range slices.Clone(x.built) {
@@ -794,8 +798,9 @@ func (c *client) areGone(limit time.Duration) error {
 			x.end(atWait, passed, "", "")
 			return nil
 		}
-		if why := x.stoppedBy(); why != nil {
-			x.end(atWait, failed, stopped, "It was stopped.")
+		if why := x.wakes(); why != nil {
+			result, text := x.stoppedStep()
+			x.end(atWait, failed, result, text)
 			return why
 		}
 		if time.Since(now) > limit {
@@ -823,9 +828,12 @@ func (x *execution) settleAway(err error) {
 		x.nothing(err, x.stoppedBy())
 		return
 	}
+	why := x.wakes()
 	x.change(func() { x.phase = atResult }) // From here on nobody can stop it.
 	x.begin(atResult, atResult)
-	why := x.stoppedBy()
+	if why == nil {
+		why = x.stoppedBy()
+	}
 	x.recounts()
 	x.leavesClaims()
 	if x.taken {
@@ -838,10 +846,9 @@ func (x *execution) settleAway(err error) {
 	}
 	code, text := x.failure.code, x.failure.text
 	switch {
+	case why == errBySleep && text != "": // It had failed before.
 	case why != nil:
-		if code, text = stopCode(why), "Stopped in Omniview."; why == errByClosing {
-			text = "The connection was closed."
-		}
+		_, code, text = toldStop(why)
 	case text == "":
 		told := explain(err, "the objects of the release")
 		if code, text = "applyFailed", because(told, "the uninstall failed"); told.away {
@@ -860,7 +867,7 @@ func (x *execution) settleAway(err error) {
 	x.end(atResult, passed, "", "")
 	state := failed
 	if why != nil {
-		state = stopped
+		state, _, _ = toldStop(why)
 	}
 	x.conclude(state, &outcome{code: code, text: text, notReady: x.failure.notReady})
 }
@@ -964,6 +971,9 @@ func (x *execution) purge(m mark) string {
 		err := x.still()
 		if x.taken {
 			return ""
+		}
+		if x.overslept() { // Also during that question.
+			return "The computer slept past the time of this run, so the history was not deleted."
 		}
 		if err == nil {
 			ctx, cancel := context.WithTimeout(x.reads.ends, readFor)

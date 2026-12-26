@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +27,8 @@ const (
 	FromRelease    = "release"
 	FromRepository = "repository"
 	FromRegistry   = "oci"
+	// FromHub is a chart that Artifact Hub names. Its repository becomes a source when the install starts.
+	FromHub = "hub"
 )
 
 const (
@@ -47,10 +50,11 @@ type Source struct {
 
 var (
 	repositoryName = regexp.MustCompile(`^[^/\x00-\x20]{1,250}$`)
+	hubName        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,99}$`)
 	chartName      = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,249}$`)
 	versionText    = regexp.MustCompile(`^v?[0-9][0-9A-Za-z.+-]{0,127}$`)
 	// A reference has no login, no tag and no digest in it. The first colon can only be that of a port.
-	referenceText = regexp.MustCompile(`^oci://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/[a-z0-9]([a-z0-9._-]*[a-z0-9])?){1,16}$`)
+	referenceText = regexp.MustCompile(`^oci://[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?(/(\*\*\*|[a-z0-9]([a-z0-9._-]*[a-z0-9])?)(~[0-9a-f]{12})?){1,16}$`)
 	digestText    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -62,6 +66,10 @@ func (u Upgrade) valid() error {
 	case FromRepository:
 		if !repositoryName.MatchString(s.Repository) || !chartName.MatchString(s.Chart) {
 			return invalid("source", "Name a configured repository and a chart of it.")
+		}
+	case FromHub:
+		if !hubName.MatchString(s.Repository) || !chartName.MatchString(s.Chart) {
+			return invalid("source", "Name a repository of Artifact Hub and a chart of it.")
 		}
 	case FromRegistry:
 		if !referenceText.MatchString(s.Reference) {
@@ -95,7 +103,11 @@ func (u Upgrade) printable() error {
 type chartFacts struct {
 	source, origin, address           string
 	digest, manifestDigest, signature string
-	from                              identityOfChart
+	// keep is the repository to keep when the plan starts: its name and its address.
+	keep, home string
+	// asked is how a person chose it. A chart of the release itself was not chosen.
+	asked host.ChartRef
+	from  identityOfChart
 	described
 }
 
@@ -104,6 +116,14 @@ type described struct {
 	Name, Version, AppVersion, KubeVersion string
 	Deprecated                             bool
 	Dependencies                           []dependency
+	// Icon and Sources are as the chart declares them. A page is told what the host lets through (host.Facts).
+	Icon    string
+	Sources []string
+}
+
+// look is what decides how a page shows the chart, also when no record of the release is left.
+func (d described) look() map[string]any {
+	return map[string]any{"name": d.Name, "icon": d.Icon, "sources": manifests.List(d.Sources)}
 }
 
 type identityOfChart struct{ name, version, appVersion string }
@@ -154,9 +174,15 @@ func (w *work) fetch() ([]byte, bool, error) {
 	if u.Source.Kind == FromRelease {
 		return nil, true, nil
 	}
-	found, err := u.charts.Chart(w.ctx, u.Source.ChartRef)
+	asked := u.Source.ChartRef
+	asked.Hub, asked.Digest = u.Source.Kind == FromHub, u.Source.Digest
+	facts.asked = asked
+	found, err := u.charts.Chart(w.ctx, asked)
 	if err != nil {
 		return nil, false, err
+	}
+	if asked.Hub {
+		facts.keep, facts.home = asked.Repository, found.Repository
 	}
 	sum := sha256.Sum256(found.Data)
 	facts.digest, facts.manifestDigest, facts.origin, facts.address, facts.signature = "sha256:"+hex.EncodeToString(sum[:]), found.ManifestDigest, manifests.Clip(found.Origin, manifests.MaxText), manifests.Clip(found.Address, 2048), found.Signature
@@ -181,7 +207,7 @@ func (w *work) fetch() ([]byte, bool, error) {
 	case notVerified:
 		signed.text = "The source has a provenance file for this package, and Omniview did not verify its signature."
 	default:
-		facts.signature, signed.text = notChecked, "Nobody could look for a signature of this package."
+		facts.signature, signed.text = notChecked, "Omniview did not check whether this package is signed."
 	}
 	w.say(signed)
 	return found.Data, true, nil
@@ -217,7 +243,7 @@ func (m *maker) unpack() *chart.Chart {
 	switch {
 	case next.Metadata.Type == "library":
 		return refuse("The chart is a library for other charts. It cannot be installed.")
-	case m.Source.Kind == FromRepository && next.Name() != m.Source.Chart, strings.TrimPrefix(next.Metadata.Version, "v") != strings.TrimPrefix(m.Source.Version, "v"):
+	case next.Name() != m.Source.name(), strings.TrimPrefix(next.Metadata.Version, "v") != strings.TrimPrefix(m.Source.Version, "v"):
 		return refuse("The package says that it is " + m.Chart.title() + ", which is not what was asked for.")
 	}
 	m.say(opened)
@@ -240,9 +266,18 @@ func (m *maker) unpack() *chart.Chart {
 	return next
 }
 
+// name is that of the chart that was asked for. In a registry it is the end of the reference.
+func (s Source) name() string {
+	if s.Kind == FromRepository || s.Kind == FromHub {
+		return s.Chart
+	}
+	name, _, _ := strings.Cut(path.Base(s.Reference), "~") // What names a masked source is no part of it.
+	return name
+}
+
 func describe(c *chart.Chart) described {
 	m, of := c.Metadata, nameOf(c)
-	out := described{Name: of.name, Version: of.version, AppVersion: of.appVersion, KubeVersion: manifests.Clip(m.KubeVersion, 80), Deprecated: m.Deprecated}
+	out := described{Name: of.name, Version: of.version, AppVersion: of.appVersion, KubeVersion: manifests.Clip(m.KubeVersion, 80), Deprecated: m.Deprecated, Icon: m.Icon, Sources: m.Sources}
 	for _, d := range m.Dependencies {
 		if d == nil || len(out.Dependencies) == maxDefinitions {
 			continue

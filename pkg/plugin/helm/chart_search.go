@@ -3,7 +3,6 @@ package helm
 import (
 	"cmp"
 	"context"
-	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,14 +15,15 @@ import (
 	"helm.sh/helm/v3/pkg/registry"
 	"helm.sh/helm/v3/pkg/repo"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 )
 
 const (
-	maxSearch       = 100
-	defaultListed   = 100
-	maxToldOfChart  = 300 // characters of a description
-	maxAddressBytes = 2048
+	maxSearch      = 100
+	defaultListed  = 100
+	maxToldOfChart = 300 // characters of a description
 )
 
 // executeListCharts answers the charts of a repository that match a search. It reads the index that is on this machine
@@ -54,13 +54,14 @@ func (r *RepoResourcerWithActions) executeListCharts(ctx context.Context, input 
 	if len(search) > maxSearch {
 		return resource.Value{}, resource.NewError("INVALID_REQUEST", "Search with at most 100 characters.")
 	}
-	found, total := matching(index, search)
+	kube, _ := params["kubeVersion"].(string)
+	found, total := matching(index, search, kube)
 	charts := make([]interface{}, 0, min(len(found), limit))
 	for _, version := range found[:min(len(found), limit)] {
 		charts = append(charts, map[string]interface{}{
 			"id": name + "/" + version.Name, "name": manifests.Clip(manifests.Plain(version.Name), manifests.MaxText), "repository": name,
 			"version": manifests.Clip(manifests.Plain(version.Version), manifests.MaxText), "appVersion": manifests.Clip(manifests.Plain(version.AppVersion), manifests.MaxText),
-			"description": shortened(version.Description, maxToldOfChart), "deprecated": version.Deprecated, "icon": iconAddress(version.Icon),
+			"description": shortened(version.Description, maxToldOfChart), "deprecated": version.Deprecated, "icon": facts.IconAddress(version.Icon), "sources": manifests.List(facts.SourceLocations(version.Sources)),
 		})
 	}
 	refreshed := ""
@@ -85,17 +86,27 @@ func noIndex(name string) error {
 	return resource.NewError("NOT_FOUND", "The index of this repository was not fetched yet. Refresh the repository.")
 }
 
-// matching answers the newest version of each chart that has every word of a search, and how many charts there are. A
+// matching answers the version to take of each chart that has every word of a search, and how many charts there are. A
 // library is not one of them, because it cannot be installed.
-func matching(index *repo.IndexFile, search string) (found []*repo.ChartVersion, total int) {
+func matching(index *repo.IndexFile, search, kube string) (found []*repo.ChartVersion, total int) {
 	words := strings.Fields(strings.ToLower(search))
 	for _, versions := range index.Entries {
 		if len(versions) == 0 {
 			continue
 		}
 		newest := versions[0] // Helm sorts them when it reads the index.
-		if at := slices.IndexFunc(versions, func(v *repo.ChartVersion) bool { return !strings.Contains(v.Version, "-") }); at >= 0 {
-			newest = versions[at]
+		// One that this cluster can take, else one that another can, else the newest release.
+		for _, good := range []func(*repo.ChartVersion) bool{
+			func(v *repo.ChartVersion) bool {
+				return helmreleases.Offered(v.Version, v.KubeVersion, v.Deprecated, kube)
+			},
+			func(v *repo.ChartVersion) bool { return helmreleases.Offered(v.Version, "", v.Deprecated, "") },
+			func(v *repo.ChartVersion) bool { return helmreleases.Stable(v.Version) },
+		} {
+			if at := slices.IndexFunc(versions, good); at >= 0 {
+				newest = versions[at]
+				break
+			}
 		}
 		if newest.Type == "library" {
 			continue
@@ -125,13 +136,4 @@ func shortened(text string, limit int) string {
 		return text
 	}
 	return string([]rune(text)[:limit-1]) + "…"
-}
-
-// iconAddress answers an address that a page can offer to load. Nothing here loads it.
-func iconAddress(text string) string {
-	address, err := url.Parse(text)
-	if err != nil || address.Scheme != "https" || address.Host == "" || address.User != nil || len(text) > maxAddressBytes {
-		return ""
-	}
-	return text
 }

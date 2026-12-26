@@ -81,6 +81,8 @@ type mark struct {
 	// writer is the name that the last client gave itself, and written when it wrote.
 	writer  string
 	written time.Time
+	// made is when the cluster stored the record, by its own clock.
+	made time.Time
 }
 
 func (m mark) is(other mark) bool {
@@ -102,7 +104,7 @@ func (s store) marks(ctx context.Context, release string) ([]mark, error) {
 			if !ok || err != nil || revision < 1 {
 				continue
 			}
-			m := mark{revision: revision, name: item.Name, status: item.Labels["status"], uid: string(item.UID), version: item.ResourceVersion, written: item.CreationTimestamp.Time}
+			m := mark{revision: revision, name: item.Name, status: item.Labels["status"], uid: string(item.UID), version: item.ResourceVersion, written: item.CreationTimestamp.Time, made: item.CreationTimestamp.Time}
 			for _, field := range item.ManagedFields {
 				if field.Time != nil && !field.Time.Time.Before(m.written) {
 					m.written, m.writer = field.Time.Time, field.Manager

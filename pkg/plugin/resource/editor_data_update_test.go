@@ -275,9 +275,15 @@ func TestDataUpdateLeavesAKeyAloneUnlessTheClusterStillHoldsWhatThePersonSaw(t *
 			changes: []any{change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour"})}},
 		{name: "no value was seen and the object has moved on", edited: "3", keys: []string{"greeting"},
 			changes: []any{change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour"})}},
-		{name: "forced, whatever the cluster holds", edited: "3", saved: true,
+		{name: "forced over the value of the version the person was shown", edited: "7", saved: true,
 			changes: []any{change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour", "force": true, "base": seen("hi")})}},
-		{name: "forced and blind", edited: "3", saved: true,
+		{name: "forced, and the object has moved on since the person was shown it", edited: "3", keys: []string{"greeting"},
+			changes: []any{change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour", "force": true, "base": seen("hi")})}},
+		{name: "forced holds the key to the version even when it still holds what was first seen", edited: "3", keys: []string{"greeting"},
+			changes: []any{change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour", "force": true, "base": seen("hello")})}},
+		{name: "forced and blind", edited: "7", saved: true,
+			changes: []any{change("remove", "greeting", map[string]any{"force": true})}},
+		{name: "forced and blind, and the object has moved on", edited: "3", keys: []string{"greeting"},
 			changes: []any{change("remove", "greeting", map[string]any{"force": true})}},
 		{name: "every key that differs is named, in order, and the rest are not", edited: "7", keys: []string{"app.yaml", "greeting"},
 			changes: []any{
@@ -352,6 +358,30 @@ func TestDataUpdateReadsTheObjectAgainWhenAnotherWriterGetsInBetween(t *testing.
 		assert.Equal(t, "conflict", answer.Map["status"].String)
 		assert.Equal(t, "8", answer.Map["resourceVersion"].String)
 		assert.Equal(t, "greeting", answer.Map["keys"].List[0].String)
+		assert.Equal(t, 1, attempts, "no second write")
+	})
+
+	t.Run("and does not write a forced key over what the other writer did", func(t *testing.T) {
+		client, api := typed(sampleConfigMap())
+		attempts := 0
+		api.PrependReactor("update", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+			attempts++
+			if attempts > 1 {
+				return false, nil, nil
+			}
+			other := sampleConfigMap()
+			other.ResourceVersion = "8"
+			other.Data["greeting"] = "salut"
+			require.NoError(t, api.Tracker().Update(corev1.SchemeGroupVersion.WithResource("configmaps"), other, configMapNS))
+			return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, configMapRef, fmt.Errorf("the object has been modified"))
+		})
+		request := configUpdate(t, map[string]any{"resourceVersion": "7", "changes": []any{
+			change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour", "force": true}),
+		}})
+		answer, err := call(t, configToken, client, request)
+		require.NoError(t, err)
+		assert.Equal(t, "conflict", answer.Map["status"].String)
+		assert.Equal(t, "8", answer.Map["resourceVersion"].String)
 		assert.Equal(t, 1, attempts, "no second write")
 	})
 

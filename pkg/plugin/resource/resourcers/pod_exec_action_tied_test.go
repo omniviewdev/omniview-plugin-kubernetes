@@ -76,6 +76,25 @@ func TestAnExecActionOpensItsStreamOnlyInTheScopeThatTheGenerationGives(t *testi
 	assert.EqualValues(t, 1, execs.Load(), "in the scope that the generation gives, exactly one upgrade is requested")
 }
 
+// The stream of an exec action does not go through the client that asks before each write, so the action asks before it starts.
+func TestAnExecActionDoesNotStartOnClientsThatMayNotWrite(t *testing.T) {
+	var execs atomic.Int32
+	client := newPodExecHTTPClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		execs.Add(1)
+		http.Error(w, "no upgrade here", http.StatusBadRequest)
+	}, nil)
+	client.WriteRefusal = func() error {
+		return resource.NewError("CONFLICT", "This connection now points at another cluster. Reconnect.")
+	}
+	request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"true"}, "timeoutSeconds": int64(5)})
+	request.Reference.Address.Type = "k8s:/pods"
+
+	_, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), client, request)
+
+	assert.Equal(t, "CONFLICT", resource.ErrorCode(err))
+	assert.Zero(t, execs.Load(), "nothing was sent")
+}
+
 func TestPodExecSendsOnePOSTWithoutRedirectOrFallback(t *testing.T) {
 	const command = "private-command-argument"
 	const response = "private-server-response"

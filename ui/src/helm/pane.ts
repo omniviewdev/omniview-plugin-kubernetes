@@ -1,9 +1,11 @@
 import type { PaneContextV1, SidebarContextV1, SidebarNodeV1, SidebarPaneHeaderV1, SidebarPaneV1, TreeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react';
 
+import { CHART_PAGE, CHARTS_PAGE, CLUSTER_CHARTS_PAGE } from './charts/model';
 import { ALL_NAMESPACES, homeIn, isLandingPage, useChosenConnection, useNamespaceScope } from './host';
-import { INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE } from './releases';
-import { clusterEntries, summaryOf, useHelm, useHelmClosed, type Told } from './sidebar';
+import { ALL_RELEASES_PAGE, INSTALL_PAGE, RELEASE_PAGE, RELEASE_VISUAL, releasePages, RELEASES_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from './releases';
+import { clusterEntries, summaryOf, useHelm, useHelmClosed, useLooks, type Looks, type Told } from './sidebar';
+import { SOURCES_PAGE } from './sources/facts';
 import type { ReleaseName } from './views/facts';
 
 // The tree of Helm under the tree of the cluster. A host from before the panes ignores it: there the releases stand in one group of the main tree (`helmGroup`).
@@ -15,22 +17,25 @@ type Group = Omit<SidebarNodeV1, 'children'> & { /** Its pages are read in no co
 const groups: readonly Group[] = [
   { id: CLUSTER, label: 'This cluster', icon: 'server', entries: [{ id: RELEASES_PAGE, label: 'Releases', icon: 'package', page: RELEASES_PAGE }] },
   { id: 'helm-clusters', label: 'Across clusters', icon: 'layers', everywhere: true, entries: [
-    { id: 'helm-all-releases', label: 'All releases', icon: 'package', page: 'helm-all-releases' },
-    { id: 'helm-versions', label: 'Chart versions', icon: 'list-ordered', page: 'helm-versions' },
-    { id: 'helm-updates', label: 'Updates', icon: 'refresh', page: 'helm-all-releases', params: { newer: 'elsewhere' } },
+    { id: ALL_RELEASES_PAGE, label: 'All releases', icon: 'package', page: ALL_RELEASES_PAGE },
+    { id: VERSIONS_PAGE, label: 'Chart versions', icon: 'list-ordered', page: VERSIONS_PAGE },
+    { id: UPDATES_PAGE, label: 'Updates', icon: 'arrow-up', page: UPDATES_PAGE },
   ] },
   { id: 'helm-charts-group', label: 'Charts', icon: 'archive', everywhere: true, entries: [
-    { id: 'helm-charts', label: 'Catalog', icon: 'archive', page: 'helm-charts' },
-    { id: 'helm-kept', label: 'Kept offline', icon: 'hard-drive-download', page: 'helm-charts', params: { kept: 'Yes' } },
-    { id: 'helm-sources', label: 'Sources', icon: 'database', page: 'helm-sources' },
+    { id: CHARTS_PAGE, label: 'Catalog', icon: 'archive', page: CHARTS_PAGE },
+    { id: SOURCES_PAGE, label: 'Sources', icon: 'database', page: SOURCES_PAGE },
   ] },
   { id: 'helm-running', label: 'Running', icon: 'activity', everywhere: true, entries: [{ id: 'helm-runs', label: 'Operations', icon: 'activity', page: 'helm-runs' }] },
 ];
-const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE]);
+const pages: ReadonlySet<string> = new Set([RELEASES_PAGE, RELEASE_PAGE, ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, SOURCES_PAGE]);
 
-const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
-  const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)) : [];
-  return drawn.length ? [{ ...group, expanded: true, children: group.id === CLUSTER ? clusterEntries(told, open) : drawn }] : [];
+/** Whether a page of Helm is read in no connection. */
+export const isPluginPage = (page: string): boolean => [ALL_RELEASES_PAGE, VERSIONS_PAGE, UPDATES_PAGE, CHARTS_PAGE, CHART_PAGE, SOURCES_PAGE].includes(page);
+
+const treeOf = (told: Told | undefined, inCluster: boolean, open?: ReleaseName, looks?: Looks): readonly SidebarNodeV1[] => groups.flatMap(({ entries, everywhere, ...group }) => {
+  // The catalog of an open cluster stays in it.
+  const drawn = inCluster || everywhere ? entries.filter(({ page }) => pages.has(page)).map(entry => inCluster && entry.page === CHARTS_PAGE ? { ...entry, page: CLUSTER_CHARTS_PAGE } : entry) : [];
+  return drawn.length ? [{ ...group, expanded: true, children: group.id === CLUSTER ? clusterEntries(told, open, looks) : drawn }] : [];
 });
 
 // Nothing in the contract says that a host has panes, but only such a host calls the hooks of one.
@@ -52,17 +57,17 @@ export function useOpenRelease({ page, params: { namespace, name } }: SidebarCon
 }
 
 function useCluster({ plugin, route, scope }: SidebarContextV1) {
-  const { chosen, pending } = useChosenConnection(plugin, route.connection);
-  return { plugin, pending: pending && !isLandingPage(route.page), connection: isLandingPage(route.page) ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
+  const { chosen, pending } = useChosenConnection(plugin, route.connection), nowhere = isLandingPage(route.page) || isPluginPage(route.page);
+  return { plugin, pending: pending && !nowhere, connection: nowhere ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
 }
 
 /** The host mounts it while the tree is on screen, and draws the skeleton with its own words where there is no answer. */
 function useTree(context: PaneContextV1): TreeV1 {
   const { pending, ...asked } = useCluster(context), inCluster = asked.connection !== undefined;
   const told = useHelm({ ...asked, open: context.open.includes(CLUSTER) });
-  const open = useOpenRelease(context.route);
-  return useMemo((): TreeV1 => told.why ? { state: 'unavailable', reason: told.why } : pending && !inCluster ? { state: 'loading' } : { state: 'ready', nodes: treeOf(told, inCluster, open) },
-    [told, pending, inCluster, open]);
+  const open = useOpenRelease(context.route), looks = useLooks(told);
+  return useMemo((): TreeV1 => told.why ? { state: 'unavailable', reason: told.why } : pending && !inCluster ? { state: 'loading' } : { state: 'ready', nodes: treeOf(told, inCluster, open, looks) },
+    [told, pending, inCluster, open, looks]);
 }
 
 /** What the closed pane still says. An open tree says it itself. */

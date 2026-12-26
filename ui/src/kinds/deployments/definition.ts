@@ -7,13 +7,15 @@ import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
+import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
-import { member, text } from '../object';
+import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
 
-import { deploymentOverview, deploymentPodCounts } from './detail';
+import { deploymentFaults, deploymentOverview, deploymentPodCounts } from './detail';
 import {
   deploymentRecord,
   deploymentRow,
@@ -65,6 +67,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(deploymentDefinition, row, deploymentPodCounts),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters: resourceFilters<DeploymentRow>(deploymentRecord, [
       {
@@ -128,6 +131,13 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
     // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
+    useSections: workloadProblem({
+      kind: 'Deployment',
+      wanted: replicasWanted,
+      // Also a rollout that is stuck beside old Pods that are ready.
+      broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec) || (count(member(status, 'unavailableReplicas')) ?? 0) > 0,
+      faults: deploymentFaults,
+    }),
     useSessions: workloadSessions({ kind: () => deploymentDefinition, podCounts: deploymentPodCounts, running: deploymentPodCounts, template: readTemplate }),
     placeExtensions: deploymentPlacement,
     tabPoints: [deploymentTabs.id],

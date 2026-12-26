@@ -1,16 +1,138 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/pod.restarts
-    version: 1.0.0
+    version: 1.1.0
     title: Pod reports more than five container restarts in total
-    description: The count is cumulative across the pod's regular containers. It does not show when they restarted.
+    description: The count is cumulative across the pod's regular containers. It does not show when they restarted. A Pod whose container is failing now is listed by that cause instead.
     category: reliability
     severity: warning
     maturity: stable
     target:
       provider: kubernetes
       type: "k8s:/pods"
-    when: self.facts.restarts > 5.0
+    clock: 1m
+    when: >-
+      has(self.facts.restarts) && self.facts.restarts > 5.0
+      && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
+      && !has(self.facts.containerConfig)
+      && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.image-pull
+    version: 1.0.0
+    title: A container's image cannot be pulled
+    description: The kubelet cannot get an image of the Pod, so its container does not start. Check the name and tag of the image, and the pull secret.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.imagePull) && now - timestamp(self.facts.imagePull.since) > duration('1m')
+    evidence:
+      container: self.facts.imagePull.container
+      image: self.facts.imagePull.image
+      reason: self.facts.imagePull.reason
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'The image {evidence.image} of container {evidence.container} cannot be pulled ({evidence.reason}).'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.container-config
+    version: 1.0.0
+    title: A container cannot be created
+    description: Something a container needs to be created is missing or wrong, such as a Secret, a ConfigMap, a key of one or the command.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.containerConfig) && now - timestamp(self.facts.containerConfig.since) > duration('1m')
+    evidence:
+      container: self.facts.containerConfig.container
+      detail: self.facts.containerConfig.detail
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'Container {evidence.container} cannot be started: {evidence.detail}'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.crash-loop
+    version: 1.0.0
+    title: A container keeps stopping
+    description: A container has stopped and been started again three times or more, the last time within ten minutes. Its log says why.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m')
+    evidence:
+      container: self.facts.crashLoop.container
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'Container {evidence.container} keeps stopping.'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.oom-killed
+    version: 1.0.0
+    title: A container is killed for its memory again and again
+    description: A container was killed because memory ran out and started again. Its memory limit is too low for what it does, or it leaks.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h')
+    evidence:
+      container: self.facts.oomKilled.container
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'Container {evidence.container} is killed again and again because memory ran out.'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.unschedulable
+    version: 1.0.0
+    title: No node can take the Pod
+    description: The scheduler has found no node for the Pod for five minutes or longer, so none of its containers runs.
+    category: availability
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.unschedulable) && now - timestamp(self.facts.unschedulable.since) > duration('5m')
+    evidence:
+      detail: self.facts.unschedulable.detail
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'No node can take the Pod: {evidence.detail}'
+    tests:
+      fires: [fixtures/pod-problems.fires.yaml]
+      clears: [fixtures/pod-problems.clears.yaml]
+      unknown: [fixtures/pod-problems.unknown.yaml]
   - id: kubernetes/deployment.paused
     version: 1.0.0
     title: Deployment rollout is paused

@@ -19,8 +19,14 @@
     min-block-size: 320px;
   }
 
+  /* The controls keep all their lines. The grid scrolls. */
+  .fill[data-grid] > :first-child {
+    flex: none;
+  }
+
   .fill[data-tall] {
     min-block-size: 440px;
+    container: tall / inline-size;
   }
 
   .docked {
@@ -29,6 +35,7 @@
     gap: var(--ov-spacing-16);
     min-inline-size: 0;
     min-block-size: 0;
+    container: docked / inline-size;
   }
 
   .list {
@@ -47,8 +54,25 @@
     overflow: hidden;
   }
 
+  /* The bar of a refresh beside its count. */
+  .progress {
+    inline-size: 160px;
+  }
+
   .panel[hidden] {
     display: none;
+  }
+
+  /* Without room for both, the panel stands in the place of the list until it is closed. */
+  @container docked (max-width: 640px) {
+    .panel {
+      flex: 1 1 0;
+      min-inline-size: 0;
+    }
+
+    .list:has(~ .panel:not([hidden])) {
+      display: none;
+    }
   }
 
   /* Focus lands on the panel when it opens. It is a place, not a control. */
@@ -88,7 +112,7 @@
   .split {
     display: grid;
     flex: 1 1 0;
-    grid-template-columns: minmax(0, 1fr) clamp(304px, 27vw, 352px);
+    grid-template-columns: minmax(0, 1fr) clamp(280px, 22vw, 352px);
     grid-template-rows: minmax(0, 1fr);
     min-block-size: 0;
     overflow: hidden;
@@ -104,6 +128,35 @@
 
   .inspector {
     border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  /* Without room for both, what is selected stands under the view, and the page scrolls. */
+  @container tall (max-width: 640px) {
+    .split {
+      flex: none;
+      grid-template: 360px auto / minmax(0, 1fr);
+    }
+
+    /* A map that scrolls inside of a page that scrolls shows too little of itself. */
+    .split:has([data-layers]) {
+      grid-template-rows: auto auto;
+    }
+
+    .inspector {
+      border-block-start: 1px solid var(--ov-border-subtle);
+      border-inline-start: 0;
+    }
+  }
+
+  /* A map in a card has a height of its own. */
+  .affected {
+    block-size: clamp(320px, 60vh, 640px);
+    overflow: hidden;
+    border-block: 1px solid var(--ov-border-subtle);
+  }
+
+  .effects {
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
   }
 
   /* Every state starts on one line, so the column can be scanned down. */
@@ -123,6 +176,15 @@
     font-weight: 600;
   }
 
+  /* Two images and the arrow between them. Each gives way in front of its name. */
+  .images {
+    composes: code;
+    display: grid;
+    grid-template-columns: minmax(0, max-content) auto minmax(0, max-content);
+    justify-content: start;
+    gap: var(--ov-spacing-6);
+  }
+
   .path {
     composes: code;
     overflow: hidden;
@@ -136,6 +198,68 @@
     display: inline-flex;
     align-items: center;
     gap: var(--ov-spacing-4);
+  }
+
+  /* A group with its chevron: the button's own inset stands before the text of the column. */
+  .folded {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    max-inline-size: calc(100% + var(--ov-spacing-8));
+    margin-inline-start: calc(-1 * var(--ov-spacing-8));
+  }
+
+  /* The arrow, the logo and the name, as in a tree. */
+  .fold {
+    display: inline-flex;
+    box-sizing: border-box;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+    block-size: 24px;
+    margin: 0;
+    padding: 0 var(--ov-spacing-8);
+    border: 0;
+    border-radius: var(--ov-radius-control);
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: default;
+  }
+
+  .fold > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .fold:hover {
+    background-color: var(--ov-hover-toolbar);
+  }
+
+  .fold:active {
+    background-color: var(--ov-pressed);
+  }
+
+  .fold:focus-visible {
+    outline: 2px solid var(--ov-focus-ring);
+    outline-offset: -2px;
+  }
+
+  /* The box of a row alone: its words name it, and the row shows them already. */
+  .box {
+    display: block;
+    inline-size: 24px;
+    block-size: 24px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  /* A row under the one that it belongs to. */
+  .unfolded {
+    display: block;
+    min-inline-size: 0;
+    padding-inline-start: var(--ov-spacing-24);
   }
 
   .moved {
@@ -357,6 +481,118 @@
     column-gap: var(--ov-spacing-12);
   }
 
+  /* The two lines of a run have their place from its start. What is too long for a line ends in dots. */
+  .status {
+    align-content: start;
+    grid-auto-rows: minmax(30px, auto);
+    min-block-size: 60px;
+  }
+
+  .status > .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-block: 0;
+  }
+
+  .status .facts {
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  .status .facts > * {
+    flex-shrink: 0;
+  }
+
+  .status .facts > .why {
+    display: flex;
+    flex-shrink: 1;
+    align-items: center;
+    column-gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+
+  .clip {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .status .actions {
+    flex-wrap: nowrap;
+  }
+
+  .ends {
+    display: flex;
+    grid-column: 1 / -1;
+    align-items: center;
+    column-gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+  }
+
+  .weighty {
+    display: flex;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    column-gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+  }
+
+  .weighty > * {
+    display: inline-flex;
+    align-items: baseline;
+    column-gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+    min-block-size: 20px;
+  }
+
+  /* Never cut: a text that is wider than the page breaks, also inside of a name. */
+  .weighty > * > :last-child {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* As tall as one line. What does not fit goes to a line below, out of sight. */
+  .others {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--ov-spacing-12);
+    min-inline-size: 0;
+    block-size: 20px;
+    overflow: hidden;
+  }
+
+  .others > * {
+    display: inline-flex;
+    align-items: center;
+    block-size: 20px;
+    white-space: nowrap;
+  }
+
+  .others > [data-over],
+  .rest[data-over] {
+    visibility: hidden;
+  }
+
+  .ends[data-open] {
+    flex-wrap: wrap;
+  }
+
+  .ends[data-open] > .weighty {
+    flex: 1 1 0;
+  }
+
+  .rest {
+    margin-inline-start: auto;
+  }
+
+  .ends[data-open] > .others {
+    flex-basis: 100%;
+    order: 1;
+    block-size: auto;
+  }
+
   .actions {
     display: flex;
     align-items: center;
@@ -370,6 +606,21 @@
 
   .bar {
     inline-size: 80px;
+  }
+
+  .room {
+    display: grid;
+    grid-template-columns: 64px auto minmax(0, 1fr);
+    gap: var(--ov-spacing-4) var(--ov-spacing-8);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .room > :nth-child(3) {
+    text-align: end;
+  }
+
+  .room > :nth-child(n + 4) {
+    grid-column: 1 / -1;
   }
 
   .left {
@@ -409,6 +660,25 @@
     padding: var(--ov-spacing-8) var(--ov-spacing-12);
   }
 
+  /* All stages of an install stand side by side in a window of 1280 px. More of them scroll, with a bar in the colours of the page. */
+  .stages {
+    min-inline-size: 0;
+  }
+
+  .stages > * {
+    overflow-y: hidden;
+    scrollbar-color: var(--ov-border-control) var(--ov-bg-editor);
+  }
+
+  .stages > * > * {
+    flex-basis: 140px;
+  }
+
+  /* A cell is as wide as its longest word, and the table scrolls where that is too much. */
+  .readmeText :is(th, td) {
+    overflow-wrap: break-word;
+  }
+
   .evidence {
     display: grid;
     grid-template-rows: minmax(0, 1fr);
@@ -424,6 +694,64 @@
   .events {
     overflow: auto;
     min-block-size: 0;
+  }
+
+  /* What a run rolls out: a workload in each part, its Pods on two sides, and what the open one says. */
+  .rollout {
+    overflow: auto;
+    min-block-size: 0;
+    padding-inline: var(--ov-spacing-12);
+  }
+
+  .rolled {
+    min-inline-size: 0;
+  }
+
+  .cause {
+    margin-block: var(--ov-spacing-8) var(--ov-spacing-12);
+    border: 1px solid var(--ov-border-subtle);
+    border-radius: var(--ov-radius-control);
+    overflow: hidden;
+  }
+
+  .cause > .row {
+    padding-inline: var(--ov-spacing-12);
+  }
+
+  .said {
+    display: grid;
+    border-block-start: 1px solid var(--ov-border-subtle);
+  }
+
+  .said[data-halves='2'] {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .lines {
+    min-inline-size: 0;
+  }
+
+  .warned {
+    display: grid;
+    align-content: start;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+    margin: 0;
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
+    list-style: none;
+  }
+
+  .lines + .warned {
+    border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  /* What an event says. The rest of a long one is in its tip. */
+  .told {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
 
   .moment {
@@ -467,5 +795,29 @@
       border-block-start: 1px solid var(--ov-border-popup);
       border-inline-start: 0;
     }
+  }
+
+  .written {
+    margin-block: var(--ov-spacing-8);
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* What was copied stays in sight, however far down the link is. */
+  .said {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 1;
+    padding-block: var(--ov-spacing-4);
+    overflow-wrap: anywhere;
+    background: var(--ov-surface-content);
+  }
+
+  .wholeText {
+    display: grid;
+    block-size: 60vh;
   }
 }

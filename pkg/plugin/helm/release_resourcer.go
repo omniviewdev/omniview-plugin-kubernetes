@@ -178,7 +178,7 @@ func (r *ReleaseResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Agent: new(false)},
 			ParamsSchema: &sdkaction.Schema{
 				Properties: map[string]sdkaction.SchemaProperty{
-					"max": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of revisions to return (default 256)"},
+					"max": {Type: sdkaction.SchemaInteger, Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("256"), Description: "Maximum number of revisions to return"},
 				},
 			},
 		},
@@ -207,15 +207,12 @@ func (r *ReleaseResourcer) Action(
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 ) (resource.Value, error) {
-	namespace, err := actionNamespace(input)
-	if err != nil {
-		return resource.Value{}, err
-	}
+	namespace := namespaceOf(input.Reference)
 	fenced := input.Action == "get-values"
 	var expectedRevision *string
 	if fenced {
-		expectedRevision, err = releaseActionSourceRevision(input)
-		if err != nil {
+		var err error
+		if expectedRevision, err = releaseActionSourceRevision(input); err != nil {
 			return resource.Value{}, err
 		}
 	}

@@ -30,7 +30,7 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => ({
     <textarea aria-label={accessibleLabel} value={value} readOnly={readOnly} onChange={(event) => onChange?.(event.currentTarget.value)} />
   ),
   DiffEditor: () => null,
-  EditorWorkspace: ({ children }: { children: ReactNode }) => <>{children}</>,
+  EditorWorkspace: ({ children, actions }: { children: ReactNode; actions: ReactNode }) => <>{actions}{children}</>,
 }));
 
 const connection = 'kind-a-54c660ecd1';
@@ -74,7 +74,7 @@ async function open(page: string, params: Record<string, string>, tab: 'editor' 
 }
 
 const allows = (update: boolean) => hostSupport.callAction.mockResolvedValue({ kind: 'map', value: { update: { kind: 'bool', value: update } } });
-const save = () => screen.getByRole('button', { name: 'Save changes' });
+const save = () => screen.getByRole('button', { name: 'Save' });
 
 beforeEach(() => {
   vi.mocked(runtime.useConnections).mockReturnValue({ connections: { data: [{ id: connection, name: 'kind-a' }] } } as never);
@@ -110,7 +110,7 @@ it('is read-only, with the words why, for a person the cluster does not let upda
   allows(false);
   present(role());
   await open('clusterrole', { name: 'reader' });
-  expect(await screen.findByText('The cluster does not let you update this object.', { selector: 'p, p *' })).toBeVisible();
+  expect(await screen.findByText('The cluster does not let you update this object.', { selector: '[data-ov-part="message"]' })).not.toBeNull();
   expect(screen.getByRole('textbox', { name: 'ClusterRole YAML · reader' })).toHaveAttribute('readonly');
   fireEvent.click(save());
   expect(hostSupport.runAction).not.toHaveBeenCalled();
@@ -121,7 +121,7 @@ it('is read-only for a Node, whatever the person may do', async () => {
   present(record('k8s:/nodes', { metadata: { name: 'worker' } }));
   await open('node', { name: 'worker' });
   expect(screen.getByRole('textbox', { name: 'Node YAML · worker' })).toHaveAttribute('readonly');
-  expect(screen.getByText(/so its YAML is read-only/, { selector: 'p, p *' })).toBeVisible();
+  expect(screen.getByText(/so its YAML is read-only/, { selector: '[data-ov-part="message"]' })).toBeVisible();
 });
 
 const configMap = (metadata: Record<string, unknown> = {}, rest: Record<string, unknown> = {}) =>
@@ -154,28 +154,24 @@ it('keeps both tabs from writing an immutable ConfigMap', async () => {
   expect(removeKey()).toHaveAttribute('aria-disabled', 'true');
 });
 
-it('warns above the YAML of an object of an installer, and again before it saves', async () => {
+it('warns above the YAML of an object of an installer, and saves at once', async () => {
   present(configMap({ labels: { 'app.kubernetes.io/managed-by': 'Helm' } }));
   await open('configmap', shop);
   expect(yaml()).not.toHaveAttribute('readonly');
   expect(words(HELM)).toBeVisible();
   fireEvent.change(yaml(), { target: { value: yaml().value.replace('mode: blue', 'mode: green') } });
   fireEvent.click(save());
-  const question = screen.getByRole('dialog', { name: 'Save changes' });
-  expect(question).toHaveTextContent(HELM);
-  expect(hostSupport.runAction).not.toHaveBeenCalled();
-  fireEvent.click(within(question).getByRole('button', { name: 'Save' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await waitFor(() => expect(hostSupport.runAction).toHaveBeenCalledOnce());
 });
 
-it('warns on the Data tab of an object in a namespace of the control plane, and in its review, and still lets it be changed', async () => {
+it('warns on the Data tab of an object in a namespace of the control plane, and still lets it be changed', async () => {
   present(configMap({ namespace: 'kube-system' }));
   await open('configmap', { namespace: 'kube-system', name: 'settings' }, 'data');
   const why = 'This object is in kube-system, a namespace of the control plane. A wrong change here can break the cluster.';
   expect(words(why)).toBeVisible();
   fireEvent.click(removeKey());
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  expect(screen.getByRole('dialog', { name: 'Review changes' })).toHaveTextContent(why);
+  expect(screen.getByRole('button', { name: 'Save' })).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 it('says the page is unsaved while the Data tab holds a change, though the Editor holds none', async () => {
@@ -190,7 +186,7 @@ it('reads a workload only, with the words why, for a person the cluster does not
   allows(false);
   present(record('k8s:apps/deployments', { metadata: { name: 'api', namespace: 'shop' } }));
   const first = await open('deployment', { namespace: 'shop', name: 'api' });
-  expect(await screen.findByText('The cluster does not let you update this object.', { selector: 'p, p *' })).toBeVisible();
+  expect(await screen.findByText('The cluster does not let you update this object.', { selector: '[data-ov-part="message"]' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Deployment YAML · api' })).toHaveAttribute('readonly');
   first.unmount();
   allows(true);
@@ -208,8 +204,10 @@ it('shows a Secret without its values, read-only, and sends nothing', async () =
   expect(source.value).toContain('kind: Secret');
   expect(source.value).toContain('password: "<hidden: 19 bytes>"');
   expect(source).toHaveAttribute('readonly');
-  expect(screen.getByText('Values are not in this YAML. Read and change them in the Data tab.', { selector: 'p, p *' })).toBeVisible();
-  fireEvent.click(save());
+  expect(screen.getByText('Values are not in this YAML. Read and change them in the Data tab.', { selector: '[data-ov-part="message"]' })).toBeVisible();
+  // A document that is never saved has no commands, and no key saves it.
+  expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+  fireEvent.keyDown(source, { key: 's', ctrlKey: true });
   expect(hostSupport.runAction).not.toHaveBeenCalled();
 });
 

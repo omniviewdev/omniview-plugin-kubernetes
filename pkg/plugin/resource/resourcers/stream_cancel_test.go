@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/kubernetes/fake"
 	ktesting "k8s.io/client-go/testing"
@@ -51,7 +52,7 @@ func restartStreamCases() []restartStreamCase {
 	}
 }
 
-// cluster is a fake cluster that holds the workload and its pods, as the real one does: the rollout asks it for the workload once a second (a refresh, for the case that pod
+// cluster is a fake cluster that holds the workload and its pods, as the real one does: the rollout asks it for the workload now and then (a refresh, for the case that pod
 // changes leave the workload's own status as it was), and a cluster without the workload would answer NotFound and end the stream with that, if a round were slow enough for the
 // refresh to come. The workload held is the incomplete one the patch returns, so that a refresh reports progress at most, never completion. refreshes counts the refreshes.
 func (tc restartStreamCase) cluster() (client *fake.Clientset, refreshes *atomic.Int32) {
@@ -132,7 +133,7 @@ func TestRestartStreamsReportTheContextErrorWhenTheContextEndsWithTheirObservati
 				watcher.Modify(tc.object.DeepCopyObject()) // the first observation is reported as progress
 				expectEvent(t, events, sdkaction.EventProgress)
 				armed.Store(true)
-				watcher.Modify(tc.object.DeepCopyObject()) // the next has nothing new to report: the stream goes back to its select
+				watcher.Modify(tc.changed()) // the next has nothing new to report: the stream goes back to its select
 				select {
 				case err := <-done:
 					require.ErrorIs(t, err, context.Canceled, "round %d: a cancelled restart must report its context's error, not that its watch closed; it reported %v", round, err)
@@ -164,8 +165,29 @@ func TestRestartObservationDeadlineLeavesOutcomeUnknown(t *testing.T) {
 	}
 }
 
-// The other side of the same select: a watch that really ends, with the context alive, is still reported as a watch that closed, not hidden behind the context.
-func TestRestartStreamsStillReportAWatchThatEndsWhileTheContextLives(t *testing.T) {
+// changed is the workload of the case in another version that says the same.
+func (tc restartStreamCase) changed() runtime.Object {
+	object := tc.object.DeepCopyObject()
+	object.(metav1.Object).SetResourceVersion("43")
+	return object
+}
+
+// complete is the workload of the case once its restart is through.
+func (tc restartStreamCase) complete() runtime.Object {
+	object := tc.object.DeepCopyObject()
+	switch object := object.(type) {
+	case *appsv1.Deployment:
+		object.Status.UpdatedReplicas, object.Status.AvailableReplicas = 3, 3
+	case *appsv1.StatefulSet:
+		object.Status.UpdatedReplicas, object.Status.ReadyReplicas, object.Status.CurrentRevision = 3, 3, "new"
+	case *appsv1.DaemonSet:
+		object.Status.UpdatedNumberScheduled, object.Status.NumberReady, object.Status.NumberAvailable = 3, 3, 3
+	}
+	return object
+}
+
+// An API server ends every watch after a while. The rollout goes on, and the refresh sees how it ends.
+func TestRestartStreamsGoOnWhenTheirWatchEnds(t *testing.T) {
 	for _, tc := range restartStreamCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			client, _ := tc.cluster()
@@ -173,15 +195,16 @@ func TestRestartStreamsStillReportAWatchThatEndsWhileTheContextLives(t *testing.
 			defer cancel()
 			watcher, events, done := tc.startRestart(t, ctx, client)
 			watcher.Stop()
+			require.NoError(t, client.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: tc.name}, tc.complete(), "default"))
 			select {
 			case err := <-done:
 				require.NoError(t, err)
-				expectEvent(t, events, sdkaction.EventUnknown)
+				expectEvent(t, events, sdkaction.EventProgress)
+				expectEvent(t, events, sdkaction.EventComplete)
 				require.Empty(t, events)
-				require.NoError(t, ctx.Err(), "the context is alive: the watch is what ended")
 				requireSingleRestartPatch(t, client, tc.name)
 			case <-time.After(5 * time.Second):
-				t.Fatal("the stream did not end when its watch did")
+				t.Fatal("the stream did not see the end of the rollout")
 			}
 		})
 	}
@@ -212,6 +235,7 @@ func TestRestartStreamsGoOnThroughTheRefreshOfTheirObservations(t *testing.T) {
 					cancel()
 				} else {
 					watcher.Stop()
+					require.NoError(t, client.Tracker().Update(schema.GroupVersionResource{Group: "apps", Version: "v1", Resource: tc.name}, tc.complete(), "default"))
 				}
 				select {
 				case err := <-done:
@@ -219,7 +243,8 @@ func TestRestartStreamsGoOnThroughTheRefreshOfTheirObservations(t *testing.T) {
 						require.ErrorIs(t, err, context.Canceled)
 					} else {
 						require.NoError(t, err)
-						expectEvent(t, events, sdkaction.EventUnknown)
+						expectEvent(t, events, sdkaction.EventProgress)
+						expectEvent(t, events, sdkaction.EventComplete)
 						require.Empty(t, events)
 					}
 				case <-time.After(5 * time.Second):

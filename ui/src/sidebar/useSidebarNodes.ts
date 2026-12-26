@@ -3,7 +3,7 @@ import { useResourceTypes } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { homeIn, useChosenConnection } from '../connection';
-import { HELM_GROUP, helmGroup, useHasPane, useHelm, useOpenRelease } from '../helm';
+import { HELM_GROUP, helmGroup, isPluginPage, useHasPane, useHelm, useOpenRelease } from '../helm';
 import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { rowsOf } from '../landing/model';
@@ -19,6 +19,8 @@ import { ALL_NAMESPACES } from './scope';
 import { useNamespaceScope } from './useNamespaceScope';
 import { useSidebarCounts } from './useSidebarCounts';
 
+const nothingChosen: SidebarContextV1['route']['params'] = {};
+
 /**
  * The sidebar's data hook (the contribution contract's `useNodes`). The host calls it with the context every hook of the plugin gets, the groups of the tree that are open on screen and the plugin's connections, and draws
  * what it answers in place of the skeleton.
@@ -32,7 +34,7 @@ import { useSidebarCounts } from './useSidebarCounts';
  * drawn from the connections, what the person pinned, opened lately and gave a color (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
  */
 export function useSidebarNodes({ plugin, route, connections, open, scope: selection }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
-  const landing = isLandingPage(route.page);
+  const own = isLandingPage(route.page), landing = own || isPluginPage(route.page);
   const { chosen } = useChosenConnection(plugin, route.connection);
   const connection = landing ? undefined : chosen?.id;
   const scope = useNamespaceScope(selection) ?? ALL_NAMESPACES;
@@ -47,7 +49,8 @@ export function useSidebarNodes({ plugin, route, connections, open, scope: selec
   const served = useMemo(() => catalog && new Set(catalog.map(({ type }) => type)), [catalog]);
   const known = connection !== undefined;
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
-  const { params } = route;
+  // The search and the filters of a page of Helm are not those of the list of the connections.
+  const params = own ? route.params : nothingChosen;
   // What the person pinned, filed, opened, saved as a view and gave a color or tags is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
   const pins = useOrganization(plugin, landing)?.pins;
   const folders = useFolders(plugin, landing)?.folders;

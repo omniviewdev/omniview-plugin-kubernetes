@@ -141,11 +141,15 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 		defer close(done)
 		sent := false
 		err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
+			if req.follows() && req.resume != nil && k.gets.held(holdKey(req), k.clock.Now()) {
+				return errAnotherContainer // tried again later, or replaced by the next container once the pod watch tells of it
+			}
 			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req)).Stream(nativeCtx)
 			if err != nil {
 				return err
 			}
-			if _, err := stillNamed(nativeCtx, client, req); err != nil {
+			pod, err := stillNamed(nativeCtx, client, req)
+			if err != nil {
 				_ = body.Close()
 				return err
 			}
@@ -153,7 +157,7 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			switch {
 			case req.follows():
 				follow := &containerFollow{k: k, log: log, ctx: nativeCtx, stop: r.stop, client: client, req: req, attach: r.attach}
-				if r.body, err = follow.opened(body); err != nil {
+				if r.body, err = follow.opened(body, pod); err != nil {
 					return err
 				}
 				r.reader = follow

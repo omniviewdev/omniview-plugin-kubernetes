@@ -2,6 +2,7 @@ package operate
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,13 +33,15 @@ func (x *execution) goBack(settled bool) (how, why string) {
 	}
 	x.change(func() { x.phase = rollingBack })
 	p, text := x.planBack()
-	if stop := x.stoppedBy(); stop != nil {
-		return stopped, "Stopped."
+	if x.wakes() != nil {
+		return x.notUndone()
 	}
 	if text != "" {
 		return refused, text
 	}
 	back := newRun(x.from, p)
+	back.sees, back.charts = x.sees, x.charts
+	back.home = back.origin("")
 	x.change(func() { x.undo = back })
 	x.onStop(func(why error) { back.stop(why) })
 	func() {
@@ -48,12 +51,14 @@ func (x *execution) goBack(settled bool) (how, why string) {
 	return "", ""
 }
 
+// elsewhere is why nothing is rolled back that another client changed.
+const elsewhere = "The release was changed by another client."
+
 func (x *execution) planBack() (*plan, string) {
-	const elsewhere = "The release was changed by another client."
 	ctx, cancel := context.WithTimeout(x.until, 3*time.Minute)
 	defer cancel()
 	options := x.plan.options
-	options.To, options.OnFailure, options.Strategy, options.Storage = x.plan.base.revision, Leave, "", x.plan.storage
+	options.To, options.OnFailure, options.Strategy, options.Storage, options.Note = x.plan.base.revision, Leave, "", x.plan.storage, "" // The note was about the upgrade.
 	w := &work{ctx: ctx, from: x.access.Looking(), key: x.Key, op: rollbacks, Options: options, hooked: hookedBy(x.Run), agreed: x.agreed()}
 	if err := w.do(false); err != nil {
 		return nil, explain(err, "the objects of the release").text
@@ -61,7 +66,7 @@ func (x *execution) planBack() (*plan, string) {
 	if w.headMark.revision != x.plan.result() || w.headMark.uid != string(x.record) || w.headMark.status != common.StatusFailed.String() || w.targetMark.uid != x.plan.base.uid || w.who != x.plan.who {
 		return nil, elsewhere
 	}
-	if !w.lost.in(x.plan.undone) {
+	if !w.lost.in(x.undoes()) {
 		return nil, "That would delete other data than the plan named. " + w.lost.said()
 	}
 	p, _ := x.from.keep(w)
@@ -77,10 +82,28 @@ func (x *execution) planBack() (*plan, string) {
 	return p, ""
 }
 
-// in says that somebody who accepted another loss accepted all of this one.
+// undoes is what the plan said that a rollback deletes, with the objects that this run made since.
+func (x *execution) undoes() loss {
+	out := x.plan.undone
+	out.uids = maps.Clone(out.uids)
+	for _, o := range x.plan.objects {
+		if x.at("apply:"+o.id).result == "created" {
+			out.is(o.id, o.who.uid)
+		}
+	}
+	return out
+}
+
+// in says that somebody who accepted another loss accepted all of this one. What was not there then has no uid yet: the
+// change makes it.
 func (l loss) in(accepted loss) bool {
 	missing := func(from []string) func(string) bool {
 		return func(it string) bool { return !slices.Contains(from, it) }
+	}
+	for id, uid := range l.uids {
+		if was := accepted.uids[id]; was != "" && was != uid {
+			return false
+		}
 	}
 	return !slices.ContainsFunc(l.ids, missing(accepted.ids)) && !slices.ContainsFunc(l.open, missing(accepted.open))
 }
@@ -155,12 +178,17 @@ func (w *work) goesBack() error {
 		}
 		for i, id := range more.ids {
 			w.undone.add(id, more.names[i])
+			w.undone.is(id, more.uids[id])
 		}
 		for _, words := range more.open {
 			w.undone.doubt("", words)
 		}
 	}
-	text := "When the upgrade fails after it changed something, it is stored as failed and rolled back to revision " + strconv.Itoa(w.baseMark.revision) + ", with every check of a rollback. A stop does not roll back."
+	if err := w.claimsNow(&w.undone); err != nil {
+		return err
+	}
+	text := "When the upgrade fails after it changed something, it is stored as failed and rolled back to revision " + strconv.Itoa(w.baseMark.revision) + ", with every check of a rollback. A stop does not roll back." +
+		" This choice is the yes to that. It covers the objects that this plan names, as they are now, and what the upgrade makes. It also covers objects and hooks that the API server does not try then. Another object of the same name, or more data, is not covered, and then nothing is rolled back."
 	if w.undone.some() {
 		text += " That deletes what the upgrade made. " + w.undone.said()
 	}

@@ -105,7 +105,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     know('kind-a', 'kind-b');
     const { result } = mount({ connection: 'kind-gone' });
     expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
-    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found', title: 'This connection is not in the kubeconfig any more. Choose another connection.' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -141,7 +141,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
 
     know('kind-a', 'kind-b');
     rerender(context());
-    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
     expect(result.current.record?.()).toBeUndefined();
 
     rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api', namespace: 'checkout', connection: idOf('kind-b') } }));
@@ -295,7 +295,6 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   it('says the cause itself for a failure the data layer classified, and offers a Retry that asks the read again', () => {
     for (const [kind, message] of [
       ['needs-sign-in', 'The connection needs you to sign in.'],
-      ['unreachable', 'The cluster did not answer.'],
     ] as const) {
       const failed = state({ state: { kind, message: 'raw detail' }, record: undefined });
       expect(failed).toEqual({ kind: 'failed', message, retry: expect.any(Function) });
@@ -304,7 +303,7 @@ describe('detailState: the object\'s page, in the words of the object', () => {
       }
     }
 
-    expect(retry).toHaveBeenCalledTimes(2);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('uses the runtime\'s words only for a failure it could not classify', () => {
@@ -318,8 +317,15 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   });
 
   it('keeps the object beside a failure that came after it', () => {
-    const after = state({ failure: { kind: 'unreachable', message: 'raw' } });
+    const after = state({ failure: { kind: 'unreachable' } });
     expect(after).toEqual({ kind: 'failed', message: 'The cluster did not answer.', retry: expect.any(Function) });
+  });
+
+  it('says of a silent server what the list says: the runtime\'s sentence, which names it and says since when', () => {
+    const message = 'dead-east does not answer since 14:05.';
+    const said = { kind: 'failed', message, retry: expect.any(Function) };
+    expect(state({ state: { kind: 'unreachable', message }, record: undefined })).toEqual(said);
+    expect(state({ failure: { kind: 'unreachable', message } })).toEqual(said);
   });
 });
 
@@ -383,7 +389,7 @@ describe('useKindDetailPage: what it hands the host', () => {
 
     know('kind-a', 'kind-b');
     rerender(context(route));
-    expect(result.current.source.view).toBeDefined();
+    expect(result.current.source.view).toBeUndefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
     expect(result.current.deleteGeneration).toBeUndefined();
   });
@@ -406,8 +412,8 @@ describe('useKindDetailPage: what it hands the host', () => {
 
     know('kind-a', 'kind-b');
     rerender(active);
-    expect(command()?.disabledReason).toBeDefined();
-    command()?.onSelect();
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
+    expect(command()).toBeUndefined();
     expect(deleteResources).not.toHaveBeenCalled();
 
     know('kind-a');
@@ -595,5 +601,23 @@ describe('useKindDetailPage: an object that is read and not followed', () => {
 
   it('says nothing of it for an object that is followed', () => {
     expect(said({ unfollowed: false, live: true })).toBeUndefined();
+  });
+});
+
+describe('useKindDetailPage: a route that names a connection which is not in the kubeconfig any more', () => {
+  it('reads nothing and says which one is gone, not that the object is', () => {
+    know('dev', 'kind-a');
+    const { result } = mount({ connection: 'prod-0123456789' });
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'prod is not in the kubeconfig any more. Choose another connection.', message: 'Nothing was read.' });
+  });
+});
+
+describe('useKindDetailPage: a route that names no connection, where there are several', () => {
+  it('reads none and asks for one', () => {
+    know('dev', 'kind-a');
+    const { result } = mount();
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'Choose a connection.', message: 'Nothing was read.' });
   });
 });

@@ -15,6 +15,8 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 // States of a run.
@@ -66,9 +68,9 @@ func (s step) answer() map[string]any {
 }
 
 type waiting struct {
-	what         string
-	objects      []string
-	since, until time.Time
+	what    string
+	objects []string
+	limit   limit.Limit
 }
 
 type outcome struct {
@@ -97,7 +99,10 @@ type Run struct {
 	steps          []step
 	waits          *waiting
 	started, over_ time.Time
-	outcome        *outcome
+	// looked is when somebody saw the run go on last, on the wall. slept says that it overslept.
+	looked  time.Time
+	slept   bool
+	outcome *outcome
 	// Why it stops, when that was asked, and what ends its waits.
 	why     error
 	asked   time.Time
@@ -117,6 +122,17 @@ type Run struct {
 	left []made_
 	// undo is the rollback that followed a failure. It never locks this run, so this one may ask it while it is locked.
 	undo *Run
+	// sees is the shared watches of the connection. rolls follows the Pods with them, and rollout is what it saw last.
+	sees cluster.Connection
+	keep func(name, address, chart, version string) (string, error) // host.Charts.KeepSource
+	// charts knows where charts come from. home is the source of the one that this run stores.
+	charts  host.Charts
+	home    host.Home
+	rolls   *rolls
+	rollout map[string]any
+	// logs are the last lines of what failed. Only Logs tells them. forgets says that no more are kept.
+	logs    []lastWords
+	forgets bool
 }
 
 // last is the part of the run that wrote the newest record.
@@ -130,7 +146,7 @@ func (r *Run) last() *Run {
 }
 
 func newRun(o *Operations, p *plan) *Run {
-	r := &Run{Key: p.key, id: rand.Text(), plan: p, from: o, done: make(chan struct{}), condition: checking, phase: atCheck, started: time.Now(), former: p.deployed.status}
+	r := &Run{Key: p.key, id: rand.Text(), plan: p, from: o, done: make(chan struct{}), condition: checking, phase: atCheck, started: time.Now(), looked: o.clock.Now(), former: p.deployed.status}
 	add := func(s step) { s.state = queued; r.steps = append(r.steps, s) }
 	add(step{id: atCheck, phase: atCheck, kind: "check"})
 	if p.newNamespace {
@@ -196,7 +212,10 @@ func (r *Run) end(id, state, result, text string) {
 	})
 }
 
-func (r *Run) await(w *waiting) { r.change(func() { r.waits = w }) }
+func (r *Run) await(w *waiting) {
+	_ = r.wakes() // The wait that ends here can be over for hours, and its own timer says no more than that it is.
+	r.change(func() { r.waits = w })
+}
 
 func (r *Run) state() string {
 	r.mu.Lock()
@@ -220,7 +239,9 @@ func (r *Run) stop(why error) bool {
 		return false
 	}
 	if r.why == nil {
-		r.why, r.asked = why, time.Now()
+		if r.why = why; why != errBySleep { // Nobody asked for that one.
+			r.asked = time.Now()
+		}
 		r.condition = stopping
 		for _, end := range r.closing {
 			end(why)
@@ -247,11 +268,74 @@ func (r *Run) stoppedBy() error {
 	return r.why
 }
 
+// overslept says that the time of the run passed while the computer slept: its wait is over for longer than a running
+// program needs to see it, or nobody looked at the run for as long as a wait can take. What it had to do was reviewed for
+// then and not for now. Each sleep counts alone.
+func (r *Run) overslept() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.from.clock.Now()
+	if w := r.waits; w != nil && w.limit.Late() || now.Sub(r.looked) >= max(r.plan.options.Timeout, limit.Lateness) {
+		r.slept = true
+	}
+	r.looked = now
+	return r.slept
+}
+
+// wakes ends a run that overslept, and answers why nothing more may start. It is asked before each write.
+func (r *Run) wakes() error {
+	if r.overslept() {
+		r.stop(errBySleep)
+	}
+	return r.stoppedBy()
+}
+
+// looksAwake ends the waits of a run that overslept soon after the computer woke up.
+func (r *Run) looksAwake(until context.Context) {
+	for sleep(until, time.Second) {
+		_ = r.wakes() // A stop ends the waits itself.
+	}
+}
+
+// toldStop is how a run ends that did not go on, with its code and why. Only what somebody asked for was stopped.
+func toldStop(why error) (state, code, text string) {
+	switch why {
+	case errBySleep:
+		return failed, "timedOut", "Timed out while the computer slept."
+	case errByClosing:
+		return stopped, "connectionClosed", "The connection was closed."
+	case errByOther:
+		return stopped, "takenOver", "Stopped in Omniview."
+	}
+	return stopped, "stoppedByPerson", "Stopped in Omniview."
+}
+
+// stoppedStep is the result of a step that was under way then.
+func (r *Run) stoppedStep() (result, text string) {
+	if r.stoppedBy() == errBySleep {
+		return timedOut, "Timed out while the computer slept."
+	}
+	return stopped, "It was stopped."
+}
+
+const notAlone = "The computer slept past the time of this run, so nothing more is changed without a person."
+
+// notUndone is why what follows a failure did not go on.
+func (r *Run) notUndone() (how, why string) {
+	if r.stoppedBy() == errBySleep {
+		return refused, notAlone
+	}
+	return stopped, "Stopped."
+}
+
 func (r *Run) finish(state, code, text string, notReady ...string) {
 	r.conclude(state, &outcome{code: code, text: text, notReady: notReady})
 }
 
 func (r *Run) conclude(state string, how *outcome) {
+	if r.rolls != nil {
+		r.rolls.end()
+	}
 	r.change(func() {
 		now := time.Now()
 		r.condition, r.over_, r.waits = state, now, nil
@@ -340,9 +424,54 @@ func (r *Run) lostData() []string {
 	return out
 }
 
+// stands is what became of the rollback after an upgrade that did not succeed, in the words of the page, and which
+// revisions there are now. Nothing is said of a release that another client took over.
+func (r *Run) stands() string {
+	how := r.outcome.rolledBack
+	if r.plan.op != upgrades || r.plan.options.OnFailure != RollBack || r.condition != failed && r.condition != stopped || r.outcome.code == "takenOver" {
+		return ""
+	}
+	last, why, theirs := r, r.outcome.reason, r.outcome.reason == elsewhere
+	if r.undo != nil {
+		r.undo.mu.Lock()
+		defer r.undo.mu.Unlock()
+		last, how, why = r.undo, r.undo.condition, ""
+		if r.undo.outcome != nil {
+			why, theirs = r.undo.outcome.text, r.undo.outcome.code == "takenOver"
+		}
+	}
+	said := ""
+	switch how {
+	case succeeded:
+		return " " + why
+	case failed, refused:
+		said = " Rollback " + how + ". " + why
+	case stopped:
+		said = " Rollback stopped."
+	case unknown:
+		return " Rollback result unknown. " + why
+	default:
+		if said = " No rollback."; r.condition == failed {
+			said = " Rollback not needed."
+		}
+	}
+	if theirs {
+		return said // Its revisions are not those that were seen here.
+	}
+	return said + last.revisions()
+}
+
+// revisions says how the new revision and the deployed one are stored, as far as that was seen.
+func (r *Run) revisions() string {
+	if r.status == "" || r.status == unknown || r.former == "" || r.plan.deployed.revision == 0 {
+		return ""
+	}
+	return " r" + strconv.Itoa(r.plan.result()) + " " + r.status + ", r" + strconv.Itoa(r.plan.deployed.revision) + " " + r.former + "."
+}
+
 func (r *Run) sentence() string {
 	if r.outcome != nil {
-		return r.outcome.text
+		return r.outcome.text + r.stands()
 	}
 	switch {
 	case r.phase == rollingBack && r.undo != nil:
@@ -355,7 +484,7 @@ func (r *Run) sentence() string {
 	case r.phase == rollingBack:
 		return "The " + r.plan.op.name + " failed. Checking whether it can be rolled back."
 	case r.waits != nil && r.waits.what == "deletion" && r.phase == atWait && r.condition != stopping:
-		return "Waiting until " + count(len(r.waits.objects), "object") + " are gone."
+		return "Waiting until " + count(len(r.waits.objects), "object") + number(len(r.waits.objects), " is gone.", " are gone.")
 	case r.phase == uninstalling:
 		return "The install failed. Uninstalling what it made."
 	case r.waits != nil && r.waits.what == "definitions" && r.condition != stopping:
@@ -363,7 +492,7 @@ func (r *Run) sentence() string {
 	case r.condition == stopping:
 		return "Stopping. No further change starts. A request that is on its way is awaited."
 	case r.waits != nil && r.waits.what == "workloads":
-		return "Waiting until " + count(len(r.waits.objects), "object") + " are ready."
+		return "Waiting until " + count(len(r.waits.objects), "object") + number(len(r.waits.objects), " is ready.", " are ready.")
 	case r.waits != nil && r.waits.what == "deletion":
 		return "Waiting until the object of an earlier hook is gone."
 	}
@@ -411,12 +540,15 @@ func (r *Run) Object() map[string]any {
 		"from": int64(p.head.revision), "result": int64(p.result()), "options": p.options.answer(), "storage": p.storage,
 		"started": stamp(r.started), "ended": stamp(r.over_), "steps": steps, "waiting": nil, "outcome": nil,
 		"stop":   map[string]any{"possible": possible, "requested": stamp(r.asked), "reason": why},
-		"record": nil,
+		"record": nil, "rollout": nil, "look": p.about.look(),
+	}
+	if r.rollout != nil {
+		out["rollout"] = r.rollout
 	}
 	switch p.op {
 	case upgrades:
 		out["base"], out["rollback"] = int64(p.base.revision), nil
-		out["chart"] = map[string]any{"name": p.chart.Name, "from": p.chart.from.version, "to": p.chart.Version}
+		out["chart"] = map[string]any{"name": p.chart.Name, "from": p.chart.from.version, "to": p.chart.Version, "origin": p.chart.origin}
 		if r.undo != nil {
 			out["rollback"] = r.undo.Object()
 		}
@@ -424,7 +556,7 @@ func (r *Run) Object() map[string]any {
 		out["to"] = int64(p.options.To)
 	}
 	if w := r.waits; w != nil {
-		out["waiting"] = map[string]any{"what": w.what, "objects": manifests.List(w.objects), "since": stamp(w.since), "until": stamp(w.until)}
+		out["waiting"] = map[string]any{"what": w.what, "objects": manifests.List(w.objects), "since": stamp(w.limit.Since()), "until": stamp(w.limit.Until())}
 	}
 	if r.status != "" {
 		var former any

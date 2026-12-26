@@ -120,6 +120,8 @@ export function listDefinition<TRow extends KindRow>(
     // Selection and menu commands name the displayed row without looking up its record.
     rowLabel,
     ...(kind.list.rowMenu === undefined ? {} : { rowMenu: kind.list.rowMenu }),
+    // A host that knows the contract's `rowActions` offers them as buttons; the runtime this builds against does not name it yet.
+    ...(kind.list.rowActions === undefined ? {} : { rowActions: kind.list.rowActions }),
     ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
     // A kind that says which tabs its page places is one a row's menu can open a tab of.
     ...(kind.detail?.tabPoints === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),

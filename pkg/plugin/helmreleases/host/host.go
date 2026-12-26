@@ -30,6 +30,8 @@ type Facts interface {
 	Keep(record []byte, objects []manifests.Entry) any
 	// Derive answers the facts of a release from what was kept, with the kinds that the cluster serves now.
 	Derive(kept any, release resource.ResourceReference) *resource.DerivedFacts
+	// Look answers what may be told on of the icon and the sources that a chart declares: nothing that could hold a login.
+	Look(icon string, sources []string) (string, []string)
 }
 
 // Access is the login of the connection for work that outlives one request: its transport has no limit for a body or a time.
@@ -48,7 +50,15 @@ type Operator interface {
 }
 
 // ChartRef names one version of a chart: of a configured repository, or of a registry (oci://host/path).
-type ChartRef struct{ Repository, Chart, Reference, Version string }
+type ChartRef struct {
+	Repository, Chart, Reference, Version string
+	// Mark tells which address the repository had when it was chosen. Another repository can take the name.
+	Mark string
+	// Digest is what the package has to be, when a person states it or looked at it. The plan compares it.
+	Digest string
+	// Hub says that Repository is the name of one on Artifact Hub.
+	Hub bool
+}
 
 // Package is a chart as its source gave it.
 type Package struct {
@@ -58,15 +68,31 @@ type Package struct {
 	// Digest is the one that the source states of the package (sha256:…), or empty when it states none. ManifestDigest is
 	// what names the version in a registry.
 	Digest, ManifestDigest string
-	// Signature is "unsigned" when the source has no provenance file of Helm, "notVerified" when it has one, and
-	// "notChecked" when nobody could look.
+	// Signature is "notVerified" when the source has a provenance file of Helm for the package, and "unsigned" when a
+	// repository over HTTP answered that it has none. Everything else is "notChecked", also a registry without one: it
+	// often holds signatures of Cosign or Notation.
 	Signature string
+	// Repository is the address of the repository of a chart of Artifact Hub. No source has it yet.
+	Repository string
 }
+
+// Home is a source by its id, and by a mark that tells its address from another one under the same name. It is empty for a
+// chart of no source.
+type Home struct{ ID, Mark string }
 
 // Charts fetches charts with the logins that the Helm client of this machine has. No login is in an answer or an error.
 // An error that is an sdk error can be printed.
 type Charts interface {
 	Chart(ctx context.Context, ref ChartRef) (Package, error)
+	// KeepSource puts the repository of a chart of Artifact Hub into the list of sources, once its install starts.
+	// It answers the id of the source.
+	KeepSource(name, address, chart, version string) (id string, _ error)
+	// Home answers the source that a chart comes from. kept is what KeepSource answered of one of Artifact Hub.
+	Home(ref ChartRef, kept string) Home
+	// TookFrom remembers the source of a revision, by the uid of the object that holds its record. Origin answers it, or
+	// nothing for one that Omniview did not make.
+	TookFrom(revision int, uid string, home Home)
+	Origin(revision int, uid string) Home
 }
 
 // Connection is one login to one cluster.

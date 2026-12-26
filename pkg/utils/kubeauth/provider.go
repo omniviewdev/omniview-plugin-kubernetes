@@ -97,6 +97,8 @@ type KubeClientBundle struct {
 	StreamingHTTPClient *http.Client
 	// Metadata shares the authenticated streaming transport in resource bundles.
 	Metadata metadata.Interface
+	// WriteRefusal is what GuardWrites was given.
+	WriteRefusal func() error
 }
 
 // LoadKubeClients loads the various clients necessary to interact with the api, given a kubeconfig path and

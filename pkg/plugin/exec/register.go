@@ -47,7 +47,7 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 		Plugin:               pluginid.ResourceProvider,
 		Resource:             "k8s:/pods",
 		TTYHandler:           podSessionHandler(borrow),
-		NativeCommandHandler: podNativeCommand,
+		NativeCommandHandler: podNativeCommand(borrow),
 		HandlesResize:        true,
 		DefaultCommand:       podShellCommand(),
 		TargetBuilder: sdkaction.TargetBuilder{
@@ -92,6 +92,9 @@ func podHandlerWithProvider(
 	diagnostic.stage, diagnostic.operation = "execution", "client"
 	clients, err := provider(ctx)
 	if err != nil {
+		if refusedMoved(err) {
+			return err
+		}
 		return remoteerr.Sanitize("load kubernetes client", err)
 	}
 

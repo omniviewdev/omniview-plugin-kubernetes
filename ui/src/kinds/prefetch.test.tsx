@@ -190,3 +190,9 @@ describe('the page of one object read ahead', () => {
     expect(connect).not.toHaveBeenCalled();
   });
 });
+
+it('reads ahead in no other connection for a link to one which is not in the kubeconfig any more', () => {
+  renderHook(() => { usePrefetchKind(podDefinition, { ...context(), route: { page: 'pods', connection: 'prod-0123456789', params: {} } }); });
+  expect(readiness.mock.calls.map(([options]) => options.connectionID).filter((id) => id !== undefined && id !== '')).toEqual([]);
+  expect(bindings.mock.calls.flatMap(([binding]) => (binding === undefined ? [] : [binding]))).toEqual([]);
+});

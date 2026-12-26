@@ -61,7 +61,7 @@ export function deploymentDetail(host: HostRecord): DeploymentDetail {
 
 /**
  * The Replicas row of the Details card, which was the line that led the first screen (design 12 FS1): `3/3 ready · up to date`, without the state (the chip says it). The ready count is the list's own (ready over what is wanted). The
- * second part is the mock's, with the API's number where the mock computes one: `1 unavailable` is `status.unavailableReplicas`, as `kubectl describe` prints it. A status that describes an older spec than the
+ * second part is the mock's, with the API's number where the mock computes one: `1 unavailable` is `status.unavailableReplicas`, as `kubectl describe` prints it, and it is left out where the ready count says it already. A status that describes an older spec than the
  * object holds (`statusBehind`) says no count of Pods up to date, which would be against the older template; a pause and the Pods that are unavailable are facts of now and are said as before. A Deployment
  * that says no replica count, or has no status, has no row: no figure is made up.
  */
@@ -72,13 +72,20 @@ function replicasOf({ ready, updated }: DeploymentRow, { metadata, spec, status 
 
   const unavailable = status?.unavailableReplicas ?? 0;
   const older = statusBehind(metadata.generation, status?.observedGeneration);
-  const behind =
-    spec.paused === true ? 'rollout paused' : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATING : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
-  return `${ready.ready}/${ready.total} ready · ${behind}`;
+  // Where the Pods that are unavailable are the ones the ready count lacks, naming them again says nothing more; a rollout that is stuck beside ready Pods lacks none.
+  const counted = unavailable > 0 && unavailable === ready.total - ready.ready;
+  const behind = spec.paused === true ? 'rollout paused' : counted ? undefined : unavailable > 0 ? `${unavailable} unavailable` : older ? UPDATING : (updated ?? 0) < ready.total ? `${updated ?? 0} up to date` : 'up to date';
+  return `${ready.ready}/${ready.total} ready${behind === undefined ? '' : ` · ${behind}`}`;
 }
 
 const REVISION = 'deployment.kubernetes.io/revision';
 const CHANGE_CAUSE = 'kubernetes.io/change-cause';
+
+/** The conditions that may be faults. A pause is the person's choice, and a rollout that still goes on is not available yet as it should not be. */
+export function deploymentFaults(conditions: readonly ConditionInput[] | undefined): readonly ConditionInput[] | undefined {
+  const rolling = conditions?.some(({ type, status, reason }) => type === 'Progressing' && status === 'True' && reason !== 'NewReplicaSetAvailable') === true;
+  return conditions?.filter(({ type, reason }) => reason !== 'DeploymentPaused' && !(rolling && type === 'Available'));
+}
 
 export const deploymentOverview = overviewModel((host, resolve): KindOverview => {
   const row = deploymentRow(host);

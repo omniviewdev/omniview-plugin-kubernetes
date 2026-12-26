@@ -2,8 +2,10 @@ package helmreleases
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -17,10 +19,13 @@ import (
 const (
 	compareAction  = "helm.release.compare"
 	manifestAction = "helm.release.manifest"
+	healthAction   = "helm.releases.health"
 )
 
 // IsAction says that the module answers an action, and not the code that it replaces.
-func IsAction(id string) bool { return id == compareAction || id == manifestAction || isChange(id) }
+func IsAction(id string) bool {
+	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || id == outsideAction || isChange(id)
+}
 
 // readActions answer questions that need more than an address: which revisions, and which object.
 // A stored revision does not change what it holds, so neither declares anything to follow.
@@ -33,7 +38,7 @@ func readActions() []sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
-	return []sdkaction.Descriptor{{
+	return []sdkaction.Descriptor{compareLive(), outsideWrites(), {
 		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
@@ -55,7 +60,41 @@ func readActions() []sdkaction.Descriptor {
 			Required:             []string{"revision", "apiVersion", "kind", "name"},
 			AdditionalProperties: &never,
 		}.Ptr(),
+	}, affectedDescriptor(), {
+		ID: healthAction, Group: "inspection", Order: 110, Label: "Check health", Description: "Read the workloads of all releases once. Nothing is followed.",
+		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
 	}}
+}
+
+// checkHealth reads the workloads of the releases in a scope once, for a page of many clusters that follows none.
+func checkHealth(ctx context.Context, c *Client, target *resource.TypeActionTarget) (resource.Value, error) {
+	if target == nil {
+		return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about all releases.")
+	}
+	if err := resource.ValidateScope(target.Scope); err != nil {
+		return resource.Value{}, err
+	}
+	scopes, err := scopesOf(target.Scope)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	rows, denied, err := selectedReleases(ctx, c.reader, resource.ReadTarget{Scope: target.Scope, Representation: releaseFormat.ID}, false)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	health, silent, err := c.reader.Check(ctx, rows, slices.ContainsFunc(scopes, func(s releases.Scope) bool { return s.Namespace == "" }))
+	if err != nil {
+		return resource.Value{}, err
+	}
+	items := make([]any, 0, len(rows))
+	for _, row := range rows {
+		if found := health[releases.Key{Namespace: row.Namespace, Name: row.Name}]; found != nil {
+			items = append(items, map[string]any{"namespace": row.Namespace, "name": row.Name, "revision": row.Revision, "health": found})
+		}
+	}
+	return resource.ValueFromNative(map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "releases": items, "missed": denied, "silent": manifests.List(silent)})
 }
 
 // namespaceOf answers the one namespace that a type action names.
@@ -107,10 +146,17 @@ func streamAction(ctx context.Context, c *Client, req resource.ActionRequest, ou
 		of, _ := given["release"].(string)
 		k.Name, _ = strings.CutPrefix(of, k.Namespace+"/")
 	}
-	return c.operations.Stream(ctx, c.from, k, given, req.Action, out)
+	at := operate.Place{ResourceAddress: req.Reference.Address, Route: req.Route, Representation: releaseFormat.ID}
+	if of := req.TypeTarget; of != nil {
+		at.ResourceAddress = resource.ResourceAddress{Provider: of.Provider, Authority: of.Authority, Type: of.Type, ID: k.Name, Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: k.Namespace}}}
+	}
+	return c.operations.Stream(ctx, c.from, k, given, req.Action, at, out)
 }
 
 func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
+	if req.Action == healthAction {
+		return checkHealth(ctx, c, req.TypeTarget)
+	}
 	k, err := targetOf(req)
 	if err != nil {
 		return resource.Value{}, err
@@ -152,6 +198,14 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 			return resource.Value{}, err
 		}
 		answer = comparison.Object()
+	case liveAction:
+		if answer, err = c.operations.CompareLive(ctx, c.from, k, number("revision"), req.Input.Map["storage"].String); err != nil {
+			return resource.Value{}, err
+		}
+	case outsideAction:
+		if answer, err = c.operations.Outside(ctx, c.from, k, number("revision"), req.Input.Map["storage"].String); err != nil {
+			return resource.Value{}, err
+		}
 	case manifestAction:
 		in := req.Input.Map
 		object := manifests.Object{APIVersion: in["apiVersion"].String, Kind: in["kind"].String, Name: in["name"].String, Namespace: in["namespace"].String}
@@ -160,6 +214,11 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 			return resource.Value{}, err
 		}
 		answer = masked.Fields()
+	case affectedAction:
+		var err error
+		if answer, err = c.operations.Affected(ctx, c.from, k, req.Input.Map["plan"].String); err != nil {
+			return resource.Value{}, err
+		}
 	default:
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Helm has no such action.")
 	}

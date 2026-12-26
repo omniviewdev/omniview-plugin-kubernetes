@@ -1,16 +1,20 @@
 package operate
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 )
 
 const (
@@ -56,7 +60,10 @@ func installOptions() Options {
 
 func (l *installLab) plans(o Options, values string) map[string]any {
 	l.t.Helper()
-	answer, err := l.PlanInstall(l.t.Context(), l.api, shop, o, ofRepository(values))
+	plan := func(o Options) (map[string]any, error) {
+		return l.PlanInstall(l.t.Context(), l.api, shop, o, ofRepository(values))
+	}
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -107,6 +114,7 @@ func TestAnInstallDoesWhatItsPlanSays(t *testing.T) {
 			expect(t, l.wrote(), []string(nil))
 			expect(t, plan["counts"], map[string]any{create: int64(3), existing: int64(0), unknown: int64(0)})
 			expect(t, plan["summary"], "Installs web 2.0.0 as web in shop. Creates 3, runs 2 hooks.")
+			expect(t, plan["execute"].(map[string]any)["input"].(map[string]any)["source"], "lab")
 			expect(t, plan["notes"], "Open it at <hidden>.")
 			expect(t, []any{plan["head"], plan["base"], plan["taken"], plan["result"]}, []any{nil, nil, nil, int64(1)})
 			l.ends("Complete")
@@ -282,7 +290,7 @@ func TestTheDefinitionsOfAnInstall(t *testing.T) {
 		o.OnFailure = Uninstall
 		plan := l.plans(o, "")
 		expect(t, stopped_(plan), []string{"deletesData"}) // Nobody knows what goes with a Widget.
-		o.DeletesData = true
+		o.Accept = []string{"deletesData"}
 		plan = l.plans(o, "")
 		l.ends("Failed")
 		run := l.does(plan)
@@ -432,7 +440,7 @@ func hardInstall(t *testing.T, fails bool) (*installLab, map[string]any) {
 	l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": freshHook, "web/crds/w.yaml": widgets, "web/templates/w.yaml": widget})
 	l.homeless()
 	o := installOptions()
-	o.New.CreateNamespace, o.OnFailure, o.DeletesData = true, Uninstall, true
+	o.New.CreateNamespace, o.OnFailure, o.Accept = true, Uninstall, []string{"deletesData"}
 	given := input(t, l.plans(o, ""))
 	l.reset()
 	if l.ends("Complete"); fails {
@@ -448,50 +456,115 @@ func hardInstall(t *testing.T, fails bool) (*installLab, map[string]any) {
 	return l, given
 }
 
-func TestAStopAtEveryRequestOfAnInstall(t *testing.T) {
-	onceConfined(t)
-	patiently(t, 200*time.Millisecond)
+func stopInstall(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hardInstall(t, fails)
-			var before []string
-			took := false
-			hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
-			_, _ = l.Install(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				if n < 40 {
-					t.Error("only", n, "requests")
+		first := 1
+		if fails { // Before the request that fails, a stop leaves nothing that the other half did not see.
+			first = numberOf(t, "create widgets one", func(t *testing.T) (lab, func()) {
+				l, given := hardInstall(t, true)
+				return l.lab, func() { _, _ = l.Install(t.Context(), l.api, shop, given); <-l.Run(shop).done }
+			})
+		}
+		for n, more := first, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hardInstall(t, fails)
+				var before []string
+				took := false
+				hit := l.nth(n, func(http.ResponseWriter, call) { took = l.Run(shop).stop(errByPerson); before = l.wrote() })
+				_, _ = l.Install(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					if n < 40 {
+						t.Error("only", n, "requests")
+					}
+					more = false
+					return
 				}
-				return false
-			}
-			time.Sleep(10 * time.Millisecond)
-			late := objectWrites(l.wrote()[len(before):])
-			if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
-				t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
-			}
-			l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+				time.Sleep(10 * time.Millisecond)
+				synctest.Wait() // The request that stopped it is over.
+				late := objectWrites(l.wrote()[len(before):])
+				if took && (len(late) > 1 || len(late) == 1 && late[0] != hit.Load()) {
+					t.Errorf("%d %s: written after the stop: %v", n, hit.Load(), late)
+				}
+				l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
 	}
 }
 
-func TestEveryAnswerOfAnInstallIsLostInTurn(t *testing.T) {
-	onceConfined(t)
-	patiently(t, 300*time.Millisecond)
+func loseInstall(t *testing.T) {
 	for _, fails := range []bool{false, true} {
-		atOnce(func(n int) bool {
-			l, given := hardInstall(t, fails)
-			var target atomic.Bool
-			hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
-			l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
-			_, _ = l.Install(t.Context(), l.api, shop, given)
-			<-l.Run(shop).done
-			if hit.Load() == nil {
-				return false
-			}
-			l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
-			return true
-		})
+		for n, more := 1, true; more; n++ {
+			synctest.Test(t, func(t *testing.T) {
+				l, given := hardInstall(t, fails)
+				var target atomic.Bool
+				hit := l.nth(n, func(_ http.ResponseWriter, it call) { target.Store(it.verb != "watch") })
+				l.lose = func(it call) bool { return it.String() == hit.Load() && target.CompareAndSwap(true, false) }
+				_, _ = l.Install(t.Context(), l.api, shop, given)
+				<-l.Run(shop).done
+				if hit.Load() == nil {
+					more = false
+					return
+				}
+				l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
+			})
+		}
+	}
+}
+
+// The repository of a chart of Artifact Hub becomes a source with the start of its install, and not with a look at it.
+func TestAnInstallFromArtifactHubKeepsItsSourceWhenItStarts(t *testing.T) {
+	ofHub := func(l *installLab) map[string]any {
+		give := l.charts
+		l.charts = func(ref host.ChartRef) (host.Package, error) {
+			expect(t, ref, host.ChartRef{Repository: "org", Chart: "web", Version: "2.0.0", Hub: true})
+			found, err := give(ref)
+			found.Repository = "https://charts.org.test"
+			return found, err
+		}
+		asked := Upgrade{Source: Source{Kind: FromHub, ChartRef: host.ChartRef{Repository: "org", Chart: "web", Version: "2.0.0"}}}
+		plan, err := l.PlanInstall(t.Context(), l.api, shop, installOptions(), asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, plan["chart"].(map[string]any)["source"], "hub")
+		return plan
+	}
+	l := newInstallLab(t, nil)
+	plan := ofHub(l)
+	expect(t, l.kept, []string(nil))
+
+	// Without its source nobody finds its next version, so nothing begins.
+	l.unkept = errors.New("the list cannot be written")
+	run := l.does(plan)
+	expect(t, []any{run["state"], outcomeOf(run)["code"]}, []any{refused, "sourceNotKept"})
+	expect(t, l.wrote(), []string(nil))
+
+	l = newInstallLab(t, nil) // The install fails, and the source stays.
+	plan = ofHub(l)
+	l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
+		if c.verb != "create" || c.resource != "configmaps" || c.dry {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	}
+	run = l.does(plan)
+	expect(t, run["state"] == succeeded, false)
+	expect(t, l.kept, []string{"org https://charts.org.test web 2.0.0"})
+	expect(t, l.originOf(1), "repo:org")
+
+	l = newInstallLab(t, nil) // Something else has the name since. The run is refused, and leaves nothing.
+	plan = ofHub(l)
+	l.record(1, common.StatusDeployed, second)
+	expect(t, l.does(plan)["state"], refused)
+	expect(t, l.kept, []string(nil))
+
+	l = newInstallLab(t, nil)
+	l.does(l.plans(installOptions(), ""))
+	expect(t, l.kept, []string(nil))
+	for _, name := range []string{"../x", "Org", ""} {
+		_, err := l.PlanInstall(t.Context(), l.api, shop, installOptions(), Upgrade{Source: Source{Kind: FromHub, ChartRef: host.ChartRef{Repository: name, Chart: "web", Version: "2.0.0"}}})
+		expect(t, sdk.ErrorCode(err), "INVALID_INPUT")
 	}
 }

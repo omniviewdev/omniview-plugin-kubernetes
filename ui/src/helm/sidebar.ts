@@ -1,6 +1,6 @@
 import type { ShellCount, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { useBinding, type DataState } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo, useState } from 'react';
+import { useBinding, visualSource, type DataState } from '@omniviewdev/runtime/ui/v2';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 
 import { useHeld, useHolding } from './held';
 import { MAX_NAMESPACE_READS, namespacesOf, type NamespaceScope } from './host';
@@ -33,23 +33,33 @@ function shownOf(wanting: readonly ReleaseRow[], open: ReleaseName | undefined) 
   return at < SHOWN ? wanting.slice(0, SHOWN) : [...wanting.slice(0, SHOWN - 1), wanting[at]];
 }
 
+/** The keys of the releases that look like something of their own. An entry has room for one key, and that of a release without a look is empty. */
+export type Looks = ReadonlySet<string>;
+const plain: Looks = new Set();
+export function useLooks({ wanting, going }: Told): Looks {
+  const keys = useMemo(() => [...wanting, ...going].flatMap(({ visual }) => visual ?? []), [wanting, going]);
+  const subscribe = useCallback((listener: () => void) => { const stops = keys.map(key => visualSource.subscribe(key, listener)); return () => { for (const stop of stops) stop(); }; }, [keys]);
+  const seen = useSyncExternalStore(subscribe, () => keys.filter(key => visualSource.get(key)).join('\n'));
+  return useMemo(() => seen ? new Set(seen.split('\n')) : plain, [seen]);
+}
+
 /** The releases with one word for their attention, as a group that is there only while it holds one. */
-function listed(id: string, label: string, icon: 'triangle-alert' | 'activity', rows: readonly ReleaseRow[], open: ReleaseName | undefined): readonly SidebarNodeV1[] {
+function listed(id: string, label: string, icon: 'triangle-alert' | 'activity', rows: readonly ReleaseRow[], open: ReleaseName | undefined, looks: Looks): readonly SidebarNodeV1[] {
   if (!rows.length) return [];
   return [{ id, label, icon, count: rows.length, expanded: true, children: [
     ...shownOf(rows, open).map((row): SidebarNodeV1 => {
       const { role, label: word } = faceOf(row);
-      return { id: `${id}:${row.namespace}/${row.name}`, label: row.name, icon: 'package', visual: RELEASE_VISUAL, ...releaseTarget(row), status: { role, label: word } };
+      return { id: `${id}:${row.namespace}/${row.name}`, label: row.name, icon: 'package', visual: row.visual && looks.has(row.visual) ? row.visual : RELEASE_VISUAL, ...releaseTarget(row), status: { role, label: word } };
     }),
     ...(rows.length > SHOWN ? [{ id: `${id}:all`, label: `Show all ${rows.length}`, icon: 'list-filter', page: RELEASES_PAGE, params: { attention: conditionOf(label) ?? '' } } satisfies SidebarNodeV1] : []),
   ] }];
 }
 
 /** What Helm has in the cluster that is open. `null` holds the slot of a count that nobody has yet. `open` is the release whose page is on screen. */
-export const clusterEntries = ({ count, wanting, going }: Told = nothing, open?: ReleaseName): readonly SidebarNodeV1[] => [
+export const clusterEntries = ({ count, wanting, going }: Told = nothing, open?: ReleaseName, looks: Looks = plain): readonly SidebarNodeV1[] => [
   { id: RELEASES_PAGE, label: 'Releases', icon: 'package', visual: RELEASE_VISUAL, count, keywords: ['helm', 'release', 'chart'] },
   // These come and go, so they stand last, the shorter lived one after the other, and move no other entry.
-  ...listed(ATTENTION, NEEDS_LOOK, 'triangle-alert', wanting, open), ...listed(RUNNING, GOING, 'activity', going, open),
+  ...listed(ATTENTION, NEEDS_LOOK, 'triangle-alert', wanting, open, looks), ...listed(RUNNING, GOING, 'activity', going, open, looks),
 ];
 
 /** The same as one group of the cluster's tree, for a host that has no place for a tree of Helm's own. */

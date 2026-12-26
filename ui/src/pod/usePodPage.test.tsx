@@ -114,7 +114,7 @@ describe('usePodPage: which Pod it reads, and where', () => {
     know('kind-a', 'kind-b');
     const { result } = mount({ connection: 'kind-gone' });
     expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
-    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found', title: 'This connection is not in the kubeconfig any more. Choose another connection.' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -173,7 +173,7 @@ describe('usePodPage: the scope lane is there from the first render', () => {
   });
 
   it('has the connection the page reads when the route names none, and a word for it while the connections are on their way, and when there are none', () => {
-    know('kind-a', 'kind-b');
+    know('kind-a');
     expect(lane(mount().result.current.scope)).toEqual(['Connection: kind-a', 'Namespaces: checkout']);
     cleanup();
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
@@ -187,7 +187,7 @@ describe('usePodPage: the scope lane is there from the first render', () => {
     know('kind-a', 'kind-b');
     expect(lane(mount({ connection: idOf('kind-b') }).result.current.scope)).toEqual(['Connection: kind-b', 'Namespaces: checkout']);
     cleanup();
-    expect(lane(mount({ connection: 'kind-b' }).result.current.scope)).toEqual(['Connection: None', 'Namespaces: checkout']);
+    expect(lane(mount({ connection: 'kind-b' }).result.current.scope)).toEqual(['Connection: Choose connection', 'Namespaces: checkout']);
     cleanup();
     connections.mockReturnValue({ connections: { data: undefined, isPending: true } } as never);
     const { result } = mount({ connection: idOf('kind-b') });
@@ -280,7 +280,7 @@ describe('usePodPage: the state of the page', () => {
   });
 
   it('does not show the runtime\'s text for a cause the data layer classified: it is fixed and generic, or the raw detail of a connection', () => {
-    expect(stateOf({ state: { kind: 'unreachable', message: 'resource operation failed' }, pod: undefined }).state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+    expect(stateOf({ state: { kind: 'unreachable', message: 'dead-east does not answer since 14:05.' }, pod: undefined }).state).toMatchObject({ kind: 'failed', message: 'dead-east does not answer since 14:05.' });
     expect(stateOf({ state: { kind: 'needs-sign-in', message: 'dial tcp 10.0.0.1:443: i/o timeout' }, pod: undefined }).state).toMatchObject({ kind: 'failed', message: 'The connection needs you to sign in.' });
   });
 
@@ -289,8 +289,8 @@ describe('usePodPage: the state of the page', () => {
   });
 
   it('keeps the view of the Pod beside a failure that came after it, and says the cause', () => {
-    const source = stateOf({ state: { kind: 'loaded' }, failure: { kind: 'unreachable', message: 'the cluster stopped answering' } });
-    expect(source.state).toMatchObject({ kind: 'failed', message: 'The cluster did not answer.' });
+    const source = stateOf({ state: { kind: 'loaded' }, failure: { kind: 'unreachable', message: 'dead-east does not answer since 14:05.' } });
+    expect(source.state).toMatchObject({ kind: 'failed', message: 'dead-east does not answer since 14:05.' });
     expect(source.view).toBeDefined();
     const unclassified = stateOf({ state: { kind: 'loaded' }, failure: { kind: 'failed', message: 'the watch broke' } });
     expect(unclassified.state).toMatchObject({ kind: 'failed', message: 'the watch broke' });
@@ -345,9 +345,9 @@ describe('usePodPage: the state of the page', () => {
     const command = () => result.current.source.view?.commands?.danger;
     know('kind-a', 'kind-b');
     rerender(active);
-    expect(command()?.disabledReason).toBeDefined();
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
+    expect(command()).toBeUndefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
-    act(() => command()?.onSelect());
     expect(deleteResources).not.toHaveBeenCalled();
 
     know('kind-a');
@@ -470,7 +470,7 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
   });
 
   it('names the connection as the scope lane does: the one the page reads, when the route names none', () => {
-    know('kind-a', 'kind-b');
+    know('kind-a');
     const { open, command } = pressed();
     command?.onSelect();
     expect(open.mock.calls[0]?.[0].scope).toBe('kind-a');
@@ -907,5 +907,49 @@ describe('podPage: what it contributes', () => {
     if (permissions?.kind !== 'custom') throw new Error('Expected a custom Permissions tab');
     render(permissions.content);
     expect(screen.getByText('Permissions unavailable')).toBeInTheDocument();
+  });
+});
+
+describe('usePodPage: a route that names a connection which is not in the kubeconfig any more', () => {
+  it('reads nothing and says which one is gone, not that the Pod is', () => {
+    know('dev', 'kind-a');
+    const { result } = mount({ connection: 'prod-0123456789' });
+    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'prod is not in the kubeconfig any more. Choose another connection.', message: 'Nothing was read.' });
+  });
+});
+
+describe('usePodPage: a route that names no connection, where there are several', () => {
+  it('reads none and asks for one', () => {
+    know('dev', 'kind-a');
+    const { result } = mount();
+    expect(usePod).toHaveBeenLastCalledWith(expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'Choose a connection.', message: 'Nothing was read.' });
+    expect(connect).not.toHaveBeenCalled();
+  });
+});
+
+describe('the crash row of the Pod page', () => {
+  it('says the last line the stopped container wrote, as the page of its workload does', () => {
+    const crashing = { name: 'app', ready: false, restartCount: 4, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 2 } } };
+    const record = { ...hostRecord({ ...object, status: { phase: 'Running', containerStatuses: [crashing] } }), route: { connection: idOf('kind-a') } };
+    let lines = ['panic: DATABASE_URL is not set', 'exit status 2'].map((text, seq) => ({ seq, text, source: '', origin: 'current' }));
+    openLogSession.mockReturnValue({
+      read: () => {
+        const taken = lines;
+        lines = [];
+        return { lines: taken, held: 0 };
+      },
+      subscribe: () => () => undefined,
+      close: async () => undefined,
+    } as never);
+    usePod.mockReturnValue(view({ pod: podDetail(record), record, currentRecord: record }));
+
+    const page = mount();
+
+    const overview = page.result.current.source.view?.tabs.overview;
+    const problem = (overview?.kind === 'overview' ? overview.sections.find((section) => section.id === 'problem') : undefined) as { rows: ReadonlyArray<{ readonly detail?: string }> };
+    expect(problem.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'app', detail: 'panic: DATABASE_URL is not set' }]);
+    expect(openLogSession.mock.calls.at(-1)![0]).toMatchObject({ follow: false, previous: true });
   });
 });

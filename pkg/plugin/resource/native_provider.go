@@ -12,6 +12,8 @@ import (
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -97,6 +99,7 @@ type kubernetesProvider struct {
 	helmTypes        []resourcev2.ResourceType
 	helmDefinitions  map[string]resourcev2.ResourceDefinition
 	helmAncillary    *helm.HelmAncillary
+	helmCharts       *helmcharts.Module
 	helmClients      helmClients
 	catalogChanges   catalogChanges
 	logger           *zap.SugaredLogger
@@ -143,6 +146,8 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		logger:          logger,
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
+	provider.helmCharts = helmcharts.New(chartRegistries, helmsources.OpenStore)
+	helm.ListVersions(provider.helmCharts.ListVersions)
 	controller, err := resourcev2.NewController(resourcev2.Config[clients.ClientSet]{
 		DynamicSources:          true,
 		DynamicStreamingActions: true,
@@ -153,6 +158,7 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 		Registrations:       append(provider.helmRegistrations(), auditRegistration()),
 		ResolveRegistration: provider.registration,
 		ConnectionActions:   &editorConnectionActions,
+		PluginActions:       provider.pluginActions(),
 		ErrorClassifier:     &kubeErrorClassifier{},
 		ConnectionMetadata:  provider.connectionMetadataFacts,
 		Lifecycle: &resourcev2.Lifecycle[clients.ClientSet]{
@@ -578,11 +584,12 @@ func (p *kubernetesProvider) checkConnection(ctx context.Context, connection typ
 	defer func() { identitySpan.End(trace.WithTimestamp(time.Now())) }()
 	identity, err := nativeClusterIdentity(checktrace.WithOperation(ctx), client.KubeClient)
 	if err != nil {
-		// An unreadable identity is reported as retryable and is never taken
-		// for a different one; only a UID that was read and differs resets.
+		// A transient failure is reported as retryable. An identity that cannot
+		// be read is unknown and never taken for a different one: only a UID
+		// that was read and differs resets.
 		return status, err
 	}
-	if identity == nil || hint.ID != *identity {
+	if identity != nil && hint.ID != *identity {
 		return status, resourcev2.NewError("RESET_REQUIRED", "Native Kubernetes backing identity changed; reconnect before acquiring resources")
 	}
 	return status, nil

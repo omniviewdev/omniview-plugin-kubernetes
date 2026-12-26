@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -34,7 +35,7 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 		Label: "Run Command",
 		Description: "Run one command in a pod container without a TTY and return stdout, stderr and exit code. " +
 			"Each stream is capped at 256 KiB. On timeout (default 30s, max 100s) the stream closes; the remote process may keep running.",
-		Icon:   "square-terminal",
+		Icon:   "zap",
 		Scope:  sdkaction.ScopeInstance,
 		Effect: sdkaction.EffectDestructive,
 		Group:  "access",
@@ -45,14 +46,17 @@ func podExecActionDescriptor() sdkaction.Descriptor {
 			Label:   "Run Command",
 		},
 		ParamsSchema: &sdkaction.Schema{
+			Description: "May keep running after the timeout.",
 			Properties: map[string]sdkaction.SchemaProperty{
-				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments; no shell is implied"},
-				"container": {Type: sdkaction.SchemaString, Description: "Container name; defaults to the pod's default container"},
+				"command":   {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "Program and arguments. No shell is implied."},
+				"container": {Type: sdkaction.SchemaString, Description: "The Pod's default container when none is named."},
 				"timeoutSeconds": {
 					Type:        sdkaction.SchemaInteger,
+					Title:       "Timeout (s)",
+					Default:     json.RawMessage(strconv.Itoa(podExecDefaultTimeoutSeconds)),
 					Minimum:     sdkaction.Number("1"),
 					Maximum:     sdkaction.Number(strconv.Itoa(podExecMaxTimeoutSeconds)),
-					Description: "Seconds before the stream is closed (default 30)",
+					Description: "Seconds before the stream is closed.",
 				},
 			},
 			Required:             []string{"command"},
@@ -201,6 +205,10 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	}
 	if client == nil || client.KubeClient == nil || client.RESTConfig == nil {
 		return resource.Value{}, resource.NewError("UNAVAILABLE", "Kubernetes client is required")
+	}
+	// The exec stream is not sent by the client that asks before each write.
+	if err := client.RefuseWrite(); err != nil {
+		return resource.Value{}, err
 	}
 	telemetry.stage, telemetry.operation = "fetching", "get_pod"
 	pod, err := client.KubeClient.CoreV1().Pods(namespace).Get(ctx, input.Reference.Address.ID, metav1.GetOptions{})

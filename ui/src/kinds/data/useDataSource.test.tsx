@@ -153,6 +153,8 @@ describe('dataSourceOf', () => {
     // The old draft is gone, and the tab is not drawn over it.
     expect(store.read()).toBeUndefined();
     expect(result.current.unsaved).toBe(false);
+    render(<>{(result.current as Run).source.view?.tabs.data?.content as never}</>);
+    expect(screen.getByText('Your edit was for the old object and is gone.')).toBeInTheDocument();
   });
 
   it('keeps a draft through a read that fails or is on its way again: only a withdrawal retires it', () => {

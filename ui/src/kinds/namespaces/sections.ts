@@ -8,7 +8,7 @@ import { bytesText } from '../fields';
 import { quantityOf } from '../quantity';
 
 import type { FailingWorkload, KindCount, LimitRange, NamespaceLimits, NamespaceSummary, PartState, Quota, QuotaResource } from './summary';
-import type { LimitsRead, SummaryRead, SummaryStanding } from './useNamespaceSummary';
+import type { LimitsRead, SummaryRead } from './useNamespaceSummary';
 
 // What the page of a Namespace says of what it holds, as typed sections of its Overview (`../detail/overview.ts`): the contents by kind, the workloads that need a look, each quota with what is used of it, and the limit ranges. Pure: the page's hook gives it what the
 // backend answered (`./summary.ts`) and the one generic view draws what it returns. Nothing is derived here from other objects; the figures are the backend's, and a part the user may not read, or that could not be read, says so in its own words and is never a zero.
@@ -18,7 +18,6 @@ const CONTENTS = 15;
 const ATTENTION = 16;
 const QUOTAS = 17;
 const LIMITS = 18;
-const FRESHNESS = 19;
 
 const say = (id: string, title: string, detail: string, meta?: Cell): DetailListRow => ({ id, title: { kind: 'text', text: title }, detail, ...(meta === undefined ? {} : { meta }) });
 
@@ -65,7 +64,6 @@ export function namespaceSections({ read, namespace, retry, resolve }: Namespace
     contentsSection(summary.counts, standing.exhaustive),
     attentionSection(summary, namespace, standing.exhaustive, resolve),
     ...limitsSections(limits, retry),
-    freshnessSection(standing),
   ];
   return sections.filter((section): section is DetailSection => section !== undefined);
 }
@@ -83,24 +81,6 @@ function limitsSections(limits: LimitsRead, retry: () => void): readonly DetailS
     case 'ready':
       return [...quotaSections(limits.limits.quotas), limitRangeSection(limits.limits.limitRanges)].filter((section): section is DetailSection => section !== undefined);
   }
-}
-
-/**
- * What of the answer is kept current and what is not, as a mark of its own: the counts and the workloads follow the objects of the Namespace when the host watches the kinds it counts, and are the cluster's word as of the last read when it does
- * not; the quotas and the limit ranges are never followed, so they are what the cluster said when the page opened or when a person last asked again. It says so and keeps no timer: a moment is an instant the page keeps current by its own clock.
- */
-function freshnessSection({ following, asOf }: SummaryStanding): DetailListSection {
-  const when: Cell | undefined = asOf === undefined ? undefined : { kind: 'age', at: asOf };
-  return {
-    kind: 'list',
-    id: 'freshness',
-    title: 'Last read',
-    priority: FRESHNESS,
-    rows: [
-      say('followed', 'Counts and workloads', following ? 'Kept current as objects in this Namespace change.' : 'Not kept current: this is what the cluster said at the last read. Refresh to read again.', when),
-      say('read', 'Quotas and limit ranges', 'Read when this page opened. Refresh to read them again.'),
-    ],
-  };
 }
 
 // --- the contents -----------------------------------------------------------------------------------------------------------------------------------------------------

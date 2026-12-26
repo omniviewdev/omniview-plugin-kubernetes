@@ -3,6 +3,7 @@ package logs
 import (
 	"io"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -45,13 +46,14 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	require.Equal(t, "reconnecting", logtest.StateName(state), "the source keeps its slot: it is not the end of the source")
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "and the waiting pod is not promoted into it")
 
-	// The back-off goes on: the source keeps trying and keeps its slot, and the Pod of a container that the watch says has exited is not asked about.
+	// The back-off goes on: the source keeps trying and keeps its slot. The watch may be late, so a try asks the Pod who has the name, once: the tries that
+	// follow bring nothing new and are not made until the back-off of that is over.
 	calls := len(r.api.calls())
 	for range 8 {
 		r.h.Advance(30 * time.Second)
 		r.h.WaitState(id, logsv2.StateReconnecting)
 	}
-	assert.Len(t, r.api.calls(), calls)
+	assert.LessOrEqual(t, len(r.api.calls()), calls+1)
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting))
 
 	// The kubelet starts the new container: a new log and a new ID, and the status says why the old one ended.
@@ -141,6 +143,7 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 		{"it exited with 0 and the pod restarts its containers whatever they exit with", testPod("web-1", exited("app", 0)), "app", true},
 		{"it waits to be started again in a back-off", testPod("web-1", crashLooping("app", "Error", 1)), "app", true},
 		{"a new container has replaced it", testPod("web-1", restarted("app", 2, "Error", 1)), "app", true},
+		{"a new container has replaced it and the log of the one before is gone: the gap is said", testPod("web-1", restarted("app", 2, "Error", 1)), "app", false},
 		{"it failed and the pod restarts the containers that fail", testPod("web-1", onFailure, exited("app", 1)), "app", true},
 		{"it succeeded and the pod restarts the containers that fail", testPod("web-1", onFailure, exited("app", 0)), "app", false},
 		{"it failed and the pod never restarts its containers", testPod("web-1", never, exited("app", 1)), "app", false},
@@ -167,7 +170,12 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 			if tc.pod != nil {
 				r.kubelet.setPod(tc.pod)
 			}
-			c.current.exit()
+			followed := c.current
+			// A container that has another under its name has a previous log, unless the case says it is gone.
+			if tc.name == "a new container has replaced it" {
+				r.kubelet.rotate(c)
+			}
+			followed.exit()
 
 			body, err := io.ReadAll(stream)
 
@@ -180,6 +188,9 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 				assert.Empty(t, coded.Message, "it carries its class and no text")
 			} else {
 				require.NoError(t, err, "the end of the stream is the end of the source")
+				if strings.HasSuffix(tc.name, "the gap is said") {
+					assert.Contains(t, string(body), lostText)
+				}
 			}
 			assert.LessOrEqual(t, len(r.kubelet.Gets()), 8, "the pod is read a bounded number of times")
 			require.NoError(t, stream.Close())

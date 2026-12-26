@@ -27,39 +27,37 @@
 }
 
 .footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  min-block-size: 40px;
-  gap: var(--ov-spacing-8);
   padding: var(--ov-spacing-4) var(--ov-spacing-8);
-  box-sizing: border-box;
   border-block-start: 1px solid var(--ov-border-subtle);
 }
 
-.outcome {
-  flex: 1 1 100%;
-  min-inline-size: 0;
-  margin: 0;
-  color: var(--ov-fg);
-  font-size: var(--ov-fs-12);
-  overflow-wrap: anywhere;
-}
-
 .feedback {
-  flex: 1 1 auto;
+  display: inline-flex;
   min-inline-size: 0;
 }
 
+/* The mark keeps its place while its word and its glyphs change: it starts where a box wide enough for "Saved" with a glyph starts. */
 .indicator {
+  --state-width: 7rem;
+
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-inline-size: var(--ov-control-height);
+  justify-content: flex-start;
+  min-inline-size: var(--state-width);
   min-block-size: var(--ov-control-height);
   gap: var(--ov-spacing-4);
   padding-inline: var(--ov-spacing-4);
   color: var(--ov-fg-muted);
+}
+
+@container workload-editor (max-width: 560px) {
+  .cue {
+    display: none;
+  }
+
+  .indicator {
+    --state-width: var(--ov-control-height);
+  }
 }
 
 .announcement {

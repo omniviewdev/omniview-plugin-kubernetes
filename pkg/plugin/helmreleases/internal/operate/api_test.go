@@ -2,6 +2,7 @@ package operate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -28,6 +30,7 @@ import (
 	jsonpatch "gopkg.in/evanphx/json-patch.v4"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -51,6 +54,9 @@ type api struct {
 	// deny refuses a permission.
 	deny func(verb, resource, name string) bool
 
+	// reviewed is told what is asked about a permission. It answers true when it answered itself.
+	reviewed func(w http.ResponseWriter, body string) bool
+
 	// login is who the API server takes the person for.
 	login string
 	// tape is every request that came, as the API server judges it.
@@ -64,8 +70,15 @@ type api struct {
 	// homes has it refuse an object whose namespace does not exist.
 	homes bool
 
+	// sees is the shared watches, for a test about Pods.
+	sees cluster.Connection
 	// charts is the source of charts.
 	charts func(host.ChartRef) (host.Package, error)
+	// kept are the sources that were kept, and unkept has that fail.
+	kept   []string
+	unkept error
+	// origins are the sources of revisions, by their number and the uid of their record.
+	origins map[string]host.Home
 
 	closed context.Context
 	close  context.CancelFunc
@@ -85,12 +98,16 @@ type call struct {
 func (c call) String() string { return strings.TrimSpace(c.verb + " " + c.resource + " " + c.name) }
 
 var served = map[string][]string{ // group version: kind resource
-	"v1":         {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts"},
-	"apps/v1":    {"Deployment deployments", "ReplicaSet replicasets", "StatefulSet statefulsets"},
-	"batch/v1":   {"Job jobs", "CronJob cronjobs"},
-	"db.test/v1": {"Database databases"},
+	"v1":             {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
+	"apps/v1":        {"Deployment deployments", "DaemonSet daemonsets", "ReplicaSet replicasets", "StatefulSet statefulsets"},
+	"batch/v1":       {"Job jobs", "CronJob cronjobs"},
+	"db.test/v1":     {"Database databases", "Database databases/status", "Plain plains"},
+	"autoscaling/v2": {"HorizontalPodAutoscaler horizontalpodautoscalers"},
 
 	"admissionregistration.k8s.io/v1": {"ValidatingWebhookConfiguration validatingwebhookconfigurations"},
+
+	"storage.k8s.io/v1":    {"StorageClass storageclasses"},
+	"networking.k8s.io/v1": {"IngressClass ingressclasses", "Ingress ingresses", "NetworkPolicy networkpolicies"},
 
 	"apiextensions.k8s.io/v1":      {"CustomResourceDefinition customresourcedefinitions"},
 	"rbac.authorization.k8s.io/v1": {"ClusterRole clusterroles", "ClusterRoleBinding clusterrolebindings", "Role roles", "RoleBinding rolebindings"},
@@ -119,7 +136,7 @@ func (a *api) kinds() map[string][]string {
 }
 
 func inNoNamespace(kind string) bool {
-	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || strings.HasSuffix(kind, "WebhookConfiguration")
+	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || kind == "Node" || kind == "StorageClass" || kind == "IngressClass" || strings.HasSuffix(kind, "WebhookConfiguration")
 }
 
 func newAPI(t *testing.T) *api {
@@ -136,11 +153,81 @@ func newAPI(t *testing.T) *api {
 	return a
 }
 
+// The shared watches of the connection. Most tests have none, so the run finds no Pods.
+func (a *api) Resolve(ctx context.Context, apiVersion, kind string) (cluster.Served, error) {
+	if a.sees == nil {
+		return cluster.Served{}, cluster.ErrNotServed
+	}
+	return a.sees.Resolve(ctx, apiVersion, kind)
+}
+
+func (a *api) Changed() <-chan struct{} {
+	if a.sees == nil {
+		return nil
+	}
+	return a.sees.Changed()
+}
+
+func (a *api) List(ctx context.Context, query cluster.Query, visit func(*unstructured.Unstructured) error) error {
+	return a.sees.List(ctx, query, visit)
+}
+
+func (a *api) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
+	if a.sees == nil {
+		return cluster.ErrNotServed
+	}
+	return a.sees.Follow(ctx, query, emit)
+}
+
+func (a *api) Holds(query cluster.Query) bool { return a.sees != nil && a.sees.Holds(query) }
+
+func (a *api) Join(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
+	return a.sees.Join(ctx, query, emit)
+}
+
+func (a *api) Get(ctx context.Context, ref cluster.Ref) (*unstructured.Unstructured, error) {
+	return a.sees.Get(ctx, ref)
+}
+
+// Look lets the first source through, as the plugin lets through what holds no login.
+func (*api) Look(icon string, sources []string) (string, []string) {
+	return icon, sources[:min(1, len(sources))]
+}
+
 func (a *api) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
 	if a.charts == nil {
 		return host.Package{}, errors.New("no charts")
 	}
 	return a.charts(ref)
+}
+
+func (a *api) KeepSource(name, address, chart, version string) (string, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.kept = append(a.kept, name+" "+address+" "+chart+" "+version)
+	return "repo:" + name, a.unkept
+}
+
+func (a *api) Home(ref host.ChartRef, kept string) host.Home {
+	if kept == "" && ref.Repository == "" { // No source has it.
+		return host.Home{}
+	}
+	return host.Home{ID: cmp.Or(kept, "repo:"+ref.Repository), Mark: "m"}
+}
+
+func (a *api) TookFrom(revision int, uid string, home host.Home) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.origins == nil {
+		a.origins = make(map[string]host.Home)
+	}
+	a.origins[strconv.Itoa(revision)+" "+uid] = home
+}
+
+func (a *api) Origin(revision int, uid string) host.Home {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.origins[strconv.Itoa(revision)+" "+uid]
 }
 
 func (a *api) Operate(ctx context.Context, work func(context.Context, host.Access)) error {
@@ -228,6 +315,8 @@ func (a *api) discover(w http.ResponseWriter, path string) bool {
 type taped struct {
 	what   string
 	writes bool
+	accept string
+	body   []byte
 }
 
 // changes says that a real API server would keep what a request does. It shares no code with what sends them.
@@ -256,6 +345,9 @@ func (m mirroring) Write(p []byte) (int, error) {
 func (m mirroring) Flush() { m.ResponseWriter.(http.Flusher).Flush() }
 
 func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Go sends a read again by itself when its connection was used before, and the loss of its answer is not seen. Which
+	// connection a request gets depends on the load, so each has one of its own.
+	w.Header().Set("Connection", "close")
 	path := strings.Trim(r.URL.Path, "/")
 	if at, ok := strings.CutPrefix(path, "apis/"+mirrored+"/"); ok && a.mirror {
 		body, _ := io.ReadAll(r.Body)
@@ -284,7 +376,7 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sent, _ := io.ReadAll(r.Body)
 	r.Body = io.NopCloser(bytes.NewReader(sent))
 	a.mu.Lock()
-	a.tape = append(a.tape, taped{r.Method + " " + r.URL.RequestURI(), changes(r, sent)})
+	a.tape = append(a.tape, taped{r.Method + " " + r.URL.RequestURI(), changes(r, sent), r.Header.Get("Accept"), sent})
 	a.mu.Unlock()
 	if a.blind != "" && strings.HasPrefix(path, a.blind) {
 		answer(w, 500, problem(500, "InternalError", "PRIVATE"))
@@ -301,6 +393,9 @@ func (a *api) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasSuffix(path, "selfsubjectaccessreviews") {
+		if a.reviewed != nil && a.reviewed(w, string(sent)) {
+			return
+		}
 		var review struct {
 			Spec struct {
 				ResourceAttributes struct{ Verb, Resource, Name string }
@@ -456,6 +551,9 @@ func (a *api) serve(w http.ResponseWriter, r *http.Request, it call, path string
 func defaults(object map[string]any) {
 	if object["kind"] == definition {
 		object["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Established", "status": "True"}}}
+	}
+	if object["kind"] == "Secret" && object["type"] == nil {
+		object["type"] = "Opaque"
 	}
 	if object["kind"] == "Deployment" {
 		if spec, _ := object["spec"].(map[string]any); spec != nil && spec["progressDeadlineSeconds"] == nil {

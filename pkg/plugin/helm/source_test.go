@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ import (
 	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 )
 
 func digestOf(data []byte) string {
@@ -62,6 +64,7 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 		asked = append(asked, r.URL.Path+" "+user+":"+password)
 		if strings.HasSuffix(r.URL.Path, ".prov") {
 			w.WriteHeader(prov)
+			_, _ = w.Write(signedBy(digestOf([]byte("package"))))
 			return
 		}
 		w.WriteHeader(code)
@@ -72,7 +75,7 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 	code, prov = 200, 404
 	found, err := FetchChart(t.Context(), web)
 	require.NoError(t, err)
-	require.Equal(t, host.Package{Data: []byte("package"), Origin: "lab", Address: server.URL + "/charts/web-1.0.0.tgz", Digest: digestOf([]byte("package")), Signature: "unsigned"}, found)
+	require.Equal(t, host.Package{Data: []byte("package"), Origin: "lab · " + strings.TrimPrefix(server.URL, "http://"), Address: server.URL + "/charts/web-1.0.0.tgz", Digest: digestOf([]byte("package")), Signature: "unsigned"}, found)
 	require.Equal(t, []string{"/charts/web-1.0.0.tgz bob:hunter2", "/charts/web-1.0.0.tgz.prov bob:hunter2"}, asked)
 	for answer, want := range map[int]string{200: "notVerified", 500: "notChecked"} {
 		prov = answer
@@ -90,6 +93,69 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 		_, err := FetchChart(t.Context(), ref)
 		require.Equal(t, "NOT_FOUND", resource.ErrorCode(err), name)
 	}
+}
+
+// signedBy has the form of a provenance file of Helm.
+func signedBy(digest string) []byte {
+	return []byte("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA512\n\nname: web\nversion: 1.0.0\n\n...\nfiles:\n  web-1.0.0.tgz: " + digest + "\n-----BEGIN PGP SIGNATURE-----\n\nwsBcBAEBCgAQ\n-----END PGP SIGNATURE-----\n")
+}
+
+func TestASignatureIsOnlySaidWhereItWasSeen(t *testing.T) {
+	good := signedBy(digestOf([]byte("package")))
+	page := []byte("<html>Sign in</html>")
+	for name, c := range map[string]struct {
+		address, at string
+		answer      []byte
+		want        string
+	}{
+		"plain":              {"/web.tgz", "/web.tgz.prov", good, "notVerified"},
+		"build data":         {"/web-1.0.0%2Bb1.tgz", "/web-1.0.0%2Bb1.tgz.prov", good, "notVerified"},
+		"escaped slash":      {"/a%2Fb/web.tgz", "/a%2Fb/web.tgz.prov", good, "notVerified"},
+		"query":              {"/web.tgz?token=t", "/web.tgz.prov?token=t", good, "notVerified"},
+		"none":               {"/web.tgz", "", nil, "unsigned"},
+		"none, build data":   {"/web-1.0.0%2Bb1.tgz", "", nil, "unsigned"},
+		"name in a query":    {"/get?file=web.tgz", "/get?file=web.tgz.prov", good, "notChecked"},
+		"a page":             {"/web.tgz", "/web.tgz.prov", page, "notChecked"},
+		"nothing":            {"/web.tgz", "/web.tgz.prov", nil, "notChecked"},
+		"of another package": {"/web.tgz", "/web.tgz.prov", signedBy(digestOf([]byte("other"))), "notChecked"},
+		"a key":              {"/web.tgz", "/web.tgz.prov", []byte("-----BEGIN PGP SIGNED MESSAGE-----\n" + digestOf([]byte("package"))), "notChecked"},
+		"too large":          {"/web.tgz", "/web.tgz.prov", append(slices.Clone(good), make([]byte, maxProvBytes)...), "notChecked"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.RequestURI {
+				case c.address:
+					_, _ = w.Write([]byte("package"))
+				case c.at:
+					_, _ = w.Write(c.answer)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			found, err := fetchPackage(t.Context(), &repo.Entry{Name: "lab", URL: server.URL}, server.URL+c.address)
+			require.NoError(t, err)
+			require.Equal(t, c.want, found.Signature)
+		})
+	}
+}
+
+// Without encryption and without a digest anybody on the way can give another package.
+func TestAnIndexCannotNameAPackageThatNobodyCanCheck(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; _, _ = w.Write([]byte("package")) }))
+	defer server.Close()
+	fetch := func(repository, digest string) error {
+		configured(t, &repo.Entry{Name: "lab", URL: repository}, &repo.ChartVersion{URLs: []string{server.URL + "/web.tgz"}, Digest: digest})
+		_, err := FetchChart(t.Context(), web)
+		return err
+	}
+	err := fetch("https://127.0.0.1/charts", "")
+	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
+	require.ErrorContains(t, err, "without a digest")
+	require.Zero(t, asked)
+	require.NoError(t, fetch("https://127.0.0.1/charts", digestOf([]byte("package"))))
+	require.NoError(t, fetch(server.URL, ""), "the repository itself has no encryption")
 }
 
 func TestALoginStaysWithItsRepository(t *testing.T) {
@@ -177,10 +243,11 @@ func TestAChartOfARegistry(t *testing.T) {
 	server := registryServer(t, []byte("package"), false)
 	place := strings.Replace(server.URL, "http://", "oci://", 1) + "/team"
 	configured(t, &repo.Entry{Name: "lab", URL: place, Username: "bob", Password: "hunter2"}, &repo.ChartVersion{})
+	// A signature of Cosign or Notation is beside the chart, and nobody looks there.
 	for _, ref := range []host.ChartRef{{Reference: place + "/web", Version: "1.0.0"}, web} {
 		found, err := FetchChart(t.Context(), ref)
 		require.NoError(t, err)
-		require.Equal(t, []string{"package", place + "/web:1.0.0", digestOf([]byte("package")), "unsigned"}, []string{string(found.Data), found.Address, found.Digest, found.Signature})
+		require.Equal(t, []string{"package", place + "/web:1.0.0", digestOf([]byte("package")), "notChecked"}, []string{string(found.Data), found.Address, found.Digest, found.Signature})
 		require.NotEmpty(t, found.ManifestDigest)
 	}
 	_, err := FetchChart(t.Context(), host.ChartRef{Reference: place + "/web", Version: "2.0.0"})
@@ -208,7 +275,7 @@ func TestVersionsOfAChartWithALongHistory(t *testing.T) {
 	}
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, index.WriteFile(path, 0o600))
-	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "lab", "web")
+	value, err := NewChartResourcerWithActions(zap.NewNop().Sugar()).executeGetVersions(t.Context(), "lab", "web", "")
 	require.NoError(t, err)
 	data := value.Map["data"].Map
 	require.Equal(t, "300", data["total"].Int)
@@ -258,9 +325,14 @@ func TestARepositoryCannotSendTheClientAnywhere(t *testing.T) {
 	own.StartTLS()
 	entry := &repo.Entry{URL: own.URL, InsecureSkipTLSverify: true}
 	entry.CertFile, entry.KeyFile = certificateOf(t)
+	authority := filepath.Join(t.TempDir(), "ca")
+	require.NoError(t, os.WriteFile(authority, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: other.Certificate().Raw}), 0o600))
 	fetch := func() error { _, err := fetchPackage(t.Context(), entry, own.URL+"/web.tgz"); return err }
 
 	to = other.URL
+	require.Error(t, fetch(), "only the server of the repository goes without verification")
+	require.Contains(t, certificates, "own")
+	entry.CAFile = authority
 	require.NoError(t, fetch())
 	require.NotContains(t, certificates, "other", "the certificate of a repository goes to it alone")
 	require.Contains(t, certificates, "own")
@@ -304,5 +376,29 @@ func TestAPublicRepositoryLeadsToNoPrivateAddress(t *testing.T) {
 	}
 	for name, public := range map[string]bool{"8.8.8.8": true, "2606:4700::1111": true, "10.0.0.1": false, "192.168.1.1": false, "100.64.0.1": false, "::1": false, "fd00::1": false, "0.0.0.0": false, "::ffff:10.0.0.1": false, "169.254.169.254": false} {
 		require.Equal(t, public, isPublic(netip.MustParseAddr(name)), name)
+	}
+}
+
+// A page can stay open while its source is removed and another one takes the name.
+func TestAChartIsNotFetchedFromAnAddressThatTookTheName(t *testing.T) {
+	asked := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { asked++; _, _ = w.Write([]byte("package")) }))
+	defer server.Close()
+	configured(t, &repo.Entry{Name: "lab", URL: server.URL + "/charts"}, &repo.ChartVersion{URLs: []string{"web-1.0.0.tgz"}})
+	other, same := web, web
+	other.Mark, same.Mark = helmsources.AddressMark("https://gone.test/charts"), helmsources.AddressMark(server.URL+"/charts")
+	for name, fetch := range map[string]func(host.ChartRef) error{
+		"plan": func(ref host.ChartRef) error { _, err := FetchChart(t.Context(), ref); return err },
+		"page": func(ref host.ChartRef) error {
+			_, err := FetchIndexed(t.Context(), ref, "web-1.0.0.tgz", "")
+			return err
+		},
+	} {
+		asked = 0
+		err := fetch(other)
+		require.Equal(t, "CONFLICT", resource.ErrorCode(err), name)
+		require.ErrorContains(t, err, "Source changed", name)
+		require.Zero(t, asked, name)
+		require.NoError(t, fetch(same), name)
 	}
 }

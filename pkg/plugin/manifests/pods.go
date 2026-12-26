@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/health"
 )
@@ -20,6 +22,9 @@ var (
 	replicaSetKind = cluster.Kind{Group: "apps", Resource: "replicasets"}
 	jobKind        = cluster.Kind{Group: "batch", Resource: "jobs"}
 	deploymentKind = cluster.Kind{Group: "apps", Resource: "deployments"}
+	statefulKind   = cluster.Kind{Group: "apps", Resource: "statefulsets"}
+	daemonSetKind  = cluster.Kind{Group: "apps", Resource: "daemonsets"}
+	revisionKind   = cluster.Kind{Group: "apps", Resource: "controllerrevisions"}
 )
 
 // Pods is what runs a workload.
@@ -31,6 +36,10 @@ type Pods struct {
 	Items       []Pod
 	ReplicaSets []ReplicaSet
 	MoreSets    int
+	// Served says that the template that the workload has now was fully available once.
+	Served bool
+	// template is that of every Pod, where no ReplicaSet has its own.
+	template int
 }
 
 type Pod struct {
@@ -38,6 +47,17 @@ type Pod struct {
 	Health                               health.Verdict
 	Restarts                             int64
 	Cause                                *health.Cause
+	// Requests and Limits are what bounds all of it, in cores and bytes, and empty where not every container says it.
+	Requests, Limits map[string]float64
+
+	object *unstructured.Unstructured
+}
+
+// writeTemplate names the stored revision whose Pod template this is. Zero: nobody can say.
+func writeTemplate(fields map[string]any, revision int) {
+	if revision != 0 {
+		fields["template"] = revision
+	}
 }
 
 type ReplicaSet struct {
@@ -46,6 +66,7 @@ type ReplicaSet struct {
 	Revision       int64
 	Newest         bool
 	Ready, Desired int64
+	template       int
 }
 
 func (p *Pods) fields() map[string]any {
@@ -66,9 +87,15 @@ func (p *Pods) fields() map[string]any {
 			delete(cause, "pod")
 			fields["cause"] = cause
 		}
+		for name, amounts := range map[string]map[string]float64{"requests": pod.Requests, "limits": pod.Limits} {
+			if len(amounts) != 0 {
+				fields[name] = amountFields(amounts)
+			}
+		}
+		writeTemplate(fields, p.template)
 		items[i] = fields
 	}
-	return map[string]any{"state": "known", "value": map[string]any{"total": p.Total, "ready": p.Ready, "ended": p.Ended, "more": p.Total - len(items), "items": items}}
+	return map[string]any{"state": "known", "value": map[string]any{"total": p.Total, "ready": p.Ready, "ended": p.Ended, "served": p.Served, "more": p.Total - len(items), "items": items}}
 }
 
 func (p *Pods) replicaSets() map[string]any {
@@ -77,9 +104,11 @@ func (p *Pods) replicaSets() map[string]any {
 	}
 	items := make([]any, len(p.ReplicaSets))
 	for i, set := range p.ReplicaSets {
-		items[i] = map[string]any{
+		fields := map[string]any{
 			"name": set.Name, "uid": set.UID, "created": set.Created, "revision": set.Revision, "newest": set.Newest, "ready": set.Ready, "desired": set.Desired,
 		}
+		writeTemplate(fields, set.template)
+		items[i] = fields
 	}
 	return map[string]any{"state": "known", "value": map[string]any{"more": p.MoreSets, "items": items}}
 }
@@ -95,7 +124,7 @@ func (o *LiveObject) explain(b *board) {
 		o.Pods = &Pods{gap: g}
 		return
 	}
-	pods := &Pods{}
+	pods := &Pods{Served: o.servedOnce(o.body)}
 	owners := []string{o.UID}
 	sets := make(map[string]string)
 	if o.served.Kind == deploymentKind {
@@ -107,7 +136,7 @@ func (o *LiveObject) explain(b *board) {
 		for _, s := range found {
 			revision, _ := strconv.ParseInt(textAt(s.object.Object, "metadata", "annotations", "deployment.kubernetes.io/revision"), 10, 64)
 			pods.ReplicaSets = append(pods.ReplicaSets, ReplicaSet{
-				Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), Revision: revision,
+				template: b.templateIn(s, o.stored), Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), Revision: revision,
 				Ready: numberAt(s.object.Object, "status", "readyReplicas"), Desired: numberAt(s.object.Object, "spec", "replicas"),
 			})
 		}
@@ -126,6 +155,11 @@ func (o *LiveObject) explain(b *board) {
 		pods.MoreSets = max(0, len(pods.ReplicaSets)-maxReplicaSets)
 		pods.ReplicaSets = pods.ReplicaSets[:len(pods.ReplicaSets)-pods.MoreSets]
 	}
+	if len(o.stored) != 0 {
+		if found, there, _ := b.find(o.served.Kind, Key{o.Namespace, o.Name}); there && o.even(found.object.Object) {
+			pods.template = revisionOf(printOf(templateOf(found.object.Object)), o.stored)
+		}
+	}
 	// The Pods of the newest ReplicaSet explain a rollout. The older ones explain only what no newer one does.
 	var causes []health.Cause
 	keep := func(s seen, set string) {
@@ -134,7 +168,7 @@ func (o *LiveObject) explain(b *board) {
 			pods.Ended++
 			return
 		}
-		pod := Pod{Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), ReplicaSet: set, Node: textAt(s.object.Object, "spec", "nodeName")}
+		pod := Pod{Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), ReplicaSet: set, Node: textAt(s.object.Object, "spec", "nodeName"), object: s.object}
 		pod.Health, _ = health.Of(s.object)
 		pod.Restarts = health.Restarts(s.object)
 		if cause, down := health.CauseOf(s.object); down {
@@ -191,8 +225,26 @@ func (o *LiveObject) explain(b *board) {
 		o.Health = &verdict
 	}
 	slices.SortStableFunc(pods.Items, func(a, b Pod) int { return podRank(a) - podRank(b) })
-	pods.Items = pods.Items[:min(len(pods.Items), maxPods)]
+	pods.Items = slices.Clone(pods.Items[:min(len(pods.Items), maxPods)])
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		pod.Requests, pod.Limits, pod.object = boundsOf(pod.object.Object, "requests"), boundsOf(pod.object.Object, "limits"), nil
+	}
 	o.Pods = pods
+}
+
+// templateIn answers whose template a ReplicaSet has.
+func (b *board) templateIn(set seen, stored []StoredTemplate) int {
+	if len(stored) == 0 {
+		return 0
+	}
+	id := string(set.object.GetUID())
+	print, ok := b.prints[id]
+	if !ok {
+		print = printOf(templateOf(set.object.Object))
+		b.prints[id] = print
+	}
+	return revisionOf(print, stored)
 }
 
 func podRank(p Pod) int {

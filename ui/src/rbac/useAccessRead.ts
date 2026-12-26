@@ -53,7 +53,7 @@ export function useAccessRead(
   shown: HostRecord | undefined,
   record: HostRecord | undefined,
   onRefresh?: (listener: () => void | Promise<void>) => () => void,
-): { readonly read: BackendRead<Access>; readonly retry: () => void; readonly live: boolean } {
+): { readonly read: BackendRead<Access>; readonly retry: () => void; readonly readAt: number | undefined } {
   const route = record?.route;
   const reference = record?.record.reference;
   const version = record?.record.sourceRevision;
@@ -109,5 +109,8 @@ export function useAccessRead(
   }, [fresh, held, identity, state.phase, rejected]);
   // Current only when the host says the run is followed and the review says it follows every kind it reads: a kind that is read and not followed would look current for ever.
   const value = read.kind === 'loading' ? undefined : read.value;
-  return { read, retry: run, live: state.phase === 'ready' && state.freshness === 'live' && value?.followsAll === true };
+  const live = state.phase === 'ready' && state.freshness === 'live' && value?.followsAll === true;
+  // When what the card draws was read, where nothing keeps it current.
+  const confirmed = live || state.asOf === undefined ? Number.NaN : Date.parse(state.asOf);
+  return { read, retry: run, readAt: value === undefined || Number.isNaN(confirmed) ? undefined : confirmed };
 }

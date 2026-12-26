@@ -46,6 +46,8 @@ type Planned struct {
 	Object
 	// Expires is a Job that Kubernetes removes some time after it finished.
 	Expires bool
+	// Templates is what the stored revisions have for its Pods, newest first.
+	Templates []StoredTemplate
 }
 
 // Phase says what a missing object means.
@@ -102,13 +104,22 @@ type LiveObject struct {
 	served  cluster.Served
 	expires bool
 	labels  map[string]any // of its Pods
+	volumes volumes
+	marks   marks
+	stored  []StoredTemplate
 	// counted is the verdict without the one before it and without the Pods.
 	counted health.Verdict
 	gap     gap // why it is not followed
+	// Uses is what the Pod template of a workload names, and MoreUses counts what it leaves out. Uses is nil when nobody looked.
+	Uses     []Use
+	MoreUses int
+	Unread   Unread
+	// body is the object as the reader holds it, of a workload. It is shared, and it is never told.
+	body map[string]any
 }
 
 func newLiveObject(o Planned) LiveObject {
-	return LiveObject{Object: o.Object, ID: o.ID(), expires: o.Expires}
+	return LiveObject{Object: o.Object, ID: o.ID(), expires: o.Expires, stored: o.Templates}
 }
 
 func (o *LiveObject) ref() cluster.Ref {
@@ -209,12 +220,27 @@ func (o *LiveObject) fields() map[string]any {
 				fields["replicaSets"] = o.Pods.replicaSets()
 			}
 		}
+		if images := o.images(); len(images) != 0 {
+			fields["images"] = images
+		}
+		if o.Uses != nil {
+			fields["uses"] = o.useFields()
+		}
 	}
 	return fields
 }
 
-// HealthFields is the health of the whole, with the cause of the first workload that fails.
+// HealthFields is the health of the whole, with the cause of the first workload that fails, and who its objects say
+// manages them.
 func (l State) HealthFields() map[string]any {
+	out := l.healthFields()
+	if manager := l.managerFields(); manager != nil {
+		out["manager"] = manager
+	}
+	return out
+}
+
+func (l *State) healthFields() map[string]any {
 	h := l.Health
 	switch {
 	case l.Needs != "":
@@ -266,6 +292,9 @@ func causeFields(c health.Cause) map[string]any {
 	}
 	if c.Exited {
 		out["exitCode"] = c.ExitCode
+	}
+	if c.Starting {
+		out["neverReady"] = true
 	}
 	return out
 }
@@ -358,7 +387,7 @@ func (o *LiveObject) read(ctx context.Context, from cluster.Reader, owner Owners
 	ctx, cancel := context.WithTimeout(ctx, objectTimeout)
 	defer cancel()
 	found, err := from.Get(ctx, o.ref())
-	o.At = time.Now()
+	o.At, o.Reason, o.Needs = time.Now(), "", ""
 	switch {
 	case err == nil:
 		o.observe(found, owner)
@@ -386,10 +415,29 @@ func (o *LiveObject) observe(found *unstructured.Unstructured, owner Ownership) 
 		o.Created = created.UTC().Format(time.RFC3339)
 	}
 	o.Owner, o.ClaimedBy = owner(found)
+	o.marks = marksOf(found)
+	o.volumes = volumesOf(o.Object, found)
 	if verdict, ok := health.Of(found); ok {
 		o.Health, o.counted = &verdict, verdict
 		o.labels = fieldsAt(found.Object, "spec", "template", "metadata", "labels")
+		o.body = found.Object
+	} else if o.served.Whole() {
+		o.body = found.Object
 	}
+}
+
+// Images that the answer names of one workload, and the longest one.
+const maxImages, maxImage = 5, 2 * 253
+
+// images are those of the containers that run, not of the ones that prepare them.
+func (o *LiveObject) images() (out []any) {
+	for _, value := range listAt(podIn(o.Kind, o.body), "spec", "containers") {
+		c, _ := value.(map[string]any)
+		if image := textAt(c, "image"); image != "" && len(image) <= maxImage && len(out) < maxImages {
+			out = append(out, image)
+		}
+	}
+	return out
 }
 
 // steady keeps a workload that is on its way up from looking broken: see health.Verdict.After.

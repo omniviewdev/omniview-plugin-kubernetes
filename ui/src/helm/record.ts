@@ -1,7 +1,7 @@
 import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
-import { healthIn, liveOf } from './live';
-import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangedObject, type ChangeSet, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
-import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail } from './views/words';
+import { healthIn, liveOf, managerIn } from './live';
+import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
+import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail, unseen } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
 // by name and keeps nothing of the body, so a field that the backend should not have sent never gets further.
@@ -9,11 +9,11 @@ import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail } from
 /** Everything that a stored record cannot answer. */
 const notRead = {
   health: { ...unknown('The state of the workloads is not read yet'), word: 'Loading' }, manager: unknown('What manages it is not read yet'),
-  pods: unknown('The Pods are not read yet'), traffic: unknown('Traffic is not read yet'),
+  pods: unknown('The Pods are not read yet'), path: unknown('The path is not read yet'), access: unknown('Its addresses are not read yet'),
   live: unknown('Its state is not read yet'), logs: unknown('Its logs are not read here'), change: unknown('What it changed is not read yet'),
 } as const;
 
-type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'timedOut' | 'unread'>;
+type Stored = Pick<Revision, 'number' | 'status' | 'at' | 'chart' | 'version' | 'app' | 'note' | 'comment' | 'unread' | 'by' | 'origin'>;
 /** Why the record behind a label was not read. An answer from before there was such a word holds read records only. */
 function unreadOf({ payload, problem }: Fields): string | undefined {
   if (payload === undefined || payload === 'read' || payload === 'unreadable') return undefined;
@@ -30,20 +30,25 @@ function storedOf(fields: Fields): Stored | undefined {
   const unread = status === 'Not read' ? 'The record is not read yet' : unreadOf(fields);
   if (unread) return { number: revision, status, unread };
   const said = textOf(fields.description), note = said === 'Details withheld.' ? 'Withheld' : said;
-  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note, timedOut: note !== undefined && /context deadline exceeded|timed out/i.test(note) };
+  return { number: revision, status, at: instant(fields.updated), chart: textOf(fields.chart), version: textOf(fields.chartVersion), app: textOf(fields.appVersion), note, comment: textOf(fields.note), by: textOf(fields.by), origin: originOf(fields.from) };
 }
 const storageOf = (word: unknown) => word === 'configmap' ? 'ConfigMaps' : 'Secrets';
 function alsoOf(value: unknown): Twin | undefined {
   const fields = members(value), stored = fields && storedOf(fields);
   return stored && { storage: storageOf(fields.storage), revision: stored.number, status: stored.status };
 }
+/** The source of a chart, as the plugin names it. */
+export function originOf(value: unknown): { readonly id: string; readonly mark: string } | undefined {
+  const fields = members(value), id = textOf(fields?.source);
+  return id ? { id, mark: textOf(fields?.mark) ?? '' } : undefined;
+}
 export function rowOf(body: unknown, { key, visual }: { readonly key: string; readonly visual?: string }): ReleaseRow | undefined {
   const fields = members(body), metadata = members(fields?.metadata);
   const name = textOf(metadata?.name), namespace = textOf(metadata?.namespace);
   const stored = fields && storedOf(fields);
   if (!name || !namespace || !stored) return undefined;
-  const { number, status, at, chart, version, app, note, unread } = stored;
-  return { key, visual, name, namespace, revision: number, status, updated: at, chart, version, app, note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: notRead.manager };
+  const { number, status, at, chart, version, app, note, comment, unread, origin } = stored;
+  return { key, visual, name, namespace, revision: number, status, updated: at, firstDeployed: instant(fields.firstDeployed), origin, chart, version, app, note: comment ?? note, unread, installedIn: textOf(fields.installedIn), storage: storageOf(fields.storage), also: alsoOf(fields.also), quiet: instant(fields.stale), awaited: fields.payload === 'pending' || undefined, health: status === 'Uninstalled' ? absent : fields.health === undefined ? notRead.health : healthIn(fields.health), manager: managerIn(fields.health) };
 }
 
 function refOf(item: Fields): ObjectRef | undefined {
@@ -64,24 +69,25 @@ function movedOf(row: Stored, older: Stored): readonly FieldChange[] {
 /** The images and the numbers of replicas that moved, as the backend tells them of what runs Pods. What it masks is only said to have changed. */
 function mainOf(objects: readonly Fields[]): readonly FieldChange[] {
   const found = objects.flatMap(object => {
-    const name = textOf(object.name), of = name && `${name}${object.kind === 'Deployment' ? '' : ` (${textOf(object.kind)})`}`;
+    const name = textOf(object.name), ref = refOf(object), of = name && `${name}${object.kind === 'Deployment' ? '' : ` (${textOf(object.kind)})`}`;
     return each(object.fields, placeOf).flatMap(({ path, from = shown('not set'), to = shown('not set') }) => {
       const container = /\bcontainers\[(.*)\]\.image$|\binitContainers\[(.*)\]\.image$/.exec(path)?.slice(1).find(Boolean);
       const field = container ? 'image' as const : path === 'spec.replicas' ? 'replicas' as const : undefined;
-      return field ? [{ field, from, to, of: [of, container !== '*' && container].filter(Boolean).join('/') }] : [];
+      return field ? [{ field, from, to, id: ref && idOf(ref), of: [of, container !== '*' && container].filter(Boolean).join('/') }] : [];
     });
   });
   return (['image', 'replicas'] as const).flatMap(field => {
     const label = field === 'image' ? 'Image' : 'Replicas', all = found.filter(item => item.field === field);
     // One release often runs one image in several workloads. The same step is told once.
-    const steps = new Map(all.map(item => [item.from.masked || item.to.masked ? item.of : `${item.from.text} ${item.to.text}`, item]));
-    return [...steps.values()].map(({ from, to, of }) => ({ field, label: steps.size > 1 ? `${label} ${of}` : label, from, to }));
+    const steps = new Map<string, typeof all>();
+    for (const item of all) { const step = item.from.masked || item.to.masked ? item.of : `${item.from.text} ${item.to.text}`; steps.set(step, [...steps.get(step) ?? [], item]); }
+    return [...steps.values()].map(items => { const { from, to, of } = items.at(-1)!; return { field, label: steps.size > 1 ? `${label} ${of}` : label, from, to, in: items.flatMap(({ id }) => id ?? []) }; });
   });
 }
 function changedObject(object: Fields): ChangedObject | undefined {
   const ref = refOf(object);
   const { change } = object;
-  return ref && (change === 'added' || change === 'removed' || change === 'differs') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true } : undefined;
+  return ref && (change === 'added' || change === 'removed' || change === 'differs') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
 function changeOf(row: Stored, older: Stored | undefined, item: unknown, omitted: number): Known<ChangeSet> {
   const fields = members(item);
@@ -185,12 +191,12 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   // One object of a followed release can be read once only: a person may get it and not list its kind. That a ConfigMap is there is no verdict, so it does not get old.
   const aged = (fact: Known<LiveObject>): Known<LiveObject> => fact.state === 'known' && fact.value.readAt && fact.value.state.role !== 'info' && Date.parse(now) - Date.parse(fact.value.readAt) > OLD_AFTER ? { state: 'stale', value: fact.value, since: fact.value.readAt } : fact;
   const liveAt = (id: ObjectId): Known<LiveObject> => live ? aged(dated(live.objects.get(id) ?? notRead.live)) : answer === notRead.health ? notRead.live : why;
-  const objects = each(fields.objects, (item): Member | undefined => { const ref = refOf(item); return ref && { id: idOf(ref), ref, relation: 'manifest', live: liveAt(idOf(ref)) }; });
+  const objects = each(fields.objects, (item): Member | undefined => { const ref = refOf(item); return ref && { id: idOf(ref), ref, relation: 'manifest', use: item.use === 'login' || item.use === 'secret' || item.use === 'other' ? item.use : undefined, live: liveAt(idOf(ref)) }; });
   // Helm notes the end of a hook only at the end of the operation. It makes objects after every hook before them has passed, so a new ReplicaSet tells of that end.
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '', from = instant(item.started), word = hookStatusOf(textOf(item.phase));
+    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '', from = instant(item.started), word = hookStatusOf(textOf(item.phase), events);
     const passed = word === 'Running' && /^pre-(install|upgrade|rollback)$/.test(events) && from !== undefined && applied > Date.parse(from);
     const gaveUp = word === 'Failed' && !sawFail(textOf(fields.description));
     return ref && { id: `${idOf(ref)}#${events}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
@@ -215,8 +221,8 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     connection, release, visual: row.visual, now, reading, observedAt: followed ? undefined : live?.at, head, deployed,
     revisions: { items: all, missing: missingRevisions(items.map(({ number }) => number), omitted), omitted },
     // Nothing of a release that was uninstalled is expected to run.
-    health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: notRead.manager, drift: [],
-    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, traffic: live ? dated(live.traffic) : answer === notRead.health ? notRead.traffic : why, routes: live?.routes,
+    health: !live ? why : row.status === 'Uninstalled' ? absent : dated(live.health), manager: live ? dated(live.manager) : notRead.manager, drift: [],
+    pods: live ? dated(live.pods) : answer === notRead.health ? notRead.pods : why, path: live ? dated(live.path) : answer === notRead.health ? notRead.path : why, routes: live?.routes ?? [], services: live?.services ?? [], needs: live?.needs ?? [], volumes: live?.volumes && dated(live.volumes), neighbours: live?.neighbours.map((item): Neighbour => ({ ...item, live: old && item.live.state === 'absent' ? { state: 'stale', value: { state: unseen.missing }, since: live.at } : dated(item.live) })) ?? [], access: live ? dated(live.access) : answer === notRead.health ? notRead.access : why,
     members: [...listed, ...(live?.made.map((item): Member => ({ ...item, live: dated(item.live) })) ?? []), ...distinct(hooks)],
     coverage: { revision: row.revision, manifest: objects.length + moreObjects, observed: live ? listed.filter(({ live }) => valueOf(live)).length : undefined, denied: listed.filter(({ live }) => live.state === 'denied').map(({ id }) => id), moreObjects, moreHooks: count(fields.moreHooks), unidentified: count(fields.skipped), cut: fields.manifestCut === true },
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),

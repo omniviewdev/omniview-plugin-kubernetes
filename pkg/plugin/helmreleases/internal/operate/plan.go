@@ -23,6 +23,7 @@ import (
 	authentication "k8s.io/api/authentication/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/cli-runtime/pkg/resource"
 	logins "k8s.io/client-go/kubernetes/typed/authentication/v1"
@@ -30,6 +31,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 )
 
 const (
@@ -58,15 +60,19 @@ type Key = manifests.Key
 // Options is what a person decides about a change.
 type Options struct {
 	// To is the revision of a rollback.
-	To              int
+	To int
+	// Repair says that the rollback puts back what is deployed, so any other revision is refused.
+	Repair          bool
 	Wait, OnFailure string
 	Timeout         time.Duration
 	// Storage chooses a store when both hold a release of the name.
 	Storage string
-	// DeletesData says that the person accepts the loss of what the plan names.
-	DeletesData bool
-	// Accept are the ids of other checks whose risk the person accepts.
+	// Accept are the yeses of the person, as the checks of a plan ask for them. Each names what it was for: the objects by
+	// their uids, and the data that goes. It holds for nothing else.
 	Accept []string
+	// Note is what the new revision says of itself once it is deployed, in place of Helm's own sentence. Everybody who
+	// can read the record can read it. It comes with the start, so no plan has one.
+	Note string
 	// Strategy is what an upgrade does with the values of the release.
 	Strategy string
 	// New is set for an install.
@@ -77,11 +83,14 @@ type Options struct {
 
 func (o Options) answer() map[string]any {
 	if o.Away != nil {
-		return map[string]any{"keepHistory": o.Away.KeepHistory, "skipHooks": o.Away.SkipHooks, "timeoutSeconds": int64(o.Timeout / time.Second), "deletesData": o.DeletesData, "accept": manifests.List(o.Accept)}
+		return map[string]any{"keepHistory": o.Away.KeepHistory, "skipHooks": o.Away.SkipHooks, "timeoutSeconds": int64(o.Timeout / time.Second), "accept": manifests.List(o.Accept)}
 	}
-	out := map[string]any{"wait": o.Wait, "timeoutSeconds": int64(o.Timeout / time.Second), "onFailure": o.OnFailure, "deletesData": o.DeletesData, "accept": manifests.List(o.Accept)}
+	out := map[string]any{"wait": o.Wait, "timeoutSeconds": int64(o.Timeout / time.Second), "onFailure": o.OnFailure, "accept": manifests.List(o.Accept)}
 	if o.Strategy != "" {
 		out["strategy"] = o.Strategy
+	}
+	if o.Note != "" {
+		out["note"] = o.Note
 	}
 	if o.New != nil {
 		out["createNamespace"], out["skipCrds"] = o.New.CreateNamespace, o.New.SkipDefinitions
@@ -96,7 +105,7 @@ type plan struct {
 	op         *operation
 	key        Key
 	storage    string
-	expires    time.Time
+	expires    limit.Limit
 	options    Options
 	// input is what a run has to bring, to the letter.
 	input map[string]any
@@ -107,9 +116,11 @@ type plan struct {
 	newNamespace bool
 	definitions  []*crd
 	// next is what an upgrade or an install stores.
-	next     *rendered
-	size     int // of next, in bytes
-	chart    chartFacts
+	next  *rendered
+	size  int // of next, in bytes
+	chart chartFacts
+	// about is the chart that the release has after this, and of an uninstall the one that goes.
+	about    described
 	content  [sha256.Size]byte
 	onServer bool
 	objects  []*object
@@ -123,8 +134,10 @@ type plan struct {
 	// hooked are the objects that hooks of former runs of this process made: their places and uids.
 	hooked map[string]string
 	agreed agreement
-	risks  []risk
-	lost   loss
+	// opens leads from an install to its release: the host has it of every other change.
+	opens []sdk.ActivityAction
+	risks []risk
+	lost  loss
 	// moved is where an object is applied that the former manifest has at another place, by those places.
 	moved map[string]string
 	// becomes are objects that a hook replaces before anything is applied.
@@ -177,6 +190,8 @@ type hook struct {
 	weight   int
 	policies []release.HookDeletePolicy
 	versus   string
+	// was is its name in the revision before, where its template gave it another one.
+	was      string
 	manifest string
 	// held is the uid of what had its name when the plan was made.
 	held string
@@ -204,17 +219,28 @@ type check struct {
 	blocks          bool
 	// insists says that this blocks although it is only not known.
 	insists bool
-	// accept is the id by which a person can accept it.
-	accept         string
+	// anew are the objects that get another name in each plan, so that no yes can hold for them.
+	anew []string
+	// accept is what a person sends to accept it.
+	accept string
+	// about is what that yes is for, whatever connection it was given on.
+	about          string
 	needs, objects []string
 	// places are the values that a schema refuses, and line is where the text of them is no YAML.
 	places []any
 	line   int
 	// until is when it passes by itself.
 	until time.Time
+	// live says that this is about what the cluster has at the moment, which moves all the time. It makes no other plan.
+	live bool
+	// missing are the ids of what is not in the cluster. grave says that Pods wait for it.
+	missing []string
+	grave   bool
 }
 
-func (c check) stops() bool { return c.blocks && (c.state == fail || c.insists) }
+// stops says that nothing can start. What the cluster has at the moment never stops a change, whatever the check says: only
+// the cluster knows all that can still come.
+func (c check) stops() bool { return c.blocks && !c.live && (c.state == fail || c.insists) }
 
 const (
 	pass = "pass"
@@ -228,6 +254,12 @@ func (c check) answer() map[string]any {
 	}
 	if c.accept != "" {
 		out["accept"] = c.accept
+	}
+	if len(c.anew) != 0 {
+		out["anew"] = manifests.List(c.anew)
+	}
+	if c.live {
+		out["missing"], out["grave"] = manifests.List(c.missing), c.grave && c.state == fail
 	}
 	if len(c.places) != 0 {
 		out["places"] = c.places
@@ -292,9 +324,13 @@ type work struct {
 	checks           []check
 	warnings         []warning
 	refused, untried []*object
-	immutable        []*object
-	risks            []risk
-	lost, undone     loss
+	// blind are those of untried for which the cluster gave no dry run. The others wait for what this change makes first.
+	blind []*object
+	// blindHooks are the hooks of which the same is true.
+	blindHooks   []*object
+	immutable    []*object
+	risks        []risk
+	lost, undone loss
 	// who is a digest of the login that made this.
 	who   string
 	shape coverage
@@ -303,8 +339,12 @@ type work struct {
 	made  *Run
 	going string
 	reach *reach
-	sets  []set
-	stay  []string
+	// seen is what the nodes hold, which plans share for a short time.
+	seen *occupied
+	// roomFound is how much the nodes have, and how much this asks for.
+	roomFound map[string]any
+	sets      []set
+	stay      []string
 }
 
 // within runs f with what a plan may use of the connection, until f returns or ctx ends.
@@ -361,12 +401,15 @@ func (o *Operations) Plan(ctx context.Context, from host.Connection, key Key, op
 
 func (o *Operations) plan(ctx context.Context, from host.Connection, w *work) (answer map[string]any, err error) {
 	err = within(ctx, from, func(ctx context.Context, access way.Looking) error {
-		w.ctx, w.from = ctx, access
+		w.ctx, w.from, w.seen = ctx, access, &o.occupied
 		if err := w.do(o.running(w.key)); err != nil {
 			return err
 		}
 		var p *plan
-		if p, answer = o.keep(w); p.input != nil {
+		p, answer = o.keep(w)
+		p.about = w.about()
+		p.about.Icon, p.about.Sources = from.Look(p.about.Icon, p.about.Sources)
+		if p.input != nil {
 			o.remember(p)
 		}
 		return nil
@@ -508,6 +551,13 @@ func (w *work) look(running bool) error {
 		return err
 	}
 	w.judge()
+	var asked *starting
+	if w.op == upgrades {
+		if asked, err = w.asksWhatPodsNeed(); err != nil {
+			return err
+		}
+		defer asked.leaves()
+	}
 	if err := w.plannedHooks(); err != nil {
 		return err
 	}
@@ -526,7 +576,10 @@ func (w *work) look(running bool) error {
 	w.warn()
 	w.warnOfReach()
 	if w.op == upgrades {
-		return w.beside()
+		if err := w.beside(); err != nil {
+			return err
+		}
+		asked.tells(w)
 	}
 	return nil
 }
@@ -554,6 +607,8 @@ func (w *work) records(running bool) {
 	switch {
 	case w.target == nil:
 		target.state, target.text = fail, "The record of revision "+strconv.Itoa(w.To)+" cannot be read."
+	case w.Repair && w.targetMark.revision != w.deployedMark.revision:
+		target.state, target.text = fail, "Revision "+strconv.Itoa(w.To)+" is not deployed any more, so there is nothing to repair."
 	case w.targetMark.status != common.StatusDeployed.String() && w.targetMark.status != common.StatusSuperseded.String():
 		target.state, target.text = fail, "Revision "+strconv.Itoa(w.To)+" was never deployed. Its record says "+manifests.Clip(w.targetMark.status, 40)+"."
 	}
@@ -701,6 +756,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		return takes
 	})
 	afters := make([]map[string]any, len(w.objects))
+	repairs, scalers := w.op == rollbacks && w.To == w.deployedMark.revision, &scalers{w: w}
 	refusals := make([]told, len(w.objects))
 	if err := each(w.ctx, len(w.objects), func(i int) {
 		o := w.objects[i]
@@ -710,6 +766,11 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			o.action = unknown
 			return
 		}
+		kind := o.former
+		if o.target != nil {
+			kind = o.target
+		}
+		o.declared.status = o.declared.fields["status"] != nil && w.keepsStatus(kind.Mapping.GroupVersionKind)
 		o.is, o.exists, o.live, o.who = live, live != nil, o.declared.seen(live), identityOf(live)
 		if o.target == nil {
 			switch {
@@ -727,7 +788,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		marked(o.target, w.key.Name, w.key.Namespace)
 		var before map[string]any
 		if o.former != nil {
-			before = normal(stated[o])
+			before = w.own(o.former, normal(stated[o]))
 		}
 		wanted, err := plain(o.target.Object)
 		if err != nil {
@@ -741,17 +802,25 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		after, err := w.dry.try(from, o.target, updateOptions(w.onServer, w.takesFields()))
 		if o.tried = err == nil; !o.tried {
 			refusals[i] = explain(err, w.where(o))
-			after, _ = guess(own(live), before, normal(wanted)).(map[string]any)
+			after, _ = guess(w.own(o.target, live), before, w.own(o.target, normal(wanted))).(map[string]any)
 		}
-		afters[i] = own(after)
-		o.after = afters[i]
+		afters[i] = w.own(o.target, after)
+		o.after, o.before = afters[i], w.statable(o, before)
 		switch {
 		case live == nil:
 			o.action = create
-		case equal(own(live), afters[i]):
+		// A server that refuses because another program holds a field says by that that the field would change.
+		case equal(w.own(o.target, live), afters[i]) && !apierrors.HasStatusCause(err, metav1.CauseTypeFieldManagerConflict):
 			o.action = same
 		default:
 			o.action = change
+		}
+		switch {
+		case !repairs || live == nil:
+		case o.tried:
+			w.staysOf(o, will.of(o.target).fields, scalers)
+		default:
+			o.unseen = !equal(w.own(o.target, live), w.stated(o.target, will.of(o.target).fields))
 		}
 	}); err != nil {
 		return err
@@ -774,7 +843,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			o.reason = refusals[i].text
 			switch {
 			case refusals[i].untried:
-				w.untried = append(w.untried, o)
+				w.notTried(o, refusals[i])
 			case refusals[i].immutable:
 				w.immutable = append(w.immutable, o)
 			default:
@@ -784,12 +853,16 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if o.is == nil || o.target == nil {
 			continue
 		}
-		var before map[string]any
-		if o.former != nil {
-			before = normal(stated[o])
-		}
+		o.scaled = scalers.after(o, afters[i])
 		o.fields = manifests.NewThreeList(maxObjectFields, &left)
-		manifests.Masker{}.CompareThree(&o.fields, o.Object, before, own(o.is), afters[i])
+		manifests.Masker{}.CompareThree(&o.fields, o.Object, o.before, w.own(o.target, o.is), afters[i])
+		// What storing the deployed revision again changes was changed in the cluster, also where it only had more.
+		o.fields.Drifted = o.fields.Drifted || repairs && o.action == change
+		if c := o.beside; c != nil {
+			o.stays = manifests.NewThreeList(maxObjectFields, &left)
+			c.settle()
+			manifests.Masker{}.CompareAdded(&o.stays, &o.fields, o.Object, c.stated, c.after, c.alone, writersOf(o.is), c.byCluster)
+		}
 	}
 	if away {
 		return sdk.NewError("UNAVAILABLE", "The cluster did not answer for every object of the release.")
@@ -800,6 +873,21 @@ func (w *work) compare(former, target kube.ResourceList) error {
 	}
 	w.say(reads)
 	return nil
+}
+
+// statable is what a manifest states without what the API server does not keep, such as a field that the definition of a kind does not
+// know: nobody took that away. Only of a kind that is not built in a manifest can hold such a thing here, and the server says it.
+func (w *work) statable(o *object, before map[string]any) map[string]any {
+	if before == nil || o.is == nil || compiledIn(o.former.Mapping.GroupVersionKind) || manifests.Holds(w.own(o.former, o.is), before) {
+		return before
+	}
+	c := &compared{Object: o.Object, info: o.former, stated: w.stated(o.former, before), is: o.is}
+	alone, err := w.alone(c, o.is)
+	if err != nil {
+		return before
+	}
+	out, _ := only(before, alone).(map[string]any)
+	return out
 }
 
 // earlyHooks are the places of the hooks that run before anything is applied, with the uid of what is there.
@@ -944,11 +1032,57 @@ func (w *work) saysOfDry() {
 		fixed.state, fixed.text, fixed.objects = unknown, "Nobody could check whether "+list(names(w.untried))+" can change in place.", dry.objects
 	}
 	w.refusedBy(&dry)
+	w.asksOfDry(&dry)
 	if len(w.immutable) != 0 {
 		fixed.state, fixed.text, fixed.objects = fail, list(names(w.immutable))+" cannot be changed in place. "+number(len(w.immutable), "It has", "They have")+" to be deleted and made again.", idsFrom(w.immutable)
 	}
 	w.say(dry)
 	w.say(fixed)
+}
+
+func (w *work) notTried(o *object, why told) {
+	w.untried = append(w.untried, o)
+	if !why.own {
+		w.blind = append(w.blind, o)
+	}
+}
+
+// asksOfDry asks for a yes to what nobody could try. The rollback after a failure needs none: it is what the person chose
+// for the case that something goes wrong.
+func (w *work) asksOfDry(dry *check) {
+	if len(w.blind) != 0 && len(w.refused) == 0 && w.agreed == nil {
+		w.needsYes(dry, "No dry run of "+strings.Join(names(w.blind), ", "))
+	}
+}
+
+// asksOfHooks asks the same of the hooks.
+func (w *work) asksOfHooks(state *check) {
+	if len(w.blindHooks) != 0 && state.state != fail && w.agreed == nil {
+		state.objects = idsFrom(w.blindHooks)
+		w.needsYes(state, "Runs without a dry run "+strings.Join(names(w.blindHooks), ", "))
+	}
+}
+
+func (w *work) blindHook(h *hook) {
+	if !slices.ContainsFunc(w.blindHooks, func(o *object) bool { return o.id == h.id }) {
+		w.blindHooks = append(w.blindHooks, h.object)
+	}
+}
+
+// triesBeside asks for a dry run of a hook whose name is taken, under another name. Only that the cluster gives none counts:
+// what it says of another name can be wrong for this one.
+func (w *work) triesBeside(h *hook) {
+	body, ok := h.target.Object.DeepCopyObject().(*unstructured.Unstructured)
+	if !ok {
+		return
+	}
+	it := *h.target
+	it.Name = strings.TrimRight(h.Name[:min(len(h.Name), 50)], "-.") + "-dry-run"
+	body.SetName(it.Name)
+	it.Object = body
+	if _, err := w.dry.client.Create(kube.ResourceList{&it}, kube.ClientCreateOptionServerSideApply(w.onServer, false)); err != nil && explain(err, whereIs(h.object)).untried {
+		w.blindHook(h)
+	}
 }
 
 // refusedBy has the check of the dry run name what was refused.
@@ -987,11 +1121,28 @@ func hooksFor(r *release.Release, event release.HookEvent) []*release.Hook {
 	return out
 }
 
+// hooksOf are the hooks of a revision as they are told apart, in their order.
+func hooksOf(r *release.Release) []manifests.Hook {
+	out := make([]manifests.Hook, len(r.Hooks))
+	for i, h := range r.Hooks {
+		events := make([]string, len(h.Events))
+		for at, event := range h.Events {
+			events[at] = event.String()
+		}
+		out[i] = manifests.NewHook(h.Kind, h.Name, h.Path, events, h.Manifest)
+	}
+	return out
+}
+
 func (w *work) plannedHooks() error {
 	state := check{id: "hooks", state: pass, blocks: true, text: "No hooks run."}
-	former := make(map[string]string)
+	former, renamed := make(map[string]string), make(map[*release.Hook]*release.Hook)
 	for _, h := range w.base.Hooks {
 		former[h.Kind+"/"+h.Name] = strings.TrimSpace(h.Manifest)
+	}
+	then, now := hooksOf(w.base), hooksOf(w.target)
+	for is, was := range manifests.Renamed(then, now) {
+		renamed[w.target.Hooks[is]] = w.base.Hooks[was]
 	}
 	untried := 0
 	for _, event := range []release.HookEvent{w.op.pre, w.op.post} {
@@ -1029,7 +1180,11 @@ func (w *work) plannedHooks() error {
 				w.hooks = append(w.hooks, it)
 				continue
 			}
-			if before, ok := former[h.Kind+"/"+h.Name]; !ok {
+			if was := renamed[h]; was != nil {
+				if it.was = was.Name; manifests.NewHook(h.Kind, h.Name, "", nil, h.Manifest).Body != manifests.NewHook(was.Kind, was.Name, "", nil, was.Manifest).Body {
+					it.versus = "changed"
+				}
+			} else if before, ok := former[h.Kind+"/"+h.Name]; !ok {
 				it.versus = "new"
 			} else if before != strings.TrimSpace(h.Manifest) {
 				it.versus = "changed"
@@ -1039,6 +1194,7 @@ func (w *work) plannedHooks() error {
 			case event == w.op.post && slices.ContainsFunc(w.objects, func(o *object) bool { return o.place() == it.place() && o.action == remove }):
 				untried++ // The object is deleted first, and the hook makes its own then.
 				it.held = identityOf(live).uid
+				w.triesBeside(it)
 			case err == nil:
 				it.exists, it.is, it.who = true, live, identityOf(live)
 				it.held = it.who.uid
@@ -1056,10 +1212,12 @@ func (w *work) plannedHooks() error {
 				case !w.provesHook(it):
 					w.strangeHook(it)
 				}
+				w.triesBeside(it)
 			case apierrors.IsNotFound(err):
 				if _, err := w.dry.client.Create(kube.ResourceList{info}, kube.ClientCreateOptionServerSideApply(w.onServer, false)); err != nil {
 					if told := explain(err, whereIs(it.object)); told.untried {
 						untried++
+						w.blindHook(it)
 					} else {
 						state.state, state.text = fail, "The hook "+it.name()+" is refused. "+told.text
 						state.objects = append(state.objects, it.id)
@@ -1067,6 +1225,7 @@ func (w *work) plannedHooks() error {
 				}
 			default:
 				untried++
+				w.blindHook(it)
 			}
 			w.hooks = append(w.hooks, it)
 		}
@@ -1077,6 +1236,7 @@ func (w *work) plannedHooks() error {
 			state.state, state.text = unknown, count(untried, "hook")+" could not be tried. None ran."
 		}
 	}
+	w.asksOfHooks(&state)
 	w.say(state)
 	w.say(w.shape.check())
 	return w.ctx.Err()
@@ -1115,6 +1275,12 @@ func (w *work) warn() {
 	}
 	if drifted := which(w.objects, func(o *object) bool { return o.fields.Drifted }); len(drifted) != 0 {
 		w.warnings = append(w.warnings, warning{"drift", list(names(drifted)) + " changed since revision " + strconv.Itoa(w.baseMark.revision), "The live object is not what Helm stored. Who changed it is not recorded.", idsFrom(drifted)})
+	}
+	if left := which(w.objects, (*object).leaves); len(left) != 0 {
+		w.warnings = append(w.warnings, warning{"added", "Leaves what others put into " + list(names(left)), "Helm did not store it, or it does not see the change, so a rollback leaves it. Edit the object to remove it.", idsFrom(left)})
+	}
+	if unsure := which(w.objects, func(o *object) bool { return o.stays.Unexplained || o.unseen }); len(unsure) != 0 {
+		w.warnings = append(w.warnings, warning{"additions", "Nobody knows what was added to " + list(names(unsure)), "The API server did not say what the stored object is alone. What was added stays.", idsFrom(unsure)})
 	}
 	if len(w.becomes) != 0 {
 		w.warnings = append(w.warnings, warning{"becomesHook", list(names(w.becomes)) + number(len(w.becomes), " becomes a hook", " become hooks"), "A hook replaces what is there before anything else changes. Helm does not look after it any more.", idsFrom(w.becomes)})
@@ -1237,7 +1403,7 @@ func (w *work) limits() []any {
 		say("closing", "Closing the connection or Omniview stops the install. The release can stay pending then, and can be recovered.")
 		return out
 	}
-	say("others", "The plan is checked again before the first change. What somebody changes in these objects after that is written over or deleted.")
+	say("others", "What somebody changes in these objects after the last check is written over or deleted. The plan is checked again before the first change.")
 	say("release", "Right before each write Omniview looks whether another Helm client changed the release, and stops if one did. One write can already be on its way then.")
 	if len(w.hooks) != 0 {
 		say("hooks", "Nothing undoes what a hook does, and a stop does not end a hook that runs.")
@@ -1311,11 +1477,25 @@ func (w *work) summary(counts map[string]int) string {
 	return out + strings.ToUpper(text[:1]) + text[1:] + "."
 }
 
+func (w *work) about() described {
+	of := w.head
+	switch w.op {
+	case installs, upgrades:
+		return w.upgrade.chart.described
+	case rollbacks:
+		of = w.target
+	}
+	if of == nil || of.Chart == nil || of.Chart.Metadata == nil {
+		return described{}
+	}
+	return describe(of.Chart)
+}
+
 // keep answers a plan and what a page is told of it. A plan that is not ready has no input.
 func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	now := time.Now()
 	p := &plan{
-		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: now.Add(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
+		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: o.clock.For(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
 		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, agreed: w.agreesTo(), moved: w.moved, becomes: w.becomes, adopts: w.adopts, who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
 	}
 	counts := map[string]int{create: 0, change: 0, same: 0, remove: 0, keep: 0, notOurs: 0, gone: 0, unknown: 0}
@@ -1336,6 +1516,21 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 			"id": it.id, "apiVersion": it.APIVersion, "kind": it.Kind, "name": it.Name, "namespace": it.Namespace, "action": it.action, "after": after,
 			"drift": it.fields.Drifted, "fields": it.fields.List(), "moreFields": int64(it.fields.More), "reason": it.reason,
 		}
+		if len(it.stays.Fields)+it.stays.More != 0 {
+			objects[i].(map[string]any)["stays"], objects[i].(map[string]any)["moreStays"] = it.stays.Roots(), int64(it.stays.More)
+		}
+		if it.scaled != "" {
+			objects[i].(map[string]any)["scaled"] = it.scaled
+		}
+		if it.Kind == definition { // Every object of the kind goes with it.
+			from := it.is
+			if from == nil {
+				from = it.after
+			}
+			if of, _ := kindOf(from); of.Kind != "" {
+				objects[i].(map[string]any)["defines"] = of.Kind
+			}
+		}
 		if it.revision != 0 {
 			objects[i].(map[string]any)["revision"] = int64(it.revision)
 		}
@@ -1343,13 +1538,18 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 			objects[i].(map[string]any)["renders"] = "once"
 		}
 	}
+	o.affects(w, p)
 	tally := make(map[string]any, len(counts))
 	for name, n := range counts {
 		tally[name] = int64(n)
 	}
 	hooks := make([]any, len(w.hooks))
 	for i, h := range w.hooks {
-		hooks[i] = h.answer()
+		answer := h.answer()
+		if w.upgrade != nil && w.upgrade.unsteady[h.id] {
+			answer["renders"] = "once"
+		}
+		hooks[i] = answer
 	}
 	checks, ready := make([]any, len(w.checks)), true
 	for i, c := range w.checks {
@@ -1364,6 +1564,8 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	if w.onServer {
 		apply = "server"
 	}
+	chosen := w.answer()
+	chosen["deletesData"] = slices.ContainsFunc(w.checks, func(c check) bool { return c.id == "deletesData" && c.accept != "" && !c.blocks })
 	summary := w.summary(counts)
 	if w.upgrade != nil {
 		w.texts(objects, hooks)
@@ -1379,6 +1581,7 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	if w.upgrade != nil {
 		parts = append(parts, w.upgrade.asked, w.upgrade.chart.digest)
 	}
+	basis := o.sum(w.basis(objects, hooks))
 	var left []any
 	var more int
 	if w.op == rollbacks {
@@ -1393,16 +1596,22 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	}
 	p.digest = o.sum(parts)
 	answer := map[string]any{
-		"operation": w.op.name, "plan": p.id, "digest": p.digest, "made": stamp(now), "expires": stamp(p.expires),
+		"operation": w.op.name, "plan": p.id, "digest": p.digest, "basis": basis, "made": stamp(now), "expires": stamp(p.expires.Until()),
 		"release": map[string]any{"namespace": w.key.Namespace, "name": w.key.Name}, "storage": w.store.kind, "apply": apply,
 		"head": revisionAnswer(w.headMark, w.head), "deployed": revisionAnswer(w.deployedMark, w.deployed), "result": int64(p.result()),
-		"options": w.answer(), "ready": ready, "summary": summary, "counts": tally, "objects": objects, "hooks": hooks, "limits": w.limits(), "warnings": warnings, "checks": checks,
+		"options": chosen, "ready": ready, "summary": summary, "counts": tally, "objects": objects, "hooks": hooks, "limits": w.limits(), "warnings": warnings, "checks": checks,
 	}
 	if w.op != uninstalls {
 		if w.reach == nil {
 			w.reach = &reach{}
 		}
 		answer["reach"] = w.reach.answer()
+	}
+	if w.op == installs || w.op == upgrades {
+		answer["room"] = nil
+		if w.roomFound != nil {
+			answer["room"] = w.roomFound
+		}
 	}
 	switch w.op {
 	case installs:
@@ -1468,10 +1677,14 @@ func (h *hook) answer() map[string]any {
 	for i, policy := range h.policies {
 		policies[i] = policy.String()
 	}
-	return map[string]any{
+	out := map[string]any{
 		"id": h.id, "event": h.event.String(), "apiVersion": h.APIVersion, "kind": h.Kind, "name": h.Name, "namespace": h.Namespace, "weight": int64(h.weight),
 		"deletePolicies": manifests.List(policies), "versus": h.versus, "exists": h.exists,
 	}
+	if h.was != "" {
+		out["was"] = h.was
+	}
+	return out
 }
 
 // sum is a digest that only this process can make, so that nobody can test guesses of a value against it.

@@ -1,6 +1,7 @@
 import { detailStateOf, useBinding, useConnectionReadiness, valueToJSON, type BindingProjection, type ConnectionReadinessPhase, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { oldestRead } from './live';
 import { runOf } from './operations';
 import { OLD_AFTER } from './record';
 import { follows, inNamespaces, once, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
@@ -95,8 +96,11 @@ export function useNow(newest?: string, counting = false): string {
   const [now, setNow] = useState(() => new Date().toISOString());
   const young = counting || (newest !== undefined && Date.parse(now) - Date.parse(newest) < 60_000);
   useEffect(() => {
-    const timer = window.setInterval(() => { setNow(new Date().toISOString()); }, young ? 1000 : 30_000);
-    return () => { window.clearInterval(timer); };
+    const tick = () => { setNow(new Date().toISOString()); }, timer = window.setInterval(tick, young ? 1000 : 30_000);
+    // A tab that is hidden has no clock, and begins this again when it is shown.
+    const shown = window.setTimeout(tick, 0);
+    window.addEventListener('focus', tick);
+    return () => { window.clearInterval(timer); window.clearTimeout(shown); window.removeEventListener('focus', tick); };
   }, [young]);
   return newest && Date.parse(newest) > Date.parse(now) ? newest : now;
 }
@@ -143,7 +147,7 @@ function useLost(broken: boolean, answered: boolean, key: string): string | unde
 }
 
 /** The connection that a page reads: its key, and its name for a person. `home`: the namespace of its context. */
-export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean };
+export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean; /** What to say where the list has no connection for this page. */ readonly unchosen?: string | undefined };
 type Asking = {
   readonly fields?: BindingProjection;
   /** The namespaces to read when every namespace is refused. Without them it is the one of the context, as with Helm. */
@@ -160,7 +164,7 @@ export function useReach(plugin: string, connection: string | undefined, enabled
   return { readiness, reach: starting ? 'there' as const : reachOf(phase) };
 }
 /** Reads releases, and says how far to trust them. */
-export function useRows(plugin: string, { id: connection, label, pending }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
+export function useRows(plugin: string, { id: connection, label, pending, unchosen }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
   const { readiness, reach } = useReach(plugin, connection, !!wide), { phase } = readiness;
   const configured: unknown = readiness.connection?.data.namespace;
   const home = typeof configured === 'string' ? configured : '';
@@ -176,7 +180,7 @@ export function useRows(plugin: string, { id: connection, label, pending }: Page
   // not start it again.
   const { refresh, asking, failed } = useRefresh(readiness.phase === 'connected' ? refreshView : readiness.retry);
   let problem: string | undefined;
-  if (!connection) problem = pending ? undefined : 'Connection removed';
+  if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';
   else if (reach === 'away' && phase === 'disconnected') problem = 'Disconnected';
   else if (reach !== 'there') problem = 'Connection unavailable';
   else if (failed) problem = 'Refresh failed';
@@ -218,6 +222,9 @@ function useRefresh(read: () => Promise<void>) {
   return { refresh: () => { void ask(); }, asking: own?.failed === false, failed: own?.failed === true };
 }
 
+/** A read that is not older than this is not asked for again. */
+const RECENT = 10_000;
+
 /**
  * The live objects of one release, and whether they are of now: the host follows them. Where only following them is refused they are read once. Then a person can ask for them again,
  * and a page that comes back into sight asks by itself when what it shows is old.
@@ -233,7 +240,15 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
   const lapsed = wanted && state.phase === 'ready' && (quiet !== undefined || state.coverage === 'unknown');
   const [reviving, setReviving] = useState(false);
   if (reviving && !lapsed) setReviving(false);
-  const { refresh: revive, state: revival } = useAnswer(useMemo(() => reviving && binding ? once(binding) : undefined, [reviving, binding]), undefined, reach);
+  // The host keeps a source open for a while after its page is closed. What no watch tells about is as old as that then, and a read of the release has the backend look at it again.
+  const [doubted, setDoubted] = useState(false), opened = useRef<string>(undefined);
+  useEffect(() => {
+    if (!wanted || !rows?.length || opened.current === key) return;
+    opened.current = key;
+    const at = oldestRead(records?.[0]?.record.body);
+    setDoubted(at !== undefined && Date.now() - Date.parse(at) >= RECENT);
+  }, [wanted, rows, records, key]);
+  const { refresh: revive, state: revival } = useAnswer(useMemo(() => (reviving || doubted) && binding ? once(binding) : undefined, [reviving, doubted, binding]), undefined, reach);
   const resting = lapsed && (quiet !== undefined || !(awake || (reviving && revival.phase === 'ready')));
   const broken = failed || reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (wanted && state.phase === 'ready' && (state.freshness === 'stale' || resting));
   const lost = useLost(broken, state.phase === 'ready', key);
@@ -265,9 +280,12 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
 }
 
 /** One question that a person asked. `read` finds the answer, and says when it is about something else. */
-export function useAsked<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): Asked<T> {
-  const { data, state } = useBinding(binding);
-  return useMemo((): Asked<T> => {
+export const useAsked = <T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): Asked<T> => useAskedAgain(binding, needs, read).answer;
+/** The same, for an answer that can be another one a moment later. */
+export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): { readonly answer: Asked<T>; readonly again: () => void } {
+  const { data, state, refresh } = useBinding(binding);
+  const again = useCallback(() => { void refresh().catch(() => undefined); }, [refresh]);
+  const answer = useMemo((): Asked<T> => {
     switch (state.phase) {
       case 'idle': case 'loading': return { state: 'reading' };
       case 'ready': return data === undefined ? { state: 'reading' } : read(valueToJSON(data)) ?? unknown('The answer could not be verified');
@@ -281,6 +299,7 @@ export function useAsked<T>(binding: ReadBinding | undefined, needs: string, rea
       }
     }
   }, [data, state, needs, read]);
+  return { answer, again };
 }
 
 /** What is known of a run, and how far to trust it. `none`: the source answered, and it has nothing. `lost`: nobody follows it now, and `run` is the last that was seen. */

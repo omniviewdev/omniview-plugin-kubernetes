@@ -12,6 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
@@ -78,7 +79,19 @@ func (r *Reader) enter(ctx context.Context) error {
 func (r *Reader) leave() { <-r.reads }
 
 // shown answers what is known of the newest revision now. It is called with Reader.mu held.
-func (r *Reader) shown(k Key, stored map[int]mark) Row { return r.stamped(r.known(k, stored)) }
+func (r *Reader) shown(k Key, stored map[int]mark) Row {
+	row := r.known(k, stored)
+	row.From = r.origin(row.Release, stored[row.Revision])
+	return r.stamped(row)
+}
+
+// origin is the source of the chart of a revision that Omniview made. While it is not deployed that says nothing.
+func (r *Reader) origin(row Release, at mark) host.Home {
+	if row.Status != "deployed" {
+		return host.Home{}
+	}
+	return r.from.Origin(row.Revision, string(at.uid))
+}
 
 func (r *Reader) known(k Key, stored map[int]mark) Row {
 	revision := newestOf(stored)

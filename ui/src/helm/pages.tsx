@@ -1,22 +1,35 @@
 import { LoadingBody, type LinkTarget } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import type { Value } from '@omniviewdev/runtime/ui/v2';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { takenBy } from './change';
-import type { ObjectTarget, ObjectVisual } from './contribution';
+import { storageIn, takenBy } from './change';
+import { catalogTarget } from './charts/model';
+import { pressChart } from './charts/pressed';
+import { addressesOf } from './access';
+import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
+import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
-import { MAX_NAMESPACE_READS, namespacesOf as namesIn, useNamespaceScope, useRecordOpen } from './host';
-import { runOfRelease } from './operations';
+import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, useNamespaceScope, usePageGraph, useRecordOpen } from './host';
+import { usePlan, type Subject } from './operate';
+import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
-import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
+import { compareOf, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
+import { strangerIn } from './live';
 import { listReading, missingOf, namespacesOf } from './snapshot';
 import { useAsked, useRows, useRun } from './source';
+import { useUsage } from './usage';
+import { useLife } from './useLife';
 import { copy, keepList, listTarget, useKept, usePageConnection, useRelease, useStored, written } from './useRelease';
+import { useUninstall } from './uninstallDialog';
+import { Addresses } from './views/access';
 import { askedText, pairOf } from './views/compared';
-import { homeOf, releaseTabs, valueOf, type Member, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
+import { homeOf, releaseTabs, valueOf, type Entry, type EntryAddress, type Member, type Neighbour, type Newer, type Params, type ReleaseAct, type ReleaseListAct, type ReleaseListFacts, type ReleaseTab, type Revision } from './views/facts';
 import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
+import { lookAt, type Looked } from './views/looked';
+import { loggedKind, type LoggedKind } from './views/objects';
 import { isActive } from './views/operations';
 import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
@@ -26,16 +39,21 @@ import { rev } from './views/words';
 
 type PageProps = { readonly context: CustomPageContextV1 };
 
-function useLayout({ columns }: CustomPageContextV1) {
+/** `scope`: what the columns that a person chose are kept under. */
+export function useLayout({ columns }: CustomPageContextV1, scope: string = RELEASE_VISUAL) {
   const none = useMemo(() => ({ subscribe: () => () => undefined, snapshot: () => undefined }), []);
   const store = columns ?? none;
-  const snapshot = useSyncExternalStore(store.subscribe, () => store.snapshot(RELEASE_VISUAL));
+  const snapshot = useSyncExternalStore(store.subscribe, () => store.snapshot(scope));
   const waiting = useSyncExternalStore(store.subscribe, () => columns?.waiting() ?? false);
   const unreadable = useSyncExternalStore(store.subscribe, () => columns?.unreadable() ?? false);
-  return { waiting, layout: columns && { value: snapshot?.layout, onChange: columns.writer(RELEASE_VISUAL), fixed: snapshot?.writable ? undefined : unreadable ? 'Saved columns could not be read' : 'Loading saved columns' } };
+  return { waiting, layout: columns && { value: snapshot?.layout, onChange: columns.writer(scope), fixed: snapshot?.writable ? undefined : unreadable ? 'Saved columns could not be read' : 'Loading saved columns' } };
 }
 
-export function Releases({ context }: PageProps) {
+/** The review of an upgrade, with the newer chart filled in where one is known. */
+const upgradeParams = (release: Readonly<Record<'namespace' | 'name', string>>, to: Newer | undefined) => written({ ...release, ...(to ? { source: to.source, chart: to.name, version: to.version, mark: to.mark, digest: to.digest } : {}) });
+
+export function Releases(props: ReleaseProps) {
+  const { context } = props, { ask, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params }, setParams, openPage, scope: selection } = context;
   const connected = usePageConnection(context);
@@ -49,7 +67,9 @@ export function Releases({ context }: PageProps) {
   const asking = useMemo(() => ({ fields: projection, instead: many ? chosen : undefined }), [chosen, many]);
   const { snapshot: whole, binding: answered, narrow, now, reading, refresh, refreshing, connection, needs } = useRows(plugin, connected, binding, asking);
   const snapshot = useMemo(() => many ? { ...whole, rows: whole.rows.filter(row => chosen.includes(row.namespace)) } : whole, [whole, many, chosen]);
-  const { complete, state } = snapshot, rows = useMemo(() => markStuck(snapshot.rows, now), [snapshot.rows, now]);
+  const { complete, state } = snapshot, newerOf = useNewer(plugin, id, snapshot.rows);
+  const rows = useMemo(() => markStuck(snapshot.rows, now).map(row => { // Only of what runs: a failed attempt can have another chart than the one before it.
+    const newer = row.status === 'Deployed' ? newerOf(row) : undefined; return newer ? { ...row, newer } : row; }), [snapshot.rows, now, newerOf]);
   useHolding(binding, state.kind === 'ready' ? answered : undefined);
   const { waiting, layout } = useLayout(context);
 
@@ -65,28 +85,40 @@ export function Releases({ context }: PageProps) {
       const { page, params: name } = releaseTarget(release);
       openPage?.({ page, params: written({ ...name, tab }) });
     },
-    upgrade: openPage && (({ namespace, name }) => { openPage({ page: UPGRADE_PAGE, params: { namespace, name } }); }),
-    uninstall: openPage && (({ namespace, name }) => { openPage({ page: UNINSTALL_PAGE, params: { namespace, name } }); }),
+    upgrade: openPage && (({ namespace, name, newer }) => { if (newer) pressChart(newer); openPage({ page: UPGRADE_PAGE, params: upgradeParams({ namespace, name }, newer) }); }),
+    uninstall: openPage && (({ namespace, name }) => { ask({ namespace, name }); }),
     install: openPage && (() => { openPage({ page: INSTALL_PAGE }); }),
     where: conditions => ({ page: RELEASES_PAGE, params: written(conditions) }),
     setParams: change,
   };
   if (waiting) return null;
-  return <ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />;
+  return <><ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />{dialog}</>;
 }
 
+const nothing: readonly never[] = [];
 export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
-export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
+/** One press on an object that is not done yet. */
+type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
+export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {
+  const { context, objectTarget, objectVisual, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
   const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
-  const facts = useMemo(() => read?.pending && working ? { ...read, pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : read, [read, working]);
+  // An upgrade starts from what is deployed, whatever a failed attempt after it had.
+  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app, revision = base?.number, status = base?.status, firstDeployed = read?.record.firstDeployed, origin = base?.origin;
+  const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed, origin }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed, origin?.id, origin?.mark]);
+  const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
+  const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
+  const usage = useUsage(plugin, subject, read, !given.tab || given.tab === 'overview');
+  const facts = useMemo(() => read && { ...read, newer, held, usage, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held, usage]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});
   const [last, setLast] = useState<Pick<Revision, 'number' | 'status'>>();
   if (facts && (last?.number !== facts.head.number || last.status !== facts.head.status)) setLast({ number: facts.head.number, status: facts.head.status });
+  const [kept, setKept] = useState<Looked>(), looked = lookAt(kept, facts, given.on);
+  if (looked !== kept) setKept(looked);
   const release = { namespace, name };
   const tab: ReleaseTab = releaseTabs.find(item => item.id === given.tab)?.id ?? 'overview';
 
@@ -109,45 +141,85 @@ export function Release({ context, objectTarget, objectVisual }: ReleaseProps) {
   if (found?.chosen && (found.chosen.id !== open?.chosen?.id || found.before !== open.before || found.after !== open.after)) setOpen(found);
   const asked = found?.missing && open?.chosen && open.chosen.id === params.object && !params.diff ? open : found;
   const chosen = useKept(asked?.chosen);
-  const before = useStored(plugin, subject, release, asked?.before, chosen), after = useStored(plugin, subject, release, asked?.after, chosen);
+  const before = useStored(plugin, subject, release, asked?.before, chosen, true), after = useStored(plugin, subject, release, asked?.after, chosen);
+
+  // The cluster is asked only when a person presses, and again only when one presses again: nothing here follows it.
+  const [live, setLive] = useState<{ readonly subject: Subject; readonly input: { readonly revision: number; readonly storage: string }; readonly first?: string | undefined }>(), inspected = live?.input.revision ?? 0;
+  const check = usePlan(plugin, live?.subject, COMPARE_LIVE, live?.input, useCallback((answer: Value) => liveDiffOf(answer, inspected), [inspected]));
+
+  const life = useLife(plugin, usePageGraph(context, id), subject, facts, tab === 'history');
 
   // An object of the release has its own page in the plugin, in the same connection.
   const home = facts ? homeOf(facts.release) : namespace;
-  const object = useCallback((member: Member) => targetOf(member, home, objectTarget), [home, objectTarget]);
+  const object = useCallback((member: Member | Neighbour) => targetOf(member, home, objectTarget), [home, objectTarget]);
   const openReleases = () => { openPage?.(listTarget(id)); };
+  const [pressed, press] = useState<Pressed>(), [fault, setFault] = useState<string>(), waits = useRef<() => void>(undefined), done = useCallback((why?: string) => { waits.current?.(); press(undefined); setFault(why); }, [press, setFault]);
+  useEffect(() => () => { waits.current?.(); }, []);
+  // The marks can change between the menu and the press.
+  const stranger = useCallback((body: unknown) => strangerIn(body, { namespace, name }), [namespace, name]);
+  const ask = (task: 'logs' | 'restart') => ({ ref }: Member) => { const kind = loggedKind(ref); if (kind && !pressed) { setFault(undefined); press({ task, kind, namespace: ref.namespace ?? home, name: ref.name }); } };
+  const [copied, setCopied] = useState<Entry>(), [listed, list] = useState<readonly EntryAddress[]>();
+  const copyEntry = (entry: Entry) => {
+    if (pressed) return;
+    const { namespace, name, at, base } = entry;
+    setFault(undefined);
+    setCopied(undefined);
+    let all: readonly EntryAddress[] = [];
+    // The clipboard takes the press now, and the address when it is read. Of several a person chooses one, and nothing is copied.
+    const address = new Promise<string>((give, drop) => {
+      waits.current = () => { drop(new Error('No address')); };
+      press({ task: 'paths', kind: 'Ingress', namespace, name, entry: at, found: paths => {
+        all = addressesOf(base, paths);
+        const [only] = all;
+        if (only?.whole && all.length === 1) give(only.address); else list(all);
+      } });
+    });
+    // One that refuses it leaves the list, which has a press of its own.
+    void copyLater(address).then(() => { setCopied(entry); }, (error: unknown) => { if (error instanceof NoClipboard) list(all); });
+  };
   if (!facts) {
     if (namespace && name && snapshot.state.kind === 'loading') return <LoadingBody label="Release" columns={2} />;
     return <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} last={last} openReleases={openReleases} retry={refresh}
       search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, () => { openPage?.({ page: RUN_PAGE, params: release }); })} />;
   }
-  // Each tab has parameters of its own. Only the release goes with them all.
-  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, tab: tab === 'overview' ? undefined : tab, ...more });
-  const change = (next: Params) => { setParams(written({ ...given, ...next })); };
+  // Each tab has parameters of its own. Only the release, the object that a person looks at and the question of the map go with them all.
+  const at = (tab: ReleaseTab, more: Params = {}) => written({ ...release, on: given.on, lens: given.lens, tab: tab === 'overview' ? undefined : tab, ...more });
+  // To look at something is to look at what is there now, also under the name of one that is gone.
+  const change = (next: Params) => { if ('on' in next) setKept(undefined); setParams(written({ ...given, ...next })); };
   // A run that ended is the last thing that happened here only while its revision is the newest.
   const shown = run?.source === 'live' && (run.result === facts.head.number || run.state === 'unknown' || working);
   const act: ReleaseAct = {
     ...(openPage ? {
-      rollback: to => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
-      upgrade: () => { openPage({ page: UPGRADE_PAGE, params: release }); },
-      uninstall: () => { openPage({ page: UNINSTALL_PAGE, params: release }); },
+      rollback: (to, repair) => { openPage({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to), ...(repair ? { repair: '1' } : {}) } }); },
+      upgrade: to => { if (to) pressChart(to); openPage({ page: UPGRADE_PAGE, params: upgradeParams(release, to) }); },
+      uninstall: () => { askUninstall(release); },
       openRun: shown ? () => { openPage({ page: RUN_PAGE, params: release }); } : undefined,
       recover: facts.pending?.stuck ? () => { openPage({ page: RECOVERY_PAGE, params: release }); } : undefined,
     } : {}),
+    ...(id ? { logs: context.panel && ask('logs'), restart: ask('restart'), copyEntry, copied, working: pressed?.task, forward: context.panel?.ports && (at => { if (!pressed) { setFault(undefined); press({ task: 'forward', kind: 'Service', ...at }); } }) } : {}),
+    ...(id ? { secret: member => <SecretKeys plugin={plugin} connection={id} namespace={member.ref.namespace ?? home} name={member.ref.name} to={object(member)} stranger={stranger} away={reach !== 'there'} revision={`${facts.head.number} ${facts.head.status}`} /> } : {}),
     copy, openReleases,
+    compareLive: subject && facts.deployed ? first => {
+      setLive({ subject, first, input: { revision: facts.deployed!.number, storage: storageIn(facts) } });
+      if (tab !== 'history') setParams(at('history'), { history: 'push' });
+    } : undefined,
     // What is followed comes by itself. The rest is asked for again.
     refresh: reading.state === 'live' && followed ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (!followed) readAgain(); },
-    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object },
+    // Helm does not say which source a chart is from, so its name leads to a search in all of them.
+    link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => catalogTarget({ here: true }, { q: facts.head.chart }) : undefined },
     openObject(member) { const target = object(member); if (target) openPage?.(target); },
     openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
     setParams: change,
     openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },
   };
-  return <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} asked={asked} texts={{ before, after }}>
-    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} />
-      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} />}
-  </ReleaseFrame>;
+  return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
+  <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
+      : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: check.again, first: live.first }} life={life} />}
+    {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
+  </ReleaseFrame>{dialog}</>;
 }
 /** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
-function targetOf({ ref, relation, live }: Member, namespace: string, objectTarget: ObjectTarget) {
+function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
 }

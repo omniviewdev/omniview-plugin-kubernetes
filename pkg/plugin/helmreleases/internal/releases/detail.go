@@ -10,6 +10,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
@@ -60,12 +61,16 @@ type Detail struct {
 	History []Revision
 	Omitted int
 	Objects []manifests.Object
+	// Secrets says of what use the Secrets of the manifest are.
+	Secrets map[manifests.Object]string
 	// MoreObjects counts readable objects beyond manifests.MaxObjects. Skipped counts documents that
 	// identify no object. ManifestCut says the rest of the manifest was not read.
 	MoreObjects, Skipped int
 	ManifestCut          bool
 	Hooks                []Hook
 	MoreHooks            int
+	// templates is what the newest revisions have for the Pods of each workload.
+	templates map[manifests.Object][]manifests.StoredTemplate
 }
 
 func (d Detail) Object() map[string]any {
@@ -85,6 +90,9 @@ func (d Detail) Object() map[string]any {
 	objects := make([]any, len(d.Objects))
 	for i, o := range d.Objects {
 		objects[i] = map[string]any{"apiVersion": o.APIVersion, "kind": o.Kind, "name": o.Name, "namespace": o.Namespace}
+		if use := d.Secrets[o]; use != "" {
+			objects[i].(map[string]any)["use"] = use
+		}
 	}
 	hooks := make([]any, len(d.Hooks))
 	for i, h := range d.Hooks {
@@ -110,6 +118,8 @@ type entry struct {
 	revision int
 	mark     mark
 	data     []byte
+	// by is the client that made the object.
+	by string
 }
 
 // walk visits every stored revision of one release, one bounded page in memory at a time.
@@ -252,6 +262,7 @@ func (r *Reader) reread(ctx context.Context, k Key, stored map[int]mark, before 
 		return described{}, false, nil
 	}
 	texts := manifests.NewDocuments()
+	texts.Templates = true
 	for _, revision := range changed {
 		s, found, err := r.record(ctx, k, revision, stored[revision])
 		if err != nil {
@@ -270,7 +281,7 @@ func (r *Reader) reread(ctx context.Context, k Key, stored map[int]mark, before 
 		row, body := project(s, maxExpanded)
 		now.kept[revision] = Revision{Release: row, contents: contentsOf(texts, row, body)}
 	}
-	now.assemble()
+	now.assemble(r.origin)
 	return now, true, nil
 }
 
@@ -284,7 +295,7 @@ func contentsOf(texts *manifests.Documents, row Release, body []byte) contents {
 }
 
 // assemble puts the history of a detail together from its revisions.
-func (d *described) assemble() {
+func (d *described) assemble(origin func(row Release, at mark) host.Home) {
 	rows := make([]Revision, 0, len(d.kept))
 	size := 0
 	for _, row := range d.kept {
@@ -298,6 +309,27 @@ func (d *described) assemble() {
 		row.Change = compare(row.contents, before.contents, before.Revision, &names)
 	}
 	for i := range rows {
+		rows[i].From = origin(rows[i].Release, d.stored[rows[i].Revision])
+	}
+	d.detail.From = rows[0].From
+	d.detail.templates = make(map[manifests.Object][]manifests.StoredTemplate)
+	for i := range rows {
+		if i < maxTemplated {
+			// Each workload has a place for every revision, so that one without its template can be told from one that nobody read.
+			for object, print := range rows[i].contents.templates {
+				if d.detail.templates[object] == nil {
+					stored := make([]manifests.StoredTemplate, min(len(rows), maxTemplated))
+					for j := range stored {
+						stored[j].Revision = rows[j].Revision
+					}
+					d.detail.templates[object] = stored
+				}
+				d.detail.templates[object][i].Print = print
+			}
+		} else if held, ok := d.kept[rows[i].Revision]; ok {
+			held.contents.templates = nil
+			d.kept[rows[i].Revision] = held
+		}
 		rows[i].contents = contents{}
 	}
 	d.detail.History, d.detail.Omitted = rows, len(d.stored)-len(rows)
@@ -310,6 +342,7 @@ func (r *Reader) describe(ctx context.Context, k Key, known map[int]mark) (descr
 	var latest entry
 	var older []Revision
 	texts := manifests.NewDocuments()
+	texts.Templates = true
 	budget := maxHistoryExpanded
 	stored := make(map[int]mark)
 	// Pages arrive in name order (1, 10, 2), so the latest is known only at the end.
@@ -354,7 +387,7 @@ func (r *Reader) describe(ctx context.Context, k Key, known map[int]mark) (descr
 	for _, row := range newest(older, maxHistory-1) {
 		out.kept[row.Revision] = row
 	}
-	out.assemble()
+	out.assemble(r.origin)
 	return out, nil
 }
 
@@ -379,10 +412,10 @@ type record struct {
 	Config   json.RawMessage
 	Manifest string
 	Hooks    []struct {
-		Name, Kind, Manifest string
-		Events               []string
-		Weight               int
-		LastRun              struct {
+		Name, Kind, Path, Manifest string
+		Events                     []string
+		Weight                     int
+		LastRun                    struct {
 			StartedAt   stamp `json:"started_at"`
 			CompletedAt stamp `json:"completed_at"`
 			Phase       string
@@ -412,6 +445,12 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 			detail.MoreObjects++
 		} else {
 			detail.Objects = append(detail.Objects, e.Object)
+			if e.Use != "" {
+				if detail.Secrets == nil {
+					detail.Secrets = make(map[manifests.Object]string)
+				}
+				detail.Secrets[e.Object] = e.Use
+			}
 		}
 	})
 	slices.SortStableFunc(detail.Objects, manifests.Object.Compare)

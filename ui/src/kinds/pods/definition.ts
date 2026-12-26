@@ -3,11 +3,12 @@ import { podTabs } from '@omniviewdev/kubernetes-extension-points';
 import { useRowCapabilities } from '../../extensions/capabilities';
 import { podMenu } from '../../extensions/pod';
 import { rowMenu } from '../../extensions/row';
-import { podBound } from '../../metrics/bounds';
+import { podReferences } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { podRowMenu } from '../rowActions';
+import { POD_ROW_ACTIONS } from '../rowItems';
 
 import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 
@@ -157,7 +158,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     '/status/containerStatuses/*/started',
     '/status/containerStatuses/*/restartCount',
   ],
-  metrics: { before: 'age', bound: (row, resource) => podBound(podRecord(row), resource) },
+  metrics: { before: 'age', references: (row, resource) => podReferences(podRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('ready', 'Ready', 'fixed', 59, 'right', 'ratio'),
@@ -175,6 +176,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     defaultSort: { id: 'name', direction: 'asc' },
     // Logs and Shell of the Pod, as its page opens them (`../rowActions.tsx`).
     rowMenu: (row) => podRowMenu(podDefinition, row),
+    rowActions: POD_ROW_ACTIONS,
     identity: { tail: (row) => row.nameTail },
     filters,
     // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).

@@ -483,7 +483,7 @@ describe('native Pod shell launch', () => {
     expect(offered(result.current)[1]).toMatchObject({
       id: 'shell:agent',
       metadata: 'Running',
-      disabled: 'A shell needs a verified running container; this one is not verified yet',
+      disabled: 'A shell needs a running container; this one is not confirmed yet',
     });
     act(chooser(result.current, 'agent'));
     expect(open).not.toHaveBeenCalled();
@@ -493,7 +493,7 @@ describe('native Pod shell launch', () => {
     const record = pod({ containers: [app, agent], waiting: true });
     observed.add(record);
     const { result } = renderHook(() => usePodShell(terminal, locate(record)));
-    expect(result.current.button.disabledReason).toBe('This Pod has no verified running container.');
+    expect(result.current.button.disabledReason).toBe('No running container.');
     expect(result.current.button).not.toHaveProperty('menu');
     act(() => result.current.button.onSelect());
     expect(open).not.toHaveBeenCalled();

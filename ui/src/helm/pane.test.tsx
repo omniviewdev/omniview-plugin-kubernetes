@@ -19,19 +19,25 @@ const release = (name: string, status: string) => ({
   record: { reference: { address: { provider: 'kubernetes', authority: 'a', type: RELEASE_TYPE, id: name, scope: [{ dimension: 'namespace', value: 'shop' }] } }, coverage: { kind: 'complete', paths: [] }, representation: { id: 'helm.release.index', revision: '1' },
     ...tellBody(jsonToValue({ metadata: { namespace: 'shop', name }, revision: 1, status })) },
 });
-const context = (page: string, open: readonly string[]) => ({ plugin: 'kubernetes', route: { page, connection: page === 'landing' ? undefined : 'work', params: {} }, open, pane: 'helm' }) as unknown as PaneContextV1;
+const context = (page: string, open: readonly string[]) => ({ plugin: 'kubernetes', route: { page, connection: ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates', 'helm-charts', 'helm-chart', 'helm-sources'].includes(page) ? undefined : 'work', params: {} }, open, pane: 'helm' }) as unknown as PaneContextV1;
 const tree = (page: string, open: readonly string[]) => renderHook(() => helmPane.useTree!(context(page, open))).result.current;
 const nodes = (page: string, open: readonly string[]) => { const answer = tree(page, open); return answer.state === 'ready' ? answer.nodes : []; };
 const header = (open: readonly string[]) => renderHook(() => helmPane.useHeader!(context('pods', open))).result.current;
 beforeEach(() => { host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = [release('a', 'failed'), release('b', 'failed'), release('c', 'pending-upgrade'), release('d', 'deployed')]; });
 afterEach(cleanup);
 
-it('has the releases of the open cluster, and nothing where no cluster is open, because no other page of it exists yet', () => {
-  const [cluster, ...others] = nodes('pods', ['helm-cluster']);
-  expect(others).toEqual([]);
+it('has the releases of the open cluster, and the pages of all clusters also where none is open', () => {
+  const all = nodes('pods', ['helm-cluster']), [cluster, ...others] = all;
+  // The catalog of an open cluster is read in it, so that the tab, the tree and the install keep it.
+  expect(all[2]).toMatchObject({ label: 'Charts', children: [{ label: 'Catalog', page: 'helm-cluster-charts' }, { label: 'Sources', page: 'helm-sources' }] });
+  expect(others.map(({ label, children }) => [label, children?.map(item => item.label)])).toEqual([['Across clusters', ['All releases', 'Chart versions', 'Updates']], ['Charts', ['Catalog', 'Sources']]]);
   expect(cluster).toMatchObject({ label: 'This cluster', expanded: true });
   expect(cluster?.children?.map(({ label, count }) => [label, count])).toEqual([['Releases', 4], ['Needs attention', 2], ['Running', 1]]);
-  expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
+  host.asked = [];
+  const outside = [others[0], { ...others[1], children: others[1]!.children!.map(entry => entry.label === 'Catalog' ? { ...entry, page: 'helm-charts' } : entry) }];
+  for (const page of ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates', 'helm-charts', 'helm-chart', 'helm-sources']) expect(tree(page, ['helm-cluster'])).toEqual({ state: 'ready', nodes: outside });
+  // The plugin's first connection is never taken for one that a person opened.
+  expect(host.asked).toEqual([]);
 });
 
 it('says why there is no tree, and never that there is nothing', () => {
@@ -42,10 +48,10 @@ it('says why there is no tree, and never that there is nothing', () => {
   host.state = { phase: 'failed' };
   expect(opened()).toEqual({ state: 'unavailable', reason: 'failed' });
   host.state = { phase: 'loading' };
-  expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }] });
+  expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }, { label: 'Across clusters' }, { label: 'Charts' }] });
   host.pending = true;
   expect(opened()).toEqual({ state: 'loading' });
-  expect(tree('landing', [])).toEqual({ state: 'ready', nodes: [] });
+  expect(tree('landing', [])).toMatchObject({ state: 'ready', nodes: [{ label: 'Across clusters' }, { label: 'Charts' }] });
 });
 
 it('keeps the releases of a read that failed after it answered', () => {

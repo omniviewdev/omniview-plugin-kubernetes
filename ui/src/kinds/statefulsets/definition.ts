@@ -2,8 +2,9 @@ import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
+import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
-import { member, text } from '../object';
+import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
@@ -112,6 +113,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
     // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
+    useSections: workloadProblem({ kind: 'StatefulSet', wanted: replicasWanted, broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec), faults: () => undefined }),
     useSessions: workloadSessions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
   },
 };

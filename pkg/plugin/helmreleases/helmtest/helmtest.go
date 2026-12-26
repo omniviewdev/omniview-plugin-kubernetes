@@ -23,6 +23,8 @@ import (
 type Connection struct {
 	*kubetest.Connection
 	access host.Access
+	// Origins says where the chart of a revision came from. It can be missing.
+	Origins func(revision int, uid string) host.Home
 }
 
 var _ host.Connection = (*Connection)(nil)
@@ -33,12 +35,13 @@ func Connect(config *rest.Config) (*Connection, error) {
 		return nil, err
 	}
 	client, err := rest.HTTPClientFor(config)
-	return &Connection{c, host.Access{Config: config, Client: client}}, err
+	return &Connection{Connection: c, access: host.Access{Config: config, Client: client}}, err
 }
 
 func (*Connection) Keep([]byte, []manifests.Entry) any { return nil }
 
 func (*Connection) Derive(any, resource.ResourceReference) *resource.DerivedFacts { return nil }
+func (*Connection) Look(icon string, sources []string) (string, []string)         { return icon, sources }
 
 // Chart has no source: what fetches charts is tested where it is.
 func (*Connection) Chart(context.Context, host.ChartRef) (host.Package, error) {
@@ -64,6 +67,23 @@ func Release(namespace, name string, revision int, status string, extra map[stri
 		Type: "helm.sh/release.v1",
 		Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(body))},
 	}
+}
+
+// KeepSource keeps nothing.
+func (c *Connection) KeepSource(string, string, string, string) (string, error) { return "", nil }
+
+// Home knows no source.
+func (c *Connection) Home(host.ChartRef, string) host.Home { return host.Home{} }
+
+// TookFrom keeps nothing.
+func (c *Connection) TookFrom(int, string, host.Home) {}
+
+// Origin answers what a test says.
+func (c *Connection) Origin(revision int, uid string) host.Home {
+	if c.Origins == nil {
+		return host.Home{}
+	}
+	return c.Origins(revision, uid)
 }
 
 // Operate gives the login of the test server. Nobody closes the connection of a test.

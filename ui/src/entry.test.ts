@@ -245,17 +245,26 @@ describe('the contribution', () => {
     expect(words.every(([label, title]) => label === title)).toBe(true);
   });
 
+  // The host asks this map for the page of a link from a page of all clusters, and reads that page in the cluster of the link.
+  it('opens the review of an upgrade in the cluster that a link names', () => {
+    const { palette: { resourceTarget }, pages } = contributionV1;
+    const scope = Object.entries({ namespace: 'shop', source: 'repo:lab', chart: 'web', version: '1.1.0' }).map(([dimension, value]) => ({ dimension, value }));
+    const target = resourceTarget({ provider: 'kubernetes', type: 'helm:upgrade-review', id: 'checkout', scope });
+    expect(target).toEqual({ page: 'helm-upgrade', params: { namespace: 'shop', name: 'checkout', source: 'repo:lab', chart: 'web', version: '1.1.0' } });
+    expect(pages['helm-upgrade']).toMatchObject({ kind: 'custom', scope: 'connection' });
+  });
+
   // The host refuses an id that a tree has twice, and an entry without a page.
   it('has a tree of Helm under the tree of the resources, whose entries open pages of the contribution and have ids of their own', () => {
     const [pane, ...others] = contributionV1.sidebar.panes;
     expect(others).toEqual([]);
     expect(pane).toMatchObject({ id: 'helm', title: 'Helm' });
-    expect(pane.nodes.map(({ label }) => label)).toEqual(['This cluster']);
-    expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases']);
+    expect(pane.nodes.map(({ label }) => label)).toEqual(['This cluster', 'Across clusters', 'Charts']);
+    expect(leaves(pane.nodes).map(({ label }) => label)).toEqual(['Releases', 'All releases', 'Chart versions', 'Updates', 'Catalog', 'Sources']);
     const ids = (nodes: readonly SidebarNodeV1[]): readonly string[] => nodes.flatMap((node) => [node.id, ...ids(node.children ?? [])]);
     const all = ids(pane.nodes);
     expect(new Set(all).size).toBe(all.length);
-    for (const leaf of leaves(pane.nodes)) expect(contributionV1.pages).toHaveProperty(leaf.id);
+    for (const leaf of leaves(pane.nodes)) expect(contributionV1.pages).toHaveProperty(leaf.page ?? leaf.id);
   });
 
   // The host admits a detail page only when it names the type it shows, and keeps the page ids that begin `omniview.` for the pages it serves itself. The types are the catalog's: one per resource of the

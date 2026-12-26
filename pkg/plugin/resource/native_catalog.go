@@ -249,6 +249,12 @@ func acquireNativeDiscovery(ctx context.Context, client discovery.DiscoveryInter
 	return nativeDiscovery{groups: groups, lists: lists}, unavailable, nil
 }
 
+// nativeDeletesContents reports whether deleting an object of the resource deletes separate things that people put into it: a namespace and what is in it, a
+// definition and its objects. A host asks a person to type a word before such a delete.
+func nativeDeletesContents(group, resource string) bool {
+	return group == "" && resource == "namespaces" || group == "apiextensions.k8s.io" && resource == "customresourcedefinitions"
+}
+
 // buildNativeTypes turns what discovery read into the kinds of a catalog.
 func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nativeType, error) {
 	groups, lists := read.groups, read.lists
@@ -340,6 +346,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 					Links:              facts.Links(gv.Group, api.Name),
 					History:            facts.History(gv.Group, api.Name),
 					AgentValues:        facts.AgentValues(gv.Group, api.Name),
+					DeletesContents:    nativeDeletesContents(gv.Group, api.Name),
 				},
 			}
 			if verbSliceContains(api.Verbs, "list") {
