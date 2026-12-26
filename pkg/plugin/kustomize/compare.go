@@ -113,7 +113,7 @@ func compare(before, after []built, left *int) Change {
 		}
 		fields := manifests.NewFieldList(maxObjectFields, left)
 		if was, is := []manifests.Entry{a.entry()}, []manifests.Entry{b.entry()}; !reflect.DeepEqual(a.Fields, b.Fields) {
-			manifests.Masker{}.Compare(&fields, b.id(), was, is)
+			masker.Compare(&fields, b.id(), was, is)
 			c.Renamed = false
 		}
 		c.Fields, c.More = fields.List(), fields.More

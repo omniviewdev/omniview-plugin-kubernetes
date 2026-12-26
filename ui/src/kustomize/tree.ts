@@ -1,7 +1,7 @@
 import type { TreeNode } from '@omniviewdev/kit';
 
 import type { Kustomization, Role } from './facts';
-import { standingFaces, standingsOf } from './says';
+import { standingFaces, standingsOf, type Outcomes } from './says';
 import { endOf, groupWords, namesOf, roleWords } from './words';
 
 export type Node = TreeNode & { readonly path?: string | undefined; readonly children?: readonly Node[] };
@@ -19,8 +19,8 @@ const ROOM = 28;
  * The three groups, and under each kustomization what it uses. A base that many use stands under each of them, so a folder can have more places than kustomizations by far: only what is open is made, and one level below it.
  * With words to look for it is a list of what fits.
  */
-export function nodesOf(items: readonly Kustomization[], open: ReadonlySet<string>, top: string, words = ''): readonly Node[] {
-  const known = new Map(items.map(item => [item.path, item])), names = namesOf(items.map(({ path }) => path), top), standings = standingsOf(items), wanted = words.trim().toLowerCase();
+export function nodesOf(items: readonly Kustomization[], open: ReadonlySet<string>, top: string, words = '', outcomes?: Outcomes): readonly Node[] {
+  const known = new Map(items.map(item => [item.path, item])), names = namesOf(items.map(({ path }) => path), top), standings = standingsOf(items, outcomes), wanted = words.trim().toLowerCase();
   const node = (item: Kustomization, above: string, own: boolean, deep: boolean): Node => {
     const id = `${above}${between}${item.path}`, { name, above: folder } = names.get(item.path)!, standing = standings.get(item.path), room = ROOM - name.length - 2 * chainOf(above).length - (standing ? 3 : 0), chain = chainOf(above);
     const uses = wanted ? [] : item.uses.flatMap(({ path }) => { const used = known.get(path); return used && path !== item.path && !chain.includes(path) ? [used] : []; });

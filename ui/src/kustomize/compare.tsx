@@ -25,8 +25,8 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
 const short = (path: string) => path.replace(/^spec\.template\.spec\./, '…');
 /** What the cell of a side shows, for its width. The start of a long value is enough: the rest is in its tip and in the YAML. */
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' ? 'Only here' : field?.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field?.[side] ?? '').slice(0, 32), font: 'mono' as const }];
-const columnsOf = (from: string, to: string): readonly DataTableColumn<Difference>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Nobody can say whether the other one has it" /> : <Sign of={sign} />}<ObjectName object={object} /></span> },
+const columnsOf = (from: string, to: string, open: (key: string) => void): readonly DataTableColumn<Difference>[] => [
+  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Nobody can say whether the other one has it" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} /></span> },
   { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={`${styles.path} ${styles.clipped}`} {...tip(field.path)}>{short(field.path)}</code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
   { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
@@ -34,7 +34,7 @@ const columnsOf = (from: string, to: string): readonly DataTableColumn<Differenc
 
 type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly found: ReturnType<typeof told>; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
 function Differences({ plugin, folder, turn, found: { rows, change, moved }, from, to, title, other }: DifferencesProps) {
-  const [chosen, choose] = useState<string>(), columns = useMemo(() => columnsOf(title, other), [title, other]), open = rows.find(({ key }) => key === chosen);
+  const [chosen, choose] = useState<string>(), columns = useMemo(() => columnsOf(title, other, choose), [title, other]), open = rows.find(({ key }) => key === chosen);
   if (!rows.length) return change.more || moved ? null : <EmptyState icon="check" title={change.order ? 'Other order' : 'No differences'} />;
   return <div className={styles.objects} data-open={open !== undefined || undefined}>
     <div className={styles.table}><DataTable label="Differences" rows={rows} columns={columns} getRowKey={({ key }) => key} rowsAreImmutable onRowActivate={({ key }) => { choose(key); }} /></div>
@@ -45,7 +45,7 @@ function Differences({ plugin, folder, turn, found: { rows, change, moved }, fro
 /** Whether a kustomization is the one of this file, or uses it. */
 function reaches(items: readonly Kustomization[], path: string, file: string): boolean {
   const seen = new Set([path]);
-  for (const at of seen) { const item = items.find(one => one.path === at); if (item?.file === file) return true; for (const use of item?.uses ?? []) seen.add(use.path); }
+  for (const at of seen) { const item = items.find(one => one.path === at); if (at === file || item?.file === file) return true; for (const use of item?.uses ?? []) seen.add(use.path); }
   return false;
 }
 
@@ -73,7 +73,7 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
         {held && value && <Text tone="muted">Stopped</Text>}
         {both && reading && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}
       </div>
-      {moved && <div className={styles.line}><Text tone="muted">Namespace</Text><Value value={moved.from} /><Text tone="muted">→</Text><Value value={moved.to} /><Text tone="muted">{`· ${moved.count.toLocaleString('en-US')} objects`}</Text></div>}
+      {moved && <div className={styles.object}><Text tone="muted">Namespace</Text><Value value={moved.from} /><Text tone="muted">→</Text><Value value={moved.to} /><Text tone="muted">{`· ${moved.count.toLocaleString('en-US')} objects`}</Text></div>}
       {problems.length > 0 && <><div className={styles.line}><Unknown word why="It needs two whole results" /></div><div className={styles.problems}><Problems problems={problems} own="" of={sideOf} label="Open" retry={refresh} show={problem => { const sides = sidesOf(problem); return sides.length === 1 ? () => { one(sides[0]); } : undefined; }} /></div></>}
       {!both ? <EmptyState icon="git-compare" title={[params.path, params.to].some(path => path && !items.some(item => item.path === path)) ? absentWord(whole) : 'Choose two overlays'} /> : held && !value ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />
         : fault ? <Notice tone="warning" live="status" title={fault} actions={again} /> : problems.length ? null : !found ? <LoadingBody label="Differences" columns={4} /> : <Differences key={pair} plugin={plugin} folder={folder} turn={turn} found={found} from={from} to={to} title={nameOf(from)} other={nameOf(to)} />}

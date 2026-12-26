@@ -37,7 +37,7 @@ function differencesOf({ added, removed, changed, unknown }: Change, apart: bool
     ...added.map((object): Difference => ({ key: `+${objectKey(object)}`, sign: 'added', object, after: object, first: true })),
     ...removed.map((object): Difference => ({ key: `-${objectKey(object)}`, sign: 'removed', object, before: object, first: true })),
     ...changed.flatMap((object): readonly Difference[] => {
-      const { was, more, renamed } = object, fields = apart ? object.fields.filter(({ path }) => path !== NAMESPACE) : object.fields, key = `~${objectKey(object)}`, here = apart || was?.namespace === object.namespace;
+      const { was, more } = object, renamed = object.renamed || (was !== undefined && was.generated !== object.generated), fields = apart ? object.fields.filter(({ path }) => path !== NAMESPACE) : object.fields, key = `~${objectKey(object)}`, here = apart || was?.namespace === object.namespace;
       const moved = was && (here ? was.name !== object.name : placeOf(was) !== placeOf(object)) && !fields.some(({ path }) => path === 'metadata.name' || path === NAMESPACE);
       // Its file can be another one there, and nobody says which.
       const of = { sign: 'changed', object, before: was ?? { ...object, file: undefined, at: undefined }, after: object } as const;

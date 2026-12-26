@@ -87,7 +87,7 @@ it('lists the folders, opens none that is too wide or gone, and leads to the set
 it('counts what Kustomize refuses apart from what only this page does not render', async () => {
   await show();
   expect(said()).toContain('3 kustomizations');
-  expect(said()).toContain('1 not rendered');
+  expect(said()).toContain('1+ not rendered');
   expect(said()).not.toContain('broken');
 });
 
@@ -453,4 +453,33 @@ it('asks for a folder in the dialog of the window, and says what came of it', as
   pickFolder.mockResolvedValueOnce('unavailable');
   await press('Add folder…');
   expect(open).toHaveBeenCalledOnce();
+});
+
+it('marks one that fails once it was opened, and forgets it when the files are read again', async () => {
+  const fault = { code: 'target', file, field: 'patches', index: 0 };
+  answers['kustomize.result'] = ({ path }: Input) => path === 'prod' ? { problems: [fault] } : usual()['kustomize.result'];
+  await show();
+  const marks = () => document.querySelectorAll('[role="treeitem"] [aria-label="Broken"], [role="treeitem"][aria-label*="Broken"]').length + (/\d\+? broken/.test(said()) ? 1 : 0);
+  expect(said()).toContain('1+ broken');
+  fireEvent.click([...document.querySelectorAll('[role="treeitem"]')].find(item => item.textContent.startsWith('base'))!);
+  await settle();
+  expect(marks()).toBeGreaterThan(0);
+  // Every one was built or cannot be.
+  expect(said()).toContain('1 broken');
+  answers['kustomize.result'] = usual()['kustomize.result'];
+  await press('Refresh');
+  expect(said()).not.toContain('broken');
+});
+
+it('opens the YAML of a row from the keyboard', async () => {
+  const page = await show({ folder: 'f1', path: 'prod', tab: 'objects' }), name = [...document.querySelectorAll('td button')].find(item => item.textContent === 'login') as HTMLButtonElement;
+  name.focus();
+  expect(document.activeElement).toBe(name);
+  await press('login');
+  expect(page.params()).toMatchObject({ object: expect.stringContaining('login') as string });
+  cleanup();
+  answers['kustomize.compare'] = { problems: [], change: differs };
+  await show(compare);
+  await press('Ingress/web');
+  expect(of('kustomize.object').at(-1)).toMatchObject({ kind: 'Ingress' });
 });

@@ -36,6 +36,9 @@ type Object struct {
 	At int `json:"at,omitempty"`
 }
 
+// masker says what the page is told. The files are of a person, who writes labels to find objects by.
+var masker = manifests.Masker{Labels: true}
+
 // built is one object with its content. It goes from one process of a task to the next, and to nobody else.
 type built struct {
 	Object
