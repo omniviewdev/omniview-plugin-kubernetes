@@ -3,7 +3,7 @@ import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
 import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
-import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
+import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type Room, type RoomOf, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
 
 // The one way from an answer about a change of a release to what the views may know of it. An answer that is not what was asked for, or that has a word nobody knows, is no answer.
@@ -99,6 +99,15 @@ function reachOf(value: unknown): Reached | undefined {
     unknown: each(fields.unknown, item => { const id = textOf(item.id); return id ? { id, why: oneOf(item.why, 'role', 'account', 'operator') ?? 'other' } : undefined; }),
   };
 }
+function roomOf(value: unknown): Room | undefined {
+  const fields = members(value), nodes = amountOf(fields?.nodes), storage = count(fields?.storage);
+  const part = (value: unknown): RoomOf | undefined => {
+    const of = members(value), allocatable = amountOf(of?.allocatable), asks = of?.asks;
+    return of && allocatable !== undefined && typeof asks === 'number' && Number.isSafeInteger(asks) ? { allocatable, requested: amountOf(of.requested), largest: amountOf(of.largest), asks, set: of.set === true } : undefined;
+  };
+  const cpu = part(fields?.cpu), memory = part(fields?.memory);
+  return nodes !== undefined && cpu && memory ? { nodes, read: instant(fields?.read), cpu, memory, storage } : undefined;
+}
 /** A rollback of this release to this revision. */
 export function rollbackPlanOf(answer: Value, release: ReleaseName, to: number): Startable<RollbackPlan> | undefined {
   const read = planned(answer, 'rollback', ROLL_BACK, release);
@@ -149,7 +158,7 @@ export function upgradePlanOf(answer: Value, release: ReleaseName, version: stri
   if (!read || !change) return undefined;
   const { fields, common, execute } = read, charted = chartedOf(fields, version, fields.rollback), undo = members(fields.rollback);
   if (!charted || (undo && (!amountOf(undo.to) || !amountOf(undo.result)))) return undefined;
-  return { execute, plan: { ...common, ...change, ...charted, operation: 'upgrade', from: markOf(fields.base) ?? change.head, reach: reachOf(fields.reach) } };
+  return { execute, plan: { ...common, ...change, ...charted, operation: 'upgrade', from: markOf(fields.base) ?? change.head, reach: reachOf(fields.reach), room: roomOf(fields.room) } };
 }
 /** An uninstall of this release. */
 export function uninstallPlanOf(answer: Value, release: ReleaseName): Startable<UninstallPlan> | undefined {
@@ -165,7 +174,7 @@ export function installPlanOf(answer: Value, release: ReleaseName, version: stri
   // A name that is taken by something that cannot be read is not a free one.
   if (!charted || (fields.taken !== null && fields.taken !== undefined && !taken)) return undefined;
   return { execute, plan: {
-    ...common, ...contentsOf(fields), ...charted, operation: 'install', head: undefined, from: undefined, release, result, taken, space: oneOf(members(fields.namespace)?.state, 'exists', 'missing', 'terminating') ?? 'unknown', reach: reachOf(fields.reach),
+    ...common, ...contentsOf(fields), ...charted, operation: 'install', head: undefined, from: undefined, release, result, taken, space: oneOf(members(fields.namespace)?.state, 'exists', 'missing', 'terminating') ?? 'unknown', reach: reachOf(fields.reach), room: roomOf(fields.room),
   } };
 }
 export function recoveryPlanOf(answer: Value, release: ReleaseName): Startable<RecoveryPlan> | undefined {

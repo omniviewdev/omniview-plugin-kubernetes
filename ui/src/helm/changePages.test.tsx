@@ -1612,6 +1612,38 @@ describe('an upgrade and an install', () => {
     return page;
   }
 
+  describe('its room', () => {
+    const Gi = 2 ** 30, cpu = { allocatable: 24000, requested: 15100, largest: 2400, asks: 500, set: true }, memory = { allocatable: 96 * Gi, requested: 71 * Gi, largest: Math.round(1.6 * Gi), asks: 2 * Gi, set: true };
+    const bar = (name: string) => document.querySelector(`[role="img"][aria-label^="${name}"]`)?.getAttribute('aria-label');
+    const at = async (room: unknown) => { serve(fresh(upgrades.plan({ room }))); await show('helm-upgrade'); await press('Values'); await press('Review'); const text = said(); return text.includes('Room') ? text.slice(text.indexOf('Room')) : ''; };
+
+    it('says what is free, what the change asks for, and the most that one node has', async () => {
+      const text = await at({ nodes: 6, storage: 50 * Gi, read: new Date(Date.now() - 20_000).toISOString(), cpu, memory });
+      for (const part of ['6 nodes · 21', '+0.5', '8.9 free of 24', 'At most 2.4 on one node', '+2 Gi', '25 Gi free of 96 Gi', 'At most 1.6 Gi on one node', 'Storage+50 Gi']) expect(text).toContain(part);
+      expect(bar('CPU')).toContain('This change 0.5');
+    });
+
+    it('draws no bar of what nobody could read, and calls nothing zero that is not set', async () => {
+      const text = await at({ nodes: 1, storage: 0, cpu: { ...cpu, requested: null, largest: null, asks: 0, set: false }, memory: { ...memory, requested: null, largest: null, asks: -256 * 2 ** 20 } });
+      for (const part of ['1 node', 'Not set', '24 in all', '−256 Mi', '96 Gi in all']) expect(text).toContain(part);
+      expect(text).not.toMatch(/free|At most|Storage/);
+      expect([bar('CPU'), bar('Memory')]).toEqual([undefined, undefined]);
+    });
+
+    it('moves by itself, which is no news and turns no button off, also where the change does not fit', async () => {
+      const room = (requested: number) => ({ nodes: 6, storage: 0, cpu: { ...cpu, requested }, memory }), full = upgrades.check('room', 'fail', { title: 'Room', missing: [], text: 'No node has room.' });
+      serve(fresh(upgrades.plan({ basis: 'one', room: room(15100) })), fresh(upgrades.plan({ basis: 'one', digest: 'two', room: room(23900), checks: [...upgrades.plan().checks, full], expires: '2026-12-23T23:45:00Z' })));
+      await show('helm-upgrade');
+      await press('Values');
+      await press('Review');
+      expect(said()).toContain('8.9 free of 24');
+      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+      expect([planned().length, said().includes('0.1 free of 24'), said().includes('Plan changed'), isOff('Upgrade')]).toEqual([2, true, false, false]);
+    });
+
+    it.each([null, undefined, { nodes: 2, cpu: {}, memory }, 'much'])('is not there for %j', async room => { expect(await at(room)).toBe(''); });
+  });
+
   describe('its entries', () => {
     it('stands on the release page, and says why it cannot apply', async () => {
       fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];

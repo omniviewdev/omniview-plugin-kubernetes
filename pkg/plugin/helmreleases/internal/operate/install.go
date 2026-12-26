@@ -171,7 +171,7 @@ func (w *work) lookNew(running bool) error {
 	w.reaches()
 	w.warn()
 	w.besideNew()
-	w.checks = append(w.checks, asked.tells()...)
+	asked.tells(w)
 	return nil
 }
 

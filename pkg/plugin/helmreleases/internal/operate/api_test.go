@@ -92,8 +92,8 @@ type call struct {
 func (c call) String() string { return strings.TrimSpace(c.verb + " " + c.resource + " " + c.name) }
 
 var served = map[string][]string{ // group version: kind resource
-	"v1":         {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts"},
-	"apps/v1":    {"Deployment deployments", "ReplicaSet replicasets", "StatefulSet statefulsets"},
+	"v1":         {"ConfigMap configmaps", "Secret secrets", "Pod pods", "Service services", "PersistentVolumeClaim persistentvolumeclaims", "PersistentVolume persistentvolumes", "Namespace namespaces", "ServiceAccount serviceaccounts", "Node nodes"},
+	"apps/v1":    {"Deployment deployments", "DaemonSet daemonsets", "ReplicaSet replicasets", "StatefulSet statefulsets"},
 	"batch/v1":   {"Job jobs", "CronJob cronjobs"},
 	"db.test/v1": {"Database databases"},
 
@@ -129,7 +129,7 @@ func (a *api) kinds() map[string][]string {
 }
 
 func inNoNamespace(kind string) bool {
-	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || kind == "StorageClass" || kind == "IngressClass" || strings.HasSuffix(kind, "WebhookConfiguration")
+	return kind == "Namespace" || kind == "PersistentVolume" || kind == definition || strings.HasPrefix(kind, "Cluster") || kind == "Node" || kind == "StorageClass" || kind == "IngressClass" || strings.HasSuffix(kind, "WebhookConfiguration")
 }
 
 func newAPI(t *testing.T) *api {

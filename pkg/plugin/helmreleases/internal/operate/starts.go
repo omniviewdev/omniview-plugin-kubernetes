@@ -42,6 +42,7 @@ const (
 )
 
 // starts are the checks, in the order in which their questions are sent. When time runs out, the first ones count most.
+// Those about room go before all of them, because they take the longest.
 var starts = []struct{ id, passed, open string }{
 	{"storageClass", "Every volume has its storage class.", "Nobody could read whether the volumes have their storage class."},
 	{"ingressClass", "Every Ingress has its class.", "Nobody could read whether an ingress class is there."},
@@ -55,7 +56,9 @@ type need struct {
 	check string
 	by    []string // the ids of the objects that need it
 	names []string // and what they are called
-	ask   func(context.Context, *need) finding
+	// askers are the workloads that a Pod of a trial stands for.
+	askers []*asker
+	ask    func(context.Context, *need) finding
 }
 
 // called are the objects that need it, in a sentence.
@@ -84,6 +87,7 @@ type starting struct {
 	over     []*need        // that were too many to ask for
 	more     map[string]int // how many of each check these are
 	asked    map[string]int // how many of each check are
+	room     *room
 	leave    context.CancelFunc
 	done     chan struct{}
 	panicked any
@@ -91,9 +95,16 @@ type starting struct {
 
 // asksWhatPodsNeed sends the questions, and returns at once. tells waits for the answers, and leaves has to be called.
 func (w *work) asksWhatPodsNeed() (*starting, error) {
-	out := &starting{asked: make(map[string]int), more: make(map[string]int), done: make(chan struct{})}
+	out := &starting{asked: make(map[string]int), more: make(map[string]int), room: &room{seen: w.seen, session: w.from.Session()}, done: make(chan struct{})}
 	if err := out.collect(w); err != nil {
 		return nil, err
+	}
+	if len(out.room.askers) != 0 {
+		reads, err := out.room.reads(w.reads.config, w.reads)
+		if err != nil {
+			return nil, err
+		}
+		out.needs = append(out.needs, reads...)
 	}
 	rank := func(n *need) int {
 		return slices.IndexFunc(starts, func(it struct{ id, passed, open string }) bool { return it.id == n.check })
@@ -116,7 +127,7 @@ func (s *starting) leaves() {
 }
 
 // tells answers the checks. One that nothing is asked for is left out.
-func (s *starting) tells() (out []check) {
+func (s *starting) tells(w *work) {
 	<-s.done
 	if s.panicked != nil {
 		panic(s.panicked) // In the goroutine of the plan, which can end with it.
@@ -180,9 +191,19 @@ func (s *starting) tells() (out []check) {
 		}
 		slices.Sort(c.objects)
 		c.objects = slices.Compact(c.objects)
-		out = append(out, c)
+		w.say(c)
 	}
-	return out
+	if len(s.room.askers) != 0 {
+		var needs []string
+		for i, n := range s.needs {
+			if n.check == "room" && s.found[i].needs != "" {
+				needs = append(needs, s.found[i].needs)
+			}
+		}
+		var c check
+		c, w.roomFound = s.room.tells(needs)
+		w.say(c)
+	}
 }
 
 // aFew are the sentences that a check has room for.
@@ -258,6 +279,14 @@ func (s *starting) collect(w *work) error {
 			at.spaces[e.Name] = true
 		}
 		at.hear(e)
+	}
+	for _, o := range w.objects {
+		if of := (manifests.Entry{Object: o.Object, Fields: o.is}); o.action == remove {
+			if spec, err := specOf(podIn(of)); err == nil {
+				n, _ := podsOf(of)
+				s.room.freed = s.room.freed.plus(asksOf(&spec).times(n))
+			}
+		}
 	}
 	for _, e := range entries {
 		if o := at.actions[e.ID()]; hooks[e.ID()] || o != nil && (o.action == create || o.action == change) {
@@ -379,7 +408,7 @@ func (c *collecting) hears(name string) bool {
 }
 
 // wants notes that an object needs something. Many can need the same, which is asked once.
-func (c *collecting) wants(check, what string, e manifests.Entry, ask func(context.Context, *need) finding) {
+func (c *collecting) wants(check, what string, e manifests.Entry, ask func(context.Context, *need) finding) *need {
 	n := c.byNeed[check+" "+what]
 	if n == nil {
 		n = &need{check: check, ask: ask}
@@ -389,6 +418,7 @@ func (c *collecting) wants(check, what string, e manifests.Entry, ask func(conte
 	if !slices.Contains(n.by, e.ID()) {
 		n.by, n.names = append(n.by, e.ID()), append(n.names, manifests.Clip(e.Kind+"/"+e.Name, 200))
 	}
+	return n
 }
 
 func (c *collecting) one(e manifests.Entry, o *object, before bool) {
@@ -398,6 +428,7 @@ func (c *collecting) one(e manifests.Entry, o *object, before bool) {
 	case "/PersistentVolumeClaim":
 		if fresh {
 			c.claim(e, e.Fields, "")
+			c.room.claims(e.Fields, 1)
 		}
 	case "networking.k8s.io/Ingress":
 		var live map[string]any
@@ -410,6 +441,7 @@ func (c *collecting) one(e manifests.Entry, o *object, before bool) {
 		for _, t := range templates {
 			if template, ok := t.(map[string]any); ok && fresh {
 				c.claim(e, template, textAt(template, "metadata", "name")+"-"+e.Name+"-0")
+				c.room.claims(template, whole(spec["replicas"], 1))
 			}
 		}
 	}
@@ -424,10 +456,18 @@ func (c *collecting) one(e manifests.Entry, o *object, before bool) {
 		}
 	}
 	c.names(e, pod, before)
+	var asks *asker
+	if o != nil { // The Pods of a hook are gone when the others come.
+		var live map[string]any
+		if o.action == change {
+			live = o.is
+		}
+		asks = c.room.weighs(e, live, home(e, c.key))
+	}
 	if e.Kind == "Pod" || spec["replicas"] != nil && whole(spec["replicas"], 1) == 0 {
 		return // It was tried itself, or there is none.
 	}
-	c.pod(e, template, pod, o == nil || o.action == create)
+	c.pod(e, template, pod, fresh, asks)
 }
 
 func mapAt(of map[string]any, name string) map[string]any {
@@ -692,14 +732,14 @@ func (c *collecting) there(ctx context.Context, n *need, kind, namespace, name s
 
 // pod has the API server say whether it admits what a controller makes of a template. The controller asks only after the
 // change, and then no Pod comes and nobody is told. Equal templates are asked for once.
-func (c *collecting) pod(e manifests.Entry, template, spec map[string]any, fresh bool) {
+func (c *collecting) pod(e manifests.Entry, template, spec map[string]any, fresh bool, asks *asker) {
 	namespace := home(e, c.key)
 	what, err := json.Marshal([]any{namespace, e.APIVersion, e.Kind, template, mapAt(e.Fields, "spec")["volumeClaimTemplates"], fresh})
 	if err != nil {
 		return
 	}
 	sum := sha256.Sum256(what)
-	c.wants("pods", string(sum[:]), e, func(ctx context.Context, n *need) finding {
+	n := c.wants("pods", string(sum[:]), e, func(ctx context.Context, n *need) finding {
 		if late := c.late(namespace, spec); late != "" {
 			return finding{text: "Its " + late + " comes with this change."}
 		}
@@ -709,6 +749,9 @@ func (c *collecting) pod(e manifests.Entry, template, spec map[string]any, fresh
 		}
 		return c.tried(ctx, n, namespace, body, fresh)
 	})
+	if asks != nil {
+		n.askers = append(n.askers, asks)
+	}
 }
 
 // late is what the Pod needs to be asked for and what comes only with this change. With another one in its place the answer
@@ -747,8 +790,16 @@ func (c *collecting) sent(ctx context.Context, n *need, namespace string, body [
 	if err := answer.Error(); err != nil {
 		return notAdmitted(err, n.called(), fresh)
 	}
-	if text, _ := answer.Raw(); versionOf(text) != "" { // What is not kept has none.
+	text, _ := answer.Raw()
+	if versionOf(text) != "" { // What is not kept has none.
 		c.kept.Store(true)
+		return finding{}
+	}
+	var made v1.Pod
+	if json.Unmarshal(text, &made) == nil {
+		for _, a := range n.askers { // With what the cluster adds: the defaults of the namespace, and containers of its own.
+			a.tried = &made.Spec
+		}
 	}
 	return finding{state: pass}
 }

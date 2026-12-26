@@ -128,6 +128,9 @@ export type Reached = {
   readonly rights: readonly Right[]; readonly unknown: readonly Unjudged[];
 };
 type Reaching = { readonly reach?: Reached | undefined };
+/** What the nodes have of one thing, and what a change asks for: thousandths of a core, or bytes. */
+export type RoomOf = { readonly allocatable: number; /** Undefined where nobody could read the Pods. */ readonly requested?: number | undefined; /** The most that one node has free. */ readonly largest?: number | undefined; /** Below zero when it gives some back. */ readonly asks: number; /** Whether any Pod says how much it needs. */ readonly set: boolean };
+export type Room = { readonly nodes: number; /** When the cluster was read: plans share that for half a minute. */ readonly read?: string | undefined; readonly cpu: RoomOf; readonly memory: RoomOf; /** Of the volumes that are made, in bytes. */ readonly storage: number };
 export type RollbackPlan = Revising & Reaching & {
   readonly operation: 'rollback'; readonly target: Mark; readonly left: readonly Left[];
   /** How many more things stay than `left` names. */
@@ -171,13 +174,14 @@ export type Definition = {
 export type Fallback = { readonly hooks: readonly PlannedHook[]; readonly deletesData: readonly ObjectId[]; /** What nobody can tell whether it takes data with it. */ readonly open: readonly string[]; /** What it leaves. */ readonly stays: readonly string[] };
 /** What a plan says of a chart. */
 export type Charted = { readonly chart?: PlannedChart | undefined; readonly values?: PlannedValues | undefined; readonly crds: readonly Definition[]; readonly fallback?: Fallback | undefined };
-export type UpgradePlan = Revising & Charted & Reaching & { readonly operation: 'upgrade' };
+export type UpgradePlan = Revising & Charted & Reaching & { readonly operation: 'upgrade'; readonly room?: Room | undefined };
 
 export type InstallPlan = Changing & Charted & Reaching & {
   readonly operation: 'install'; readonly head?: undefined; readonly from?: undefined; readonly release: ReleaseName;
   /** The newest record of a release that has the name already. */
   readonly taken?: { readonly revision: number; readonly status: HelmStatus } | undefined;
   readonly space: 'exists' | 'missing' | 'terminating' | 'unknown';
+  readonly room?: Room | undefined;
 };
 /** `result` is the newest revision: an uninstall makes none. */
 export type UninstallPlan = Changing & {

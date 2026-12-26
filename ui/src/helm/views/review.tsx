@@ -8,7 +8,7 @@ import type { ChangeFacts } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
 import { acceptedIn, blockers, capital, isActive, leftIn, LOSS, lossIn, newIn, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
-import { ChangeHeader, ChecksCard, PlanNotices, startOn, type ChangeAct } from './planned';
+import { ChangeHeader, ChecksCard, PlanNotices, RoomCard, startOn, type ChangeAct } from './planned';
 import { Reach, reachIndex } from './reach';
 import { chartLine } from './standing';
 import { isTick, Ticks, type TickAct } from './ticks';
@@ -122,6 +122,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
             {!bare && <OptionsCard key={policy.timeout} options={policy} failures={failures} change={act.change}>{more}</OptionsCard>}
             {/* The signature is a mark of the chart, and what the notice says is not said twice. */}
             {plan && <ChecksCard checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
+            {plan && 'room' in plan && plan.room && <RoomCard room={plan.room} now={standing.now} />}
           </div>
         </div>
       </Stack></div>

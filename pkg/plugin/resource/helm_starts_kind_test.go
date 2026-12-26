@@ -60,7 +60,10 @@ func TestKindInstallSaysWhatWouldNotStart(t *testing.T) {
 	l.in("create", "secret", "generic", "login", "--from-literal=password=canary-login")
 	plan = l.onlyAsks(p, "install", func() map[string]any { return l.plan("", nil) })
 	require.Equal(t, true, plan["ready"], mustJSON(t, plan["checks"]))
-	for _, id := range []string{"storageClass", "named", "pods"} {
+	require.Equal(t, "1", mustJSON(t, plan["room"].(map[string]any)["nodes"]))
+	require.Equal(t, "1048576", mustJSON(t, plan["room"].(map[string]any)["storage"]))
+	require.Equal(t, "1000", mustJSON(t, plan["room"].(map[string]any)["cpu"].(map[string]any)["asks"]))
+	for _, id := range []string{"storageClass", "named", "pods", "room"} {
 		require.Contains(t, checkOf(plan, id), "pass: ", id)
 	}
 }
@@ -72,6 +75,16 @@ func TestKindInstallThatBringsItsVolume(t *testing.T) {
 		"apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: data}\nspec: {storageClassName: by-hand, accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Mi}}}\n"})
 	t.Cleanup(func() { l.in("delete", "persistentvolume", l.namespace, "--ignore-not-found", "--wait=false") })
 	require.Contains(t, checkOf(l.plan("", nil), "storageClass"), "pass")
+}
+
+// A node of the cluster has less than this.
+func TestKindInstallThatNoNodeCanHold(t *testing.T) {
+	l := newInstallLab(t, "large")
+	l.adds(map[string]string{"templates/large.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: large}\nspec: {selector: {matchLabels: {app: l}}, template: {metadata: {labels: {app: l}}, spec: {containers: [{name: c, image: x, resources: {requests: {memory: 64Ti}}}]}}}\n"})
+	plan := l.plan("", nil)
+	require.Contains(t, checkOf(plan, "room"), "fail: A Pod of Deployment/large asks for 65536 Gi of memory, and one node has ")
+	require.Equal(t, true, plan["ready"], "a larger node can come")
+	t.Log(mustJSON(t, plan["room"]))
 }
 
 // How long a plan of many objects takes, and how many requests it sends.

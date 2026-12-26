@@ -64,6 +64,8 @@ type Operations struct {
 	runs     []*Run // the newest last, one for each release
 	busy     map[Key]bool
 	watching map[chan struct{}]bool
+
+	occupied occupied
 }
 
 func New() *Operations {

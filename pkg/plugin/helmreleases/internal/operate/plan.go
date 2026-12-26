@@ -327,8 +327,12 @@ type work struct {
 	made  *Run
 	going string
 	reach *reach
-	sets  []set
-	stay  []string
+	// seen is what the nodes hold, which plans share for a short time.
+	seen *occupied
+	// roomFound is how much the nodes have, and how much this asks for.
+	roomFound map[string]any
+	sets      []set
+	stay      []string
 }
 
 // within runs f with what a plan may use of the connection, until f returns or ctx ends.
@@ -385,7 +389,7 @@ func (o *Operations) Plan(ctx context.Context, from host.Connection, key Key, op
 
 func (o *Operations) plan(ctx context.Context, from host.Connection, w *work) (answer map[string]any, err error) {
 	err = within(ctx, from, func(ctx context.Context, access way.Looking) error {
-		w.ctx, w.from = ctx, access
+		w.ctx, w.from, w.seen = ctx, access, &o.occupied
 		if err := w.do(o.running(w.key)); err != nil {
 			return err
 		}
@@ -560,7 +564,7 @@ func (w *work) look(running bool) error {
 		if err := w.beside(); err != nil {
 			return err
 		}
-		w.checks = append(w.checks, asked.tells()...)
+		asked.tells(w)
 	}
 	return nil
 }
@@ -1504,6 +1508,12 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 			w.reach = &reach{}
 		}
 		answer["reach"] = w.reach.answer()
+	}
+	if w.op == installs || w.op == upgrades {
+		answer["room"] = nil
+		if w.roomFound != nil {
+			answer["room"] = w.roomFound
+		}
 	}
 	switch w.op {
 	case installs:
