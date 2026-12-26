@@ -107,6 +107,8 @@ export function catalogOf(body: unknown): CatalogPage | undefined {
     }),
   };
 }
+/** The same without what it says of a cluster. */
+export const plainCharts = (charts: readonly CatalogChart[]): readonly CatalogChart[] => charts.map(chart => chart.installed || chart.update ? { ...chart, installed: 0, update: false } : chart);
 
 export type HubPage = { readonly state: 'ready'; readonly charts: readonly CatalogChart[]; readonly total: number; readonly next?: number | undefined } | { readonly state: 'paused'; readonly seconds: number } | { readonly state: 'unreachable' | 'unreadable' | 'stale' };
 /** What Artifact Hub answered. A chart that a source of this computer has too is that of the source. */
@@ -142,6 +144,8 @@ export function versionsOf(body: unknown): ChartVersions | undefined {
     releases: each(fields.releases, releaseIn),
   };
 }
+/** The same without what it says of a cluster: which releases are there, and what that one takes. */
+export const plainVersions = (versions: ChartVersions): ChartVersions => ({ ...versions, installs: 'unknown', releases: [], items: versions.items.map(item => ({ ...item, fits: 'unknown', installed: 0 })) });
 /** Which releases have a chart, as far as the plugin read them. */
 export type Installed = Pick<ChartVersions, 'installs' | 'releases'>;
 export function installedOf(body: unknown): Installed | undefined {
@@ -153,6 +157,10 @@ export const isOlder = ({ version }: InstalledRelease, next: string) => compareV
 const isRelease = ({ version }: ChartVersion) => !version.split('+')[0].includes('-');
 /** The version that a page shows when its address names none: the newest that a person can take here, else the newest release. */
 export const newestIn = (items: readonly ChartVersion[]) => (items.find(item => isRelease(item) && !item.deprecated && item.fits !== 'no') ?? items.find(isRelease) ?? items[0])?.version;
+/** Whether a cluster said of any of them that it takes it or not. */
+export const isJudged = (items: readonly ChartVersion[]) => items.some(({ fits }) => fits === 'yes' || fits === 'no');
+/** The version that a page shows when its address names none. `taken`: what it was when a cluster last judged them. The page stays with it until one does again. */
+export const versionIn = (items: readonly ChartVersion[], taken: string | undefined) => !isJudged(items) && items.some(({ version }) => version === taken) ? taken : newestIn(items);
 
 // ---- Contents ----
 
@@ -192,6 +200,8 @@ export function contentsOf(body: unknown): Contents | undefined {
     host: textOf(fields.host), digest, stated: trust.stated === 'matches', manifestDigest: textOf(trust.manifestDigest), provenance: oneOf(trust.provenance, 'unsigned', 'notVerified') ?? 'notChecked',
   };
 }
+/** The same without what it says of a cluster. */
+export const plainContents = (contents: Contents): Contents => ({ ...contents, fits: 'unknown', cluster: undefined });
 export function fileTextOf(body: unknown, path: string): string | undefined {
   const fields = members(body);
   return fields?.path === path && typeof fields.text === 'string' ? fields.text : undefined;

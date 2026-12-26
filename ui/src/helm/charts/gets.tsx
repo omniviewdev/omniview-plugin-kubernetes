@@ -79,9 +79,11 @@ function Gets({ outline, asking: { chart, version }, objectVisual }: { readonly 
 /** The state of a chart that is not rendered. */
 export const whyNot = ({ state, limit }: Outline) => state === 'needsValues' ? 'Needs values' : limit === 'size' ? 'Too large to render' : limit === 'time' ? 'Took too long' : 'Not rendered';
 
+/** It names the Kubernetes that it is for, so it holds without a cluster too. */
+const itself = (outline: Outline) => outline;
 /** What one version makes. `from`: for a release that has this version, and what the upgrade does. `release`: that one, where it is known. */
 export function useOutline({ plugin, charts, chart: { source, mark, name }, version, digest }: Asking, from?: string, release?: ReleaseName) {
-  return useAnswer(plugin, charts, 'helm.charts.render', useMemo(() => ({ source, name, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}), ...(from ? { from } : {}), ...(release ? { release: release.name, namespace: release.namespace } : {}) }), [source, name, version, mark, digest, from, release?.name, release?.namespace]), outlineOf);
+  return useAnswer(plugin, charts, 'helm.charts.render', useMemo(() => ({ source, name, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}), ...(from ? { from } : {}), ...(release ? { release: release.name, namespace: release.namespace } : {}) }), [source, name, version, mark, digest, from, release?.name, release?.namespace]), outlineOf, itself);
 }
 
 /** The card of a chart above its readme. Nothing waits for it. */
