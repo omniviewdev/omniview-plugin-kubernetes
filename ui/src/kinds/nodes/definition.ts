@@ -95,8 +95,6 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     '/status/addresses',
     '/status/allocatable/cpu',
     '/status/allocatable/memory',
-    '/status/capacity/cpu',
-    '/status/capacity/memory',
     '/status/nodeInfo/kubeletVersion',
     '/status/nodeInfo/osImage',
   ],
