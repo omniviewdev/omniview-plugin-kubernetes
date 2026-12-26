@@ -45,10 +45,13 @@ export function reviewOf(draft: Draft, data: ObjectData): readonly ReviewItem[] 
     const theirs = data.entries.find((entry) => entry.key === (item.origin ?? item.key));
     const held = theirs === undefined ? undefined : storedContent(theirs.stored);
     // A value the record holds says itself whether it is the one seen. A Secret's does not: the refusal of the key, and the answer to it, say that it is not.
-    const moved = standingOf({ ...item, forced: false }, draft, data, draft.incarnation) !== 'clean' || (held === undefined && (item.conflict || item.forced));
+    const differs = standingOf({ ...item, forced: false }, draft, data, draft.incarnation) !== 'clean';
+    const moved = differs || item.conflict || (held === undefined && item.forced);
     // A key the person added has nothing to have been removed.
     const cluster = !moved ? undefined : theirs !== undefined ? 'changed' : item.origin === undefined ? undefined : 'removed';
-    const before = held ?? (cluster === undefined ? item.base : undefined);
+    // A refusal can come before the record that shows what it refused: what that record holds is not what would be written over.
+    const behind = item.conflict && !differs && data.version !== draft.version;
+    const before = behind ? undefined : held ?? (cluster === undefined ? item.base : undefined);
     const after = kind === 'removed' ? undefined : item.value;
     const was = item.origin === undefined ? undefined : (before === undefined ? sizes.get(item.origin) : sizeOfContent(before));
     const text = { before: before === undefined ? undefined : textOfContent(before), after: after === undefined ? undefined : textOfContent(after) };

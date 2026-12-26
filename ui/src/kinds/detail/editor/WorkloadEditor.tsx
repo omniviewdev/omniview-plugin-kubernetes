@@ -41,7 +41,7 @@ const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 const LAST_READ: Mode = { icon: 'eye', label: 'Last read source', cue: 'Last read' };
 const DRAFT: Mode = { icon: 'pencil', label: 'Local draft', cue: 'Draft', detail: 'Closing this tab or reloading the plugin discards the draft.' };
 const READ_ONLY: Mode = { icon: 'eye', label: 'Read-only source', cue: 'Read-only' };
-const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Waiting for Omniview to confirm and save.' };
+const SAVING: Notice = { icon: 'loader-circle', label: 'Saving', detail: 'Saving' };
 const NO_CHANGES = 'There are no draft changes.';
 
 type ResetIntent = {

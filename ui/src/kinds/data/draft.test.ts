@@ -256,6 +256,15 @@ describe('what the cluster has done meanwhile', () => {
     expect(problemsOf(keepMine(refused, 'token'), now)).toEqual([]);
   });
 
+  it('asks about a key opened to be replaced with nothing typed yet, which no refusal can name', () => {
+    const opened = openKey(edited(), 'token', undefined);
+    const now = data([text('a', 'ONE'), covered('token', 5)], { version: '9' });
+    const refused = markConflicts(opened, ['a'], '9');
+    expect(problemsOf(setValue(refused, 'token', textContent('new')), now)).toContainEqual(expect.objectContaining({ id: 'token', kind: 'conflict' }));
+    // A refusal at the version the draft already had says nothing of that key.
+    expect(markConflicts(opened, ['a'], '5').items.get('token')).toMatchObject({ conflict: false });
+  });
+
   it('takes another name for a key the person added as their answer to a name that was taken', () => {
     const { draft, id } = addKey(begin(), 'b', textContent('mine'));
     const refused = markConflicts(draft, ['b'], '9');
