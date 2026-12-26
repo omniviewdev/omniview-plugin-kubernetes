@@ -59,6 +59,8 @@ type gate struct {
 	mu   sync.Mutex
 	shut error
 	now  *attempt
+	// first are the reads that are held, by the path of the object.
+	first map[string]*firstRead
 }
 
 // attempt is what happened to the requests for one object.
@@ -133,7 +135,16 @@ func (g *gate) send(req *http.Request) (*http.Response, error) {
 	if watch := query.Get("watch"); !write && (watch == "true" || watch == "1") {
 		return g.base.RoundTrip(req)
 	}
+	if !write {
+		if held := g.again(req); held != nil {
+			return held, nil
+		}
+	}
 	if write && g.dry {
+		var err error
+		if req, err = g.proves(req); err != nil {
+			return nil, err
+		}
 		query.Set("dryRun", "All")
 		req = req.Clone(req.Context())
 		req.URL.RawQuery = query.Encode()
@@ -166,10 +177,14 @@ func (g *gate) send(req *http.Request) (*http.Response, error) {
 				a.before = versionOf(body)
 			}
 		})
+		g.keeps(req, response, body)
 		return response, nil
 	}
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		return nil, errors.New("the API server redirected a write, which is not followed")
+	}
+	if response.StatusCode == http.StatusConflict {
+		g.lets(req.URL.Path)
 	}
 	// A client of Kubernetes sends any request again that is answered with this. A write is sent once.
 	response.Header.Del("Retry-After")
