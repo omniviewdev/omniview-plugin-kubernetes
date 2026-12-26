@@ -104,6 +104,16 @@ describe('a certificate request', () => {
     ]);
   });
 
+  it('claims nothing where it has no warning: the row holds the empty mark, not a word that reads as harmless', async () => {
+    const { alert: _, alert2: __, ...plain } = FACTS;
+    call.mockImplementation(asked(true, plain));
+    const page = facts(signing('plain'));
+    await settle();
+
+    const section = page.result.current.sections[0]!;
+    expect(section.kind === 'kv' ? section.rows[0] : undefined).toMatchObject({ label: 'Warning', cell: { kind: 'none' } });
+  });
+
   it('does not ask to approve a request that cannot be read, and still asks to deny it', async () => {
     call.mockImplementation(asked(true, { ...FACTS, subject: 'Cannot be read', alert: '⚠ The request cannot be read', unreadable: 'true' }));
     const page = decision(signing('garbled'));

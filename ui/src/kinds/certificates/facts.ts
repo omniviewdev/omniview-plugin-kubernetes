@@ -75,7 +75,8 @@ export function useRequestFacts({ pluginID, shown }: KindSectionsInput): KindSec
     title: 'Certificate asked for',
     priority: 10,
     rows: [
-      ...(warnings.length === 0 ? ['None'] : warnings).map((words, at) => row(WARNINGS[at], 'Warning', words)),
+      // No warning is no claim that there is nothing to fear (a group of the cluster's own may rule it): the empty mark, and nothing moves.
+      ...(warnings.length === 0 ? [{ id: WARNINGS[0], label: 'Warning', cell: { kind: 'none' as const } }] : warnings.map((words, at) => row(WARNINGS[at], 'Warning', words))),
       ...ROWS.map(([id, label]) => row(id, label, facts?.[id] ?? missing)),
     ],
   };
