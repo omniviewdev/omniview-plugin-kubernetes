@@ -11,13 +11,14 @@ import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
 import styles from '../views/views.module.css';
 import { age, amount, plural } from '../views/words';
+import { countWord, emptyState, graspOf } from '../grasp';
 
 import type { Choices } from './choices';
 import type { Fleet } from './clusters';
 import { holdRefusal, type Holds } from './holds';
 import { releaseIn, reviewIn } from './links';
 import { countOf, groupLines, isByHand, isNewer, refOf, updateRows, type Offer, type Source, type UpdateGroup, type UpdateLine, type UpdateRow, type Verdict } from './newer';
-import { HoldNotice, emptyOf, factsOf, isWhole, useClusters } from './parts';
+import { HoldNotice, emptyOf, graspOfFleet, factsOf, isWhole, useClusters } from './parts';
 import { clusterCell, clusterText, pressLink, releaseVisual, tile, type Columns } from './releases';
 import type { FleetRow } from './rows';
 import type { Comparison } from './sources';
@@ -153,7 +154,9 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
   const base = emptyOf(fleet, control, 'No Helm releases');
   const usable = sources.filter(source => source.state === 'ready'), silent = sources.filter(source => source.state === 'none' || source.state === 'failed').length;
   const empty: DataViewState = !all.length || !control.connected ? base : state === 'reading' || checking ? { kind: 'loading' } : state === 'failed' ? { kind: 'empty', title: 'Sources not read' }
-    : !sources.length ? { kind: 'empty', title: 'No chart sources' } : !usable.length ? { kind: 'empty', title: 'No index', action: fetchAll && { label: 'Refresh indexes', onSelect: fetchAll } } : { kind: 'empty', title: 'Up to date' };
+    : !sources.length ? { kind: 'empty', title: 'No chart sources' } : !usable.length ? { kind: 'empty', title: 'No index', action: fetchAll && { label: 'Refresh indexes', onSelect: fetchAll } } : emptyState(graspOfFleet(fleet), silent ? { kind: 'empty', title: 'Incomplete answer' } : { kind: 'empty', title: 'Up to date' }, { label: 'Clusters', onSelect: control.show });
+  // A source without an index can have a newer one, and a cluster that did not answer can have a release.
+  const grasp = graspOf([graspOfFleet(fleet), silent ? 'partly' : 'known', checking ? 'reading' : 'known']);
   const looked = state === 'ready' && usable.length > 0, oldest = usable.map(source => source.fetched).filter(at => at !== undefined).sort()[0];
   const link = (conditions: Record<string, string>) => ({ page: UPDATES_PAGE, params: conditions });
   const newer = (['Major', 'Minor', 'Patch'] as const).map(word => ({ word, count: countOf(rows, row => row.verdict === word) })), updates = newer.reduce((sum, item) => sum + item.count, 0);
@@ -168,7 +171,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
       {sources.length > 0 && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={{ page: SOURCES_PAGE }}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
       {chosen.length > 0 && <Button size="compact" icon="arrow-up" onClick={() => { setPanel('reviews'); }}>{`Open ${plural(chosen.length, 'review')}…`}</Button>}
     </Stack>}>
-      <Totals total={!looked ? '' : plural(updates, 'update')} items={looked ? [
+      <Totals total={!looked ? '' : countWord(grasp, updates, 'update')} items={looked ? [
         ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
         { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),
       ] : []} />

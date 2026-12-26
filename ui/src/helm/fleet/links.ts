@@ -13,7 +13,7 @@ import type { Params, ReleaseName } from '../views/facts';
 export type ChartRef = { readonly source: string; /** Tells the address of a repository, because another one can take its name. */ readonly mark?: string | undefined; readonly digest?: string | undefined; readonly name: string; readonly version: string };
 
 const REVIEW = 'helm:upgrade-review', INSTALL = 'helm:install-review';
-const installParams: readonly string[] = ['reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest', 'fromCluster', 'fromNamespace', 'fromName'];
+const installParams: readonly string[] = ['reference', 'repository', 'hub', 'mark', 'chart', 'version', 'digest', 'fromCluster', 'fromNamespace', 'fromName', 'ran'];
 const at = (plugin: string, connection: string, type: string, name: string, scope: Readonly<Record<string, string>>): LinkTarget =>
   ({ resource: { plugin, connection, reference: { address: { provider: PROVIDER, type, scope: Object.entries(scope).map(([dimension, value]) => ({ dimension, value })), id: name } } } });
 

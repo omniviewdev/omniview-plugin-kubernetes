@@ -1,6 +1,7 @@
 import type { ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { connectionName } from '../host';
+import { graspOf, type Grasp } from '../grasp';
 import type { ReleaseRow } from '../views/facts';
 import { chartOf, markStuck, standing } from '../views/listing';
 import { attentionRank, isPending, rev } from '../views/words';
@@ -59,6 +60,10 @@ export function standOf({ state, at, only, partial, connection }: Pick<Cluster, 
 /** Whether a cluster was read as a whole and nothing of it is old. Only then is a release that is not there not installed. */
 export const isKnown = ({ state, old, partial, only }: Pick<Cluster, 'state' | 'old' | 'partial' | 'only'>, namespace?: string) =>
   !old && (state === 'live' || state === 'read') && !partial && (only === undefined || (namespace !== undefined && only.split(', ').includes(namespace)));
+
+/** What is known of the releases of the clusters that are connected. One that is not is no part of the answer, and the page says so. */
+export const graspIn = (clusters: readonly Pick<Cluster, 'state' | 'old' | 'partial' | 'only' | 'rows'>[]): Grasp => graspOf(clusters.filter(({ state }) => state !== 'away').map((cluster): Grasp =>
+  cluster.state === 'denied' ? 'denied' : cluster.state === 'reading' ? 'reading' : isKnown(cluster) ? 'known' : cluster.rows.length > 0 || cluster.state === 'live' || cluster.state === 'read' ? 'partly' : 'unread'));
 
 export type FleetRow = ReleaseRow & Pick<Reading, 'identity' | 'identified'> & {
   /** The Kubernetes of its cluster. */

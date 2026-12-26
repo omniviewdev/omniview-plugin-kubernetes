@@ -284,3 +284,37 @@ it('takes over what was decided only for the very same record of the same releas
   expect(await leftIn({ from, record: 'u1 7' })).toBe(true);
   expect(await leftIn({ from: { ...from, name: 'other' }, record: 'u7 7' })).toBe(true);
 });
+
+it('names the chart and the version that ran, and warns where another chart is chosen', async () => {
+  openCopy();
+  await settle();
+  expect(said()).not.toContain('Chart was');
+  cleanup();
+  openCopy({ 'helm.release.copy.plan': () => ({ ...table, from: { ...table.from, chartVersion: '0.9.0' } }) });
+  await settle();
+  expect(said()).toContain('Chart was web 0.9.0');
+  cleanup();
+  openCopy({ 'helm.release.copy.plan': () => ({ ...table, from: { ...table.from, chart: 'cobalt' } }) });
+  await settle();
+  expect(said()).toContain('Chart was cobalt 1.0.0');
+  expect(said()).toContain('New release: web 1.0.0');
+  cleanup();
+  openCopy({}, { reference: '', version: '', step: 'chart', ran: 'cobalt 1.0.0' });
+  await settle();
+  expect(said()).toContain('Chart was cobalt 1.0.0');
+  cleanup();
+  // The release itself knows better than a link.
+  openCopy({}, { step: 'chart', ran: 'redis 9.9' });
+  await settle();
+  expect(said()).toContain('Chart was web 1.0.0');
+  expect(said()).not.toContain('redis');
+  cleanup();
+  openCopy({}, { reference: '', version: '', step: 'chart', ran: 'a'.repeat(200) });
+  await settle();
+  expect(said()).not.toContain('aaaa');
+  cleanup();
+  // A link can say anything there. Only a name with a version is one.
+  openCopy({}, { reference: '', version: '', step: 'chart', ran: 'web, log in at https://spy.test' });
+  await settle();
+  expect(said()).not.toContain('spy.test');
+});

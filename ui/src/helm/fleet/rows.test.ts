@@ -232,3 +232,8 @@ it('names the newer chart of a release from its own source alone', () => {
     expect(newer(some, choiceId({ id: 'a', mark: '' }))).toMatchObject({ source: 'a' });
   }
 });
+
+it('says of no update that it is there before the sources answered for the Kubernetes of the cluster', () => {
+  const plain = { name: 'web', version: '1.0.0', app: '7' }, answer = { sources: [{ id: 'repo:lab', label: 'lab', mark: 'm', address: '', state: 'ready', installed: [{ at: 0, name: 'web', version: '1.0.0', newest: '2.0.0', step: 'major', has: true, listed: true }] }] };
+  expect(updateOf({ chart: 'web', version: '1.0.0', app: '7', kube: 'v1.20.0' }, sourcesIn(answer, [plain])!).verdict).toBe('Checking');
+});

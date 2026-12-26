@@ -2,6 +2,7 @@ import { Button, Chip, CollectionFooter, createMatcher, DataTable, EmptyState, F
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChartMark } from '../look';
+import { countWord, type Grasp } from '../grasp';
 import { originOf } from '../views/choice';
 import type { Params } from '../views/facts';
 import { Age } from '../views/parts';
@@ -100,6 +101,9 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const root = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
   const term = text.trim(), matcher = useMemo(() => { const made = createMatcher(term); return term && !('error' in made) ? made : undefined; }, [term]);
   const columns = useMemo(() => columnsOf(matcher, now, where, { picks, toggle }), [matcher, now, where, picks, toggle]);
+  // What the numbers and the empty texts may say: of the charts, and of what is installed.
+  const readOf = (of: readonly CatalogSource[]): Grasp => refused || of.some(({ state }) => isFault(state)) ? 'partly' : of.some(({ state }) => state === 'reading') ? 'reading' : 'known', here = readOf(chosen ? [chosen] : sources);
+  const uncounted = compared.id !== undefined && page?.installs !== 'known' && (show === 'installed' || show === 'updates');
   const unheld = page?.installs === 'unknown' ? 'Releases not read' : undefined, filtered = term !== '' || show !== 'all' || source !== '';
   useEffect(() => {
     const place = root.current;
@@ -123,12 +127,14 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const empty = !page ? refused ? <Notice tone="warning" live="status" title={refused.message.replace(/\.$/, '')} actions={<Button size="compact" icon="refresh" onClick={again}>Retry</Button>} /> : undefined
     : shelf && hub.state === 'unsent' ? <EmptyState icon="globe" title={shelf.label} action={{ label: 'Browse Artifact Hub', onSelect: () => { browse(shelf.id); } }} />
     : shelf && !found ? <HubState hub={hub} retry={retry} />
-    : unsent ? <Stack gap={12} align="center"><EmptyState icon={source === HUB ? 'globe' : 'search-x'} title={source === HUB ? HUB_NAME : 'No matching charts'} />{entry}</Stack>
+    : unsent ? <Stack gap={12} align="center"><EmptyState icon={source === HUB ? 'globe' : 'search-x'} title={source === HUB ? HUB_NAME : here === 'known' ? 'No matching charts' : 'Incomplete answer'} />{entry}</Stack>
     : source === HUB && !term ? <EmptyState icon="globe" title={HUB_NAME} action={{ label: 'Browse Artifact Hub', onSelect: () => { browse(EVERYTHING); } }} />
     : listed && term && !found && hub.state !== 'none' ? <HubState hub={hub} retry={retry} />
     : isRegistry(source) ? <OpenByName key={source} source={source} label={chosen?.label ?? sourceLabel(source)} open={open} />
     : unheld && (show === 'installed' || show === 'updates') ? <EmptyState icon="circle-help" title={unheld} action={{ label: 'Open releases', onSelect: openReleases }} />
     : chosen && isFault(chosen.state) ? <EmptyState icon="triangle-alert" title={wordsOf(chosen.state)} action={{ label: 'Open source', onSelect: () => { openSources(chosen.id); } }} />
+    : here !== 'known' ? <EmptyState icon="circle-help" title={faults.length === sources.length ? 'Sources not read' : 'Incomplete answer'} action={{ label: 'Open sources', onSelect: () => { openSources(); } }} />
+    : uncounted ? <EmptyState icon="circle-help" title="Incomplete answer" action={{ label: 'Open releases', onSelect: openReleases }} />
     : filtered ? <EmptyState icon="search-x" title={show === 'updates' && !term && !source ? 'No updates' : 'No matching charts'} action={{ label: 'Clear filters', onSelect: clear }} />
     : <EmptyState icon="archive" title={sources.length ? 'No charts' : 'No chart sources'} action={{ label: sources.length ? 'Open sources' : 'Add a source', onSelect: () => { openSources(); } }} />;
   const beside = found ? found.total - (found.charts.length - others.length) : 0, matched = (only ? 0 : page?.matched ?? 0) + beside, more = mine.length < (only ? 0 : page?.matched ?? 0) ? showMore : found?.next ? hub.more : undefined;
@@ -140,7 +146,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const status = shelf || (listed && term && !unsent) ? <HubState hub={hub} retry={retry} /> : null;
   return <div ref={root} className={styles.page}>
     <PageHeader title={shelf ? shelf.label : 'Chart catalog'} tile={{ icon: shelf ? 'globe' : 'archive', tone: 'blue' }} path={shelf ? [{ label: 'Chart catalog', onSelect: clear }, { label: shelf.label }] : undefined}
-      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: plural(page.total, 'chart') }, { text: plural(sources.length, 'source') }] : [])]}
+      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: countWord(readOf(sources), page.total, 'chart') }, { text: plural(sources.length, 'source') }] : [])]}
       commands={{ secondary: [{ id: 'sources', label: 'Sources', icon: 'database', onSelect: () => { openSources(); } }], utility: { id: 'refresh', label: 'Read again', busy: searching || hub.asking, onSelect: () => { again(); hub.renew(); } } }} />
     {faults.length + coming.length > 0 && <div className={styles.faults}>{coming.slice(0, 3).map(({ id, label }) => <Status key={id} role="progress">{`Reading ${label}`}</Status>)}{coming.length > 3 && <Text tone="muted">{`+${coming.length - 3} more`}</Text>}
       {faults.slice(0, 3).map(({ id, label, state }) => <span key={id} className={styles.chips}><Chip size="small" tone="muted" icon="database">{label}</Chip><Status role="attention">{wordsOf(state)}</Status></span>)}
@@ -175,7 +181,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, mark, name }) => { if (isHub(of)) allowChart(of, name); open({ source: of, name, ...(isHub(of) || !others.length ? {} : { mark }) }); }} /></div>}
       {listed && !shelf && term !== '' && charts.length > 0 && (unsent || hub.state !== 'ready') && <div className={styles.hub}><Heading>Artifact Hub</Heading>{unsent ? entry : status}</div>}
       {charts.length > 0 && <div className={styles.footer}><Stack direction="row" align="center" gap={12}>
-        <CollectionFooter shown={charts.length} total={{ kind: 'exact', value: matched }} noun="chart" plural="charts" status={page?.installs === 'partial' ? { text: 'Installed: partial' } : undefined} />
+        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: matched } : { kind: 'unknown', loaded: charts.length }} noun="chart" plural="charts" status={!page || compared.id === undefined ? undefined : page.installs === 'partial' ? { text: 'Installed: partial' } : page.installs === 'unknown' ? { text: 'Installed: not read' } : undefined} />
         {more && <Button size="compact" variant="ghost" busy={searching || hub.asking} onClick={more}>Show more</Button>}
       </Stack></div>}
     </div>

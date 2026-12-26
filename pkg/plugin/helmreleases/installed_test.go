@@ -1,6 +1,7 @@
 package helmreleases
 
 import (
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -67,5 +68,53 @@ func installedCharts(t *testing.T) {
 	whole.Close()
 	if !held(false, false, 0) {
 		t.Fatal("a list that is closed says nothing of now")
+	}
+}
+
+// What was read stays with the connection. A list that opens again reads only the records that changed since.
+func TestAListThatOpensAgainReadsOnlyWhatChanged(t *testing.T) { synctest.Test(t, reopened) }
+
+func reopened(t *testing.T) {
+	server := kubetest.InMemory(t)
+	for i := range 60 {
+		server.Put(helmtest.Release("a", fmt.Sprint("app-", i), 1, "deployed", nil))
+	}
+	from, err := helmtest.Connect(server.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := NewClient(from, NewOperations(), NewLoans())
+	open := func(want int) (requests map[string]int) {
+		t.Helper()
+		server.Requests()
+		view, err := c.reader.Follow(t.Context(), []releases.Scope{{}}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer view.Close()
+		for range 500 {
+			synctest.Wait()
+			if installed, all, _ := c.Installed(); all && len(installed) == want {
+				requests, _ = server.Requests()
+				return requests
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("the releases were not read")
+		return nil
+	}
+	first := open(60)
+	again := open(60)
+	server.Put(helmtest.Release("a", "app-60", 1, "deployed", nil))
+	after := open(61)
+	t.Log(first, again, after)
+	count := func(requests map[string]int) (n int) {
+		for _, times := range requests {
+			n += times
+		}
+		return n
+	}
+	if count(again) > 4 || count(after) > count(again)+1 {
+		t.Errorf("the first opening made %d requests, one without a change %v, and one after a new release %v", count(first), again, after)
 	}
 }

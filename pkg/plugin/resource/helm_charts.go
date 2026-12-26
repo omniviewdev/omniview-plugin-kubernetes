@@ -50,9 +50,6 @@ func (p *kubernetesProvider) chartCatalog(former resourcev2.Registration[clients
 			held.Releases, held.All, held.Known = releases.Installed()
 			return held
 		},
-		Cluster: func(ctx context.Context, client *clients.ClientSet) string {
-			return readServerVersion(ctx, client).value.GitVersion
-		},
 	})
 	out.Action = observedHelmAction(helm.ChartType, helmcharts.IsAction, out.Action)
 	return out

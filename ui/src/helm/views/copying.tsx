@@ -1,4 +1,4 @@
-import { Button, DataTable, LoadingBody, SectionCard, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, DataTable, LoadingBody, Notice, SectionCard, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { emptyWord } from './operations';
@@ -25,13 +25,13 @@ export type CopySource = { readonly label: string; readonly away: boolean; reado
 export type CopiedProps = {
   readonly table: CopyTable | undefined; readonly reading: boolean; readonly refused: { readonly message: string } | undefined; readonly again: () => void;
   /** The cluster of the first release. */ readonly source: CopySource;
-  /** The version of the chart that the new release gets. */ readonly version: string | undefined;
+  /** The chart and its version that the new release gets. */ readonly chart: string | undefined; readonly version: string | undefined;
   readonly leave: readonly string[]; readonly unnamed: boolean; readonly open: number;
   /** The review says what was decided, and changes nothing. */ readonly reviewed?: boolean | undefined;
   readonly decide: (path: string, stays: boolean) => void; readonly leaveUnnamed: (stays: boolean) => void; readonly leaveAll: () => void;
 };
 /** The values that are left out, each with a decision to make, and those that go over. */
-export function CopiedValues({ table, reading, refused, again, source: { label, away, word, busy, connect }, version, leave, unnamed, open, reviewed = false, decide, leaveUnnamed, leaveAll }: CopiedProps) {
+export function CopiedValues({ table, reading, refused, again, source: { label, away, word, busy, connect }, chart, version, leave, unnamed, open, reviewed = false, decide, leaveUnnamed, leaveAll }: CopiedProps) {
   const left = useMemo((): readonly Row[] => table ? [
     ...table.left.map(({ path, why, entries, typed, empty }) => ({ id: path, label: path, entries, unnamed: false, why: reasons[why], typed, empty, stays: leave.includes(path) })),
     ...(table.unnamed ? [{ id: '', label: 'Top level', entries: table.unnamed, unnamed: true, why: reasons.unknown, typed: false, stays: unnamed }] : []),
@@ -47,7 +47,8 @@ export function CopiedValues({ table, reading, refused, again, source: { label, 
     } });
     return { left: [path, what(true, 'Chart default')], copied: [path, what(false, 'Leave out')] };
   }, [decide, leaveUnnamed, reviewed]);
-  const meta = table && [`${table.from.name} ${rev(table.from.revision)}`, `${label} / ${table.from.namespace}`, version && table.from.version && version !== table.from.version && `Chart was ${table.from.version}`].filter(Boolean).join(' · ');
+  const meta = table && [`${table.from.name} ${rev(table.from.revision)}`, `${label} / ${table.from.namespace}`].join(' · ');
+  const was = table?.from, ran = [was?.chart, was?.version].filter(Boolean).join(' '), other = Boolean(chart && was?.chart && chart !== was.chart), moved = other || Boolean(version && was?.version && version !== was.version);
   if (away) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Text>{label}</Text><Status role="attention">{word ?? 'Not connected'}</Status>{connect && <Button size="row" disabledReason={busy ? word : undefined} onClick={connect}>Connect</Button>}</Stack></SectionCard>;
   if (refused) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Status role="error">{refused.message}</Status><Button size="row" onClick={again}>Retry</Button></Stack></SectionCard>;
   // One that is not deployed is said to be so, before anybody makes another one after it.
@@ -55,6 +56,7 @@ export function CopiedValues({ table, reading, refused, again, source: { label, 
   if (!table) return <SectionCard title="Copied values"><LoadingBody label="Copied values" columns={3} /></SectionCard>;
   return <div aria-busy={reading || undefined}><Stack gap={16}>
     {stands}
+    {moved && (other ? <Notice tone="warning" title={`Chart was ${ran}`} description={`New release: ${[chart, version].filter(Boolean).join(' ')}`} /> : <Text tone="muted">{`Chart was ${ran}`}</Text>)}
     {left.length > 0 && <SectionCard title="Left out" count={left.length} meta={meta} actions={!reviewed && <Button size="row" disabledReason={open === 0 ? 'None open' : undefined} onClick={leaveAll}>All to chart default</Button>}>
       <DataTable label="Left out" rows={left} columns={columns.left} getRowKey={row => row.id} lines={2} maxHeight={320} />
     </SectionCard>}

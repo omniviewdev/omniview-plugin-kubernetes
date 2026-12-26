@@ -16,6 +16,7 @@ import (
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"helm.sh/helm/v4/pkg/chart/common"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 )
@@ -54,8 +55,6 @@ func IsAction(id string) bool { return strings.HasPrefix(id, "helm.charts.") }
 type Options[T any] struct {
 	// Installs answers the releases that are held for a connection. It asks the cluster nothing.
 	Installs func(context.Context, *T, resource.AccessRoute) Installs
-	// Cluster answers the version of Kubernetes, or nothing.
-	Cluster func(context.Context, *T) string
 }
 
 // Module holds the parsed indexes and the packages that were opened last. All connections share it: charts are the same for each.
@@ -83,7 +82,7 @@ func (m *Module) ListVersions(ctx context.Context, reference string) {
 // PluginActions are the same actions without a connection: which releases there are and which Kubernetes is unknown then.
 func (m *Module) PluginActions() *resource.PluginActionRegistration {
 	return &resource.PluginActionRegistration{Actions: slices.Concat(descriptors(sdkaction.ScopePlugin), hubDescriptors(sdkaction.ScopePlugin)), Action: func(ctx context.Context, req resource.ActionRequest) (resource.Value, error) {
-		return m.answer(ctx, req, func() Installs { return Installs{} }, func() string { return "" })
+		return m.answer(ctx, req, func() Installs { return Installs{} })
 	}}
 }
 
@@ -98,20 +97,20 @@ func Registration[T any](former resource.Registration[T], m *Module, o Options[T
 		if req.TypeTarget == nil {
 			return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about the charts of all sources.")
 		}
-		return m.answer(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) }, func() string { return o.Cluster(ctx, client) })
+		return m.answer(ctx, req, func() Installs { return o.Installs(ctx, client, req.Route) })
 	}
 	return out
 }
 
-func (m *Module) answer(ctx context.Context, req resource.ActionRequest, installs func() Installs, cluster func() string) (resource.Value, error) {
-	answer, err := m.run(ctx, req, installs, cluster)
+func (m *Module) answer(ctx context.Context, req resource.ActionRequest, installs func() Installs) (resource.Value, error) {
+	answer, err := m.run(ctx, req, installs)
 	if err != nil {
 		return resource.Value{}, err
 	}
 	return resource.ValueFromNative(answer)
 }
 
-func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs func() Installs, cluster func() string) (map[string]any, error) {
+func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs func() Installs) (map[string]any, error) {
 	native, err := resource.NativeFromValue(req.Input)
 	if err != nil {
 		return nil, err
@@ -119,6 +118,8 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 	in, _ := native.(map[string]any)
 	text := func(name string) string { value, _ := in[name].(string); return value }
 	asked := ref{Source: text("source"), Mark: text("mark"), Name: text("name"), Version: text("version"), Digest: text("digest")}
+	// The page knows which Kubernetes its cluster has. A chart comes from its source, so nothing here asks a cluster.
+	cluster := clusterVersion(text("kubeVersion"))
 	switch req.Action {
 	case searchAction:
 		q, err := queryOf(in)
@@ -132,13 +133,13 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 			releases, _ := held.of(asked.Name)
 			return map[string]any{"installs": held.state(), "releases": releases}, nil
 		}
-		return m.versions(ctx, asked.Source, asked.Mark, asked.Name, cluster(), installs())
+		return m.versions(ctx, asked.Source, asked.Mark, asked.Name, cluster, installs())
 	case readAction:
 		found, err := m.open(ctx, asked)
 		if err != nil {
 			return nil, err
 		}
-		return found.answer(cluster()), nil
+		return found.answer(cluster), nil
 	case fileAction:
 		found, err := m.open(ctx, asked)
 		if err != nil {
@@ -160,7 +161,7 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		if release != (helmreleases.OutlineRelease{}) && (!releaseText.MatchString(release.Name) || !releaseText.MatchString(release.Namespace) || len(release.Name) > 53 || len(release.Namespace) > 63) {
 			return nil, refused("INVALID_INPUT", "release", "Name a release and its namespace.")
 		}
-		return m.outlines.answer(ctx, former, found, cluster(), release)
+		return m.outlines.answer(ctx, former, found, cluster, release)
 	case compareAction:
 		return m.compare(ctx, asked, text("from"), text("to"))
 	case hubAction:
@@ -177,6 +178,17 @@ func (m *Module) run(ctx context.Context, req resource.ActionRequest, installs f
 		return m.newer(ctx, charts)
 	}
 	return nil, resource.NewError("UNSUPPORTED", "Charts have no such action.")
+}
+
+// clusterVersion answers a version of Kubernetes as a page said it, or nothing where it is none.
+func clusterVersion(said string) string {
+	if len(said) > 100 {
+		return ""
+	}
+	if _, err := common.ParseKubeVersion(said); err != nil {
+		return ""
+	}
+	return said
 }
 
 func queryOf(in map[string]any) (query, error) {
@@ -258,16 +270,19 @@ func descriptors(scope sdkaction.Scope) []sdkaction.Descriptor {
 			"limit":       {Type: sdkaction.SchemaInteger, Description: "How many to list.", Minimum: sdkaction.Number("1"), Maximum: sdkaction.Number("200")},
 		}),
 		read(versionsAction, "List versions", "List the versions of a chart, from the index on this machine or from its registry", 110, true, []string{"source", "name"}, named(map[string]sdkaction.SchemaProperty{
+			"kubeVersion":  text("The Kubernetes of the cluster. No cluster is asked for it: without it, whether a chart fits is not known."),
 			"releasesOnly": {Type: sdkaction.SchemaBoolean, Description: "Answer only which releases have a chart of this name, as far as they are read. No source is asked."},
 		})),
 		read(readAction, "Read a chart", "Read what is in one version of a chart", 120, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
-			"version": text("One exact version."), "digest": text("The digest that the package has to have."),
+			"kubeVersion": text("The Kubernetes of the cluster. No cluster is asked for it: without it, whether a chart fits is not known."),
+			"version":     text("One exact version."), "digest": text("The digest that the package has to have."),
 		})),
 		read(fileAction, "Read a file of a chart", "Read one file of one version of a chart", 130, true, []string{"source", "name", "version", "path"}, named(map[string]sdkaction.SchemaProperty{
 			"version": text("One exact version."), "digest": text("The digest that the package has to have."), "path": text("The path in the package."),
 		})),
 		read(renderAction, "Render a chart", "Say what one version of a chart makes with its own values", 170, true, []string{"source", "name", "version"}, named(map[string]sdkaction.SchemaProperty{
-			"version": text("One exact version."), "digest": text("The digest that the package has to have."), "from": text("The version of a release that is upgraded to it."),
+			"kubeVersion": text("The Kubernetes of the cluster. No cluster is asked for it: without it, whether a chart fits is not known."),
+			"version":     text("One exact version."), "digest": text("The digest that the package has to have."), "from": text("The version of a release that is upgraded to it."),
 			"release": text("The name of that release, where it is known."), "namespace": text("The namespace of that release."),
 		})),
 		read(compareAction, "Compare versions", "Say what changed between two versions of a chart", 140, true, []string{"source", "name", "from", "to"}, named(map[string]sdkaction.SchemaProperty{

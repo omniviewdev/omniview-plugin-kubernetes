@@ -363,9 +363,17 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 		came, err := m.refreshAll(ctx, wanted)
 		failed := 0
 		for _, cause := range came {
-			if cause != "ok" {
+			if cause != "ok" && cause != causeStopped {
 				failed++
 			}
+		}
+		// Nothing was refreshed, so the one who asked is not told that it worked.
+		if err == nil && failed != 0 && failed == len(came) {
+			text := "No source was read."
+			if failed == 1 {
+				text = "The source was not read."
+			}
+			return none, resource.NewError("UNAVAILABLE", text)
 		}
 		return answer(map[string]any{"total": int64(len(came)), "failed": int64(failed)}, err)
 	case testAction:

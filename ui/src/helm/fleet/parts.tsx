@@ -1,12 +1,13 @@
 import { Button, ListRows, Notice, Sheet, Stack, Status, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useState } from 'react';
 
+import { emptyState } from '../grasp';
 import { Word } from '../views/parts';
 import { age, face, plural, when, type Face } from '../views/words';
 
 import type { Fleet } from './clusters';
 import type { Holds } from './holds';
-import { standOf, type Cluster, type Stand } from './rows';
+import { graspIn, standOf, type Cluster, type Stand } from './rows';
 
 // What the pages of all clusters share: which clusters are in them, and the way to connect the others.
 
@@ -72,14 +73,14 @@ export function emptyOf({ state, clusters, refresh }: Fleet, { show, connected }
   if (state === 'failed') return { kind: 'error', message: 'Connections not read', onRetry: refresh };
   if (!clusters.length) return { kind: 'empty', title: 'No clusters' };
   if (!connected) return { kind: 'empty', title: 'No connected clusters', action: { label: 'Connect…', onSelect: show } };
-  if (clusters.some(cluster => cluster.state === 'reading')) return { kind: 'loading' };
-  const silent = clusters.filter(cluster => cluster.state === 'failed' || cluster.state === 'denied').length;
-  return silent ? { kind: 'empty', title: silent < connected ? 'Incomplete answer' : clusters.every(cluster => cluster.state === 'away' || cluster.state === 'denied') ? 'No access' : 'No answer', action: { label: 'Clusters', onSelect: show } } : { kind: 'empty', title };
+  return emptyState(graspIn(clusters), { kind: 'empty', title }, { label: 'Clusters', onSelect: show });
 }
+/** What is known of the releases that the page counts. */
+export const graspOfFleet = ({ state, clusters }: Fleet) => state === 'reading' ? 'reading' : state === 'failed' ? 'unread' : graspIn(clusters);
 /** The state of the whole page for its header. It is live only when every cluster is that it shows or should show. */
 export function factsOf({ clusters }: Fleet): readonly { readonly text: string; readonly icon?: 'server' }[] {
   const shown = clusters.filter(({ state, rows }) => state !== 'away' || rows.length > 0).map(standOf), reading = shown.filter(stand => stand === 'reading').length, live = shown.filter(stand => stand === 'live').length;
   return [{ text: plural(shown.length, 'cluster'), icon: 'server' }, ...(!shown.length ? [] : reading ? [{ text: `Reading ${reading}` }] : [{ text: live === shown.length ? 'Live' : `${live} of ${shown.length} live` }])];
 }
 /** Whether every release of the connected clusters is in the rows. */
-export const isWhole = ({ clusters }: Fleet) => clusters.every(cluster => cluster.state === 'away' || (cluster.state !== 'reading' && !cluster.old && !cluster.partial && !cluster.only));
+export const isWhole = (fleet: Fleet) => graspOfFleet(fleet) === 'known';

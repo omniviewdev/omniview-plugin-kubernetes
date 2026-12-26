@@ -10,6 +10,7 @@ import { Age, Clock, Needs, Unknown, Word } from './parts';
 import { noUpgradeNow } from './standing';
 import styles from './views.module.css';
 import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRank, helmStatuses, isPending, plural, removedFace, rev, runningWord, staleSince, standingFace, statusProps, when } from './words';
+import { countWord, emptyState } from '../grasp';
 
 /** The health of a row in words. While the list is old, nothing in it has the look of a verdict. */
 const healthIn = (row: ReleaseRow, stale: boolean) => { const shown = healthFaceOf(row.health); return stale && row.health.state === 'known' ? face('stopped', `Was ${shown.label}`) : shown; };
@@ -160,8 +161,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   const empty: DataViewState = state.kind === 'loading' ? { kind: 'loading' }
     : state.kind === 'failed' ? { kind: 'error', message: state.message, onRetry: refresh }
     : state.kind === 'denied' ? { kind: 'empty', title: 'No access', hint: `Needs ${state.needs}`, action: { label: 'Copy request', onSelect: () => { void act.copy(accessRequest(connection.label, state.needs, why)); } } }
-    : gaps ? { kind: 'empty', title: 'Incomplete answer', action: refresh && { label: 'Retry', onSelect: refresh } }
-    : { kind: 'empty', title: 'No Helm releases', action: act.install && { label: 'Install chart…', onSelect: act.install } };
+    : emptyState(gaps ? 'partly' : 'known', { kind: 'empty', title: 'No Helm releases', action: act.install && { label: 'Install chart…', onSelect: act.install } }, refresh && { label: 'Retry', onSelect: refresh });
   const close = () => { setPreview(undefined); };
   return <div className={styles.page}>
     <PageHeader title="Helm releases" tile={releaseTile(connection)} stale={since ? { label: since, graceMs: 0 } : undefined}
@@ -176,7 +176,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
       {scope}
       {partial && <Button variant="ghost" size="compact" icon="triangle-alert" onClick={() => { setCoverage(true); }}>Partial coverage</Button>}
     </Stack>}>
-      <Totals total={state.kind === 'loading' && !releases.length ? 'Loading…' : plural(count.total, 'release')} items={[
+      <Totals total={countWord(state.kind === 'loading' ? 'reading' : state.kind === 'failed' ? 'unread' : state.kind === 'denied' ? 'denied' : partial || !complete ? 'partly' : 'known', count.total, 'release')} items={[
         ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
         { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
         ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),

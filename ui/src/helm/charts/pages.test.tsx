@@ -13,7 +13,8 @@ const chartPages = pagesOf(() => undefined);
 
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn(), useWatchedVisual: (key?: string) => { if (key && looked.at(-1) !== key) looked.push(key); },
-  useResolvedResourceTarget: ({ enabled, route: { connection } }: { readonly enabled: boolean; readonly route: { readonly connection: string } }) => !enabled ? nothing : place.silent ? unreached : resolved[connection],
+  useBinding: (binding: unknown) => { if (binding) place.read.push(binding as never); return { data: undefined, generation: 0, state: { phase: 'idle' }, refresh: async () => undefined }; }, useConnections: () => ({ connections: { data: [], isPending: false } }),
+  useResolvedResourceTarget: ({ enabled, route: { connection } }: { readonly enabled: boolean; readonly route: { readonly connection: string } }) => !enabled || place.slow ? nothing : place.silent ? unreached : resolved[connection],
   // The plugin's own saved data, as one window holds it.
   pluginData: () => saved.store,
 }));
@@ -27,7 +28,7 @@ const saved = vi.hoisted(() => {
   };
   return held;
 });
-const place = vi.hoisted(() => ({ silent: false }));
+const place = vi.hoisted(() => ({ silent: false, slow: false, kube: 'v1.35.0' as string | undefined, read: [] as { readonly connection: string; readonly type: string }[] }));
 const nothing = vi.hoisted(() => ({ data: undefined, error: null }));
 const unreached = vi.hoisted(() => ({ data: undefined, error: new Error('silent') }));
 const resolved = vi.hoisted((): Record<string, unknown> => Object.fromEntries(['work', 'other'].map(connection => [connection, { data: { targetId: 'one', target: { route: { connection }, provider: 'kubernetes', authority: 'a', type: 'helm:charts', scope: [], representation: '' } }, error: null }])));
@@ -36,7 +37,7 @@ vi.mock('@omniviewdev/kit', async original => ({
   CodeEditor: ({ value, accessibleLabel, select }: kit.CodeEditorProps) => <textarea aria-label={accessibleLabel} readOnly value={value} data-select={select && value.slice(select.start, select.end)} />,
   DiffEditor: ({ original: before, modified, accessibleLabel }: kit.DiffEditorProps) => <div aria-label={accessibleLabel}>{`${before} => ${modified}`}</div>,
 }));
-vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useServerVersion: (_: string, connection?: string) => connection && 'v1.35.0' }));
+vi.mock('../host', async original => ({ ...await original<typeof import('../host')>(), useServerVersion: (_: string, connection?: string) => connection && place.kube }));
 
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
@@ -123,7 +124,7 @@ beforeAll(async () => {
   while (!document.querySelector('h1')) await act(async () => { await new Promise(done => { setTimeout(done); }); });
   cleanup();
 }, 60_000);
-beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; routes = []; refusing = ''; place.silent = false; connect.mockClear(); among(connection('work')); });
+beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; routes = []; refusing = ''; place.silent = false; place.slow = false; place.kube = 'v1.35.0'; place.read = []; connect.mockClear(); among(connection('work')); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it('searches with each key, and keeps the charts in sight until the next answer', async () => {
@@ -168,6 +169,21 @@ it('reads further pages, and begins again when an index changed between two of t
   await press('Show more');
   expect(asked.at(-1)?.input.offset).toBe(200);
   expect(button('Show more')).toBeUndefined();
+});
+
+it('takes no chart out of sight while it asks again for the releases, or when a person comes back', async () => {
+  answer({ 'helm.charts.search': ({ offset }: Asked['input']) => catalog(Array.from({ length: 10 }, (_, at) => chart(`c-${Number(offset) + at}`)), { matched: 30, installs: 'unknown', ...(Number(offset) < 20 ? { next: Number(offset) + 10 } : {}) }) });
+  await show('helm-charts', { cluster: 'work' });
+  await settle();
+  await settle();
+  const shown = () => said().match(/About c-/g)?.length;
+  expect(shown()).toBe(30);
+  const soon = call.getMockImplementation()!, seen = new Set<number | undefined>();
+  call.mockImplementation(async options => { await new Promise(done => { setTimeout(done, 50); }); return soon(options); });
+  const before = asked.length;
+  for (let time = 0; time < 40; time += 1) { if (time === 20) window.dispatchEvent(new Event('focus')); await act(async () => { await vi.advanceTimersByTimeAsync(50); }); seen.add(shown()); }
+  expect(asked.length).toBeGreaterThan(before);
+  expect([...seen]).toEqual([30]);
 });
 
 it('shows the charts of the sources that are read, and asks again for the others', async () => {
@@ -549,7 +565,7 @@ describe('what a chart makes', () => {
   it('stands above the readme, for the package on screen, and leads to the file of a kind', async () => {
     answer(chartAnswers);
     const page = await show('helm-chart', web);
-    expect(asked.filter(({ action }) => action === 'helm.charts.render')).toEqual([{ action: 'helm.charts.render', input: { source: 'repo:lab', name: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` } }]);
+    expect(asked.filter(({ action }) => action === 'helm.charts.render')).toEqual([{ action: 'helm.charts.render', input: { source: 'repo:lab', name: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}`, kubeVersion: 'v1.35.0' } }]);
     for (const text of ['Kubernetes 1.35.0', '5 objects', 'Service2', '9 Gi', '1 deleted on uninstall', '250m CPU · 512 Mi', '1 of 3 not set', 'Own namespace', 'org/web:1']) expect(card()).toContain(text);
     fireEvent.click([...document.querySelectorAll('ul[aria-label="Kinds"] a')][1]);
     expect(page.opened).toEqual([{ page: 'helm-chart', params: { ...web, version: '1.1.0', tab: 'templates', file: 'templates/b.yaml' } }]);
@@ -1006,5 +1022,105 @@ describe('charts beside each other', () => {
     await show('helm-chart-comparison', { charts: ',/,%zz/x,repo%3Alab' });
     expect(said()).toContain('No charts chosen');
     expect(asked).toEqual([]);
+  });
+});
+
+/** Answers no more: whoever is asked now stays silent. */
+const silence = () => { call.mockImplementation(({ request: { action, input } }) => { asked.push({ action, input: valueToJSON(input!) as Asked['input'] }); return new Promise(() => undefined); }); };
+
+describe('a chart without its cluster', () => {
+  it.each([['helm-charts', 'About web', { cluster: 'work' }], ['helm-chart', 'Serves', { ...web, cluster: 'work' }], ['helm-chart-comparison', 'Same: ', { charts: 'repo%3Alab/web/1.1.0,repo%3Aother/web', cluster: 'work' }]] as const)('is shown by %s while the cluster gives no answer, and stays when it does', async (name, text, params) => {
+    place.slow = true;
+    answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')], { installs: 'unknown' }) });
+    const page = await show(name, params);
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await allParts();
+    expect(said()).toContain(text);
+    expect(new Set(routes)).toEqual(new Set(['']));
+    silence();
+    routes = [];
+    asked = [];
+    place.slow = false;
+    page.go({ ...params });
+    await settle();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(said()).toContain(text);
+  });
+  it('is shown before the Kubernetes of the cluster is known, and stays while it is asked again with it', async () => {
+    place.kube = undefined;
+    answer(chartAnswers);
+    const page = await show('helm-chart', web);
+    await allParts();
+    expect(said()).toContain('Serves');
+    expect(asked.some(({ input }) => 'kubeVersion' in input)).toBe(false);
+    silence();
+    asked = [];
+    place.kube = 'v1.35.0';
+    page.go({ ...web });
+    await settle();
+    expect(asked.map(({ action, input }) => [action.split('.').at(-1), input.kubeVersion]).sort()).toEqual([['read', 'v1.35.0'], ['render', 'v1.35.0'], ['versions', 'v1.35.0']]);
+    expect(said()).toContain('Serves');
+  });
+  it.each([['nothing', silence], ['with an error', () => { answer({}); }]])('is not emptied by a connection that comes up and answers %s', async (_, becomes) => {
+    among(connection('work', 'disconnected'));
+    answer(chartAnswers);
+    await show('helm-chart', web);
+    await allParts();
+    expect(said()).toContain('Serves');
+    becomes();
+    asked = [];
+    among(connection('work'));
+    act(() => { for (const listener of listeners) listener(); });
+    await settle();
+    expect(asked.map(({ action }) => action)).toContain('helm.charts.read');
+    expect(said()).toContain('Serves');
+  });
+});
+
+it('keeps charts beside each other in sight when the cluster says its Kubernetes', async () => {
+  place.kube = undefined;
+  answer(chartAnswers);
+  const params = { charts: 'repo%3Alab/web/1.1.0,repo%3Aother/web' }, page = await show('helm-chart-comparison', params);
+  await allParts();
+  const before = said();
+  expect(before).toContain('Same: ');
+  silence();
+  asked = [];
+  place.kube = 'v1.35.0';
+  page.go({ ...params });
+  await settle();
+  expect(asked.length).toBeGreaterThan(0);
+  expect(said()).toBe(before);
+});
+
+describe('what is not read in the catalog', () => {
+  it('is not told as not installed: the releases are read, and it says so until they are', async () => {
+    answer({ 'helm.charts.search': catalog([chart('web')], { installs: 'unknown' }) });
+    await show('helm-charts', { cluster: 'work' });
+    expect(place.read.map(({ connection: of, type }) => `${of} ${type}`)).toContain('work helm:releases');
+    expect(said()).toContain('Installed: not read');
+    answer({ 'helm.charts.search': catalog([chart('web', { installed: 1, update: true })]) });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    expect(said()).not.toContain('Installed: not read');
+    expect(said()).toContain('Update');
+    const before = asked.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(asked).toHaveLength(before);
+  });
+  it('makes no number and no empty catalog of a source that failed', async () => {
+    const failed = { id: 'repo:lab', kind: 'repository', label: 'lab', state: 'unreadable', charts: 0, matched: 0 };
+    answer({ 'helm.charts.search': catalog([], { total: 0, sources: [failed] }) });
+    await show('helm-charts', {});
+    expect(said()).toContain('Sources not read');
+    expect(said()).not.toMatch(/No (matching )?charts|\b0 charts/);
+    cleanup();
+    answer({ 'helm.charts.search': catalog([chart('web')], { matched: 12, sources: [failed] }) });
+    await show('helm-charts', {});
+    expect(said()).not.toContain('of 12');
+    cleanup();
+    answer({ 'helm.charts.search': catalog([], { total: 0, installs: 'partial' }) });
+    await show('helm-charts', { cluster: 'work', show: 'updates' });
+    expect(said()).toContain('Incomplete answer');
+    expect(said()).not.toContain('No updates');
   });
 });

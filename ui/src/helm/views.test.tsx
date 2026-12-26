@@ -19,6 +19,7 @@ import { absent, denied, known, noPods, text, unknown, type ChangeSet, type Chan
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
 import { Overview } from './views/overview';
+import { reviewTarget } from './fleet/links';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
 import { Topology } from './views/topology';
@@ -27,7 +28,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
+const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -43,7 +44,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   // One answer for each connection, as the host keeps it.
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
   // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
-  callAction: ({ request }: { request: unknown }) => { host.called.push(request); return new Promise(() => undefined); },
+  callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
   useConnectionReadiness: () => ({ phase: host.connection, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
@@ -70,7 +71,7 @@ beforeAll(() => {
 });
 beforeEach(() => { box = document.body.appendChild(document.createElement('div')); root = createRoot(box); host.asked = []; host.refreshed = []; host.connection = 'connected'; host.started = 0; });
 afterEach(() => { act(() => { root.unmount(); }); document.body.replaceChildren(); });
-const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
+const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined, resources: { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined } };
 function show(view: ReactNode): string {
   act(() => { root.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
   return said();
@@ -1115,4 +1116,22 @@ it('asks for a newer chart by way of the connection of the page, once, and not o
   expect(host.called).toMatchObject([{ action: 'helm.charts.newer', route: { connection: 'work' }, typeTarget: { type: 'helm:charts' } }]);
   await at({ ...storefront, status: 'uninstalled' });
   expect(host.called).toEqual([]);
+});
+
+it('copies with the source that an upgrade would take, where nobody stored the one of the release', async () => {
+  const chart = 'web', chartVersion = '1.0.0', view = { loaded: true, failed: false, connections: [{ key: 'other', name: 'other', labels: {}, state: 'connected', word: 'Connected', role: 'healthy' }] };
+  host.newer = jsonToValue({ sources: [{ id: 'repo:lab', label: 'lab', mark: 'm', address: '', state: 'ready', installed: [{ at: 0, name: chart, version: chartVersion, newest: '99.0.0', step: 'major', has: true, listed: true }] }] });
+  host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : [] });
+  show(<release.Body context={{ plugin: 'kubernetes', connections: { subscribe: () => () => undefined, getSnapshot: () => view }, route: { connection: 'work', params: { namespace: 'shop', name: 'storefront' } }, setParams() {}, openPage() {} } as never} />);
+  await act(async () => undefined);
+  await act(async () => undefined);
+  host.newer = undefined;
+  act(() => { document.querySelector<HTMLElement>('header [aria-haspopup="menu"]')!.click(); });
+  act(() => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent.includes('Copy to…'))!.click(); });
+  const way = decodeURIComponent(document.querySelector('[aria-label="Connected"] a')!.getAttribute('href')!);
+  // The window asks the plugin which page this address is. One that it does not know opens nothing.
+  expect(reviewTarget((JSON.parse(way.slice(1)) as { readonly reference: { readonly address: Parameters<typeof reviewTarget>[0] } }).reference.address)).toMatchObject({ page: 'helm-copy', params: { fromName: 'storefront', ran: `${chart} ${chartVersion}` } });
+  // The version that runs goes over, and not the newer one.
+  for (const part of ['"repository","value":"lab"', `"chart","value":"${chart}"`, `"version","value":"${chartVersion}"`]) expect(way).toContain(part);
+  expect(way).not.toContain('99.0.0');
 });
