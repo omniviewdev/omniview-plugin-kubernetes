@@ -32,6 +32,8 @@ const (
 var (
 	// KnownForbidden is the API server's own rules of a 403 whose words are names and amounts: a protected or a closing namespace, a quota, a limit range.
 	KnownForbidden = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: (?:this namespace may not be deleted|unable to create new content in namespace [\w-]+ because it is being terminated|exceeded quota: [\w.-]+, requested: [\w.,=/-]+, used: [\w.,=/-]+, limited: [\w.,=/-]+|failed quota: [\w.-]+: must specify [\w.,;:/ -]+|\[?(?:minimum|maximum) [\w./-]+ usage per [A-Za-z]+ is [\w.,;:/ \[\]-]+)$`)
+	// QuotaExceeded is the API server's refusal of what would pass a quota of the namespace.
+	QuotaExceeded = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: exceeded quota: `)
 	// PodSecurityForm is the level a Pod does not meet. What follows it quotes the Pod, so it is left out.
 	PodSecurityForm = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: violates PodSecurity "[a-z]+:[\w.]+"`)
 	// KnownConflict is the API server's own sentences of a 409.
