@@ -65,6 +65,7 @@ func (w moreWalk) into(name string) moreWalk {
 }
 
 func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []authored, depth int) {
+	r = w.inside(r, stated, is)
 	for _, name := range SortedNames(is) {
 		next, below, at := w.into(name), w.field(r, name), join(path, name)
 		if next.anchor == "" && (r == nil || !r.names(name)) && (!w.builtin || !Tellable(name)) {
@@ -129,11 +130,11 @@ func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, d
 	before, _ := keyed(applied, keys)
 	for _, key := range orderOf(is, keys) {
 		w.applied = member(before, key)
-		label := strings.TrimSuffix(key, "/")
-		if !Tellable(label) {
+		label, item := strings.TrimSuffix(key, "/"), have[key]
+		if told := r.item() != nil && w.identifies(r.item(), keys, item); !told && (!Tellable(label) || r.item() != nil && r.item().rest != nil && !w.object.ofKubernetes()) {
 			label = hiddenName
 		}
-		at, item := path+"["+label+"]", have[key]
+		at := path + "[" + label + "]"
 		if asked[key] != nil {
 			w.compare(at, r.item(), asked[key], item, w.item(by, item), depth+1)
 		} else if !token(item) {

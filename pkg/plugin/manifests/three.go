@@ -209,6 +209,7 @@ func (w addedWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 	}
 	if depth < maxDepth && r != nil {
 		if groups, ok := all(v, asMap); ok && (r.fields != nil || r.free) && len(groups[live])+len(groups[stored]) != 0 {
+			r = w.inside(r, groups[:]...)
 			for _, name := range hiddenLast(unionNames(groups[live], groups[stored]), r.names) {
 				if name == "name" && w.root == path && path != "" && len(groups[live]) > 1 {
 					continue // The path says it.
@@ -224,7 +225,7 @@ func (w addedWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 			}
 			return
 		}
-		if lists, ok := all(v, asList); ok && r.items != nil && r.items.show == nil && slices.ContainsFunc(lists[live], isObject) && w.items(path, r, lists, by, depth) {
+		if lists, ok := all(v, asList); ok && r.hasGroups() && slices.ContainsFunc(lists[live], isObject) && w.items(path, r, lists, by, depth) {
 			return
 		}
 	}
@@ -370,6 +371,7 @@ func (w threeWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 	}
 	if depth < maxDepth && r != nil {
 		if groups, ok := all(v, asMap); ok && (r.fields != nil || r.free) && len(groups[stored])+len(groups[live])+len(groups[after]) != 0 {
+			r = w.inside(r, groups[:]...)
 			names := unionNames(groups[stored], groups[live])
 			for name := range groups[after] {
 				if !slices.Contains(names, name) {
@@ -391,7 +393,7 @@ func (w threeWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 			}
 			return
 		}
-		if lists, ok := all(v, asList); ok && r.items != nil && r.items.show == nil && slices.ContainsFunc(slices.Concat(lists[:]...), isObject) {
+		if lists, ok := all(v, asList); ok && r.hasGroups() && slices.ContainsFunc(slices.Concat(lists[:]...), isObject) {
 			w.compareItems(path, r, lists, by, depth)
 			return
 		}

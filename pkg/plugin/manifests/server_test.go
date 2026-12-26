@@ -160,10 +160,10 @@ func TestADefaultOfAnOwnKindIsKnownByItsSchema(t *testing.T) {
 	if got := moreIn(t, thing, stated, "spec: {color: red, parts: [{name: a, size: 3}]}", "", defaults); got != "" {
 		t.Error(got)
 	}
-	if got := moreIn(t, thing, stated, "spec: {color: blue, parts: [{name: a}]}", "", defaults); got != "spec more" {
+	if got := moreIn(t, thing, stated, "spec: {color: blue, parts: [{name: a}]}", "", defaults); got != "spec.color onlyLive" {
 		t.Error(got)
 	}
-	if got := moreIn(t, thing, stated, "spec: {color: red, parts: [{name: a}]}", "", nil); got != "spec more" {
+	if got := moreIn(t, thing, stated, "spec: {color: red, parts: [{name: a}]}", "", nil); got != "spec.color onlyLive" {
 		t.Error(got)
 	}
 }

@@ -326,14 +326,14 @@ spec:
 `,
 		"Service/shop/web":       "apiVersion: v1\nkind: Service\nmetadata: {name: web, namespace: shop}\nspec: {selector: {app: web, track: canary}, ports: [{port: 80, protocol: TCP, targetPort: 80}], type: ClusterIP, clusterIP: 10.0.0.1, clusterIPs: [10.0.0.1], ipFamilies: [IPv4], ipFamilyPolicy: SingleStack, sessionAffinity: None, internalTrafficPolicy: Cluster}\n",
 		"NetworkPolicy/shop/all": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: all, namespace: shop}\nspec: {podSelector: {matchLabels: {a: b}}, policyTypes: [Ingress]}\n",
-		"Thing/shop/it":          "apiVersion: x.test/v1\nkind: Thing\nmetadata: {name: it, namespace: shop}\nspec: {size: 1, color: SECRETTEXT}\n",
+		"Thing/shop/it":          "apiVersion: x.test/v1\nkind: Thing\nmetadata: {name: it, namespace: shop}\nspec: {size: 1, color: red, apiKey: SECRETTEXT}\n",
 		"ConfigMap/shop/plain":   "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: plain, namespace: shop}\ndata: {a: b}\n",
 	}}
 	out, text := live(t, files, from, map[string]any{})
 	want := `NetworkPolicy/all more spec.podSelector.matchLabels.a=onlyLive=hidden=unsure
 Pod/web more metadata.labels.team=onlyLive=unsure spec.containers[web].env[B]=onlyLive=hidden=unsure spec.containers[web].ports[81/TCP]=onlyLive=hidden=unsure spec.containers[miner]=onlyLive@kubectl-edit=hidden=unsure spec.hostNetwork=onlyLive=unsure spec.volumes[extra]=onlyLive=hidden=unsure
 Service/web more spec.selector.track=onlyLive=unsure
-Thing/it more spec=more=hidden=unsure`
+Thing/it more spec.apiKey=onlyLive=hidden=unsure spec.color=onlyLive=hidden=unsure`
 	if got := statesOf(out.Live); got != want || out.Live.Matches != 1 {
 		t.Errorf("%d match\n%s", out.Live.Matches, got)
 	}
