@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"sigs.k8s.io/kustomize/api/types"
-	kubeyaml "sigs.k8s.io/yaml"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -183,7 +183,7 @@ func (m *marker) documents(file string, body []byte) []byte {
 	ok := true
 	large, cut := manifests.Exactly(string(body), func(document []byte) {
 		var value any
-		if err := kubeyaml.Unmarshal(document, &value, func(d *json.Decoder) *json.Decoder { d.UseNumber(); return d }); err != nil {
+		if err := yaml.Unmarshal(document, &value); err != nil {
 			ok = false
 			return
 		}
@@ -191,11 +191,10 @@ func (m *marker) documents(file string, body []byte) []byte {
 			return
 		}
 		m.object(file, value, 0)
-		text, err := json.Marshal(value)
+		text, err := yaml.Marshal(value)
 		ok = ok && err == nil
 		out.WriteString("---\n")
 		out.Write(text)
-		out.WriteByte('\n')
 	})
 	if !ok || large != 0 || cut {
 		return nil

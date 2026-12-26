@@ -226,3 +226,24 @@ func TestAFolderThatDoesNotAnswerIsLeft(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Added and removed would be a guess when nobody knows which object is which.
+func TestAComparisonWithoutMarksHasNoVerdict(t *testing.T) {
+	dir := folderOf(t, shop())
+	for want, end := range map[refusal]func() ([]byte, error){
+		outOfTime: func() ([]byte, error) { return nil, &confined.Ended{Why: confined.Time} },
+		ambiguous: func() ([]byte, error) { return []byte(`{"Answer":{"problems":[]},"Failed":"build"}`), nil },
+	} {
+		runConfined = func(ctx context.Context, l confined.Limits, input []byte, answers func(context.Context, []byte) ([]byte, error)) ([]byte, error) {
+			if strings.Contains(string(input), `"Do":"mark","Path":"overlays/production"`) {
+				return end()
+			}
+			return withoutProcess(ctx, l, input, answers)
+		}
+		out, text := do(t, dir, request{Do: askCompare, Path: "overlays/staging", To: "overlays/production"})
+		runConfined = withoutProcess
+		if out.Change != nil || len(out.Problems) != 1 || out.Problems[0].Code != want || out.Problems[0].File != "overlays/production/kustomization.yaml" {
+			t.Error(text)
+		}
+	}
+}

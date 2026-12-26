@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
@@ -117,6 +118,7 @@ func (s *session) answer(ctx context.Context, r request, out *made) error {
 			return err
 		}
 		to, err := s.render(ctx, r.To, task{Differ: true, Before: from.Kept, Left: maxFields}, out)
+		// Without both of them, whole and marked, there is no verdict.
 		if len(out.Problems) == 0 {
 			out.Change = to.Answer.Change
 		}
@@ -153,6 +155,10 @@ func (s *session) render(ctx context.Context, path string, t task, out *made) (c
 	if err != nil {
 		return came{}, err
 	}
+	if marks.Failed.isLimit() {
+		out.fail(marks.Failed, k.File)
+		return came{}, nil
+	}
 	t.Do, t.Path, t.Marks = doRender, k.Dir, marks.Marks
 	found, err := s.process(ctx, t)
 	if err != nil {
@@ -162,6 +168,10 @@ func (s *session) render(ctx context.Context, path string, t task, out *made) (c
 		problem, err := s.blame(ctx, k, found.Failed, 0)
 		out.Problems = append(out.Problems, problem)
 		return came{}, err
+	}
+	if marks.Failed != "" && (t.Differ || t.Keep) {
+		out.fail(ambiguous, k.File) // It renders, and only the marks do not.
+		return came{}, nil
 	}
 	out.Problems = append(out.Problems, found.Answer.Problems...)
 	return found, nil
@@ -198,6 +208,7 @@ func (s *session) steps(ctx context.Context, path string, out *made) error {
 	}()
 	left := maxFields
 	var last []built
+	outcomes := make([]outcome, len(k.Entries))
 	waiting := 0
 	var failed refusal
 	for i, e := range k.Entries {
@@ -220,6 +231,7 @@ func (s *session) steps(ctx context.Context, path string, out *made) error {
 			if waiting++; waiting == 1 {
 				failed = found.Failed
 			}
+			outcomes[i].failed = true
 			out.Steps = append(out.Steps, step)
 			continue
 		}
@@ -233,9 +245,18 @@ func (s *session) steps(ctx context.Context, path string, out *made) error {
 			step.State = stepChanges
 		}
 		last, left = found.Kept, found.Left
+		for _, b := range last {
+			outcomes[i].digests = append(outcomes[i].digests, b.Raw)
+		}
 		out.Steps = append(out.Steps, step)
 	}
+	if err := s.prove(ctx, k, outcomes, out.Steps); err != nil {
+		return err
+	}
 	if waiting == 0 {
+		if ctx.Err() != nil {
+			out.fail(outOfTime, k.File)
+		}
 		return nil
 	}
 	// The whole kustomization does not render, and the first of the last ones that failed is why.
@@ -246,6 +267,86 @@ func (s *session) steps(ctx context.Context, path string, out *made) error {
 	problem, err := s.blame(ctx, k, failed, at+1)
 	out.Problems = append(out.Problems, problem)
 	return err
+}
+
+// outcome is what a render gave, to the last letter.
+type outcome struct {
+	failed  bool
+	digests [][]byte
+}
+
+func (o outcome) equal(other outcome) bool {
+	return o.failed == other.failed && slices.EqualFunc(o.digests, other.digests, bytes.Equal)
+}
+
+// prove renders the whole without each entry that changed nothing in its step. Only when that gives the same does the
+// entry change nothing. Otherwise it needs a later one, which it looks for.
+func (s *session) prove(ctx context.Context, k opened, outcomes []outcome, steps []Step) error {
+	whole := len(outcomes)
+	var idle []int
+	for i := range steps {
+		if steps[i].State == stepNothing {
+			steps[i].State = stepUnknown
+			idle = append(idle, i)
+		}
+	}
+	if whole == 0 || outcomes[whole-1].failed {
+		return nil
+	}
+	differs := func(i, upto int) (bool, error) {
+		found, err := s.process(ctx, task{Do: doRender, Path: k.Dir, Upto: upto, Lacks: i + 1, Digests: true})
+		if err == nil && found.Failed.isLimit() {
+			err = found.Failed
+		}
+		return !outcomes[upto-1].equal(outcome{found.Failed != "", found.Digests}), err
+	}
+	one := func(i int) error {
+		needed, err := differs(i, whole)
+		if err != nil {
+			return err
+		}
+		if !needed {
+			steps[i].State = stepNothing
+			return nil
+		}
+		// It makes no difference up to low, and one up to high.
+		low, high := i+1, whole
+		for high-low > 1 {
+			middle := low + (high-low)/2
+			needed, err := differs(i, middle)
+			if err != nil {
+				return err
+			}
+			if needed {
+				high = middle
+			} else {
+				low = middle
+			}
+		}
+		if high > i+1 {
+			steps[i].State, steps[i].With = stepWith, &k.Entries[high-1]
+		}
+		return nil
+	}
+	next := make(chan int)
+	failed := make(chan error, 2)
+	for range cap(failed) {
+		go func() {
+			var first error
+			for i := range next {
+				var limit refusal
+				if err := one(i); err != nil && !errors.As(err, &limit) && ctx.Err() == nil && first == nil {
+					first = err
+				}
+			}
+			failed <- first
+		}()
+	}
+	for _, i := range idle {
+		next <- i
+	}
+	close(next)
+	return errors.Join(<-failed, <-failed)
 }
 
 // isLimit says that no single entry is why.

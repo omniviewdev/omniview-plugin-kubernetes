@@ -45,13 +45,15 @@ type task struct {
 	Path string
 	// Upto is how many entries of the kustomization are rendered. Without it that is the file as it is.
 	Upto int
+	// Lacks is the entry that is left out of them, counted from 1.
+	Lacks int
 	// Marks say which object is which.
 	Marks []marked
 	// Before is another result, to compare this one with. Left is how many fields the answer has room for.
 	Before []built
 	Left   int
 	// Differ, List and Keep say what is wanted of the result.
-	Differ, List, Keep bool
+	Differ, List, Keep, Digests bool
 	// Object is the one to answer the text of.
 	Object *Object
 }
@@ -70,8 +72,10 @@ type came struct {
 	Failed refusal
 	Marks  []marked
 	Kept   []built
-	Left   int
-	Opened opened
+	// Digests are of each object, as it was rendered.
+	Digests [][]byte
+	Left    int
+	Opened  opened
 }
 
 // opened is a kustomization without its content.
@@ -79,13 +83,7 @@ type opened struct {
 	Dir, File string
 	// Bases are those that render alone.
 	Bases   []string
-	Entries []entryName
-}
-
-type entryName struct {
-	Field string
-	Index int
-	Name  string
+	Entries []Entry
 }
 
 // Kustomization is one of a folder.
@@ -161,13 +159,18 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 			}
 		}
 		for _, e := range entries {
-			out.Opened.Entries = append(out.Opened.Entries, entryName{e.field, e.index, k.nameOf(e.field, e.index)})
+			out.Opened.Entries = append(out.Opened.Entries, Entry{e.field, e.index, k.nameOf(e.field, e.index)})
 		}
 		return
 	}
 	spec := k.spec
 	if t.Upto > 0 && t.Upto <= len(entries) {
 		until := entries[t.Upto-1].until
+		if t.Lacks > 0 && t.Lacks <= t.Upto {
+			if until = without(until, entries[t.Lacks-1]); until == nil {
+				return
+			}
+		}
 		body, err := json.Marshal(until)
 		if err == nil {
 			spec = types.Kustomization{}
@@ -183,7 +186,7 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 	}
 	if t.Do == doMark {
 		if out.Marks, err = w.marks(k, spec); err != nil {
-			out.Marks = nil // Then nobody knows which object is which.
+			out.Marks, out.Failed = nil, whyNot(err)
 		}
 		return
 	}
@@ -203,6 +206,11 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 	if out.Left = t.Left; t.Differ {
 		change := compare(t.Before, objects, &out.Left)
 		out.Answer.Change = &change
+	}
+	if t.Digests {
+		for _, b := range objects {
+			out.Digests = append(out.Digests, b.Raw)
+		}
 	}
 	if t.Keep {
 		out.Kept = objects

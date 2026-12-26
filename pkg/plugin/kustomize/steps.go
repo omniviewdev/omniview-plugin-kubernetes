@@ -2,8 +2,10 @@ package kustomize
 
 import (
 	"encoding/json"
+	"maps"
 	"path"
 	"path/filepath"
+	"slices"
 
 	"sigs.k8s.io/kustomize/api/types"
 )
@@ -17,24 +19,36 @@ type Step struct {
 	State string `json:"state"`
 	// Before says that the change has a part of the entries before it, which gave no result alone.
 	Before bool `json:"before,omitempty"`
+	// With is the entry without which this one changes nothing.
+	With *Entry `json:"with,omitempty"`
 	Change
+}
+
+// Entry names an entry of a kustomization.
+type Entry struct {
+	Field string `json:"field"`
+	Index int    `json:"index"`
+	Name  string `json:"name,omitempty"`
 }
 
 // How an entry came out.
 const (
 	stepChanges = "changes"
+	// stepNothing is only said when the whole kustomization renders the same without the entry.
 	stepNothing = "nothing"
+	// stepWith is an entry that changes nothing by itself, and something with a later one.
+	stepWith = "with"
 	// stepUnknown is an entry that cannot be rendered without a later one, for which no time was left, or of which nobody
-	// knows which objects it changed.
+	// knows what it changed.
 	stepUnknown = "unknown"
 	stepFailed  = "failed"
 )
 
-// order is the one in which Kustomize applies the fields. What only sets how others work comes after them.
+// order is the one in which Kustomize uses the fields: first what sets how it reads and changes objects.
 var order = []string{
-	"resources", "bases", "configMapGenerator", "secretGenerator", "generators", "generatorOptions", "components",
+	"openapi", "buildMetadata", "resources", "bases", "configurations", "crds", "generatorOptions", "configMapGenerator", "secretGenerator", "generators", "components",
 	"patchesStrategicMerge", "patches", "namespace", "namePrefix", "nameSuffix", "labels", "commonLabels", "commonAnnotations", "patchesJson6902", "replicas", "images", "imageTags", "replacements",
-	"transformers", "validators", "vars", "configurations", "crds", "openapi", "sortOptions", "buildMetadata",
+	"transformers", "validators", "vars", "sortOptions",
 }
 
 type entry struct {
@@ -82,6 +96,21 @@ func entriesOf(spec types.Kustomization) ([]entry, error) {
 		}
 	}
 	return out, nil
+}
+
+// without is a part of a kustomization that lacks one entry. It answers nothing when no other is left.
+func without(until map[string]any, e entry) map[string]any {
+	out := maps.Clone(until)
+	delete(out, e.field)
+	if list, ok := until[e.field].([]any); ok && len(list) > 1 {
+		out[e.field] = slices.Concat(list[:e.index], list[e.index+1:])
+	}
+	for _, field := range order {
+		if _, ok := out[field]; ok {
+			return out
+		}
+	}
+	return nil
 }
 
 // nameOf is what an entry names, when that can be told.

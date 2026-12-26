@@ -47,10 +47,10 @@ type built struct {
 func (b built) entry() manifests.Entry { return manifests.Entry{Object: b.id(), Fields: b.Fields} }
 
 // render is one build. A process does one and no more: Kustomize keeps its schemas for as long as the program runs, and
-// would use those of one kustomization for the next. The options are fixed: files below their kustomization alone, no plugin and no Helm.
+// would use those of one kustomization for the next. The order is that of kubectl apply -k. The options are fixed: files below their kustomization alone, no plugin and no Helm.
 func (w *work) render(dir string) (resmap.ResMap, error) {
 	return krusty.MakeKustomizer(&krusty.Options{
-		Reorder:          krusty.ReorderOptionNone,
+		Reorder:          krusty.ReorderOptionLegacy,
 		LoadRestrictions: types.LoadRestrictionsRootOnly,
 		PluginConfig:     &types.PluginConfig{PluginRestrictions: types.PluginRestrictionsBuiltinsOnly, BpLoadingOptions: types.BploUseStaticallyLinked},
 	}).Run(w.files, mounted(dir))

@@ -154,7 +154,7 @@ func objectsOf(list []Object) string {
 
 func TestAResultNamesItsObjectsAndTheirFiles(t *testing.T) {
 	out, _ := do(t, folderOf(t, shop()), request{Do: askResult, Path: "overlays/eu"})
-	want := "Deployment/production/big-web-eu@base/deployment.yaml Service/production/big-web-eu@base/service.yaml Secret/production/big-login-eu*@base/kustomization.yaml Ingress/production/big-web-eu@overlays/production/ingress.yaml"
+	want := "Secret/production/big-login-eu*@base/kustomization.yaml Service/production/big-web-eu@base/service.yaml Deployment/production/big-web-eu@base/deployment.yaml Ingress/production/big-web-eu@overlays/production/ingress.yaml"
 	if got := objectsOf(out.Objects); got != want {
 		t.Errorf("got %s", got)
 	}
@@ -202,6 +202,9 @@ func stepsOf(t *testing.T, dir, name string) string {
 	var lines []string
 	for _, s := range out.Steps {
 		line := fmt.Sprintf("%s[%d] %s: %s", s.Field, s.Index, s.Name, s.State)
+		if s.With != nil {
+			line += fmt.Sprintf(" %s[%d]", s.With.Field, s.With.Index)
+		}
 		if s.Before {
 			line += " with those before"
 		}
@@ -243,15 +246,15 @@ patches:
 - target: {kind: Deployment, name: web}
   patch: '[{"op": "replace", "path": "/spec/replicas", "value": 3}]'
 namePrefix: a-
-sortOptions: {order: legacy}
+sortOptions: {order: fifo}
 `,
 	})
 	want := `resources[0] ../base: changes +2 -0
 resources[1] service.yaml: changes +1 -0
-configMapGenerator[0] page: changes Deployment/web renamed ConfigMap/page data.a:<nil>><nil>
+configMapGenerator[0] page: changes ConfigMap/page data.a:<nil>><nil> Deployment/web renamed
 patches[0] Deployment/gone: nothing
 patches[1] Deployment/web: changes Deployment/web spec.replicas:1>3
-namePrefix[0] a-: changes Deployment/a-web<web metadata.name:web>a-web spec.template.spec.containers[web].envFrom[0].configMapRef.name:page>a-page ConfigMap/a-page<page metadata.name:page>a-page Service/a-web<web metadata.name:web>a-web
+namePrefix[0] a-: changes ConfigMap/a-page<page metadata.name:page>a-page Service/a-web<web metadata.name:web>a-web Deployment/a-web<web metadata.name:web>a-web spec.template.spec.containers[web].envFrom[0].configMapRef.name:page>a-page
 images[0] nginx: changes Deployment/a-web spec.template.spec.containers[web].image:nginx:1.27>nginx:1.28
 images[1] redis: nothing
 sortOptions[0] : changes`
@@ -367,7 +370,7 @@ func TestAnObjectIsComparedWithItself(t *testing.T) {
 		"one of a file is gone": {map[string]string{
 			"base/kustomization.yaml": "resources: [all.yaml]", "base/all.yaml": deployments("one", "two", "three"),
 			"a/kustomization.yaml": "resources: [../base]\nnamePrefix: dev-\n", "b/kustomization.yaml": "resources: [../base]\nnamePrefix: prod-\npatches:\n" + patch("one"),
-		}, "same 0 -dev-one prod-two<dev-two(1) prod-three<dev-three(1)"},
+		}, "same 0 -dev-one prod-three<dev-three(1) prod-two<dev-two(1)"},
 		"a list": {map[string]string{
 			"base/kustomization.yaml": "resources: [all.yaml]", "base/all.yaml": "apiVersion: v1\nkind: List\nitems:\n- {apiVersion: v1, kind: Service, metadata: {name: one}}\n- {apiVersion: v1, kind: Service, metadata: {name: two}}\n",
 			"a/kustomization.yaml": "resources: [../base]\nnamePrefix: dev-\n", "b/kustomization.yaml": "resources: [../base]\n",
@@ -381,7 +384,7 @@ func TestAnObjectIsComparedWithItself(t *testing.T) {
 			"base/kustomization.yaml": "resources: [web.yaml]", "base/web.yaml": deployments("web"),
 			"x/kustomization.yaml": "resources: [../base]\nnamePrefix: x-\n", "y/kustomization.yaml": "resources: [../base]\nnamePrefix: y-\n",
 			"a/kustomization.yaml": "resources: [../x, ../y]\n", "b/kustomization.yaml": "resources: [../y, ../x]\nnameSuffix: -b\n",
-		}, "same 0 y-web-b<y-web(1) x-web-b<x-web(1) order"},
+		}, "same 0 x-web-b<x-web(1) y-web-b<y-web(1)"},
 		"two files with one name": {map[string]string{
 			"one/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: x-", "one/web.yaml": deployments("web"), "two/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: y-", "two/web.yaml": deployments("web"),
 			"a/kustomization.yaml": "resources: [../one, ../two]\n", "b/kustomization.yaml": "resources: [../two]\nnameSuffix: -b\n",
@@ -390,7 +393,7 @@ func TestAnObjectIsComparedWithItself(t *testing.T) {
 			"one/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: x-", "one/web.yaml": deployments("web"), "two/kustomization.yaml": "resources: [web.yaml]\nnamePrefix: y-", "two/web.yaml": deployments("web"),
 			"m/kustomization.yaml": "resources: [../one]\nnamePrefix: m-\n", "n/kustomization.yaml": "resources: [../one]\nnamePrefix: n-\n",
 			"a/kustomization.yaml": "resources: [../m, ../two]\n", "b/kustomization.yaml": "resources: [../two, ../n]\n",
-		}, "same 1 n-x-web<m-x-web(1) order"},
+		}, "same 1 n-x-web<m-x-web(1)"},
 		"a file that is a patch too": {map[string]string{
 			"base/kustomization.yaml": "resources: [one.yaml, two.yaml]", "base/one.yaml": deployments("one"), "base/two.yaml": deployments("two"),
 			"a/kustomization.yaml": "resources: [../base]\n", "b/kustomization.yaml": "resources: [../base]\nnamePrefix: b-\npatches:\n- {path: two.yaml, target: {name: one}}\n", "b/two.yaml": deployments("two"),
@@ -414,7 +417,7 @@ func TestAnObjectIsComparedWithItself(t *testing.T) {
 }
 
 func TestAnotherOrderIsNoOtherObject(t *testing.T) {
-	out, _ := do(t, folderOf(t, map[string]string{"kustomization.yaml": "resources: [all.yaml]\nsortOptions: {order: legacy}\n", "all.yaml": deployments("web", "api")}), request{Do: askSteps, Path: "."})
+	out, _ := do(t, folderOf(t, map[string]string{"kustomization.yaml": "resources: [all.yaml]\nsortOptions: {order: fifo}\n", "all.yaml": deployments("web", "api")}), request{Do: askSteps, Path: "."})
 	if len(out.Steps) != 2 || out.Steps[1].State != stepChanges || told(&out.Steps[1].Change) != "same 2 order" {
 		t.Errorf("%+v", out)
 	}
@@ -427,7 +430,7 @@ func TestANameThatLooksGeneratedIsItsOwn(t *testing.T) {
 		"a.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: login-" + written + "}\ndata: {one: YQ==}\n", "b.yaml": "apiVersion: v1\nkind: Secret\nmetadata: {name: login-2456789bcd}\ndata: {two: YQ==}\n",
 	})
 	out, text := do(t, dir, request{Do: askResult, Path: "."})
-	want := "Deployment//web@all.yaml Deployment//web-" + written + "@all.yaml Secret//login-<hidden>@a.yaml Secret//login-<hidden>@b.yaml ConfigMap//page*@kustomization.yaml"
+	want := "ConfigMap//page*@kustomization.yaml Secret//login-<hidden>@b.yaml Secret//login-<hidden>@a.yaml Deployment//web@all.yaml Deployment//web-" + written + "@all.yaml"
 	if objectsOf(out.Objects) != want {
 		t.Errorf("%s\n%s", objectsOf(out.Objects), text)
 	}
@@ -459,5 +462,46 @@ func TestAPatchCarriesNoMark(t *testing.T) {
 	out, text := do(t, dir, request{Do: askResult, Path: "."})
 	if objectsOf(out.Objects) != "Deployment//one@one.yaml Deployment//two@" {
 		t.Errorf("%s\n%s", objectsOf(out.Objects), text)
+	}
+}
+
+func TestAnEntryThatNeedsAnotherSaysSo(t *testing.T) {
+	thing := "apiVersion: example.com/v1\nkind: Thing\nmetadata: {name: x}\nspec: {picture: 'nginx:1', host: $(HOST)}\n"
+	dir := folderOf(t, map[string]string{
+		"x.yaml": thing, "web.yaml": service, "c.yaml": "images: [{path: spec/picture, kind: Thing}]\nvarReference: [{path: spec/host, kind: Thing}]\n",
+		"unused.yaml": "images: [{path: spec/other, kind: Thing}]\n",
+		"kustomization.yaml": `resources: [x.yaml, web.yaml]
+configurations: [unused.yaml, c.yaml]
+images:
+- {name: nginx, newTag: "2"}
+- {name: gone, newTag: "2"}
+vars:
+- {name: HOST, objref: {apiVersion: v1, kind: Service, name: web}}
+`,
+	})
+	want := `resources[0] x.yaml: changes +1 -0
+resources[1] web.yaml: changes +1 -0
+configurations[0] unused.yaml: nothing
+configurations[1] c.yaml: with images[0]
+images[0] nginx: changes Thing/x *:<nil>><nil>
+images[1] gone: nothing
+vars[0] HOST: changes Thing/x *:<nil>><nil>`
+	if got := stepsOf(t, dir, "."); got != want {
+		t.Errorf("got\n%s", got)
+	}
+}
+
+// The order is the one of kubectl apply -k: that a file says the same order changes nothing.
+func TestTheOrderIsThatOfKubectl(t *testing.T) {
+	dir := folderOf(t, map[string]string{
+		"a/kustomization.yaml": "resources: [../x/web.yaml]", "x/web.yaml": service,
+		"b/kustomization.yaml": "resources: [web.yaml, s.yaml, n.yaml]\nsortOptions: {order: legacy}\n", "b/web.yaml": deployment, "b/s.yaml": service, "b/n.yaml": "apiVersion: v1\nkind: Namespace\nmetadata: {name: n}\n",
+	})
+	out, _ := do(t, dir, request{Do: askResult, Path: "b"})
+	if got := objectsOf(out.Objects); got != "Namespace//n@b/n.yaml Service//web@b/s.yaml Deployment//web@b/web.yaml" {
+		t.Error(got)
+	}
+	if got := stepsOf(t, dir, "b"); !strings.HasSuffix(got, "sortOptions[0] : nothing") {
+		t.Error(got)
 	}
 }
