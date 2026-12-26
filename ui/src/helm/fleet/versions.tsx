@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { environmentWord } from '../host';
 import { CHART_VISUAL } from '../look';
-import { ALL_RELEASES_PAGE, VERSIONS_PAGE } from '../releases';
+import { ALL_RELEASES_PAGE, COMPARE_PAGE, VERSIONS_PAGE } from '../releases';
 import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
 import styles from '../views/views.module.css';
@@ -78,6 +78,7 @@ function AppDetails({ plugin, cell: { row, version, behind, held }, health, hold
     {face && <Status {...statusProps(face)}>{face.label}</Status>}
     <Stack direction="row" align="center" gap={8}>
       <Link to={releaseIn(plugin, row.cluster, row)} label={`Open ${row.name} in ${row.clusterLabel}`}>Open release</Link>
+      <Link to={{ page: COMPARE_PAGE, params: { cluster: row.cluster, namespace: row.namespace, name: row.name, pair: row.name } }} label={`Compare ${row.name} in ${row.clusterLabel} with…`}>Compare with…</Link>
       <Button size="row" icon="pin" disabledReason={refusal} onClick={() => { hold(!held); }}>{held ? 'Release hold' : 'Hold'}</Button>
       {refusal && <Text tone="muted">{refusal}</Text>}
     </Stack>
@@ -91,7 +92,7 @@ const drawn = new WeakMap<AppCell, Drawn>();
 function marksOf(plugin: string, id: string, where: string, item: Item, cell: AppCell, change: Change): readonly MatrixMark[] {
   const { health } = item, last = drawn.get(cell);
   if (last?.where === where && last.health === health && last.change === change) return last.marks;
-  const ill = healthMark(where, id, [item]), marks: readonly MatrixMark[] = [...(ill ? [ill] : []), { ...versionMark(where, id, item, false), detailContent: { label: `${id} in ${where}`, width: 260, render: () => <AppDetails plugin={plugin} cell={cell} health={health} hold={on => { change(cell.row, on); }} /> } }];
+  const ill = healthMark(where, id, [item]), marks: readonly MatrixMark[] = [...(ill ? [ill] : []), { ...versionMark(where, id, item, false), detailContent: { label: `${id} in ${where}`, width: 320, render: () => <AppDetails plugin={plugin} cell={cell} health={health} hold={on => { change(cell.row, on); }} /> } }];
   drawn.set(cell, { where, health, change, marks });
   return marks;
 }

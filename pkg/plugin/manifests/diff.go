@@ -85,6 +85,14 @@ func change(before, after any) string {
 	return Differs
 }
 
+// saidAt is what is shown of a document. It differs from documentAt only where another text stands in for the comparison.
+func saidAt(documents []Entry, i int) any {
+	if i < len(documents) && documents[i].Said != nil {
+		return documents[i].Said
+	}
+	return documentAt(documents, i)
+}
+
 type manifestWalk struct {
 	Masker
 	out *FieldList
@@ -100,7 +108,8 @@ func join(path, name string) string {
 	return path + "." + name
 }
 
-func (w manifestWalk) compare(path string, r *rule, before, after any, depth int) {
+// compare goes through two versions. said is what is shown of the first one: before only answers whether both are equal.
+func (w manifestWalk) compare(path string, r *rule, before, said, after any, depth int) {
 	if reflect.DeepEqual(before, after) {
 		return
 	}
@@ -108,23 +117,25 @@ func (w manifestWalk) compare(path string, r *rule, before, after any, depth int
 		a, isMap := asMap(before)
 		b, alsoMap := asMap(after)
 		if isMap && alsoMap && len(a)+len(b) != 0 && (r.fields != nil || r.free) {
+			told, _ := asMap(said)
 			for _, name := range hiddenLast(unionNames(a, b), r.names) {
 				label := name
 				if !r.names(name) {
 					label = hiddenName
 				}
-				w.compare(join(path, label), r.field(name), member(a, name), member(b, name), depth+1)
+				w.compare(join(path, label), r.field(name), member(a, name), member(told, name), member(b, name), depth+1)
 			}
 			return
 		}
 		c, isList := asList(before)
 		d, alsoList := asList(after)
 		if isList && alsoList && r.items != nil && r.items.show == nil && (slices.ContainsFunc(c, isObject) || slices.ContainsFunc(d, isObject)) {
-			w.compareItems(path, r, c, d, depth)
+			told, _ := asList(said)
+			w.compareItems(path, r, c, told, d, depth)
 			return
 		}
 	}
-	w.leaf(path, r, before, after)
+	w.leaf(path, r, said, after)
 }
 
 func (w manifestWalk) leaf(path string, r *rule, before, after any) {
@@ -143,7 +154,7 @@ func (w manifestWalk) leaf(path string, r *rule, before, after any) {
 }
 
 // compareItems joins the items of two lists by what identifies them, or by their place when something does not.
-func (w manifestWalk) compareItems(path string, r *rule, before, after []any, depth int) {
+func (w manifestWalk) compareItems(path string, r *rule, before, said, after []any, depth int) {
 	keys := []string{"name"}
 	if r != nil && len(r.keys) != 0 {
 		keys = r.keys
@@ -152,9 +163,14 @@ func (w manifestWalk) compareItems(path string, r *rule, before, after []any, de
 	b, bKeyed := keyed(after, keys)
 	if !aKeyed || !bKeyed {
 		for i := range max(len(before), len(after)) {
-			w.compare(path+"["+strconv.Itoa(i)+"]", r.item(), itemAt(before, i), itemAt(after, i), depth+1)
+			w.compare(path+"["+strconv.Itoa(i)+"]", r.item(), itemAt(before, i), itemAt(said, i), itemAt(after, i), depth+1)
 		}
 		return
+	}
+	shown := make(map[string]any, len(said))
+	for i, item := range before {
+		key, _ := identityOf(item, keys)
+		shown[key] = itemAt(said, i)
 	}
 	found := len(w.out.Fields) + w.out.More
 	told := func(key string) bool { return w.identifies(r.items, keys, a[key], b[key]) }
@@ -163,7 +179,7 @@ func (w manifestWalk) compareItems(path string, r *rule, before, after []any, de
 		if told(key) {
 			label = strings.TrimSuffix(key, "/")
 		}
-		w.compare(path+"["+label+"]", r.item(), member(a, key), member(b, key), depth+1)
+		w.compare(path+"["+label+"]", r.item(), member(a, key), member(shown, key), member(b, key), depth+1)
 	}
 	if len(w.out.Fields)+w.out.More == found {
 		w.out.add(Field{Path: path, Change: changedOrder})
@@ -319,7 +335,7 @@ func compareNames(out *FieldList, told func(string, int) bool, path string, dept
 func (m Masker) Compare(out *FieldList, object Object, before, after []Entry) {
 	walk := manifestWalk{m, out}
 	for i := range max(len(before), len(after)) {
-		walk.compare("", ruleFor(object), documentAt(before, i), documentAt(after, i), 0)
+		walk.compare("", ruleFor(object), documentAt(before, i), saidAt(before, i), documentAt(after, i), 0)
 	}
 }
 

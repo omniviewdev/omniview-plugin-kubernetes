@@ -25,6 +25,8 @@ type Connection struct {
 	access host.Access
 	// Origins says where the chart of a revision came from. It can be missing.
 	Origins func(revision int, uid string) host.Home
+	// Leases holds the connection for a read, where a test closes it. Without it nobody does.
+	Leases func(ctx context.Context, work func(context.Context) error) error
 }
 
 var _ host.Connection = (*Connection)(nil)
@@ -84,6 +86,13 @@ func (c *Connection) Origin(revision int, uid string) host.Home {
 		return host.Home{}
 	}
 	return c.Origins(revision, uid)
+}
+
+func (c *Connection) Lease(ctx context.Context, work func(context.Context) error) error {
+	if c.Leases != nil {
+		return c.Leases(ctx, work)
+	}
+	return work(ctx)
 }
 
 // Operate gives the login of the test server. Nobody closes the connection of a test.

@@ -18,7 +18,7 @@ export function HoldNotice({ holds: { fault, retry }, refused }: { readonly hold
   </>;
 }
 
-const faces: Record<Stand, Face> = {
+export const faces: Record<Stand, Face> = {
   live: face('healthy', 'Live'), reading: { role: 'progress', label: 'Reading', motion: 'auto' }, notLive: face('attention', 'Not live'), incomplete: face('attention', 'Incomplete'), noAccess: face('attention', 'No access'), signIn: face('attention', 'Needs sign-in'),
   lost: face('error', 'Lost contact'), noAnswer: face('error', 'No answer'), notConnected: face('stopped', 'Not connected'),
 };

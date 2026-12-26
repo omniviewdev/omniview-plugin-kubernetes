@@ -65,17 +65,19 @@ type Client struct {
 	pages  continuations
 	// operations change releases. The other clients of the connection share them.
 	operations *Operations
+	// loans are shared by all connections of the plugin.
+	loans *Loans
 	// storage is where Helm is set to keep new releases.
 	storage string
 }
 
-func NewClient(from host.Connection, operations *Operations) *Client {
+func NewClient(from host.Connection, operations *Operations, loans *Loans) *Client {
 	driver := os.Getenv("HELM_DRIVER")
 	inConfigMaps, storage := driver == "configmap" || driver == "configmaps", "secret"
 	if inConfigMaps {
 		storage = "configmap"
 	}
-	return &Client{from: from, reader: releases.Open(from, inConfigMaps), operations: operations, storage: storage}
+	return &Client{from: from, reader: releases.Open(from, inConfigMaps), operations: operations, loans: loans, storage: storage}
 }
 
 // Registration puts the module before the registration of the code that it replaces: every read and its own

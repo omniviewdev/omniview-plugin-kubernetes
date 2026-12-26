@@ -39,31 +39,24 @@ func (unavailable) ClassifyError(err error) error {
 	return resource.NewError("UNCLASSIFIED", err.Error())
 }
 
-func testProviderOn(t *testing.T, config *rest.Config) *provider {
-	t.Helper()
+var formerFormat = resource.Representation{ID: "former", Revision: "1"}
+
+func typeOf() resource.ResourceType {
 	scope := resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeAny}}
-	old := resource.Representation{ID: "former", Revision: "1"}
-	typ := Describe(resource.ResourceType{
+	return Describe(resource.ResourceType{
 		Type: releaseType, DisplayName: "Release", IdentityDimensions: []resource.Dimension{{Name: "namespace"}}, QueryDimensions: []resource.Dimension{{Name: "namespace"}},
-		Representations: []resource.Representation{old}, DefaultRepresentation: old.ID, AgentValues: resource.AgentValuesHidden,
+		Representations: []resource.Representation{formerFormat}, DefaultRepresentation: formerFormat.ID, AgentValues: resource.AgentValuesHidden,
 		Capabilities: []resource.Capability{{Operation: resource.OperationGet, Scope: scope}, {Operation: resource.OperationEnumerate, Scope: scope}, {Operation: resource.OperationAction, Scope: scope}},
 	})
-	clients := make(map[*helmtest.Connection]*Client)
-	var mu sync.Mutex
-	never := false
-	client := func(_ context.Context, from *helmtest.Connection, _ resource.AccessRoute) (*Client, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		if clients[from] == nil {
-			clients[from] = NewClient(from, NewOperations())
-		}
-		return clients[from], nil
-	}
-	registration := Registration(resource.Registration[helmtest.Connection]{
+}
+
+// formerOf is the code that the module replaces.
+func formerOf(never *bool) resource.Registration[helmtest.Connection] {
+	return resource.Registration[helmtest.Connection]{
 		Type: releaseType,
 		Get: func(_ context.Context, _ *helmtest.Connection, req resource.GetRequest) (resource.Record, error) {
 			body, err := resource.ValueFromNative(map[string]any{"from": "former"})
-			return resource.Record{Reference: req.Reference, Body: body, Representation: old, Coverage: resource.Coverage{Kind: "complete"}}, err
+			return resource.Record{Reference: req.Reference, Body: body, Representation: formerFormat, Coverage: resource.Coverage{Kind: "complete"}}, err
 		},
 		Enumerate: func(context.Context, *helmtest.Connection, resource.EnumerateRequest) (resource.SourcePage, error) {
 			return resource.SourcePage{Records: []resource.Record{}, Count: resource.Count{Kind: "unknown"}, Coverage: resource.Coverage{Kind: "complete"}, Consistency: resource.ConsistencyBestEffort}, nil
@@ -71,8 +64,26 @@ func testProviderOn(t *testing.T, config *rest.Config) *provider {
 		Action: func(context.Context, *helmtest.Connection, resource.ActionRequest) (resource.Value, error) {
 			return resource.ValueFromNative("former")
 		},
-		Actions: []sdkaction.Descriptor{{ID: "former", Label: "Former", Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Presentation: &sdkaction.Presentation{Agent: &never}, ParamsSchema: &sdkaction.Schema{}}},
-	}, client)
+		Actions: []sdkaction.Descriptor{{ID: "former", Label: "Former", Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Presentation: &sdkaction.Presentation{Agent: never}, ParamsSchema: &sdkaction.Schema{}}},
+	}
+}
+
+func testProviderOn(t *testing.T, config *rest.Config) *provider {
+	t.Helper()
+	never := false
+	typ := typeOf()
+	clients := make(map[*helmtest.Connection]*Client)
+	loans := NewLoans()
+	var mu sync.Mutex
+	client := func(_ context.Context, from *helmtest.Connection, _ resource.AccessRoute) (*Client, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if clients[from] == nil {
+			clients[from] = NewClient(from, NewOperations(), loans)
+		}
+		return clients[from], nil
+	}
+	registration := Registration(formerOf(&never), client)
 	controller, err := resource.NewController(resource.Config[helmtest.Connection]{
 		Catalog: func(context.Context, resource.CatalogRequest) (resource.Catalog, error) {
 			return resource.Catalog{Provider: "kubernetes", Revision: "1", Coverage: resource.Coverage{Kind: "complete"}, Types: []resource.ResourceType{typ, RunResourceType()}}, nil
@@ -549,7 +560,7 @@ func TestReadActionsAnswerMaskedAndOnlyToPeople(t *testing.T) {
 	}
 	_, p, ctx, target := clusterWith(t, helmtest.Release("payments", "checkout", 1, "superseded", manifest("1")), helmtest.Release("payments", "checkout", 2, "deployed", manifest("2")))
 	offered, err := p.GetActions(ctx, target.Route, releaseType)
-	if err != nil || len(offered) != 17 {
+	if err != nil || len(offered) != 19 {
 		t.Fatalf("%v %v", offered, err)
 	}
 	for _, action := range offered {

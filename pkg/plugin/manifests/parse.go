@@ -119,6 +119,9 @@ type Entry struct {
 	Object
 	Body   Digest
 	Fields map[string]any
+	// Said is what a person reads where Fields have another text in some places, which only answers whether two versions are equal.
+	// It has the shape of Fields.
+	Said map[string]any
 	// Main is the images and the number of replicas alone, of what runs Pods. It stays when Fields are dropped.
 	Main map[string]any
 	// Expires is a Job that Kubernetes removes some time after it finished.
