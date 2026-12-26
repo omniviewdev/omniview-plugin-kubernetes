@@ -62,6 +62,9 @@ type Reader interface {
 	// order until the context ends or the watch is lost. It answers Forbidden when the kind may be listed and
 	// not watched, and ErrMoved: what was told until then still holds. It never polls.
 	Follow(ctx context.Context, query Query, emit func(Event) error) error
+	// List reads the objects once, page by page, and leaves no watch behind. visit may keep an object, and nobody
+	// changes one.
+	List(ctx context.Context, query Query, visit func(*unstructured.Unstructured) error) error
 	// Join is Follow of a watch that another reader holds. It answers ErrNotShared when there is none, and
 	// when the last of those readers leaves: it never keeps a watch open.
 	Join(ctx context.Context, query Query, emit func(Event) error) error

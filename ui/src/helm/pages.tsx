@@ -97,8 +97,8 @@ export function Release({ context, objectTarget, objectVisual, WorkloadTask }: R
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
-  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app;
-  const installed = useMemo(() => chart && version ? [{ namespace, name, chart, version, app }] : nothing, [namespace, name, chart, version, app]);
+  const base = read?.head.status === 'Uninstalled' ? undefined : read && (read.deployed ?? read.head), chart = base?.chart, version = base?.version, app = base?.app, revision = base?.number, status = base?.status, firstDeployed = read?.record.firstDeployed;
+  const installed = useMemo(() => chart && version && revision && status ? [{ namespace, name, chart, version, app, revision, status, firstDeployed }] : nothing, [namespace, name, chart, version, app, revision, status, firstDeployed]);
   const newerOf = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
   const facts = useMemo(() => read && { ...read, newer, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});

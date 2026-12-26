@@ -13,18 +13,19 @@ import { age, amount, plural } from '../views/words';
 
 import type { Choices } from './choices';
 import type { Fleet } from './clusters';
+import { holdRefusal, type Holds } from './holds';
 import { releaseIn, reviewIn } from './links';
 import { countOf, groupLines, isNewer, refOf, updateRows, type Offer, type Source, type UpdateGroup, type UpdateLine, type UpdateRow, type Verdict } from './newer';
-import { emptyOf, factsOf, isWhole, useClusters } from './parts';
+import { HoldNotice, emptyOf, factsOf, isWhole, useClusters } from './parts';
 import { clusterCell, clusterText, pressLink, releaseVisual, tile, type Columns } from './releases';
 import type { FleetRow } from './rows';
 import type { Comparison } from './sources';
 
-type UpdatesProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly comparison: Comparison; readonly choices: Choices; readonly params: Params; readonly setParams: (next: Params) => void; readonly layout: Columns };
+type UpdatesProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly comparison: Comparison; readonly choices: Choices; readonly holds: Holds; readonly params: Params; readonly setParams: (next: Params) => void; readonly layout: Columns };
 
 /** The review of a release. There is none before it is known which source it is from. */
 function reviewOf(plugin: string, row: UpdateRow) {
-  const chart = !row.since && !noUpgradeNow(row) && row.from && isNewer(row.from) && row.chart ? refOf(row.chart, row.from) : undefined;
+  const chart = row.verdict !== 'Held' && !row.since && !noUpgradeNow(row) && row.from && isNewer(row.from) && row.chart ? refOf(row.chart, row.from) : undefined;
   return chart && { version: chart.version, to: reviewIn(plugin, row.cluster, row, chart) };
 }
 const unclear = ({ verdict }: UpdateRow) => verdict === 'Several sources' || verdict === 'Source?';
@@ -39,7 +40,7 @@ const chartPageOf = (line: UpdateLine, more: Params = {}) => {
 /** What changes from the installed version to the newest one. */
 const Versions = ({ line }: { readonly line: UpdateLine }) => {
   const { version, from, chart } = line;
-  if (!version || !from || !isNewer(from)) return version;
+  if (!version || !from || !isNewer(from) || line.verdict === 'Held') return version;
   const text = `${version} → ${from.newest ?? ''}`, to = from.has ? chartPageOf(line, { tab: 'versions', from: version }) : undefined;
   return to ? <Link to={to} label={`Compare ${chart ?? 'chart'} ${version} with ${from.newest ?? ''}`}>{text}</Link> : text;
 };
@@ -123,10 +124,11 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
 }
 
 /** The releases with a newer chart in the sources of this machine, as their indexes on this machine say. */
-export function Updates({ plugin, fleet, rows: all, comparison, choices, params, setParams, layout }: UpdatesProps) {
+export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, params, setParams, layout }: UpdatesProps) {
   const { now } = fleet, { sources, state, fetchAll, fetching, fault } = comparison, control = useClusters(fleet), { chosenFor } = choices;
   const [panel, setPanel] = useState<{ readonly offers: ReadonlySet<string> } | 'reviews'>(), [ticked, setTicked] = useState<ReadonlySet<string>>(() => new Set()), [turned, turn] = useState<ReadonlySet<string>>(() => new Set());
-  const { rows, checking, current } = useMemo(() => updateRows(all, sources, chosenFor), [all, sources, chosenFor]);
+  const [notHeld, setNotHeld] = useState<string>();
+  const { rows, checking, current } = useMemo(() => updateRows(all, sources, chosenFor, holds.holdOf), [all, sources, chosenFor, holds.holdOf]);
   const fetched = useMemo(() => new Map(sources.map(source => [source.id, source.fetched])), [sources]);
   // Who searches wants the releases that were found, so a group is open until it is folded: apart from what was unfolded in the whole list.
   const unfolded = (params.q ?? '').trim() !== '', list = unfolded ? 'found' : 'all';
@@ -142,7 +144,10 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
   const [first, ...others] = panel && panel !== 'reviews' ? rows.filter(row => panel.offers.has(row.key)) : [], close = () => { setPanel(undefined); };
   const menu = useMenu(key => {
     const row = rows.find(item => item.key === key), own = row ? [row] : arrange(rows).find(item => item.key === key)?.group?.rows;
-    return own?.[0].offers.length ? [{ kind: 'action', id: 'source', icon: 'database', label: 'Choose source…', onSelect: () => { setPanel({ offers: new Set(own.map(keyOf)) }); } }] : null;
+    if (!own) return null;
+    const held = own.every(({ verdict }) => verdict === 'Held');
+    return [...(own[0].offers.length ? [{ kind: 'action', id: 'source', icon: 'database', label: 'Choose source…', onSelect: () => { setPanel({ offers: new Set(own.map(keyOf)) }); } } as const] : []),
+      ...(own[0].version ? [{ kind: 'action', id: 'hold', icon: 'pin', label: held ? 'Release hold' : 'Hold', disabledReason: held ? undefined : own.map(holdRefusal).find(why => why !== undefined), onSelect: () => { void holds.hold(own, !held).then(setNotHeld); } } as const] : [])];
   });
   const base = emptyOf(fleet, control, 'No Helm releases');
   const usable = sources.filter(source => source.state === 'ready'), silent = sources.filter(source => source.state === 'none' || source.state === 'failed').length;
@@ -156,6 +161,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
     <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : [])]}
       commands={{ utility: fetchAll && { id: 'refresh', label: 'Refresh indexes', onSelect: fetchAll, busy: fetching } }} />
     {fault !== undefined && <Notice tone="warning" live="status" title={fault} />}
+    <HoldNotice holds={holds} refused={notHeld} />
     <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>
       {control.button}
       {sources.length > 0 && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={{ page: SOURCES_PAGE }}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
@@ -163,7 +169,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, params,
     </Stack>}>
       <Totals total={!looked ? '' : plural(updates, 'update')} items={looked ? [
         ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
-        { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Not found', 'not found'), counted('Unknown', 'unknown'),
+        { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),
       ] : []} />
     </WorkspaceToolbar>
     <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" lines={{ noun: 'group', plural: 'groups', count: found => arrange(found).filter(line => line.group).length }} searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}

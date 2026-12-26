@@ -158,6 +158,10 @@ func (a *api) Changed() <-chan struct{} {
 	return a.sees.Changed()
 }
 
+func (a *api) List(ctx context.Context, query cluster.Query, visit func(*unstructured.Unstructured) error) error {
+	return a.sees.List(ctx, query, visit)
+}
+
 func (a *api) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
 	if a.sees == nil {
 		return cluster.ErrNotServed

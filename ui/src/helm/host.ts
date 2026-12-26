@@ -3,6 +3,8 @@
 
 export { connectionName, homeIn, useChosenConnection } from '../connection';
 export { PROVIDER } from '../kinds/definition';
+export { environmentWord, isEnvironment } from '../landing/organization/environments';
+export { useIdentities } from '../landing/organization/identities';
 export { isLandingPage } from '../landing/entry';
 export { useRecordOpen } from '../landing/organization/recent';
 export { bytesOf, readRecordDocument } from '../landing/organization/schema';
@@ -10,6 +12,6 @@ export { changeIn, useStored, type Kind } from '../landing/organization/store';
 export type { WorkloadTaskProps } from '../kinds/workloadTask';
 export type { PodEvidenceOptions, PodEvidenceRead } from '../pod/logs/evidence';
 export { feedOf } from '../pod/logs/excerpt';
-export { useServerVersion } from '../serverVersion';
+export { useClusterIdentity, useServerVersion } from '../serverVersion';
 export { ALL_NAMESPACES, MAX_NAMESPACE_READS, namespacesOf, type NamespaceScope } from '../sidebar/scope';
 export { useNamespaceScope } from '../sidebar/useNamespaceScope';
