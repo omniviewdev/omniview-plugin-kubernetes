@@ -18,7 +18,7 @@ const facts = (name: string, more: object = {}) => ({
   login: { state: 'none', plain: false, place: '', helper: '', store: 'Plain text in repositories.yaml', storePlain: true, shared: 0 }, tls: { insecure: false, plainHttp: false, ca: false, clientCertificate: false, allHosts: false }, imitates: '', revision: 'r1', ...more,
 });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
-const { Body } = helmPages(() => undefined, () => undefined, () => null)['helm-sources'];
+const { Body } = helmPages(() => undefined, () => undefined, () => null, () => null)['helm-sources'];
 async function show(params: Record<string, string> = {}) {
   let now = params;
   const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page: 'helm-sources', params: now }, openPage: () => undefined, setParams: (next: typeof now) => { now = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
@@ -319,4 +319,23 @@ it('has an empty state with the way on, and says when the files cannot be read',
   fake.unread = true;
   await show();
   expect(said()).toContain('Helm configuration not read');
+});
+
+it('sends nothing for Enter in a field: only the button of a form does', async () => {
+  const enter = async (label: string) => { field(label).focus(); fireEvent.keyDown(field(label), { key: 'Enter' }); await settle(); expect(field(label).closest('form')).toBeNull(); };
+  await show({ source: 'repo:vault' });
+  await press('More actions');
+  fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Edit…'))!); await settle();
+  await type('Name', 'other');
+  await type('Address', 'https://other.example.com');
+  for (const label of ['Name', 'Address']) await enter(label);
+  expect(button('Save').getAttribute('aria-disabled')).not.toBe('true');
+  await press('Cancel');
+  await press('Log in…');
+  await type('User name', 'ada');
+  await type('Password or token', 'secret');
+  for (const label of ['User name', 'Password or token']) await enter(label);
+  expect(button('Log in').getAttribute('aria-disabled')).not.toBe('true');
+  expect([...sent(call), ...sent(start)].map(({ action }) => action).filter(action => /login|edit|update|add|check/i.test(action))).toEqual([]);
+  expect(start).not.toHaveBeenCalled();
 });

@@ -9,7 +9,7 @@ import { glyphOf, isFailing, isIssue, isPod, isWorkload, stateOf, rolloutOf, tit
 import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
 import { headFace } from './standing';
 import styles from './views.module.css';
-import { amount, accessRequest, attemptWord, nouns, plural, rev, revRange, type Face } from './words';
+import { amount, accessRequest, attemptWord, nouns, plural, rev, type Face } from './words';
 
 type Lens = 'ownership' | 'traffic' | 'placement';
 const lenses: readonly { readonly value: Lens; readonly label: string; readonly icon: IconName }[] = [
@@ -60,7 +60,7 @@ function ownership(facts: ReleaseFacts, problems: boolean): readonly Owned[] {
   const place = (member: Member): Owned => {
     const below = (owned.get(member.id) ?? []).filter(item => !problems || failing(item)).sort((a, b) => Number(wrong(b)) - Number(wrong(a)) || (templateOf(b) - templateOf(a)));
     const problem = valueOf(member.live)?.problem, state = stateOf(member);
-    const detail = [member.relation === 'controller' && member.template && revRange(member.template), member.ref.namespace && member.ref.namespace !== homeOf(release) && `in ${member.ref.namespace}`,
+    const detail = [member.relation === 'controller' && member.template && rev(member.template), member.ref.namespace && member.ref.namespace !== homeOf(release) && `in ${member.ref.namespace}`,
       rolloutOf(member), isPod(member.ref) && (problem?.brief ?? problem?.title.split(': ')[0])].filter(Boolean).join(' · ');
     // Nobody asked for the state of this object. Its absence says so once, below the tree, and not on every row.
     const shown = member.live.state === 'unknown' && !member.live.word && member.relation !== 'hook' ? undefined : state;
@@ -84,7 +84,7 @@ function ownership(facts: ReleaseFacts, problems: boolean): readonly Owned[] {
   const own = headFace(facts);
   return [{ id: RELEASE, label: `Release ${release.name}`, face: own, spoken: own.label, detail: status, visual: releaseAmongOthers(connection, visual), emphasis: 'strong', children: tree }];
 }
-const templateOf = (member: Member) => member.relation === 'controller' ? member.template?.[1] ?? 0 : 0;
+const templateOf = (member: Member) => member.relation === 'controller' ? member.template ?? 0 : 0;
 const branches = (rows: readonly Owned[]): Owned[] => rows.flatMap(row => row.children ? [row, ...branches(row.children)] : []);
 /** Everything is open except a group that stands for many, unless it holds what is selected, and a ready set of Pods beside one that is not. */
 function opensItself(row: Owned, siblings: ReadonlyMap<string, number>, selected: string | undefined) {

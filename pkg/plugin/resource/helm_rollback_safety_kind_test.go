@@ -274,7 +274,7 @@ func TestKindRollbackThatDeletesData(t *testing.T) {
 	require.Equal(t, false, plan["ready"])
 	t.Log(checkOf(plan, "deletesData"))
 	require.Equal(t, uid, l.in("get", "pvc", "data", "-o", "jsonpath={.metadata.uid}"))
-	plan = l.plan(1, map[string]any{"wait": "hooks", "deletesData": true})
+	plan = l.plan(1, map[string]any{"wait": "hooks", "accept": []any{"deletesData"}})
 	t.Log(mustJSON(t, plan["execute"]))
 	require.NoError(t, <-l.start(plan))
 	require.NotEqual(t, uid, l.in("get", "pvc", "data", "-o", "jsonpath={.metadata.uid}"))
@@ -387,7 +387,7 @@ func TestKindRollbackTellsWhatDataGoes(t *testing.T) {
 	gone := func(l *rollbackLab, claim string) {
 		l.until("the claim is gone", func() bool { return l.in("get", "pvc", claim, "--ignore-not-found", "-o", "name") == "" })
 	}
-	yes := map[string]any{"wait": "hooks", "deletesData": true}
+	yes := map[string]any{"wait": "hooks", "accept": []any{"deletesData"}}
 	t.Run("a set that shrinks", func(t *testing.T) {
 		l := newRollbackLab(t, "shrinks")
 		require.NoError(t, os.WriteFile(filepath.Join(l.dir, "chart", "templates", "all.yaml"), []byte(setChart), 0o600))

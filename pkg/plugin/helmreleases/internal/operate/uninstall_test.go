@@ -20,7 +20,8 @@ func awayOptions() Options { return Options{Timeout: 5 * time.Second, Away: &Awa
 
 func (l lab) plansAway(o Options) map[string]any {
 	l.t.Helper()
-	answer, err := l.PlanUninstall(l.t.Context(), l.api, shop, o)
+	plan := func(o Options) (map[string]any, error) { return l.PlanUninstall(l.t.Context(), l.api, shop, o) }
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -342,7 +343,7 @@ func TestDataOfAnUninstallNeedsAYes(t *testing.T) {
 	plan := l.plansAway(awayOptions())
 	expect(t, []any{plan["ready"], stopped_(plan)}, []any{false, []string{"deletesData"}})
 	o := awayOptions()
-	o.DeletesData = true
+	o.Accept = []string{"deletesData"}
 	plan = l.plansAway(o)
 	expect(t, input(t, plan)["deletesData"], "PersistentVolumeClaim/data")
 	run := l.goesAway(plan)

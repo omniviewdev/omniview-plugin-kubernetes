@@ -77,6 +77,8 @@ export type LiveObject = {
   readonly state: Face;
   /** Kubernetes gives another one to an object that takes the place of this one. */
   readonly uid?: string | undefined;
+  /** Its marks say that it is of this release. Absent where nobody read them. */
+  readonly owned?: boolean | undefined;
   /** What is wrong, in words, with the message as it was reported. */
   readonly problem?: { readonly title: string; /** The same for a narrow row that has the word of the state beside it. */ readonly brief?: string | undefined; readonly message?: string | undefined; readonly since?: string | undefined } | undefined;
   /** Of a ReplicaSet of a workload that has more than one: whether it is the one that the rollout goes to. */
@@ -113,8 +115,8 @@ type MemberBase = {
 export type Member = MemberBase & (
   /** `file` is the template that rendered it. */
   | { readonly relation: 'manifest'; readonly file?: string | undefined }
-  /** `owner` is proven by UID. `template` names the Helm revisions whose stored Pod template it has. */
-  | { readonly relation: 'controller'; readonly owner: ObjectId; readonly template?: readonly [number, number] | undefined }
+  /** `owner` is proven by UID. `template` names the one Helm revision whose stored Pod template it has. */
+  | { readonly relation: 'controller'; readonly owner: ObjectId; readonly template?: number | undefined }
   /** For a hook, `live` says whether its object is still there. */
   | { readonly relation: 'hook'; readonly revision: number; readonly hook: HookRun }
 );
@@ -283,6 +285,10 @@ export type ReleaseAct = {
   readonly refresh?: (() => void) | undefined;
   readonly openObject?: ((object: Member | Neighbour) => void) | undefined;
   readonly openRun?: (() => void) | undefined;
+  /** Opens the logs of a workload, or restarts it. `working`: a press is not done yet. */
+  readonly logs?: ((member: Member) => void) | undefined;
+  readonly restart?: ((member: Member) => void) | undefined;
+  readonly working?: 'logs' | 'restart' | undefined;
   readonly compareLive?: (() => void) | undefined;
   /** Opens the review of an upgrade, with this version filled in. */
   readonly upgrade?: ((to?: Newer) => void) | undefined;

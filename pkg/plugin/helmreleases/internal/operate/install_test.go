@@ -57,7 +57,10 @@ func installOptions() Options {
 
 func (l *installLab) plans(o Options, values string) map[string]any {
 	l.t.Helper()
-	answer, err := l.PlanInstall(l.t.Context(), l.api, shop, o, ofRepository(values))
+	plan := func(o Options) (map[string]any, error) {
+		return l.PlanInstall(l.t.Context(), l.api, shop, o, ofRepository(values))
+	}
+	answer, err := plan(saysYes(o, plan))
 	if err != nil {
 		l.t.Fatal(err)
 	}
@@ -283,7 +286,7 @@ func TestTheDefinitionsOfAnInstall(t *testing.T) {
 		o.OnFailure = Uninstall
 		plan := l.plans(o, "")
 		expect(t, stopped_(plan), []string{"deletesData"}) // Nobody knows what goes with a Widget.
-		o.DeletesData = true
+		o.Accept = []string{"deletesData"}
 		plan = l.plans(o, "")
 		l.ends("Failed")
 		run := l.does(plan)
@@ -433,7 +436,7 @@ func hardInstall(t *testing.T, fails bool) (*installLab, map[string]any) {
 	l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": freshHook, "web/crds/w.yaml": widgets, "web/templates/w.yaml": widget})
 	l.homeless()
 	o := installOptions()
-	o.New.CreateNamespace, o.OnFailure, o.DeletesData = true, Uninstall, true
+	o.New.CreateNamespace, o.OnFailure, o.Accept = true, Uninstall, []string{"deletesData"}
 	given := input(t, l.plans(o, ""))
 	l.reset()
 	if l.ends("Complete"); fails {

@@ -119,8 +119,8 @@ var volumeLogins = [][2]string{
 	{"rbd", "secretRef"}, {"iscsi", "secretRef"}, {"scaleIO", "secretRef"}, {"storageos", "secretRef"},
 }
 
-// templateOf reads the Pod template of a workload.
-func templateOf(o *LiveObject) *template {
+// needsOf reads the Pod template of a workload.
+func needsOf(o *LiveObject) *template {
 	t := &template{name: o.Name, uid: o.UID, version: textAt(o.body, "metadata", "resourceVersion"), namespace: o.Namespace, known: make(map[usedKey]int)}
 	spec := fieldsAt(o.body, "spec", "template", "spec")
 	t.labels = textSet(o.labels)
@@ -448,7 +448,7 @@ func (kept *templates) of(objects []LiveObject) []*template {
 		}
 		t := (*kept)[o.ID]
 		if version := textAt(o.body, "metadata", "resourceVersion"); t == nil || version == "" || t.uid != o.UID || t.version != version {
-			t = templateOf(o)
+			t = needsOf(o)
 		}
 		next[o.ID], out[i] = t, t
 	}
