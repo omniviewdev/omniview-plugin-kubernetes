@@ -100,15 +100,16 @@ type lent struct {
 	// charts is what the second connection finds in its sources.
 	charts func(host.ChartRef) (host.Package, error)
 	*resource.Controller[helmtest.Connection]
-	t             *testing.T
-	wait          atomic.Bool
-	deny          atomic.Bool
-	arrived, goOn chan struct{}
-	answer        func()
+	t       *testing.T
+	wait    atomic.Bool
+	deny    atomic.Bool
+	arrived chan context.Context
+	goOn    chan struct{}
+	answer  func()
 }
 
 func lending(t *testing.T, more ...v1.Secret) *lent {
-	l := &lent{t: t, arrived: make(chan struct{}, 50), goOn: make(chan struct{})}
+	l := &lent{t: t, arrived: make(chan context.Context, 50), goOn: make(chan struct{})}
 	l.answer = sync.OnceFunc(func() { close(l.goOn) })
 	stg, prod := kubetest.InMemory(t), kubetest.InMemory(t)
 	stg.Put(append(more, deployed("pay", "stg", 1))...)
@@ -123,7 +124,7 @@ func lending(t *testing.T, more ...v1.Secret) *lent {
 			return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 		}
 		if l.wait.Load() {
-			l.arrived <- struct{}{}
+			l.arrived <- r.Context()
 			<-l.goOn // It answers in the end, whoever gave up.
 		}
 		return transport.RoundTrip(r)
@@ -268,10 +269,11 @@ func TestTheFirstConnectionHoldsWhatItLent(t *testing.T) {
 		l.wait.Store(true)
 		compared := make(chan error, 1)
 		go func() { compared <- l.compare(ticket) }()
-		<-l.arrived
+		reading := <-l.arrived
 		stopped, end := l.closes()
 		end()
-		l.answer() // The cluster answers after all. Nobody may get it.
+		<-reading.Done() // Each holder is told on its own, so closes does not speak for this one.
+		l.answer()       // The cluster answers after all. Nobody may get it.
 		l.refused("the comparison", soon(t, "the comparison", compared))
 		if err := soon(t, "closing", stopped); err != nil {
 			t.Error(err)
