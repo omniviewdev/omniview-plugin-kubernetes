@@ -97,7 +97,7 @@ func madeBy(fields []metav1.ManagedFieldsEntry) string {
 				Labels map[string]json.RawMessage `json:"f:labels"`
 			} `json:"f:metadata"`
 		}
-		if field.FieldsV1 == nil || field.Subresource != "" || json.Unmarshal(field.FieldsV1.Raw, &owned) != nil {
+		if field.FieldsV1 == nil || field.Subresource != "" || json.Unmarshal(field.FieldsV1.GetRawBytes(), &owned) != nil {
 			continue
 		}
 		if _, ok := owned.Metadata.Labels["f:version"]; ok {

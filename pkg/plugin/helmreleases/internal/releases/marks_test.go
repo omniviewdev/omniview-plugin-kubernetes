@@ -65,13 +65,13 @@ func TestWhoManagesAReleaseIsWhatItsOwnObjectsSay(t *testing.T) {
 
 func TestARevisionKeepsTheClientThatMadeIt(t *testing.T) {
 	entry := func(manager string, labels ...string) metav1.ManagedFieldsEntry {
-		return metav1.ManagedFieldsEntry{Manager: manager, Operation: metav1.ManagedFieldsOperationUpdate, FieldsV1: &metav1.FieldsV1{Raw: fmt.Appendf(nil, `{"f:metadata":{"f:labels":{%s}}}`, strings.Join(labels, ","))}}
+		return metav1.ManagedFieldsEntry{Manager: manager, Operation: metav1.ManagedFieldsOperationUpdate, FieldsV1: metav1.NewFieldsV1(fmt.Sprintf(`{"f:metadata":{"f:labels":{%s}}}`, strings.Join(labels, ",")))}
 	}
 	first := stored(t, 1, nil)
 	// The client of the second revision calls the first one superseded, and is the last that wrote it.
 	first.ManagedFields = []metav1.ManagedFieldsEntry{entry("helm", `"f:owner":{}`, `"f:version":{}`), entry("helm-controller", `"f:status":{}`)}
 	second := stored(t, 2, nil)
-	second.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "broken", FieldsV1: &metav1.FieldsV1{Raw: []byte(`[]`)}}, {Manager: "empty"}, entry("helm-controller", `"f:version":{}`)}
+	second.ManagedFields = []metav1.ManagedFieldsEntry{{Manager: "broken", FieldsV1: metav1.NewFieldsV1(`[]`)}, {Manager: "empty"}, entry("helm-controller", `"f:version":{}`)}
 	reader := serve(t, first, second, stored(t, 3, nil))
 	detail, err := reader.Describe(t.Context(), "payments", "checkout")
 	if err != nil {
