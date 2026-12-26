@@ -30,14 +30,14 @@ import { useOverviewPage } from './useOverviewPage';
 // its last observer goes, as the real binding does when its last reader leaves. What is under test is what the page opens and hands the host; what each section says of what it is given is `model.test.ts`, and how it
 // draws is `view.test.tsx`. The factory loads the fakes itself: `vi.mock` is hoisted above the imports of this file, which a static import of the fakes could not be seen from.
 // What the host's signals answer of a Node, by its name. Nothing by default: the metrics API has no sample of it.
-const signals = vi.hoisted(() => ({ off: false, last: false, asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
+const signals = vi.hoisted(() => ({ off: false, last: false, loading: false, asked: [] as unknown[], events: [] as unknown[], warnings: [] as unknown[], of: (_node: string, _signal: string): { status: string; value?: number } => ({ status: 'missing' }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { hooks: fakes } = await import('../sidebar/testing');
   const useSignalQuery = (options: SignalQueryOptions): SignalQuery => {
     signals.asked.push(options);
     return {
-      phase: signals.off ? 'idle' : 'ready',
+      phase: signals.off ? 'idle' : signals.loading ? 'loading' : 'ready',
       error: undefined,
       stale: false,
       off: signals.off,
@@ -45,7 +45,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
       // With `last`, what was read of a Node a moment ago is current.
       lastOf: () => (signals.last ? { result: { status: 'ok', message: undefined, truncated: false, series: [{ labels: [], unit: undefined, display: undefined, times: [1], values: [1] }] }, readAt: Date.now(), old: false } : undefined),
       resultOf: (subject, signal) => {
-        if (signals.off) {
+        if (signals.off || signals.loading) {
           return undefined;
         }
 
@@ -625,27 +625,72 @@ describe('what the page gives the cards of other plugins', () => {
   });
 });
 
-// What the runtime does with a read that fails: its binding keeps the rows of the last good read and says the failure beside them, so a page that is open when its control plane stops answering still holds every row it had, each kind with a failure
-// beside it. Those rows are what was last seen and never what is, and the host vouches for none of them: the page says at least that many, says they could not be refreshed, and says nothing is checked that was not read.
+// A server that stops answering: the runtime keeps the rows of each binding and says the failure beside them, and the host says in the header since when they are old. The page keeps what it last read whole: nothing
+// turns into "at least", into a read that failed or into a problem of the cluster, and nothing says that it is connected.
 describe('a cluster that stops answering under the open page', () => {
-  it('draws what the Nodes and the Namespaces last held as not refreshed, and checks no kind whose read failed', () => {
-    const { result } = mount();
-    facts();
-    answer(TROUBLE);
+  const stops = () => {
     act(() => {
       for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered')) {
         fake.degrade(read, UNAVAILABLE);
       }
     });
+  };
 
-    expect(clusterRow(result.current, 'nodes')).toBe('3+ · 2 of the first 3 ready');
-    expect(clusterRow(result.current, 'namespaces')).toBe('12+');
-    // What could not be refreshed is said in the tip of the link: a link cell has no second part for words after it.
-    expect(cluster(result.current).rows.find((row) => row.id === 'nodes')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
-    expect(cluster(result.current).rows.find((row) => row.id === 'namespaces')?.cell).toMatchObject({ kind: 'ref', tip: 'could not be refreshed' });
-    const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' }, failing: { kind: 'text', text: 'Not available' } });
-    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
+  it('keeps the last values of every kind, of one that holds nothing too, and drops the chip', () => {
+    const { result } = mount();
+    facts();
+    answer(TROUBLE);
+    const drawn = () => {
+      const view = result.current.source.view;
+      // As drawn: what a press does is another function at each render.
+      return JSON.parse(JSON.stringify({ facts: view?.facts, workloads: workloads(result.current), cluster: cluster(result.current).rows, attention: attention(result.current) })) as unknown;
+    };
+    const before = drawn();
+    expect(result.current.source.view?.state).toEqual({ role: 'healthy', label: 'Connected' });
+    stops();
+
+    expect(drawn()).toEqual(before);
+    expect(clusterRow(result.current, 'nodes')).toBe('3 · 2 ready');
+    expect(result.current.source.view?.state).toBeUndefined();
+  });
+
+  it('says one thing with itself while another namespace is chosen and when the choice is given back', () => {
+    const { result, rerender } = mount();
+    facts();
+    answer(TROUBLE);
+    const drawn = () => JSON.parse(JSON.stringify(overview(result.current).sections)) as unknown;
+    const before = drawn();
+    const clusterBefore = JSON.stringify(cluster(result.current).rows);
+    stops();
+
+    // Nodes and Namespaces live in no namespace: the choice takes nothing of them.
+    rerender({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['dev'] }] });
+    expect(JSON.stringify(cluster(result.current).rows)).toBe(clusterBefore);
+    rerender(CONTEXT);
+    // The reads of the choice that was left are asked again and have answered nothing: the page is what it last read, whole and of a piece.
+    expect(drawn()).toEqual(before);
+  });
+
+  it('keeps nothing of a kind that the person may no longer list', () => {
+    const { result } = mount();
+    facts();
+    answer(TROUBLE);
+    act(() => {
+      for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered' && candidate.type === podDefinition.type)) {
+        fake.degrade(read, FORBIDDEN);
+      }
+    });
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Access denied' } });
+  });
+
+  it('says of a kind that was never read what it says today', () => {
+    const { result } = mount();
+    facts();
+    fail(statefulSetDefinition.type, UNAVAILABLE);
+
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'statefulsets')).toMatchObject({ status: { label: 'Read failed' }, total: { kind: 'text', text: 'Not available' } });
+    expect(result.current.source.view?.state).toBeUndefined();
   });
 
   it('draws them as the facts of the cluster they are while every read is whole: no note, and None failing', () => {
@@ -870,6 +915,81 @@ describe('the CPU and memory of the cluster', () => {
     signals.of = measured;
     signals.off = false;
     signals.last = false;
+    signals.loading = false;
+  });
+
+  /** The page with its totals said, and how to draw it again as the host does on any change. */
+  const totalled = () => {
+    const view = mount();
+    facts();
+    answer({ [nodeDefinition.type]: records(nodeDefinition.type, THREE) });
+    return { ...view, before: usage(view.result.current), redraw: () => view.rerender(CONTEXT) };
+  };
+  const readsOf = (type: string) => fake.reads.filter((read) => read.type === type && read.collection && read.state === 'answered');
+  const fails = (type: string, error: unknown) => {
+    act(() => {
+      for (const read of readsOf(type)) {
+        fake.degrade(read, error);
+      }
+    });
+  };
+
+  it.each([['the Nodes', nodeDefinition.type], ['another kind', podDefinition.type]])(
+    'keeps the totals through a cluster that refuses connections, which %s tells of after the metrics have failed', (_name, type) => {
+      const { result, before, redraw } = totalled();
+      // The metrics are asked again before the loss is noticed, with the Nodes still whole.
+      signals.of = () => ({ status: 'failed' });
+      redraw();
+      expect(usage(result.current)).toEqual(['Could not be read.', 'Could not be read.']);
+
+      fails(type, UNAVAILABLE);
+
+      expect(usage(result.current)).toEqual(before);
+    });
+
+  it('keeps what was said of a cluster with no metrics server', () => {
+    signals.of = () => ({ status: 'unsupported' });
+    const { result, before } = totalled();
+
+    fails(nodeDefinition.type, UNAVAILABLE);
+
+    expect(usage(result.current)).toEqual(before);
+  });
+
+  it('keeps the totals while the Nodes are read again and while the metrics are on their way', () => {
+    const { result, before, redraw } = totalled();
+    act(() => {
+      for (const read of readsOf(nodeDefinition.type)) {
+        fake.reread(read);
+      }
+    });
+    expect(usage(result.current)).toEqual(before);
+
+    act(() => {
+      for (const read of readsOf(nodeDefinition.type)) {
+        read.again = false;
+      }
+    });
+    signals.loading = true;
+    redraw();
+    expect(usage(result.current)).toEqual(before);
+
+    signals.loading = false;
+    signals.of = (_node, signal) => ({ status: 'ok', value: signal === 'cpu.usage' ? 0.1 : 1024 ** 3 });
+    redraw();
+    expect(usage(result.current)).not.toEqual(before);
+  });
+
+  it.each([
+    ['the metrics', () => { signals.of = () => ({ status: 'denied' }); }],
+    ['the Nodes', () => { fails(nodeDefinition.type, FORBIDDEN); }],
+  ])('takes the totals back where the person may no longer read %s, also while another read is not answered', (_name, refuses) => {
+    const { result, before, redraw } = totalled();
+    fails(podDefinition.type, UNAVAILABLE);
+    refuses();
+    redraw();
+
+    expect(usage(result.current)).not.toEqual(before);
   });
 
   it('says live metrics are off, and totals what a person just asked for', () => {
