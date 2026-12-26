@@ -746,6 +746,9 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if info == nil {
 			info = o.former
 		}
+		if o.target != nil {
+			w.dry.holds(pathOf(info))
+		}
 		live, err := read(info)
 		mu.Lock()
 		defer mu.Unlock()
@@ -764,6 +767,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		}
 		return takes
 	})
+	defer w.dry.letsAll() // Also of what is not tried.
 	afters := make([]map[string]any, len(w.objects))
 	repairs, scalers := w.op == rollbacks && w.To == w.deployedMark.revision, &scalers{w: w}
 	refusals := make([]told, len(w.objects))
@@ -808,7 +812,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			// An upgrade compares an object that only the new manifest has with that manifest, and a rollback with what is live.
 			from = as(o.target, o.target.Object.DeepCopyObject())
 		}
-		after, err := w.dry.try(from, o.target, updateOptions(w.onServer, w.takesFields()))
+		after, err := w.dry.tryFirst(from, o.target, updateOptions(w.onServer, w.takesFields()))
 		if o.tried = err == nil; !o.tried {
 			refusals[i] = explain(err, w.where(o))
 			after, _ = guess(w.own(o.target, live), before, w.own(o.target, normal(wanted))).(map[string]any)

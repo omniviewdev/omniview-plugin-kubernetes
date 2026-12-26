@@ -461,6 +461,19 @@ func (l *lane) try(former, target *resource.Info, options []kube.ClientUpdateOpt
 	return plain(target.Object)
 }
 
+// tryFirst is try for an object whose first read is held.
+func (l *lane) tryFirst(former, target *resource.Info, options []kube.ClientUpdateOption) (map[string]any, error) {
+	path := pathOf(target)
+	defer l.lets(path)
+	held := l.heldAt(path) != nil
+	after, err := l.try(former, target, options)
+	if !held || !refusedBy(err) {
+		return after, err
+	}
+	l.lets(path)
+	return l.try(former, target, options)
+}
+
 // applies creates or changes one object, as Helm does with each of many. An object that the former manifest does not
 // have is compared with what is live, which Helm would do as well and write its name into a log.
 func applies(with *kube.Client, former, target *resource.Info, options []kube.ClientUpdateOption) (*kube.Result, error) {
