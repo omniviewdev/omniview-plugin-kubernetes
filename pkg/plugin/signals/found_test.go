@@ -1,0 +1,143 @@
+package signals
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/tools/cache"
+
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	sdksignals "github.com/omniviewdev/plugin-sdk/pkg/signals"
+
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+)
+
+func clusterObject(kind, apiVersion, namespace, name string, rest map[string]any) *unstructured.Unstructured {
+	out := map[string]any{"apiVersion": apiVersion, "kind": kind, "metadata": map[string]any{"namespace": namespace, "name": name}}
+	for key, value := range rest {
+		out[key] = value
+	}
+	return &unstructured.Unstructured{Object: out}
+}
+
+func service(namespace, name string, rest map[string]any) *unstructured.Unstructured {
+	return clusterObject("Service", "v1", namespace, name, rest)
+}
+
+func balanced(namespace, name, host string, port int64) *unstructured.Unstructured {
+	return service(namespace, name, map[string]any{
+		"spec":   map[string]any{"type": "LoadBalancer", "ports": []any{map[string]any{"name": "http", "port": port}}},
+		"status": map[string]any{"loadBalancer": map[string]any{"ingress": []any{map[string]any{"hostname": host}}}},
+	})
+}
+
+func ingress(namespace, name string, tls []any, rules ...any) *unstructured.Unstructured {
+	return clusterObject("Ingress", "networking.k8s.io/v1", namespace, name, map[string]any{"spec": map[string]any{"tls": tls, "rules": rules}})
+}
+
+func rule(host, path, backend string) map[string]any {
+	return map[string]any{"host": host, "http": map[string]any{"paths": []any{
+		map[string]any{"path": path, "pathType": "Prefix", "backend": map[string]any{"service": map[string]any{"name": backend}}},
+	}}}
+}
+
+// holding is a provider over a connection that holds sources of the resources that are named, and the client it lists with.
+func holding(t *testing.T, held []schema.GroupVersionResource, objects ...runtime.Object) (*provider, *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	backend := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{servicesGVR: "ServiceList", ingressesGVR: "IngressList"}, objects...)
+	set := &clients.ClientSet{DynamicClient: backend}
+	t.Cleanup(set.ShutdownInformers)
+	for _, gvr := range held {
+		lease, err := set.AcquireInformer(t.Context(), "", gvr, cache.ResourceEventHandlerFuncs{})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return set.Holds("", gvr) }, 5*time.Second, time.Millisecond)
+		t.Cleanup(func() { _ = lease.Close() })
+	}
+	return &provider{sets: func(ctx context.Context, _ resourcev2.AccessRoute, use func(context.Context, *clients.ClientSet) error) error {
+		return use(ctx, set)
+	}}, backend
+}
+
+func find(t *testing.T, p *provider) (sdksignals.FoundSources, error) {
+	t.Helper()
+	found, err := p.FindSources(t.Context(), sdksignals.FindSourcesRequest{Connection: "c", Deadline: time.Second})
+	if err == nil {
+		require.NoError(t, found.Validate())
+	}
+	return found, err
+}
+
+func TestWhatLooksLikeASourceIsSaidFromWhatTheConnectionAlreadyHolds(t *testing.T) {
+	p, backend := holding(t, []schema.GroupVersionResource{servicesGVR, ingressesGVR},
+		service("monitoring", "prometheus-server", nil),
+		service("monitoring", "kube-prometheus-stack-prometheus", nil),
+		service("monitoring", "prometheus-operated", nil),
+		service("monitoring", "kube-prometheus-stack-grafana", nil),
+		service("monitoring", "alertmanager", nil),
+		service("lone", "prometheus-operated", nil),
+		balanced("shared", "grafana", "grafana.lb.example", 3000),
+		ingress("monitoring", "web", []any{map[string]any{"hosts": []any{"*.acme.io"}}},
+			rule("prometheus.acme.io", "/", "prometheus-server"),
+			rule("plain.acme.org", "/prom", "prometheus-server"),
+			rule("", "/", "kube-prometheus-stack-grafana"),
+			rule("docs.acme.io", "/", "documentation")),
+	)
+	before := len(backend.Actions())
+
+	found, err := find(t, p)
+
+	require.NoError(t, err)
+	said := map[string]string{}
+	for _, one := range found.Sources {
+		said[one.Type+" "+one.Where] = one.Address
+	}
+	assert.Equal(t, map[string]string{
+		"prometheus Ingress monitoring/web":                           "https://prometheus.acme.io",
+		"prometheus Service monitoring/kube-prometheus-stack-prometheus": "",
+		"grafana Service monitoring/kube-prometheus-stack-grafana":    "",
+		"grafana Service shared/grafana":                              "http://grafana.lb.example:3000",
+		"prometheus Service lone/prometheus-operated":                 "",
+	}, said)
+	assert.Len(t, backend.Actions(), before, "something was asked of the cluster to find them")
+}
+
+func TestAPathOfAnIngressIsPartOfTheAddressAndAWildcardHostIsNone(t *testing.T) {
+	p, _ := holding(t, []schema.GroupVersionResource{servicesGVR, ingressesGVR},
+		ingress("a", "path", nil, rule("plain.acme.org", "/prom", "prometheus")),
+		ingress("a", "wild", nil, rule("*.acme.org", "/", "grafana")),
+		ingress("a", "regex", nil, rule("regex.acme.org", "/graf(/|$)(.*)", "grafana")),
+	)
+
+	found, err := find(t, p)
+
+	require.NoError(t, err)
+	said := map[string]string{}
+	for _, one := range found.Sources {
+		said[one.Where] = one.Address
+	}
+	assert.Equal(t, map[string]string{"Ingress a/path": "http://plain.acme.org/prom", "Ingress a/wild": "", "Ingress a/regex": "http://regex.acme.org"}, said)
+}
+
+func TestWhatIsNotHeldIsNotKnownAndNothingIsListedForIt(t *testing.T) {
+	p, backend := holding(t, nil, service("monitoring", "prometheus", nil))
+
+	_, err := find(t, p)
+
+	require.Error(t, err)
+	assert.Empty(t, backend.Actions())
+
+	// Services alone are held: what they say is said.
+	p, _ = holding(t, []schema.GroupVersionResource{servicesGVR}, service("monitoring", "prometheus", nil))
+	found, err := find(t, p)
+	require.NoError(t, err)
+	require.Len(t, found.Sources, 1)
+	assert.Equal(t, sdksignals.FoundSource{Type: "prometheus", Name: "prometheus", Where: "Service monitoring/prometheus", Address: ""}, found.Sources[0])
+}

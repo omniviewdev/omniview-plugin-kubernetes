@@ -51,6 +51,8 @@ type provider struct {
 	logs        *pluginlogs.Signals
 	// kube lends the client that events are read with.
 	kube pluginlogs.ClientBorrower
+	// sets lends the clients of a connection, whose sources what looks like a data source is read from.
+	sets clients.Borrower
 	now  func() time.Time
 	mu   sync.Mutex
 	// turns counts the reads of each connection, which mu guards.
@@ -73,6 +75,7 @@ func Register(plugin *sdk.Plugin, metrics reader, borrow clients.Borrower, strea
 		reader: metrics,
 		logs:   logs,
 		kube:   streaming,
+		sets:   borrow,
 		now:    time.Now,
 		cluster: func(ctx context.Context, route resourcev2.AccessRoute, use func(context.Context, metadata.Interface) error) error {
 			return borrow(ctx, route, func(ctx context.Context, set *clients.ClientSet) error {
