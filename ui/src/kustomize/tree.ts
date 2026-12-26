@@ -1,28 +1,17 @@
 import type { TreeNode } from '@omniviewdev/kit';
 
 import type { Kustomization, Role } from './facts';
-import { endOf, groupWords, isOurs, namesOf, roleWords } from './words';
+import { standingFaces, standingsOf } from './says';
+import { endOf, groupWords, namesOf, roleWords } from './words';
 
 export type Node = TreeNode & { readonly path?: string | undefined; readonly children?: readonly Node[] };
 const order: readonly Role[] = ['overlay', 'base', 'component'], glyphs = { overlay: 'layers', base: 'box', component: 'puzzle' } as const;
 export const groupId = (role: Role) => `:${role}`;
-const between = '>', chainOf = (id: string) => id.split(between);
+/** No name of a folder has it. */
+export const between = '\n', chainOf = (id: string) => id.split(between);
 /** The place of a kustomization in its own group, where it stands once. */
 export const placeOf = ({ role, path }: Pick<Kustomization, 'role' | 'path'>) => `${groupId(role)}${between}${path}`;
 
-export type Standing = 'broken' | 'unrendered';
-/** Which ones have no result: `broken` where Kustomize refuses it too, there or in what it uses, and `unrendered` where only this page does not render it. */
-export function standingsOf(items: readonly Kustomization[]): ReadonlyMap<string, Standing> {
-  const known = new Map(items.map(item => [item.path, item])), out = new Map<string, Standing>();
-  for (const item of items) {
-    if (!item.broken) continue;
-    const seen = new Set([item.path]), codes: string[] = [];
-    for (const path of seen) { const one = known.get(path); codes.push(...one?.problems.map(({ code }) => code) ?? []); for (const use of one?.uses ?? []) seen.add(use.path); }
-    out.set(item.path, codes.length > 0 && codes.every(isOurs) ? 'unrendered' : 'broken');
-  }
-  return out;
-}
-export const standingFaces = { broken: { role: 'error', label: 'Broken' }, unrendered: { role: 'attention', label: 'Not rendered' } } as const;
 /** So many characters fit into a row. The name stays whole for as long as there is any of the path to leave out. */
 const ROOM = 28;
 
