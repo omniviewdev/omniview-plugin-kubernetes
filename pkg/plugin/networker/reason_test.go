@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 )
@@ -47,17 +49,39 @@ func TestALoopSaysThatItReconnects(t *testing.T) {
 	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {uptime: time.Hour, err: lost()}, {}})
 	away := 0
 	loop.reach = func(context.Context) bool { away++; return away != 3 }
+	loop.signsIn = true
 	lookups(loop, []string{"", "", "starting", "pod-b", "away", "pod-c"})
 	var said []string
 	loop.say = func(update networker.ForwarderUpdate) {
 		said = append(said, fmt.Sprint(update.Reconnecting, " ", update.Reason.Code, " ", update.Reason.Text))
 	}
 	require.NoError(t, loop.run(context.Background(), "pod-a"))
-	none := "true TARGET_NOT_RUNNING No running Pod"
+	none, login := "true TARGET_NOT_RUNNING No running Pod", "true LOGIN_PENDING Logging in"
 	require.Equal(t, []string{
-		"true  ", none, "true UNREACHABLE Cluster not reachable", "true TARGET_NOT_RUNNING Pod starting", "false  ",
-		"true  ", "false  ",
+		"true  ", login, none, "true UNREACHABLE Cluster not reachable", login, "true TARGET_NOT_RUNNING Pod starting", "true  ", "false  ",
+		"true  ", login, "true  ", login, "true  ", "false  ",
 	}, said, "each once, and what the first tunnel says of itself is nothing")
+}
+
+func TestAWorkloadThatRunsOutOfTriesIsNotDeletedWithItsPod(t *testing.T) {
+	onPod := namedPortPod("web-1", "metrics", 9100)
+	_, noPort := reconnectPort(t.Context(), fake.NewClientset(onPod), "ns", "web-1", containerPort{name: "http"})
+	for name, c := range map[string]struct {
+		err  error
+		want networker.Reason
+	}{
+		"its pods are deleted": {errPodDeleted, networker.Reason{Code: networker.ReasonTunnelLost, Text: "Tunnel lost"}},
+		"its pods finish":      {errPodFinished, networker.Reason{Code: networker.ReasonTunnelLost, Text: "Tunnel lost"}},
+		"no pod has the port":  {noPort, networker.Reason{Code: networker.ReasonPortRemoved, Text: "Port not on Pod"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &fakeClock{now: time.Unix(1000, 0)}
+			loop, _ := newTestLoop(clock, slices.Repeat([]tunnelStep{{err: c.err}}, maxReconnectAttempts))
+			var end *networker.EndError
+			require.ErrorAs(t, loop.run(t.Context(), "pod-a"), &end)
+			require.Equal(t, c.want, end.Reason)
+		})
+	}
 }
 
 func TestAStartedLoopEndsWithItsReason(t *testing.T) {

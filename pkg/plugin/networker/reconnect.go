@@ -63,6 +63,8 @@ type reconnectLoop struct {
 
 	// reach says whether the cluster answers, without a login. Nil: it is not asked.
 	reach func(ctx context.Context) bool
+	// signsIn says that the connection has a login command, which may wait for a person.
+	signsIn bool
 	// resolve returns the pod to forward to.
 	resolve func(ctx context.Context) (string, error)
 	// forward opens one tunnel to podName and blocks until it closes. The
@@ -224,6 +226,8 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 				continue
 			}
 			podName, withoutPod, notRunning = resolved, 0, 0
+			// The login is done and a pod is there: what was waited for is over.
+			l.looksFor(networker.Reason{})
 			log.Info(ctx, "workload port-forward: re-resolved backing pod",
 				logging.String("pod", podName),
 			)
@@ -244,6 +248,10 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 			)
 			log.Warn(ctx, "workload port-forward: lost connection to pod, will reconnect")
 			last = fwErr
+			if errors.As(fwErr, new(*podGoneError)) {
+				// One pod is gone, and not the workload.
+				last = portforward.ErrLostConnectionToPod
+			}
 			l.looksFor(networker.Reason{})
 			if l.clock.Now().Sub(tunnelStarted) >= healthyTunnelThreshold {
 				// The tunnel was healthy for a while: this drop is a new incident, not
@@ -275,7 +283,8 @@ func (l *reconnectLoop) answers(ctx context.Context) error {
 	if l.reach == nil {
 		return nil
 	}
-	for tries := 0; !l.reach(ctx); tries++ {
+	tries := 0
+	for ; !l.reach(ctx); tries++ {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -288,6 +297,13 @@ func (l *reconnectLoop) answers(ctx context.Context) error {
 			return nil
 		case <-l.clock.After(reachPauses[tries]):
 		}
+	}
+	// The login is asked for next. A reason that is known already is not hidden by it on each look.
+	switch {
+	case l.signsIn && (tries > 0 || l.said.Reason == (networker.Reason{})):
+		l.looksFor(networker.Reason{Code: networker.ReasonLoginPending, Text: "Logging in"})
+	case tries > 0:
+		l.looksFor(networker.Reason{})
 	}
 	return nil
 }
