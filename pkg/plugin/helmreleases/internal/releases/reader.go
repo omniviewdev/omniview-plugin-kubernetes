@@ -272,7 +272,9 @@ type Reader struct {
 	// sessions are the open live states, and recent their releases, the one that was opened last at the end.
 	sessions []*Session
 	recent   []Key
-	hold     outage
+	// overviews are the open lists that tell the health.
+	overviews map[*Overview]struct{}
+	hold      outage
 
 	reads, paging, actions chan struct{}
 	pause                  func(int) time.Duration

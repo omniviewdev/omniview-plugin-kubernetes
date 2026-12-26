@@ -25,6 +25,9 @@ func enumerateReleases(ctx context.Context, c *Client, req resource.EnumerateReq
 	if opened(target.Representation) {
 		return enumerateOpened(ctx, c, target)
 	}
+	if target.Representation == healthFormat.ID {
+		c.reader.LookAgain()
+	}
 	var batch pendingPage
 	if req.Cursor != nil {
 		batch, err = c.pages.take(*req.Cursor, key)

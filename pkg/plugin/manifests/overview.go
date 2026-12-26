@@ -58,6 +58,9 @@ func OpenOverview(ctx context.Context, from cluster.Connection, wide bool, pause
 
 func (v *Overview) Close() { v.board.close() }
 
+// Recheck asks again for what was refused. Somebody looks at the list.
+func (v *Overview) Recheck() { v.board.retry(refusedNow) }
+
 // Health answers what the last Observe found.
 func (v *Overview) Health(k Key) map[string]any {
 	if s := v.rows[k]; s != nil {

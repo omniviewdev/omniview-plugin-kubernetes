@@ -96,8 +96,8 @@ type following struct {
 	from     origin
 	emit     resource.SourceEmitter
 	watch    *releases.View
-	session  *releases.Session   // of the live format
-	overview *manifests.Overview // of the health format
+	session  *releases.Session  // of the live format
+	overview *releases.Overview // of the health format
 	scopes   int
 	sent     map[releases.Key]releases.Release
 	// body is the live state as it was last sent.

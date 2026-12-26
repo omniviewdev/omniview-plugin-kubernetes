@@ -308,8 +308,37 @@ func (r *Reader) Check(ctx context.Context, rows []Row, wide bool) (health map[K
 	return manifests.Check(ctx, r.from, wide, sets)
 }
 
+// Overview is the health of the releases of some scopes.
+type Overview struct {
+	*manifests.Overview
+	reader *Reader
+}
+
+func (o *Overview) Close() {
+	o.reader.mu.Lock()
+	delete(o.reader.overviews, o)
+	o.reader.mu.Unlock()
+	o.Overview.Close()
+}
+
+// LookAgain has every open list ask again for a health that was refused.
+func (r *Reader) LookAgain() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for o := range r.overviews {
+		o.Recheck()
+	}
+}
+
 // OpenOverview follows the health of the releases of some scopes.
-func (r *Reader) OpenOverview(ctx context.Context, scopes []Scope, poke func()) *manifests.Overview {
+func (r *Reader) OpenOverview(ctx context.Context, scopes []Scope, poke func()) *Overview {
 	wide := slices.ContainsFunc(scopes, func(s Scope) bool { return s.Namespace == "" })
-	return manifests.OpenOverview(ctx, r.from, wide, r.pause, poke)
+	o := &Overview{manifests.OpenOverview(ctx, r.from, wide, r.pause, poke), r}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.overviews == nil {
+		r.overviews = make(map[*Overview]struct{})
+	}
+	r.overviews[o] = struct{}{}
+	return o
 }
