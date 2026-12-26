@@ -29,8 +29,8 @@ export type LiveDiff = {
   readonly revision: number; readonly at: string; readonly counts: { readonly [state in 'same' | LiveObject['state'] | 'untried']: number };
   /** The objects to look at, the troubled ones first. */
   readonly objects: readonly LiveObject[]; readonly more: number;
-  /** What the dry run of the rollback said: `held` are the programs that the API server refused it for, and `repair` whether it would change an object. Absent: it did not say of each one. The rest is what the cluster itself changed, which is nobody's change. */
-  readonly held: readonly string[]; readonly repair?: 'changes' | 'nothing' | undefined;
+  /** What the dry run of the rollback said: `held` are the programs that the API server refused it for, and `repair` whether it would change an object, or only a number that an autoscaler sets again. Absent: it did not say of each one. The rest is what the cluster itself changed, which is nobody's change. */
+  readonly held: readonly string[]; readonly repair?: 'changes' | 'nothing' | 'scaled' | undefined;
   readonly byCluster: number; readonly cluster: readonly { readonly id: ObjectId; readonly places: readonly LivePlace[] }[];
 };
 /** A comparison that a person asked for. The last answer stays while another one is made. */
@@ -86,7 +86,7 @@ export function LiveCard({ live: { revision, diff, making, refused, again }, fac
   const past = facts.deployed?.number !== revision;
   const stuck = diff?.held.length ? `Owned by ${[...new Set(diff.held.map(writerWord))].join(', ')}` : diff?.objects.some(({ dry }) => dry === 'refused' || dry === 'owned') ? 'Dry run refused' : undefined;
   // Only Helm's own dry run knows it. Where it did not say so, the way to the review stays open, and that says it.
-  const nothing = diff?.repair === 'nothing' ? 'Rollback changes nothing here' : undefined;
+  const nothing = diff?.repair === 'nothing' ? 'Rollback changes nothing here' : diff?.repair === 'scaled' ? 'Autoscaler sets the replicas' : undefined;
   return <SectionCard title={past ? `${rev(revision)}, no longer deployed` : `${rev(revision)} vs live`} meta={diff && [said, `${age(diff.at, now)} ago`].filter(Boolean).join(' · ')}
     actions={<>{needs.length > 0 && <CopyRequest copy={act.copy} text={accessRequest(connection.label, needs.join(', '), `Without it nobody can say whether ${release.name} is as it was installed.`)} />}
       {diff && diff.byCluster > 0 && <Button size="row" variant="ghost" icon={all ? 'chevron-up' : 'chevron-down'} aria-expanded={all} onClick={() => { showAll(!all); }}>{`${diff.byCluster} by the cluster`}</Button>}

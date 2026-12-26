@@ -851,6 +851,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if o.is == nil || o.target == nil {
 			continue
 		}
+		o.scaled = scalers.after(o, afters[i])
 		o.fields = manifests.NewThreeList(maxObjectFields, &left)
 		manifests.Masker{}.CompareThree(&o.fields, o.Object, o.before, w.own(o.target, o.is), afters[i])
 		// What storing the deployed revision again changes was changed in the cluster, also where it only had more.
@@ -1494,6 +1495,9 @@ func (o *Operations) keep(w *work) (*plan, map[string]any) {
 		}
 		if len(it.stays.Fields)+it.stays.More != 0 {
 			objects[i].(map[string]any)["stays"], objects[i].(map[string]any)["moreStays"] = it.stays.Roots(), int64(it.stays.More)
+		}
+		if it.scaled != "" {
+			objects[i].(map[string]any)["scaled"] = it.scaled
 		}
 		if it.Kind == definition { // Every object of the kind goes with it.
 			from := it.is

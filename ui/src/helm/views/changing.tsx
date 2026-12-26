@@ -84,13 +84,13 @@ function Step({ field }: { readonly field: PlannedField }) {
   const { path, change, after } = field, from = startOf(field);
   if (leaves(field)) return <span className={styles.object}><Badge status="attention" label="Not removed" focusable={false} /><span {...tip(field.live?.text ?? '')}>{stepText(field)}</span>{field.live?.masked && !field.whole && <Masked label="Value withheld" />}</span>;
   if (change !== 'changes' || from?.masked || after?.masked) return change === 'changes' ? <Masked label="Changed, value withheld" /> : change === 'drift' && from?.masked ? <Masked label="Kept, value withheld" /> : <Text tone="muted">{stepText(field)}</Text>;
-  if (!isImage(path) || !from?.text || !after?.text) return <span className={styles.code}><Moved from={from} to={after} /></span>;
+  if (!isImage(path) || !from?.text || !after?.text) return <><span className={styles.code}><Moved from={from} to={after} /></span>{field.scaled && <Chip size="small" tone="warning" tip={field.scaled === 'sets' ? 'The autoscaler sets its own number again' : 'This change deletes the autoscaler, so the new number stays'}>{field.scaled === 'sets' ? `Autoscaler has ${textOf(field.live)}` : 'Autoscaler deleted'}</Chip>}</>;
   const [old, next] = imagesOf(from.text, after.text);
   return <span className={styles.images} {...tip(`${from.text} → ${after.text}`)}><ImageName>{old}</ImageName><span>→</span><ImageName>{next}</ImageName></span>;
 }
 
 /** The steps are what a person came for, so the names give way before them. In px: a character of the code font, and the inset. */
-const stepWidth = (rows: readonly Row[]) => Math.min(320, Math.max(136, ...rows.map(({ field }) => field ? stepText(field).length * 7.4 + (field.change === 'stays' || field.whole ? 52 : 28) : 0)));
+const stepWidth = (rows: readonly Row[]) => Math.min(320, Math.max(136, ...rows.map(({ field }) => field ? stepText(field).length * 7.4 + (field.change === 'stays' || field.whole ? 52 : field.scaled ? 160 : 28) : 0)));
 
 /** Others made it, and it stays so. */
 const leaves = (field: PlannedField | undefined) => field !== undefined && (field.change === 'stays' || (field.change === 'drift' && field.whole === true));

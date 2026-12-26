@@ -15,6 +15,8 @@ import (
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/kube"
 	release "helm.sh/helm/v4/pkg/release/v1"
+	scaling "k8s.io/api/autoscaling/v2"
+	core "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -110,6 +112,8 @@ func (o *Operations) CompareLive(ctx context.Context, from host.Connection, key 
 const (
 	repairChanges = "changes"
 	repairNothing = "nothing"
+	// repairScaled: it only writes a number of Pods that an autoscaler sets again.
+	repairScaled = "scaled"
 )
 
 // does answers what the dry run of the rollback said of one object, or nothing when there was none.
@@ -119,6 +123,8 @@ func (c *compared) does() string {
 		return ""
 	case equal(c.after, c.now):
 		return repairNothing
+	case c.scaled && equal(numbered(c.after, nil), numbered(c.now, nil)):
+		return repairScaled
 	}
 	return repairChanges
 }
@@ -126,17 +132,19 @@ func (c *compared) does() string {
 // repairs answers the same of all objects. One that is as the server makes it of the manifest needs no dry run. With another newest
 // revision the rollback also deletes what only that one has, so it is never known to do nothing.
 func (w *work) repairs(all []*compared) string {
-	known := w.headMark.revision == w.To
+	known, sum := w.headMark.revision == w.To, repairNothing
 	for _, c := range all {
 		switch does := c.does(); {
 		case does == repairChanges:
 			return does
+		case does == repairScaled:
+			sum = does
 		case does == "" && (c.state != asStored || c.dry != "" || c.now == nil):
 			known = false
 		}
 	}
 	if known {
-		return repairNothing
+		return sum
 	}
 	return ""
 }
@@ -369,7 +377,16 @@ func (w *work) replaced(c *compared, live map[string]any) (map[string]any, error
 type scalers struct {
 	w    *work
 	mu   sync.Mutex
-	seen map[string]func() map[string]bool
+	seen map[string]func() []scaler
+}
+
+// scaler is an autoscaler, and the object that it names.
+type scaler struct {
+	name, scales string
+	// works says that it sets a number now, and can go up again after another one was written.
+	works bool
+	// most is the largest number that it sets.
+	most int64
 }
 
 // staysOf finds what a repair leaves of an object: what is there after it that Helm never stored, by the dry run of the repair
@@ -386,40 +403,153 @@ func (w *work) staysOf(o *object, stated map[string]any, by *scalers) {
 	o.beside = c
 }
 
+// scale says whether an autoscaler set the number of Pods of an object that has another one than was stated. Kubernetes turns an
+// autoscaler off where the number is 0.
 func (s *scalers) scale(c *compared, is map[string]any) bool {
-	now, _, _ := unstructured.NestedFieldNoCopy(is, "spec", "replicas")
-	asked, _, _ := unstructured.NestedFieldNoCopy(c.stated, "spec", "replicas")
-	if now == nil || reflect.DeepEqual(now, asked) {
-		return false
-	}
-	s.mu.Lock()
-	if s.seen == nil {
-		s.seen = make(map[string]func() map[string]bool)
-	}
-	read := s.seen[c.Namespace]
-	if read == nil {
-		read = sync.OnceValue(func() map[string]bool { return s.read(c.Namespace) })
-		s.seen[c.Namespace] = read
-	}
-	s.mu.Unlock()
-	kind := c.info.Mapping.GroupVersionKind
-	return read()[kind.Group+"/"+kind.Kind+"/"+c.Name]
+	now, stated := replicasIn(is), replicasIn(c.stated)
+	return above(now) && (stated == nil || above(stated)) && !reflect.DeepEqual(now, stated) && scalerOf(s.of(c.info.Namespace), scaleTarget(c.info)).works
 }
 
-// read answers what the autoscalers of a namespace scale. Without an answer the number of Pods is a difference like any other.
-func (s *scalers) read(namespace string) map[string]bool {
+// What an autoscaler does with the number of Pods that a plan writes over its own.
+const (
+	scalerSets    = "sets"    // It sets its own again.
+	scalerDeleted = "deleted" // The change takes it away, so the written one stays.
+)
+
+// after says what becomes of the number of an object that the plan writes, or nothing where no autoscaler is known to have set it.
+// Such a number is a change like any other.
+func (s *scalers) after(o *object, will map[string]any) string {
+	live, next := replicasIn(o.is), replicasIn(will)
+	if !above(live) || reflect.DeepEqual(live, next) {
+		return ""
+	}
+	target := scaleTarget(o.target)
+	now := scalerOf(s.of(o.target.Namespace), target)
+	if !now.works {
+		return ""
+	}
+	later, deleted := s.planned(o.target.Namespace, now.name)
+	switch then := scalerOf(later, target); {
+	case then.works && above(next) && numberIn(live) <= then.most:
+		return scalerSets
+	case deleted && !slices.ContainsFunc(later, func(it scaler) bool { return it.scales == target }):
+		return scalerDeleted
+	}
+	return ""
+}
+
+// planned are the autoscalers of a namespace after the change, and whether it deletes the named one.
+func (s *scalers) planned(namespace, name string) (later []scaler, deleted bool) {
+	later = slices.Clone(s.of(namespace))
+	for _, o := range s.w.objects {
+		if o.Kind != "HorizontalPodAutoscaler" || groupOf(o.APIVersion) != "autoscaling" || o.Namespace != namespace {
+			continue
+		}
+		i := slices.IndexFunc(later, func(it scaler) bool { return it.name == o.Name })
+		switch {
+		case o.action == remove:
+			if deleted = deleted || o.Name == name; i >= 0 {
+				later = slices.Delete(later, i, i+1)
+			}
+		case o.target == nil || o.after == nil:
+		case i >= 0:
+			most, _, _ := unstructured.NestedFieldNoCopy(o.after, "spec", "maxReplicas")
+			later[i].scales, later[i].most = targetIn(o.after), numberIn(most)
+			later[i].works = later[i].works && !paused(o.after)
+		default:
+			later = append(later, scaler{name: o.Name, scales: targetIn(o.after)}) // Nobody knows yet whether it will work.
+		}
+	}
+	return later, deleted
+}
+
+// scalerOf answers the autoscaler of an object. Kubernetes stops scaling where there is more than one.
+func scalerOf(all []scaler, target string) (found scaler) {
+	for _, it := range all {
+		if it.scales != target {
+			continue
+		}
+		if found.scales != "" {
+			return scaler{}
+		}
+		found = it
+	}
+	return found
+}
+
+func scaleTarget(info *resource.Info) string {
+	kind := info.Mapping.GroupVersionKind
+	return kind.Group + "/" + kind.Kind + "/" + info.Name
+}
+
+func groupOf(version string) string {
+	group, _, ok := strings.Cut(version, "/")
+	if !ok {
+		return ""
+	}
+	return group
+}
+
+// targetIn is the object that an autoscaler scales.
+func targetIn(fields map[string]any) string {
+	ref, _, _ := unstructured.NestedMap(fields, "spec", "scaleTargetRef")
+	version, _ := ref["apiVersion"].(string)
+	kind, _ := ref["kind"].(string)
+	name, _ := ref["name"].(string)
+	return groupOf(version) + "/" + kind + "/" + name
+}
+
+func paused(fields map[string]any) bool {
+	policy, _, _ := unstructured.NestedString(fields, "spec", "behavior", "scaleUp", "selectPolicy")
+	return policy == string(scaling.DisabledPolicySelect)
+}
+
+func replicasIn(object map[string]any) any {
+	number, _, _ := unstructured.NestedFieldNoCopy(object, "spec", "replicas")
+	return number
+}
+
+func above(number any) bool { return numberIn(number) > 0 }
+
+func numberIn(value any) int64 {
+	n, _ := value.(json.Number) // As the objects of a manifest and of the cluster are read.
+	count, _ := n.Int64()
+	return count
+}
+
+func (s *scalers) of(namespace string) []scaler {
+	s.mu.Lock()
+	if s.seen == nil {
+		s.seen = make(map[string]func() []scaler)
+	}
+	read := s.seen[namespace]
+	if read == nil {
+		read = sync.OnceValue(func() []scaler { return s.read(namespace) })
+		s.seen[namespace] = read
+	}
+	s.mu.Unlock()
+	return read()
+}
+
+// read answers the autoscalers of a namespace. Without all of them the number of Pods is a difference like any other.
+func (s *scalers) read(namespace string) []scaler {
 	client, err := autoscaling.NewForConfigAndClient(s.w.reads.config, s.w.reads.client)
 	if err != nil {
 		return nil
 	}
 	found, err := client.HorizontalPodAutoscalers(namespace).List(s.w.ctx, metav1.ListOptions{Limit: maxScalers})
-	if err != nil {
+	if err != nil || found.Continue != "" {
 		return nil
 	}
-	out := make(map[string]bool, len(found.Items))
+	out := make([]scaler, 0, len(found.Items))
 	for _, it := range found.Items {
-		group, _, _ := strings.Cut(it.Spec.ScaleTargetRef.APIVersion, "/")
-		out[group+"/"+it.Spec.ScaleTargetRef.Kind+"/"+it.Spec.ScaleTargetRef.Name] = true
+		ref := it.Spec.ScaleTargetRef
+		off := slices.ContainsFunc(it.Status.Conditions, func(c scaling.HorizontalPodAutoscalerCondition) bool {
+			return (c.Type == scaling.ScalingActive || c.Type == scaling.AbleToScale) && c.Status == core.ConditionFalse
+		})
+		up := it.Spec.Behavior
+		stops := up != nil && up.ScaleUp != nil && up.ScaleUp.SelectPolicy != nil && *up.ScaleUp.SelectPolicy == scaling.DisabledPolicySelect
+		out = append(out, scaler{name: it.Name, scales: groupOf(ref.APIVersion) + "/" + ref.Kind + "/" + ref.Name, works: !off && !stops, most: int64(it.Spec.MaxReplicas)})
 	}
 	return out
 }
@@ -438,7 +568,7 @@ func (c *compared) aggregates(is map[string]any) {
 // settle puts the number of an autoscaler into each state of an object whose fields are not told, where nothing else could tell it
 // from a change by a person. It counts as the work of the cluster.
 func (c *compared) settle() {
-	now, _, _ := unstructured.NestedFieldNoCopy(c.is, "spec", "replicas")
+	now := replicasIn(c.is)
 	if !c.scaled || now == nil || manifests.Typed(c.Object) {
 		return
 	}
@@ -446,14 +576,23 @@ func (c *compared) settle() {
 		if *side == nil {
 			continue
 		}
-		spec, _ := (*side)["spec"].(map[string]any)
-		*side, spec = maps.Clone(*side), maps.Clone(spec)
-		if spec == nil {
-			spec = make(map[string]any)
-		}
-		spec["replicas"], (*side)["spec"] = now, spec
+		*side = numbered(*side, now)
 	}
 	c.fields.ByCluster = append(c.fields.ByCluster, manifests.ThreeField{Path: "spec.replicas", Change: manifests.Drift, Hidden: true})
+}
+
+// numbered is an object with another number of Pods, or with none.
+func numbered(object map[string]any, number any) map[string]any {
+	out := maps.Clone(object)
+	spec, _ := out["spec"].(map[string]any)
+	if spec = maps.Clone(spec); spec == nil {
+		spec = make(map[string]any)
+	}
+	out["spec"] = spec
+	if spec["replicas"] = number; number == nil {
+		delete(spec, "replicas")
+	}
+	return out
 }
 
 // byCluster says whether the cluster itself writes a place of this object.

@@ -67,6 +67,8 @@ type object struct {
 	before map[string]any
 	// unseen says that a repair of it could not be tried, and that it is not as the manifest states it.
 	unseen bool
+	// scaled says what an autoscaler does with the number of Pods that this writes over its own.
+	scaled string
 	// beside is what a repair looks at to say what it leaves, and stays is that.
 	beside *compared
 	stays  manifests.ThreeList

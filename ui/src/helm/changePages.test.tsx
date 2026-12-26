@@ -253,6 +253,13 @@ describe('the comparison with the cluster', () => {
     expect(document.querySelector('[aria-label="Not recorded"]')).not.toBeNull();
   });
 
+  it('leads to no review for a number that the autoscaler sets again', async () => {
+    answerPlans(diff({ repair: 'scaled', counts: { ...counts, differs: 1 }, objects: [object('Widget', 'differs', { fields: [place('*', undefined, undefined, { change: 'drift', whole: true, hidden: true })] })] }));
+    await open('history');
+    await press('Compare r7 with live');
+    expect(document.body.innerHTML).toContain('Autoscaler sets the replicas');
+  });
+
   it.each(['changes', ''])('leads to the review when the dry run says %o of what was only added', async repair => {
     answerPlans(diff({ repair, counts: { ...counts, differs: 1 }, objects: [object('NetworkPolicy', 'differs', { fields: [place('*', undefined, undefined, { change: 'drift', whole: true, hidden: true })] })] }));
     const { opened } = await open('history');
@@ -515,6 +522,15 @@ describe('the review', () => {
     expect(said()).toContain('Stayscontainers[debug] and data.more');
     await press('Open Deployment checkout');
     expect(opened).toMatchObject([{ page: 'deployment' }]);
+  });
+
+  it.each([['sets', 'Autoscaler has 2'], ['deleted', 'Autoscaler deleted'], [undefined, undefined]])('says at the number of Pods what becomes of the autoscaler: %s', async (scaled, word) => {
+    fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
+    const own = { ...answers.plan().head, status: 'deployed' }, plan = answers.plan({ head: own, deployed: own, target: own });
+    answerPlans({ ...plan, objects: [{ ...plan.objects[0], scaled, moreFields: 0, fields: [{ path: 'spec.replicas', change: 'changes', stored: '1', live: '2', after: '1', hidden: false }, { path: 'spec.paused', change: 'changes', stored: 'a', live: 'b', after: 'c', hidden: false }] }] });
+    await show('helm-rollback', { to: 'r7' });
+    expect(said()).toContain('spec.paused');
+    expect(said().match(/Autoscaler (has \d|deleted)/g) ?? []).toEqual(word ? [word] : []);
   });
 
   it('names a custom object that a repair leaves as somebody changed it', async () => {

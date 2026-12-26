@@ -442,6 +442,89 @@ func TestOnlyTheDryRunSaysWhatARepairDoes(t *testing.T) {
 	}
 }
 
+// Helm writes the number of the manifest over the one of an autoscaler, which sets its own again. That is said only of one that is at
+// work, before the change and after it. Everywhere else the number is a change like any other.
+func TestAnAutoscalerSetsItsNumberAgain(t *testing.T) {
+	const (
+		scaler = `apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata: {name: web}
+spec: {minReplicas: 3, maxReplicas: 9, scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}}
+---
+`
+		scalerAt = "/apis/autoscaling/v2/namespaces/shop/horizontalpodautoscalers/web"
+	)
+	two, none := deployment("nginx:1", "web", 2), deployment("nginx:1", "web", 0)
+	bare := strings.Replace(two, "replicas: 2", "minReadySeconds: 0", 1)
+	renamed, other := strings.Replace(scaler, "metadata: {name: web}", "metadata: {name: new}", 1), strings.Replace(scaler, "Deployment, name: web", "Deployment, name: api", 1)
+	lower := strings.Replace(scaler, "maxReplicas: 9", "maxReplicas: 3", 1)
+	paused := strings.Replace(scaler, "spec: {", "spec: {behavior: {scaleUp: {selectPolicy: Disabled}}, ", 1)
+	for name, c := range map[string]struct {
+		one, two string
+		live     int
+		change   func(lab)
+		// back is what is said of a rollback to the revision before, and repair what a repair would do.
+		back, repair string
+	}{
+		"at work":                            {one: scaler + two, two: scaler + two, live: 7, back: scalerSets, repair: repairScaled},
+		"the manifest states none":           {one: scaler + bare, two: scaler + bare, live: 7, repair: repairNothing},
+		"somebody set 0":                     {one: scaler + two, two: scaler + two, live: 0, repair: repairChanges},
+		"the manifest states 0":              {one: scaler + none, two: scaler + none, live: 7, repair: repairChanges},
+		"the change deletes it":              {one: two, two: scaler + two, live: 7, back: scalerDeleted, repair: repairScaled},
+		"the change gives it another name":   {one: renamed + two, two: scaler + two, live: 7, repair: repairScaled},
+		"the change gives it another target": {one: other + two, two: scaler + two, live: 7, repair: repairScaled},
+		"the change pauses it":               {one: paused + two, two: scaler + two, live: 7, repair: repairScaled},
+		"paused":                             {one: paused + two, two: paused + two, live: 7, repair: repairChanges},
+		"the change limits it to fewer":      {one: lower + two, two: scaler + two, live: 7, repair: repairScaled},
+		"not able to scale": {one: scaler + two, two: scaler + two, live: 7, repair: repairChanges, change: func(l lab) {
+			l.put(scalerAt, func(o map[string]any) {
+				o["status"] = map[string]any{"conditions": []any{map[string]any{"type": "AbleToScale", "status": "False"}}}
+			})
+		}},
+		"without metrics": {one: scaler + two, two: scaler + two, live: 7, repair: repairChanges, change: func(l lab) {
+			l.put(scalerAt, func(o map[string]any) {
+				o["status"] = map[string]any{"conditions": []any{map[string]any{"type": "ScalingActive", "status": "False"}}}
+			})
+		}},
+		"two of them": {one: scaler + two, two: scaler + two, live: 7, repair: repairChanges, change: func(l lab) {
+			l.put(strings.TrimSuffix(scalerAt, "web")+"more", func(o map[string]any) {
+				o["apiVersion"], o["kind"], metadataOf(o)["name"] = "autoscaling/v2", "HorizontalPodAutoscaler", "more"
+				o["spec"] = map[string]any{"maxReplicas": 9, "scaleTargetRef": map[string]any{"apiVersion": "apps/v1", "kind": "Deployment", "name": "web"}}
+			})
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := lab{newAPI(t), New()}
+			l.record(1, common.StatusSuperseded, c.one)
+			l.record(2, common.StatusDeployed, c.two)
+			l.install(c.two)
+			l.put("/apis/apps/v1/namespaces/shop/deployments/web", func(o map[string]any) { o["spec"].(map[string]any)["replicas"] = c.live })
+			if c.change != nil {
+				c.change(l)
+			}
+			l.reset()
+			answer, _ := l.beside(2)
+			o := options()
+			o.To = 1
+			p, err := l.Plan(t.Context(), l.api, shop, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var back any = ""
+			for _, it := range p["objects"].([]any) {
+				if object := it.(map[string]any); object["scaled"] != nil {
+					back = object["name"].(string) + " " + object["scaled"].(string)
+				}
+			}
+			want := ""
+			if c.back != "" {
+				want = "web " + c.back
+			}
+			expect(t, []any{answer["repair"], back}, []any{c.repair, want})
+		})
+	}
+}
+
 // A controller that writes its status between the read and the question makes the version old. That is no reason not to know.
 func TestAnObjectThatIsWrittenWhileItIsComparedIsKnown(t *testing.T) {
 	path := "/apis/apps/v1/namespaces/shop/deployments/web"

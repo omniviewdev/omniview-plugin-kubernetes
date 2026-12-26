@@ -73,7 +73,7 @@ type Planned = {
 };
 
 /** What happens to one field. `drift`: it differs from what Helm stored, and the change leaves it so. `order`: the same items in another order, and no side is told. `stays`: somebody added it and Helm never stored it, so a repair leaves it; `root` is what was added, such as a whole container. */
-export type PlannedField = { readonly path: string; readonly change: 'changes' | 'drift' | 'order' | 'stays'; readonly root?: string | undefined; /** A group of fields of which nothing but the difference is told. */ readonly whole?: boolean | undefined; readonly stored?: Shown | undefined; readonly live?: Shown | undefined; readonly after?: Shown | undefined };
+export type PlannedField = { readonly path: string; readonly change: 'changes' | 'drift' | 'order' | 'stays'; readonly root?: string | undefined; /** An autoscaler set the number that is live. It sets its own again after this, or the change deletes it. */ readonly scaled?: 'sets' | 'deleted' | undefined; /** A group of fields of which nothing but the difference is told. */ readonly whole?: boolean | undefined; readonly stored?: Shown | undefined; readonly live?: Shown | undefined; readonly after?: Shown | undefined };
 /** `exists`: an install would make it, and it is there already. `notOurs`: an uninstall leaves it, because it belongs to something else. */
 export type PlannedAction = 'create' | 'change' | 'same' | 'delete' | 'keep' | 'gone' | 'exists' | 'notOurs' | 'unknown';
 export type PlannedObject = {
