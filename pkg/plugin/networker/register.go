@@ -331,6 +331,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 			return f.forwardToPod(ctx, log, clients, pctx.Connection, namespace, podName, opts.Options.LocalPort, remotePort, ready)
 		})
 	loop.reach = func(ctx context.Context) bool { return reachable(ctx, clients.RestConfig) }
+	loop.signsIn = clients.RestConfig.ExecProvider != nil
 	// The pod was found, so the login works.
 	logins.worked(pctx.Connection.ID)
 	return loop.start(ctx, podName), nil
@@ -349,7 +350,7 @@ func reconnectPort(ctx context.Context, clientset kubernetes.Interface, namespac
 	}
 	port, err := portOnPod(pod, target)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", err, portforward.ErrLostConnectionToPod)
+		return 0, fmt.Errorf("%w: %w: %w", errPortNotOnPod, err, portforward.ErrLostConnectionToPod)
 	}
 	return port, nil
 }

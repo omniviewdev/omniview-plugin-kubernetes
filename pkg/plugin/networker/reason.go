@@ -14,6 +14,7 @@ var endCodes = map[forwardEnd]networker.ReasonCode{
 	errWorkloadDeleted:  networker.ReasonTargetDeleted,
 	errJobFinished:      networker.ReasonTargetFinished,
 	errPortNotInService: networker.ReasonPortRemoved,
+	errPortNotOnPod:     networker.ReasonPortRemoved,
 	errNoPodForLong:     networker.ReasonTargetNotRunning,
 	errLoginFailed:      networker.ReasonLoginFailed,
 	errUnreachable:      networker.ReasonUnreachable,
