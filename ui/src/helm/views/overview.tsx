@@ -5,11 +5,13 @@ import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { CredentialsCard } from './credentials';
 import { changeRows } from './differences';
-import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps } from './facts';
+import { givingWay, useWidth } from './collection';
+import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
 import { newIn, waysOut } from './wayOut';
+import { usageColumns, usageLine } from './usage';
 import { accessRequest, age, amount, clock, hookFace, makerWord, rev, statusProps, when, writeRequest } from './words';
 
 /** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. `note`: what Helm itself says of the operation. */
@@ -57,8 +59,21 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
 /** The room of the longest state. The name of a Pod gives way before a column goes out of sight, so an unusual state is cut before that. */
 const podWidth = (pods: readonly Member[]) => Math.min(164, Math.max(100, ...pods.map(pod => 40 + 7 * podStatus(pod).label.length)));
 /** The Pods that were found, or what is known of there being none. While nobody looked, the resources that Helm stored stand alone. */
+/** The name of a Pod keeps this much. */
+const NAMED = 180, UNNAMED = 150;
+/** With what the Pods use there is not always room for the rest. The revision goes first where all have the same, then the age, and the use itself before the state is cut. */
+function PodTable({ pods, columns, usage, mixed }: { readonly pods: readonly Member[]; readonly columns: readonly DataTableColumn<Member>[]; readonly usage: Usage | undefined; readonly mixed: boolean }) {
+  const [frame, width] = useWidth();
+  const shown = useMemo(() => {
+    if (!usage) return columns;
+    const all = columns.flatMap(column => column.id === 'age' ? [...usageColumns(usage), column] : [column]);
+    const gone = givingWay(all, [...(mixed ? [] : ['revision']), 'age', 'cpu', 'memory'], undefined, width === undefined ? undefined : width - (NAMED - UNNAMED));
+    return all.filter(({ id }) => !gone.includes(id === 'memory' ? 'cpu' : id));
+  }, [columns, mixed, usage, width]);
+  return <div ref={frame}><DataTable label="Pods" rows={pods} columns={shown} getRowKey={pod => pod.id} maxHeight={186} /></div>;
+}
 function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { members, now, health, pods: looked } = facts;
+  const { members, now, health, pods: looked, usage } = facts;
   const pods = useMemo(() => bySeverity(members.filter(runsPod)), [members]);
   const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
   // A Pod that says the name of its workload needs no column for it.
@@ -71,10 +86,11 @@ function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act:
     ...(templated ? [{ id: 'revision', header: 'Rev.', fit: 'fixed', width: 56, cell: pod => { const template = templateOf(pod, byId); return template ? rev(template) : ''; } } satisfies DataTableColumn<Member>] : []),
     { id: 'age', header: 'Age', fit: 'fixed', width: 66, align: 'end', cell: pod => { const at = valueOf(pod.live)?.created; return at ? <Age at={at} now={now} /> : ''; } },
   ], [act, byId, now, placed, pods, templated]);
+  const mixed = new Set(pods.map(pod => templateOf(pod, byId))).size > 1;
   const read = valueOf(looked);
-  if (pods.length) return <SectionCard title="Pods" count={read?.total ?? pods.length} meta={[read?.more ? `${amount(pods.length)} listed` : '', read?.ended ? `${amount(read.ended)} ended` : ''].filter(Boolean).join(' · ') || undefined}
+  if (pods.length) return <SectionCard title="Pods" count={read?.total ?? pods.length} meta={[usage && usageLine(usage, read?.total ?? pods.length), read?.more && !usage?.together ? `${amount(pods.length)} listed` : '', read?.ended ? `${amount(read.ended)} ended` : ''].filter(Boolean).join(' · ') || undefined}
     actions={read?.gap && <><Unknown word why={whyNot(read.gap)} />{read.gap.state === 'denied' && <CopyRequest copy={act.copy} text={accessRequest(facts.connection.label, read.gap.needs, 'It shows every Pod of the release.')} />}</>}>
-    <DataTable label="Pods" rows={pods} columns={columns} getRowKey={pod => pod.id} maxHeight={186} />
+    <PodTable pods={pods} columns={columns} usage={usage} mixed={mixed} />
   </SectionCard>;
   if (looked.state === 'denied' && health.state !== 'denied') return <Unread title="Pods" why={whyNot(looked)}>
     <CopyRequest copy={act.copy} text={accessRequest(facts.connection.label, looked.needs, 'It shows why the release is not ready.')} /></Unread>;

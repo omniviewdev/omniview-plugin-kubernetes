@@ -73,6 +73,16 @@ export const idOf = ({ group, kind, namespace = '', name }: ObjectRef): ObjectId
 
 /** One fact of an object in the words of its kind: `Minimum` `2`, `Address` `Assigned`. */
 type Fact = { readonly label: string; readonly value: string; readonly mono?: boolean | undefined };
+export type Amounts = { readonly cpu?: number | undefined; readonly memory?: number | undefined };
+/** One value of now: it is on its way, or there is none and why. */
+export type Used = { readonly state: 'pending' } | { readonly state: 'none'; readonly reason: string } | { readonly state: 'value'; readonly value: number; /** When it was read, where that is long ago. */ readonly age?: string | undefined };
+/** What the Pods of a release use now. It is there only where something measures them. */
+export type Usage = {
+  readonly of: (pod: ObjectId) => { readonly cpu: Used; readonly memory: Used } | undefined;
+  /** What the measured ones use together, and how many of all they are. */
+  readonly together?: { readonly cpu: number; readonly memory: number; readonly pods: number } | undefined;
+  readonly format: (amount: number, of: keyof Amounts) => string;
+};
 export type LiveObject = {
   /** The role `info` is a fact without a verdict, such as `ClusterIP · 8443`. */
   readonly state: Face;
@@ -92,6 +102,8 @@ export type LiveObject = {
     readonly ready: boolean; readonly node?: string | undefined; readonly restarts?: number | undefined;
     /** Needs its own cluster-wide read of nodes, so it is often missing. */
     readonly zone?: string | undefined;
+    /** What bounds its CPU in cores and its memory in bytes, where every container says it. */
+    readonly requests?: Amounts | undefined; readonly limits?: Amounts | undefined;
   } | undefined;
   /** Of a Service: how many Pods stand behind it, and how many of them it offers no traffic. */
   readonly endpoints?: { readonly ready: number; readonly notReady: number } | undefined;
@@ -242,6 +254,7 @@ export type ReleaseFacts = {
   readonly neighbours: readonly Neighbour[];
   /** Where nobody knows what routes to the Services, or which Pods stand behind them, when the rest is known. */
   readonly routes: readonly Gap[]; readonly services: readonly Gap[];
+  readonly usage?: Usage | undefined;
   readonly drift: readonly { readonly object: ObjectId; readonly path: string; readonly stored: Shown; readonly live: Shown }[];
   readonly manager: Known<Manager>;
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */
