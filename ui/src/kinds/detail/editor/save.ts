@@ -29,6 +29,10 @@ export type SaveState = { readonly uid: string | undefined } & (
     readonly conflicts?: readonly Conflict[];
     /** The live object holds the draft's changes: the person may drop the draft and read it. */
     readonly offersStored?: true;
+    /** The line is the reason alone: its mark says what became of the save. */
+    readonly bare?: true;
+    /** Refused because the object changed: the person may compare, or save theirs over it. */
+    readonly moved?: true;
   }
 );
 
@@ -53,11 +57,11 @@ function keptBy(outcome: Exclude<ActionOutcome, { readonly status: 'ok' }> | nul
       // `message` is the host's public sentence: it names what it refused, such as a field the server owns.
       switch (outcome.code) {
         case 'CONFLICT':
-          return kept(uid, `${kind} changed`, `The ${kind} changed since it was read. Your draft is kept.`, 'status-warning', 'It changed since it was read. Nothing was saved.');
+          return { ...kept(uid, `${kind} changed`, 'Changed by someone else. Not saved.'), bare: true, moved: true };
         case 'UNSUPPORTED':
           return kept(uid, 'Saving is not available here', `${outcome.message || 'The host gave no reason.'} Your draft is kept.`, 'status-info', outcome.message || 'The host gave no reason.');
         case 'INVALID_REQUEST': case 'FORBIDDEN': case 'UNAUTHORIZED': case 'NOT_FOUND': case 'RESOURCE_LIMIT':
-          return kept(uid, 'Save failed', `${outcome.message || 'Not saved.'} Your draft is kept.`, 'status-error', outcome.message || 'Not saved.');
+          return { ...kept(uid, 'Save failed', outcome.message || 'Not saved.', 'status-error'), bare: true };
         default:
           return unconfirmed(uid);
       }

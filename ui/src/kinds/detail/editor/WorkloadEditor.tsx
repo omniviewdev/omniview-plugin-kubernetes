@@ -34,7 +34,7 @@ const VIEWS = [{ value: 'source', label: 'YAML' }, { value: 'review', label: 'Re
 
 type Feedback = { readonly icon: IconName; readonly label: string };
 type Mode = Feedback & { readonly cue: string; readonly detail?: string };
-type Notice = Feedback & { readonly detail: string; readonly brief?: string | undefined };
+type Notice = Feedback & { readonly detail: string; readonly brief?: string | undefined; readonly bare?: true | undefined; readonly moved?: true | undefined };
 
 const LIVE: Mode = { icon: 'activity', label: 'Live source', cue: 'Live' };
 /** The source of a page that does not follow its object (`reread`). */
@@ -64,7 +64,7 @@ function resetProblem(intent: ResetIntent, draft: ResourceDraft | undefined, cur
 }
 
 /** What a person must read to go on, under the editor: why it is only read, a save that did not happen, a check that failed. */
-function Reason({ notice: { icon, label, detail, brief }, actions }: { readonly notice: Notice; readonly actions: ReactNode }) {
+function Reason({ notice: { icon, label, detail, brief, bare }, actions }: { readonly notice: Notice; readonly actions: ReactNode }) {
   const [open, setOpen] = useState(false);
   const short = icon === 'lock' ? detail : line(brief ?? detail);
   return (
@@ -72,7 +72,7 @@ function Reason({ notice: { icon, label, detail, brief }, actions }: { readonly 
       <Warning
         tone={icon === 'status-error' ? 'error' : icon === 'status-warning' ? 'warning' : 'info'}
         icon={icon}
-        title={label}
+        title={bare === true ? undefined : label}
         actions={actions}
         details={short === detail ? undefined : { label: 'More', text: detail, open, onOpenChange: setOpen }}
       >
@@ -456,6 +456,13 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         ) : null}
       </EditorWorkspace>
       {printed === undefined ? null : <Reason notice={printed} actions={saveState?.kind !== 'kept' ? undefined : <>
+        {saveState.moved !== true ? null : <>
+          <Button size="compact" onClick={() => {
+            setView('review');
+            setAgainstLatest(true);
+          }}>Compare</Button>
+          <Button size="compact" disabledReason={saveReason} onClick={save}>Keep mine</Button>
+        </>}
         {saveState.conflicts?.map((conflict) => (
           <Button key={conflict.pointer} size="compact" onClick={() => { keepMine(store, conflict); }}>{`Keep my value: ${conflict.pointer}`}</Button>
         ))}
