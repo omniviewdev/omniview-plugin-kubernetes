@@ -1,0 +1,42 @@
+import { useEffect, useMemo, useState } from 'react';
+
+import { askPlugin, members } from '../helm';
+
+type Input = Readonly<Record<string, string | number>>;
+/** What came of a question. `fault`: the plugin did not answer it. */
+export type Answer<T> = { readonly value?: T | undefined; readonly fault?: string | undefined };
+const PAUSE = 1500;
+const paused = (signal: AbortSignal) => new Promise<void>(go => { const timer = setTimeout(go, PAUSE); signal.addEventListener('abort', () => { clearTimeout(timer); go(); }, { once: true }); });
+const isBusy = (body: unknown) => { const problems = members(body)?.problems; return Array.isArray(problems) && problems.some(problem => members(problem)?.code === 'busy'); };
+
+/** Asks the plugin itself. When others are before it, it asks again until somebody stops it: that is no answer. */
+export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal: AbortSignal): Promise<Answer<T>> {
+  for (;;) {
+    let busy = false, value: T | undefined;
+    const { fault } = await askPlugin(plugin, action, input, body => { busy = isBusy(body); value = busy ? undefined : read(body); return true; }, signal);
+    if (signal.aborted) return {};
+    if (!busy) return { value, fault: fault?.text ?? (value === undefined ? 'Answer not verified' : undefined) };
+    await paused(signal);
+  }
+}
+/** The answer to one question. The one before stays while a person has it asked again (`turn`), and goes with another question. */
+export function useAnswer<T>(plugin: string, action: string, input: Input | undefined, read: (body: unknown) => T | undefined, turn: unknown): Answer<T> & { readonly reading: boolean } {
+  const key = input && JSON.stringify(input), asked = useMemo(() => key ? { key, turn } : undefined, [key, turn]), [held, hold] = useState<{ readonly of: { readonly key: string }; readonly answer: Answer<T> }>();
+  useEffect(() => {
+    if (!asked) return;
+    const controller = new AbortController(), { signal } = controller;
+    void ask(plugin, action, JSON.parse(asked.key) as Input, read, signal).then(answer => { if (!signal.aborted) hold({ of: asked, answer }); });
+    return () => { controller.abort(); };
+  }, [plugin, action, asked, read]);
+  return { ...(held && held.of.key === key ? held.answer : undefined), reading: asked !== undefined && held?.of !== asked };
+}
+/** A number that grows when a person comes back to the window: the settings are in another one. */
+export function useReturns(): number {
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    const again = () => { setTurn(last => last + 1); };
+    window.addEventListener('focus', again);
+    return () => { window.removeEventListener('focus', again); };
+  }, []);
+  return turn;
+}
