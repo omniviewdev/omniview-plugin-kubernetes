@@ -255,6 +255,6 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 	if err != nil {
 		return nil, err
 	}
-	o.tell()
+	o.tell(true)
 	return map[string]any{"revision": int64(p.head.revision), "status": common.StatusFailed.String()}, nil
 }
