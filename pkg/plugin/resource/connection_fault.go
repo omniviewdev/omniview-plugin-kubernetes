@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"net/http/httptrace"
 	"sync/atomic"
 	"time"
@@ -82,6 +83,13 @@ func sentenceOf(failure diag.TransportFailure) string {
 func startFault(err error) error {
 	if err == nil {
 		return nil
+	}
+	var program *kubeauth.NotStarted
+	if errors.As(err, &program) { // no code of a login: there is none that a person could make
+		if program.Missing {
+			return &resourcev2.ResourceOperationError{Code: "NOT_FOUND", Message: program.Name + " not found.", Err: err}
+		}
+		return &resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: program.Name + " can't be run.", Err: err}
 	}
 	if diag.LoginFailed(err) {
 		return &resourcev2.ResourceOperationError{Code: "UNAUTHORIZED", Message: signInAgain, Err: err}
