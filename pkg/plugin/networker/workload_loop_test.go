@@ -66,7 +66,7 @@ func TestTheReconnectLoopOfAWorkloadForwardAsksBeforeItSearchesForItsPodAndBefor
 				})
 			loop.clock = &fakeClock{now: time.Unix(1000, 0)}
 
-			result := loop.start(t.Context(), "pod-a")
+			result := heard(t, loop.start(t.Context(), "pod-a"))
 			err := drain(t, result.ErrCh)
 
 			require.Error(t, err, "the forward ends with the refusal, and does not go on as the kubeconfig's identity")
@@ -143,7 +143,7 @@ func TestAWorkloadForwardReconnectsAcrossARestartThatSignsInAsTheFileAgain(t *te
 		})
 	loop.clock = &fakeClock{now: time.Unix(1000, 0)}
 
-	result := loop.start(t.Context(), "pod-a")
+	result := heard(t, loop.start(t.Context(), "pod-a"))
 
 	require.NoError(t, drain(t, result.ErrCh), "the forward reconnects, and ends when its tunnel closes cleanly")
 	assert.EqualValues(t, 2, tunnels.Load(), "a new tunnel was opened")

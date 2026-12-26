@@ -1,0 +1,127 @@
+package networker
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/tools/portforward"
+
+	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
+)
+
+func TestAnEndHasTheCodeOfWhatHappened(t *testing.T) {
+	pods := schema.GroupResource{Resource: "pods"}
+	raw := errors.New("Get https://10.0.0.1/api: dial tcp 10.0.0.1:443")
+	for name, c := range map[string]struct {
+		err  error
+		want networker.Reason
+	}{
+		"a pod deleted":      {errPodDeleted, networker.ReasonTargetDeleted},
+		"a pod finished":     {fmt.Errorf("tunnel: %w", errPodFinished), networker.ReasonTargetFinished},
+		"a workload deleted": {errWorkloadDeleted, networker.ReasonTargetDeleted},
+		"a job finished":     {errJobFinished, networker.ReasonTargetFinished},
+		"no pod":             {errNoPodForLong, networker.ReasonTargetNotRunning},
+		"no port":            {errPortNotInService, networker.ReasonPortRemoved},
+		"no login":           {errLoginFailed, networker.ReasonLoginFailed},
+		"a login refused":    {apierrors.NewUnauthorized("token of alice"), networker.ReasonLoginFailed},
+		"no cluster":         {errUnreachable, networker.ReasonUnreachable},
+		"no right to read":   {apierrors.NewForbidden(pods, "web", raw), networker.ReasonAccessDenied},
+		"no right to forward": {
+			// client-go keeps the text alone.
+			errors.New(`error upgrading connection: pods "web" is forbidden: User "alice" cannot create resource "pods/portforward" in API group "" in the namespace "ns"`),
+			networker.ReasonAccessDenied,
+		},
+		"no port on a pod": {errPortNotOnPod, networker.ReasonPortRemoved},
+		"scaled to 0":      {errScaledToZero, networker.ReasonTargetScaledToZero},
+		"a tunnel lost":    {fmt.Errorf("tunnel: %w", portforward.ErrLostConnectionToPod), networker.ReasonTunnelLost},
+		"not known":        {raw, networker.ReasonUnspecified},
+	} {
+		t.Run(name, func(t *testing.T) { require.Equal(t, c.want, reasonOf(c.err)) })
+	}
+}
+
+func TestALoopSaysThatItReconnects(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}, {uptime: time.Hour, err: lost()}, {}})
+	away := 0
+	loop.reach = func(context.Context) bool { away++; return away != 3 }
+	loop.signsIn = true
+	lookups(loop, []string{"", "", "starting", "pod-b", "away", "pod-c"})
+	var said []string
+	loop.say = func(update networker.ForwarderUpdate) {
+		said = append(said, fmt.Sprint(update.Reconnecting, " ", update.Reason))
+	}
+	require.NoError(t, loop.run(context.Background(), "pod-a"))
+	none, login := "true TARGET_NOT_RUNNING", "true LOGIN_PENDING"
+	require.Equal(t, []string{
+		"true ", login, none, "true UNREACHABLE", login, "true TARGET_STARTING", "true ", "false ",
+		"true ", login, "true ", login, "true ", "false ",
+	}, said, "each once, and what the first tunnel says of itself is nothing")
+}
+
+func TestALoopSaysThatItsWorkloadIsScaledToZero(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+	lookups(loop, []string{"none"})
+	var said []string
+	loop.say = func(update networker.ForwarderUpdate) {
+		said = append(said, fmt.Sprint(update.Reconnecting, " ", update.Reason))
+	}
+	require.Equal(t, networker.ReasonTargetScaledToZero, reasonOf(loop.run(t.Context(), "pod-a")))
+	require.Equal(t, []string{"true ", "true TARGET_SCALED_TO_ZERO"}, said)
+}
+
+func TestAWorkloadThatRunsOutOfTriesIsNotDeletedWithItsPod(t *testing.T) {
+	onPod := namedPortPod("web-1", "metrics", 9100)
+	_, noPort := reconnectPort(t.Context(), fake.NewClientset(onPod), "ns", "web-1", containerPort{name: "http"})
+	for name, c := range map[string]struct {
+		err  error
+		want networker.Reason
+	}{
+		"its pods are deleted": {errPodDeleted, networker.ReasonTunnelLost},
+		"its pods finish":      {errPodFinished, networker.ReasonTunnelLost},
+		"no pod has the port":  {noPort, networker.ReasonPortRemoved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &fakeClock{now: time.Unix(1000, 0)}
+			loop, _ := newTestLoop(clock, slices.Repeat([]tunnelStep{{err: c.err}}, maxReconnectAttempts))
+			var end *networker.EndError
+			require.ErrorAs(t, loop.run(t.Context(), "pod-a"), &end)
+			require.Equal(t, c.want, end.Reason)
+		})
+	}
+}
+
+func TestAStartedLoopEndsWithItsReason(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+	loop.resolve = func(context.Context) (string, error) { return "", errWorkloadDeleted }
+	result := loop.start(t.Context(), "pod-a")
+	require.Equal(t, networker.ForwarderUpdate{Reconnecting: true}, <-result.Updates)
+	var end *networker.EndError
+	require.ErrorAs(t, <-result.ErrCh, &end)
+	require.Equal(t, networker.ReasonTargetDeleted, end.Reason)
+}
+
+func TestALoopThatNobodyHearsEnds(t *testing.T) {
+	clock := &fakeClock{now: time.Unix(1000, 0)}
+	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+	ctx, cancel := context.WithCancel(t.Context())
+	result := loop.start(ctx, "pod-a")
+	<-result.Ready
+	cancel()
+	select {
+	case _, more := <-result.ErrCh:
+		require.False(t, more)
+	case <-time.After(5 * time.Second):
+		t.Fatal("it hangs in its update")
+	}
+}

@@ -27,10 +27,12 @@ const (
 	errWorkloadDeleted  = forwardEnd("Workload deleted")
 	errJobFinished      = forwardEnd("Job finished")
 	errPortNotInService = forwardEnd("Port not in Service")
-	errNoPodForLong     = forwardEnd("No running Pod")
-	errScaledToZero     = forwardEnd("Scaled to 0")
-	errLoginFailed      = forwardEnd("Login failed")
-	errUnreachable      = forwardEnd("Cluster not reachable")
+	// errPortNotOnPod ends a forward only when no pod of its tries has the port.
+	errPortNotOnPod = forwardEnd("Port not on Pod")
+	errNoPodForLong = forwardEnd("No running Pod")
+	errScaledToZero = forwardEnd("Scaled to 0")
+	errLoginFailed  = forwardEnd("Login failed")
+	errUnreachable  = forwardEnd("Cluster not reachable")
 )
 
 // workload is what a forward finds its pods by.
