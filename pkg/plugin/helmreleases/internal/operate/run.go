@@ -183,8 +183,9 @@ func newRun(o *Operations, p *plan) *Run {
 func (r *Run) change(f func()) {
 	r.mu.Lock()
 	f()
+	ended := r.over()
 	r.mu.Unlock()
-	r.from.tell()
+	r.from.tell(ended)
 }
 
 func (r *Run) at(id string) *step {
@@ -248,7 +249,7 @@ func (r *Run) stop(why error) bool {
 		}
 	}
 	r.mu.Unlock()
-	r.from.tell()
+	r.from.tell(false)
 	return true
 }
 

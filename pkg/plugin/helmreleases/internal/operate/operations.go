@@ -71,7 +71,7 @@ type Operations struct {
 	touches  []*touching
 	runs     []*Run // the newest last, one for each release
 	busy     map[Key]bool
-	watching map[chan struct{}]bool
+	watching map[*watcher]bool
 
 	occupied occupied
 }
@@ -79,7 +79,7 @@ type Operations struct {
 func New() *Operations {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret) // It never fails: see its documentation.
-	return &Operations{secret: secret, busy: make(map[Key]bool), watching: make(map[chan struct{}]bool)}
+	return &Operations{secret: secret, busy: make(map[Key]bool), watching: make(map[*watcher]bool)}
 }
 
 func (o *Operations) remember(p *plan) {
@@ -173,27 +173,67 @@ func (o *Operations) release(key Key) {
 	o.mu.Unlock()
 }
 
-// Watch answers a channel that is told of every change of a run.
+// tellEvery is the shortest time between two looks at the runs while none of them ends. Each look reads the whole run.
+const tellEvery = 250 * time.Millisecond
+
+// watcher is somebody who follows the runs.
+type watcher struct {
+	changed chan struct{}
+	at      time.Time
+	// later tells what changed too soon after the last time.
+	later *time.Timer
+}
+
+// Watch answers a channel that is told of the changes of the runs: of an end at once, and else at most each tellEvery.
 func (o *Operations) Watch() (changed <-chan struct{}, leave func()) {
-	c := make(chan struct{}, 1)
+	w := &watcher{changed: make(chan struct{}, 1)}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.watching[c] = true
-	return c, func() {
+	o.watching[w] = true
+	return w.changed, func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		delete(o.watching, c)
+		delete(o.watching, w)
+		if w.later != nil {
+			w.later.Stop()
+			w.later = nil
+		}
 	}
 }
 
-func (o *Operations) tell() {
+// tell says that a run changed. The end of one does not wait.
+func (o *Operations) tell(ended bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for c := range o.watching {
-		select {
-		case c <- struct{}{}:
-		default:
+	for w := range o.watching {
+		rest := tellEvery - time.Since(w.at)
+		switch {
+		case ended || rest <= 0:
+			w.now()
+		case w.later == nil:
+			var timer *time.Timer
+			timer = time.AfterFunc(rest, func() {
+				o.mu.Lock()
+				defer o.mu.Unlock()
+				if w.later == timer { // Else something was told meanwhile.
+					w.now()
+				}
+			})
+			w.later = timer
 		}
+	}
+}
+
+// now has the watcher look again. It is called with the lock of the runs.
+func (w *watcher) now() {
+	if w.later != nil {
+		w.later.Stop()
+		w.later = nil
+	}
+	w.at = time.Now()
+	select {
+	case w.changed <- struct{}{}:
+	default:
 	}
 }
 
@@ -236,7 +276,7 @@ func (o *Operations) add(r *Run) {
 	clear(o.runs[len(held):])
 	o.runs = append(held, r)
 	o.mu.Unlock()
-	o.tell()
+	o.tell(false)
 }
 
 // start does a plan that approve took. The run goes on for as long as the connection is open. A caller that goes away
