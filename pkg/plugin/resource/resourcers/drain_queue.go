@@ -307,6 +307,15 @@ func unownedSay(names []string) string {
 	return first + " have no owner that starts them again."
 }
 
+// scratchSay names the Pods whose emptyDir data a drain would delete.
+func scratchSay(names []string) string {
+	verb := " keep data in an emptyDir, which would go with them."
+	if len(names) == 1 {
+		verb = " keeps data in an emptyDir, which would go with it."
+	}
+	return namesSay(names) + verb + " \"Delete emptyDir data\" evicts such Pods."
+}
+
 // namesSay names a few and counts the others.
 func namesSay(names []string) string {
 	more := len(names) - drainNamed

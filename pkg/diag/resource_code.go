@@ -23,6 +23,9 @@ func (c Classification) TransportFailure() (TransportFailure, bool) {
 func (c Classification) ResourceCode() string {
 	switch c.Class {
 	case "kubernetes":
+		if c.StatusCode == 403 && c.Rule {
+			return "INVALID_REQUEST"
+		}
 		return statusResourceCode(c.StatusCode, c.Reason)
 	case ClassNetwork, ClassCertificate:
 		failure, _ := c.TransportFailure()

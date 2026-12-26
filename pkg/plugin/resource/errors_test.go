@@ -346,3 +346,6 @@ func TestClassifyResourceError_PublicTextExcludesNativeDiagnostics(t *testing.T)
 		})
 	}
 }
+
+// A status with all of what a server says.
+func k8sStatus(status metav1.Status) error { return &k8serrors.StatusError{ErrStatus: status} }

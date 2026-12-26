@@ -27,7 +27,7 @@ func TestTheNodeShellStartIsAsked(t *testing.T) {
 	assert.Equal(t, new(false), start.Presentation.Agent)
 	assert.Equal(t, sdkaction.EffectWrite, start.Effect)
 	assert.Contains(t, start.Confirmation.Title, "{name}")
-	assert.Contains(t, start.Confirmation.Message, "privileged")
+	assert.Contains(t, start.Confirmation.Message, "root")
 	require.NotNil(t, start.ParamsSchema)
 	assert.ElementsMatch(t, []string{"terminal", "image", "namespace"}, start.ParamsSchema.Required)
 }

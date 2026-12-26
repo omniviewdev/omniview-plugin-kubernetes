@@ -13,10 +13,13 @@ import (
 // clusterRejected is the sentence of a request the cluster did not take.
 const clusterRejected = "The cluster rejected the resource request."
 
+// refusedRequest is the sentence of a refusal that is no matter of a right, and whose own is not repeated.
+const refusedRequest = "The cluster refused this request."
+
 // classifyResourceError inspects a Kubernetes API error and returns a structured
 // ResourceOperationError with an appropriate code, title, and suggestions.
 // Returns nil for errors it cannot classify (the gRPC server falls back to INTERNAL).
-// Public text is fixed; native diagnostics remain available only through Err.
+// Public text is this plugin's own, but for the names, places and known sentences that say why a request was refused (server_sentence.go); native diagnostics remain available only through Err.
 //
 // A request that produced no API response at all (a timeout, a reset or refused
 // connection, a stream that ended early, a certificate that failed verification)
@@ -28,8 +31,16 @@ func classifyResourceError(err error) error {
 	if errors.As(err, &statusErr) {
 		code := statusErr.ErrStatus.Code
 
+		message := statusErr.ErrStatus.Message
+		// A webhook or a policy refuses with the code it chooses of these: it is named, and nothing else it wrote is read.
+		if said, denied := refuser(message); denied && (code == 400 || code == 403 || code == 422) {
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: said}
+		}
+
 		switch {
-		case code == 400 || code == 422:
+		case code == 422:
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: invalidSentence(statusErr.ErrStatus.Details)}
+		case code == 400:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected}
 		case code == 405:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "The cluster does not support this resource operation."}
@@ -39,6 +50,9 @@ func classifyResourceError(err error) error {
 			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Resource limit", Message: "The request exceeded a cluster resource or rate limit."}
 		case code == 502 || code == 503:
 			return unavailableError(err)
+		case code == 403 && diag.RuleRefusal(message):
+			// Not the class FORBIDDEN: a host words that one itself ("not permitted"), and would show none of the server's sentence.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: ownSentence(message, refusedRequest, knownForbidden, podSecurity)}
 		case code == 403:
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
@@ -79,7 +93,7 @@ func classifyResourceError(err error) error {
 				Err:     err,
 				Code:    "CONFLICT",
 				Title:   "Resource conflict",
-				Message: "The resource operation conflicts with the current cluster state.",
+				Message: ownSentence(message, "The resource operation conflicts with the current cluster state.", knownConflict),
 				Suggestions: []string{
 					"The resource was modified by another process",
 					"Refresh and try again",
@@ -154,4 +168,15 @@ func certificateError(err error) error {
 			"Check if the CA bundle is configured correctly",
 		},
 	}
+}
+
+// refusedDelete classes a refusal of a delete so that a host reads it as one: a host takes INVALID_REQUEST for an outcome it does not know, which it is for a save
+// whose reply it could not read, and INVALID_INPUT for the server's answer that nothing was deleted.
+func refusedDelete(err error) error {
+	var said *sdkresource.ResourceOperationError
+	if errors.As(classifyResourceError(err), &said) && said.Code == "INVALID_REQUEST" {
+		said.Code = "INVALID_INPUT"
+		return said
+	}
+	return err
 }
