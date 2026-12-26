@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { liveOf, managerIn } from './live';
+import { liveOf, managerIn, strangerIn } from './live';
 import { managerLine, managerWord, strayLine, toolOf, valueOf } from './views/facts';
 
 // The answer of the followed read, as the backend writes it: what the workloads made, what is behind the Services, and which part gave no answer.
@@ -29,6 +29,14 @@ describe('the Pods of a release', () => {
     expect(by.get('web-1-a')).toMatchObject({ relation: 'controller', owner: by.get('web-1')!.id });
     expect(by.get('db-0')).toMatchObject({ relation: 'controller', owner: 'apps/StatefulSet//db' });
     expect(live.pods).toEqual({ state: 'known', value: { total: 2, ready: 2, more: 0, gap: undefined } });
+  });
+
+  it('say which stored revision they are of, by their set or by themselves, and nothing where the answer does not', () => {
+    const live = answer([
+      workload('Deployment', 'web', known({ total: 1, ready: 1, more: 0, items: [pod('web-1-a')] }), { replicaSets: known({ more: 0, items: [{ name: 'web-1', newest: true, ready: 1, desired: 1, template: 3 }] }) }),
+      workload('StatefulSet', 'db', known({ total: 2, ready: 2, more: 0, items: [pod('db-0', { replicaSet: undefined, template: 1 }), pod('db-1', { replicaSet: undefined, template: 'r1' })] })),
+    ]);
+    expect(live.made.map(item => [item.ref.name, item.relation === 'controller' ? item.template : undefined])).toEqual([['web-1', 3], ['web-1-a', undefined], ['db-0', 1], ['db-1', undefined]]);
   });
 
   it('are counted as far as they are known, with the reason for the rest', () => {
@@ -156,4 +164,14 @@ describe('who manages a release', () => {
     // A tool that this version does not know is not taken for one that it does.
     expect(by({ ...flux, tool: 'other' })).toEqual(by());
   });
+});
+
+it('tells whose an object is by the marks of Helm', () => {
+  const body = (name?: string, namespace?: string) => ({ metadata: { annotations: { ...(name ? { 'meta.helm.sh/release-name': name } : {}), ...(namespace ? { 'meta.helm.sh/release-namespace': namespace } : {}) } } });
+  const shop = { namespace: 'shop', name: 'web' };
+  expect(strangerIn(body('web', 'shop'), shop)).toBeUndefined();
+  expect(strangerIn(body('payments', 'bank'), shop)).toBe('belongs to bank/payments');
+  // A release of the same name in another namespace is another one.
+  expect(strangerIn(body('web', 'bank'), shop)).toBe('belongs to bank/web');
+  expect(strangerIn({ metadata: {} }, shop)).toBe('has no mark of web');
 });

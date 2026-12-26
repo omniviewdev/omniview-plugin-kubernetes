@@ -34,6 +34,8 @@ type Pods struct {
 	Items       []Pod
 	ReplicaSets []ReplicaSet
 	MoreSets    int
+	// template is that of every Pod, where no ReplicaSet has its own.
+	template int
 }
 
 type Pod struct {
@@ -43,12 +45,20 @@ type Pod struct {
 	Cause                                *health.Cause
 }
 
+// writeTemplate names the stored revision whose Pod template this is. Zero: nobody can say.
+func writeTemplate(fields map[string]any, revision int) {
+	if revision != 0 {
+		fields["template"] = revision
+	}
+}
+
 type ReplicaSet struct {
 	Name, UID, Created string
 	// Revision is the number that the Deployment gave it, and Newest marks the one that it rolls out.
 	Revision       int64
 	Newest         bool
 	Ready, Desired int64
+	template       int
 }
 
 func (p *Pods) fields() map[string]any {
@@ -69,6 +79,7 @@ func (p *Pods) fields() map[string]any {
 			delete(cause, "pod")
 			fields["cause"] = cause
 		}
+		writeTemplate(fields, p.template)
 		items[i] = fields
 	}
 	return map[string]any{"state": "known", "value": map[string]any{"total": p.Total, "ready": p.Ready, "ended": p.Ended, "more": p.Total - len(items), "items": items}}
@@ -80,9 +91,11 @@ func (p *Pods) replicaSets() map[string]any {
 	}
 	items := make([]any, len(p.ReplicaSets))
 	for i, set := range p.ReplicaSets {
-		items[i] = map[string]any{
+		fields := map[string]any{
 			"name": set.Name, "uid": set.UID, "created": set.Created, "revision": set.Revision, "newest": set.Newest, "ready": set.Ready, "desired": set.Desired,
 		}
+		writeTemplate(fields, set.template)
+		items[i] = fields
 	}
 	return map[string]any{"state": "known", "value": map[string]any{"more": p.MoreSets, "items": items}}
 }
@@ -110,7 +123,7 @@ func (o *LiveObject) explain(b *board) {
 		for _, s := range found {
 			revision, _ := strconv.ParseInt(textAt(s.object.Object, "metadata", "annotations", "deployment.kubernetes.io/revision"), 10, 64)
 			pods.ReplicaSets = append(pods.ReplicaSets, ReplicaSet{
-				Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), Revision: revision,
+				template: b.templateIn(s, o.stored), Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), Revision: revision,
 				Ready: numberAt(s.object.Object, "status", "readyReplicas"), Desired: numberAt(s.object.Object, "spec", "replicas"),
 			})
 		}
@@ -128,6 +141,11 @@ func (o *LiveObject) explain(b *board) {
 		pods.ReplicaSets = slices.DeleteFunc(pods.ReplicaSets, func(s ReplicaSet) bool { return !s.Newest && s.Desired == 0 && s.Ready == 0 })
 		pods.MoreSets = max(0, len(pods.ReplicaSets)-maxReplicaSets)
 		pods.ReplicaSets = pods.ReplicaSets[:len(pods.ReplicaSets)-pods.MoreSets]
+	}
+	if len(o.stored) != 0 {
+		if found, there, _ := b.find(o.served.Kind, Key{o.Namespace, o.Name}); there && o.even(found.object.Object) {
+			pods.template = revisionOf(printOf(templateOf(found.object.Object)), o.stored)
+		}
 	}
 	// The Pods of the newest ReplicaSet explain a rollout. The older ones explain only what no newer one does.
 	var causes []health.Cause
@@ -196,6 +214,20 @@ func (o *LiveObject) explain(b *board) {
 	slices.SortStableFunc(pods.Items, func(a, b Pod) int { return podRank(a) - podRank(b) })
 	pods.Items = pods.Items[:min(len(pods.Items), maxPods)]
 	o.Pods = pods
+}
+
+// templateIn answers whose template a ReplicaSet has.
+func (b *board) templateIn(set seen, stored []StoredTemplate) int {
+	if len(stored) == 0 {
+		return 0
+	}
+	id := string(set.object.GetUID())
+	print, ok := b.prints[id]
+	if !ok {
+		print = printOf(templateOf(set.object.Object))
+		b.prints[id] = print
+	}
+	return revisionOf(print, stored)
 }
 
 func podRank(p Pod) int {

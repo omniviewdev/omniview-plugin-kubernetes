@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { RecoveryReview, RollbackReview, Rollout, Uninstall } from './changePages';
 import { chartPages } from './charts';
 import { fleetPages } from './fleet/pages';
-import type { PodEvidenceOptions, PodEvidenceRead } from './host';
+import type { PodEvidenceOptions, PodEvidenceRead, WorkloadTaskProps } from './host';
 import { Install } from './installPage';
 import { Release, Releases, type ReleaseProps } from './pages';
 import { INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, ROLLBACK_PAGE, RUN_PAGE, UNINSTALL_PAGE, UPGRADE_PAGE } from './releases';
@@ -22,14 +22,17 @@ export type ObjectVisual = (object: Pick<ObjectRef, 'group' | 'kind'>) => string
 /** Reads what one Pod says of itself, the end of a log and its warnings, for as long as it is drawn. */
 export type PodReader = (props: PodEvidenceOptions & { readonly draw: (read: PodEvidenceRead) => ReactNode }) => ReactNode;
 
+/** Does one task on a workload, its Logs or its restart, for as long as it is drawn. */
+export type WorkloadTasks = (props: WorkloadTaskProps) => ReactNode;
+
 /** The pages of the module by their ids. `objectTarget` and `objectVisual` are the plugin's one answer for where the page of an object is and how its kind looks. */
-export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual, PodEvidence: PodReader) {
+export function helmPages(objectTarget: ObjectTarget, objectVisual: ObjectVisual, PodEvidence: PodReader, WorkloadTask: WorkloadTasks) {
   const releases: CustomPageV1 = { kind: 'custom', scope: 'connection', title: 'Helm releases', icon: 'package', layout: 'pane', dimensions: ['namespace'], Body: Releases };
   // The host keeps a custom page when only its parameters change. Another release is another page.
   const release: CustomPageV1 = {
     kind: 'custom', scope: 'connection', title: 'Helm release', icon: 'package', layout: 'frame',
     definition: { kind: 'Release', tile: { icon: 'package', tone: 'blue', type: RELEASE_VISUAL }, identity: { name: 'name', facets: ['namespace'] }, list: { page: RELEASES_PAGE, label: 'Helm releases' } },
-    Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Release key={`${context.route.params.namespace}/${context.route.params.name}`} context={context} objectTarget={objectTarget} objectVisual={objectVisual} />,
+    Body: ({ context }: { readonly context: CustomPageContextV1 }) => <Release key={`${context.route.params.namespace}/${context.route.params.name}`} context={context} objectTarget={objectTarget} objectVisual={objectVisual} WorkloadTask={WorkloadTask} />,
   };
   // A change of a release: its review, its run, and the recovery of one that nobody ended. Another target is another review.
   const about = (kind: string, title: string, icon: 'undo' | 'arrow-up' | 'activity' | 'trash', Page: (props: ReleaseProps) => ReactNode): CustomPageV1 => ({

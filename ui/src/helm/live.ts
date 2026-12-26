@@ -62,15 +62,21 @@ function liveObject(fields: Fields, gone: boolean): Known<LiveObject> {
   const noted = [
     ...(fields.owner === 'unmarked' ? [{ label: 'Helm owner', value: 'Unmarked' }] : []),
   ];
-  const facts = noted.length ? noted : undefined;
-  if (other) return known({ state: face('attention', 'Other release'), problem: { title: `Owned by ${other}` }, readAt, created, facts });
-  if (!verdict || !word) return known({ state: fields.deleting === true ? face('progress', 'Deleting') : face('info', 'Present'), readAt, created, facts });
+  const facts = noted.length ? noted : undefined, owned = fields.owner === 'release';
+  if (other) return known({ state: face('attention', 'Other release'), problem: { title: `Owned by ${other}` }, readAt, created, facts, owned });
+  if (!verdict || !word) return known({ state: fields.deleting === true ? face('progress', 'Deleting') : face('info', 'Present'), readAt, created, facts, owned });
   const ready = amountOf(verdict.ready), desired = amountOf(verdict.desired), problem = verdict.problem === true, cause = members(verdict.cause);
   const replicas = ready === undefined || desired === undefined ? undefined : { ready, desired };
   return known({
-    state: healthFace({ word, ready, desired, problem }), readAt, created, facts, replicas,
+    state: healthFace({ word, ready, desired, problem }), readAt, created, facts, owned, replicas,
     ...(problem || word === 'Degraded' ? { problem: { title: replicas && replicas.ready < replicas.desired ? readyOf(replicas.ready, replicas.desired) : textOf(verdict.reason) ?? (word === 'Progressing' ? 'Rollout stopped' : 'Failed'), message: cause ? because(cause) : told(verdict), since: instant(verdict.since) } } : {}),
   });
+}
+
+/** Whose the object of a record is, when it is not the release's: what Helm writes on all that it makes. */
+export function strangerIn(body: unknown, { namespace, name }: ReleaseName): string | undefined {
+  const marks = members(members(members(body)?.metadata)?.annotations), of = textOf(marks?.['meta.helm.sh/release-name']), at = textOf(marks?.['meta.helm.sh/release-namespace']);
+  return of === name && at === namespace ? undefined : of ? `belongs to ${at ?? '?'}/${of}` : `has no mark of ${name}`;
 }
 
 /** An object of the manifest, as the answer names it: where it was looked for, beside what the manifest says. */
@@ -146,6 +152,9 @@ function podState(fields: Fields): LiveObject {
   };
 }
 
+/** The one stored revision that a set or a Pod is of. */
+const templateOf = ({ template }: Fields) => amountOf(template) || undefined;
+
 function madeBy({ id: owner, kind, namespace, fields }: Placed, release: ReleaseName): readonly Member[] {
   const made: Member[] = [], sets = new Map<string, ObjectId>();
   const listed = <T>(field: unknown, read: (item: Fields) => T | undefined) => valueOf(answered(field, value => each(value.items, read))) ?? [];
@@ -156,7 +165,7 @@ function madeBy({ id: owner, kind, namespace, fields }: Placed, release: Release
     if (!name) return;
     const ready = count(item.ready), desired = count(item.desired), ref = refIn(release, namespace, { group: 'apps', kind: 'ReplicaSet', name });
     sets.set(name, idOf(ref));
-    made.push({ id: idOf(ref), ref, relation: 'controller', owner, live: known({
+    made.push({ id: idOf(ref), ref, relation: 'controller', owner, template: templateOf(item), live: known({
       state: healthFace(desired === 0 ? { word: 'Scaled to zero' } : { word: ready < desired ? 'Progressing' : 'Ready', ready, desired, problem: stuck }), created: instant(item.created), replicas: { ready, desired },
       rollout: all.length > 1 ? item.newest === true ? 'current' : 'previous' : undefined,
     }) });
@@ -167,7 +176,7 @@ function madeBy({ id: owner, kind, namespace, fields }: Placed, release: Release
     const name = textOf(item.name);
     if (!name) return undefined;
     const ref = refIn(release, namespace, { group: '', kind: 'Pod', name });
-    made.push({ id: idOf(ref), ref, relation: 'controller', owner: sets.get(textOf(item.replicaSet) ?? '') ?? owner, live: known(podState(item)) });
+    made.push({ id: idOf(ref), ref, relation: 'controller', owner: sets.get(textOf(item.replicaSet) ?? '') ?? owner, template: templateOf(item), live: known(podState(item)) });
     return undefined;
   });
   return made;

@@ -8,7 +8,7 @@ import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type 
 import { isWorkload, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
-import { accessRequest, age, amount, clock, hookFace, makerWord, rev, revRange, statusProps, when, writeRequest } from './words';
+import { accessRequest, age, amount, clock, hookFace, makerWord, rev, statusProps, when, writeRequest } from './words';
 
 /** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. `note`: what Helm itself says of the operation. */
 export function BlockedNotice({ facts, act, note }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly note?: string | undefined }) {
@@ -59,7 +59,7 @@ function rootOf(member: Member, members: ReadonlyMap<string, Member>): Member {
   while (at.relation === 'controller') { const above = members.get(at.owner); if (!above) return at; at = above; }
   return at;
 }
-/** The Helm revisions whose Pod template a Pod has: its own, or that of the set that owns it. */
+/** The Helm revision whose Pod template a Pod has: its own, or that of the set that owns it. */
 function templateOf(pod: Member, byId: ReadonlyMap<string, Member>) {
   if (pod.relation !== 'controller') return undefined;
   const owner = byId.get(pod.owner);
@@ -77,7 +77,7 @@ function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act:
     { id: 'name', header: 'Pod', fit: 'id', text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <PodName pod={pod} to={act.link.object?.(pod)} /> },
     ...(placed ? [{ id: 'workload', header: 'Workload', fit: 'fixed', width: 112, text: pod => rootOf(pod, byId).ref.name, cell: pod => rootOf(pod, byId).ref.name } satisfies DataTableColumn<Member>] : []),
     { id: 'status', header: 'Status', fit: 'fixed', width: stateWidth(pods, 196), cell: pod => <Word face={podStatus(pod)} /> },
-    ...(templated ? [{ id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, cell: pod => { const template = templateOf(pod, byId); return template ? revRange(template) : ''; } } satisfies DataTableColumn<Member>] : []),
+    ...(templated ? [{ id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, cell: pod => { const template = templateOf(pod, byId); return template ? rev(template) : ''; } } satisfies DataTableColumn<Member>] : []),
     { id: 'age', header: 'Age', fit: 'fixed', width: 66, align: 'end', cell: pod => { const at = valueOf(pod.live)?.created; return at ? <Age at={at} now={now} /> : ''; } },
   ], [act, byId, now, placed, pods, templated]);
   const read = valueOf(looked);
