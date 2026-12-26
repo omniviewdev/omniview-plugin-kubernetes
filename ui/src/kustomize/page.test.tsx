@@ -31,11 +31,12 @@ const usual = (): Record<string, unknown> => ({
 });
 let answers = usual();
 const settle = (time = 20) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
-const open = vi.fn();
+const open = vi.fn(), pickFolder = vi.fn<(setting: string) => Promise<string>>();
+let settings: object = { open };
 async function show(given: Record<string, string> = { folder: 'f1', path: 'prod' }) {
   const opened: unknown[] = [];
   let params = given;
-  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', settings: { open }, route: { page: 'kustomize', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+  const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: target => { opened.push(target); } }}><MenuHost><Body context={{ plugin: 'kubernetes', settings, route: { page: 'kustomize', params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
   return { opened, params: () => params };
@@ -52,7 +53,7 @@ beforeAll(() => {
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
 beforeEach(() => {
-  vi.useFakeTimers(); asked = []; answers = usual(); open.mockClear();
+  vi.useFakeTimers(); asked = []; answers = usual(); open.mockClear(); pickFolder.mockReset(); settings = { open };
   call.mockImplementation(async ({ request: { action, input, route }, signal }) => {
     expect(route.connection).toBe('');
     const given = valueToJSON(input!) as Input;
@@ -430,4 +431,26 @@ it('stops a refresh and keeps what it had, and never says that one is gone from 
   answers['kustomize.read'] = { ...usual()['kustomize.read'] as object, problems: [{ code: 'unreadable', file: 'payments', index: 0 }] };
   await show({ folder: 'f1', path: 'payments/app' });
   expect(said()).toContain('Not seen');
+});
+
+it('asks for a folder in the dialog of the window, and says what came of it', async () => {
+  settings = { open, pickFolder };
+  answers['kustomize.folders'] = { folders: [] };
+  await show({});
+  for (const [answer, word] of [['cancelled', undefined], ['saved', 'Added after a restart'], ['there', 'Already added'], ['failed', 'Not added']] as const) {
+    pickFolder.mockResolvedValueOnce(answer);
+    await press('Add folder…');
+    for (const said_ of ['Added after a restart', 'Already added', 'Not added']) expect(said().includes(said_)).toBe(said_ === word);
+  }
+  expect(open).not.toHaveBeenCalled();
+  answers['kustomize.folders'] = usual()['kustomize.folders'];
+  pickFolder.mockResolvedValueOnce('added');
+  await press('Add folder…');
+  expect(pickFolder).toHaveBeenLastCalledWith('kustomize_folders');
+  expect(said()).toContain('shop');
+  expect(said()).not.toContain('Not added');
+  // A browser has no such dialog.
+  pickFolder.mockResolvedValueOnce('unavailable');
+  await press('Add folder…');
+  expect(open).toHaveBeenCalledOnce();
 });
