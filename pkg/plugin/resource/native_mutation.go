@@ -62,6 +62,13 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		dryRun = []string{metav1.DryRunAll}
 	}
 	unread, _ := resourcers.ProjectionLimits(gvr)
+	if len(unread) != 0 {
+		defer func() {
+			if retErr != nil {
+				retErr = unrepeatable{retErr}
+			}
+		}()
+	}
 	withheld := len(unread) != 0 && (request.DryRun || request.Patch != nil)
 	record := func(object *unstructured.Unstructured, err error) (resourcev2.Record, error) {
 		if err != nil {

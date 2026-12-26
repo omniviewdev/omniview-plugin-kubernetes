@@ -2,6 +2,7 @@ package resource
 
 import (
 	"errors"
+	"strings"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -13,10 +14,14 @@ import (
 // clusterRejected is the sentence of a request the cluster did not take.
 const clusterRejected = "The cluster rejected the resource request."
 
+// refusedRequest is the sentence of a refusal that is no matter of a right, where the server's own may not be repeated.
+const refusedRequest = "The cluster refused this request."
+
 // classifyResourceError inspects a Kubernetes API error and returns a structured
 // ResourceOperationError with an appropriate code, title, and suggestions.
 // Returns nil for errors it cannot classify (the gRPC server falls back to INTERNAL).
-// Public text is fixed; native diagnostics remain available only through Err.
+// Public text is fixed, but for a refusal that says why (a 403 that is a rule's and no right's, 409, 422, a webhook's denial), which carries the server's own
+// sentence where it may be repeated (serverSentence); native diagnostics remain available only through Err.
 //
 // A request that produced no API response at all (a timeout, a reset or refused
 // connection, a stream that ended early, a certificate that failed verification)
@@ -29,7 +34,9 @@ func classifyResourceError(err error) error {
 		code := statusErr.ErrStatus.Code
 
 		switch {
-		case code == 400 || code == 422:
+		case code == 422 || code == 400 && strings.HasPrefix(statusErr.ErrStatus.Message, webhookDenial):
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: serverSentence(err, statusErr.ErrStatus.Message, clusterRejected)}
+		case code == 400:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected}
 		case code == 405:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "The cluster does not support this resource operation."}
@@ -39,6 +46,9 @@ func classifyResourceError(err error) error {
 			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Resource limit", Message: "The request exceeded a cluster resource or rate limit."}
 		case code == 502 || code == 503:
 			return unavailableError(err)
+		case code == 403 && ruleRefusal(statusErr.ErrStatus.Message):
+			// Not the class FORBIDDEN: a host words that one itself ("not permitted"), and would show none of the server's sentence.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: serverSentence(err, statusErr.ErrStatus.Message, refusedRequest)}
 		case code == 403:
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
@@ -79,7 +89,7 @@ func classifyResourceError(err error) error {
 				Err:     err,
 				Code:    "CONFLICT",
 				Title:   "Resource conflict",
-				Message: "The resource operation conflicts with the current cluster state.",
+				Message: serverSentence(err, statusErr.ErrStatus.Message, "The resource operation conflicts with the current cluster state."),
 				Suggestions: []string{
 					"The resource was modified by another process",
 					"Refresh and try again",

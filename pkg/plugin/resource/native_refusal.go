@@ -42,6 +42,10 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		return err
 	}
 	refusal := status.Status()
+	// What quotes a value that was sent is not repeated, here or where the error goes on as it is: what a person typed may be a secret.
+	if quotesSent(refusal.Message, patch) {
+		err = unrepeatable{err}
+	}
 	var causes []metav1.StatusCause
 	if refusal.Details != nil {
 		causes = refusal.Details.Causes
@@ -96,6 +100,31 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		return err
 	}
 	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected, Fields: fields}
+}
+
+// minQuoted is the shortest value looked for in a refusal: a shorter one is a word of the sentence as likely as a quote.
+const minQuoted = 6
+
+// quotesSent reports whether the message holds a text that the patch sets.
+func quotesSent(message string, patch []resourcev2.FieldChange) bool {
+	var quoted func(value resourcev2.Value) bool
+	quoted = func(value resourcev2.Value) bool {
+		if len(value.String) >= minQuoted && strings.Contains(message, value.String) {
+			return true
+		}
+		for _, item := range value.List {
+			if quoted(item) {
+				return true
+			}
+		}
+		for _, member := range value.Map {
+			if quoted(member) {
+				return true
+			}
+		}
+		return false
+	}
+	return slices.ContainsFunc(patch, func(change resourcev2.FieldChange) bool { return change.Value != nil && quoted(*change.Value) })
 }
 
 // deniedByPolicy reports whether an admission webhook or an admission policy refused the write.
