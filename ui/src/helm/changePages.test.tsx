@@ -3,7 +3,7 @@ import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, type DataState, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import definitions from './answers/definitions.json';
@@ -18,6 +18,7 @@ import { pressChart } from './charts/pressed';
 import { helmPages } from './contribution';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
+import { act, endLast } from './testing';
 import { useRelease } from './useRelease';
 import { lossIn, movedBetween, titleIn } from './views/operations';
 import { clock } from './views/words';
@@ -98,6 +99,14 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   return { opened, params: () => params, rerun, unmount: drawn.unmount };
 }
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
+/** Lives through each second. */
+const through = (time: number) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
+/** Some minutes later. The clock of a page moves each second and draws it then, so only the last half minute is lived through. */
+const later = (time: number) => act(async () => {
+  const lived = Math.min(time, 31_000);
+  vi.setSystemTime(Date.now() + time - lived);
+  await vi.advanceTimersByTimeAsync(lived);
+});
 /** What is drawn of a part of the page. Descriptions for a screen reader are hidden. */
 function drawnIn(part: Element | null) {
   const copy = part?.cloneNode(true) as Element | undefined;
@@ -175,8 +184,8 @@ const stubWindow = () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
 };
+const { navigator: navigatorOfWindow } = globalThis;
 beforeAll(() => {
-  stubWindow();
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   HTMLDialogElement.prototype.close = function close() { this.open = false; };
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
@@ -184,13 +193,20 @@ beforeAll(() => {
 let serial = 0;
 /** The page keeps what it sent by the plan, so each test has plans of its own. */
 const fresh = (body: { readonly execute?: unknown }) => { const plan = `PLAN-${++serial}`, execute = body.execute as { readonly action: string; readonly input: object } | undefined; return { ...body, plan, ...(execute ? { execute: { ...execute, input: { ...execute.input, plan } } } : {}) }; };
-beforeEach(() => {
+// All that a test can leave behind goes before the next one, and not at its own end: one that is cut off never comes there.
+beforeEach(async () => {
+  await endLast();
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  stubWindow();
+  vi.stubGlobal('navigator', navigatorOfWindow);
+  fake.listeners.clear();
   vi.useFakeTimers({ now: new Date('2026-12-23T19:10:10Z') });
-  call.mockReset(); start.mockReset(); logos.clear(); fake.old = false;
+  call.mockReset(); start.mockReset(); logos.clear(); looked.length = 0;
   // The page keeps for a while what a person declined in a cluster, so each test has one of its own.
   fake.cluster += 1;
-  fake.pod = undefined;
-  Object.assign(fake, { rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
+  Object.assign(fake, { old: false, pod: undefined, gone: undefined, asked: [], affected: undefined, rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
 });
 /** The texts that stand on the page and are longer than a line, or are whole sentences. What a tip or a hidden description says is not on the page. */
 const prose = () => [...document.querySelectorAll('body *')].filter(item => item.childElementCount === 0 && !item.closest('[hidden], textarea, style, script')).map(item => item.textContent.trim()).filter(text => text.length > 80 || /\w\.$/.test(text));
@@ -216,9 +232,9 @@ async function declined(open: () => Promise<unknown>, name: string) {
 let own = true;
 afterEach(() => {
   const found = own ? prose() : [];
+  cleanup(); vi.useRealTimers();
   // Only a page of the plugin may ask it without a connection. The window refuses that of every other page.
   expect([...call.mock.calls, ...start.mock.calls].filter(([{ request }]) => !('typeTarget' in request) && !('reference' in request)).map(([{ request }]) => request.action)).toEqual([]);
-  cleanup(); vi.useRealTimers();
   expect(found).toEqual([]);
 });
 
@@ -694,7 +710,7 @@ describe('the review', () => {
       answerPlans(fresh(answers.plan({ basis: 'one' })), fresh(answers.plan({ basis: 'one', digest: 'two', expires: '2026-12-23T19:45:00Z' })));
       await show('helm-rollback', { to: 'r3' });
       await type('Half a sen');
-      await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+      await later(15 * 60_000 + 30_000);
       expect([call.mock.calls.length, note().value, said().includes('Plan changed'), isOff('Roll back')]).toEqual([2, 'Half a sen', false, false]);
       question();
       await press('Roll back');
@@ -779,9 +795,9 @@ describe('the review', () => {
     const lacks = (state: string) => answers.check('storageClass', state, { title: 'Storage class', grave: true, missing: state === 'fail' ? ['storage.k8s.io/StorageClass//fast'] : [] }), body = answers.plan();
     answerPlans(fresh({ ...body, basis: 'one', checks: [lacks('pass')] }), fresh(answers.plan({ basis: 'one', digest: 'two', checks: [lacks('fail')], expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ basis: 'three', digest: 'three', checks: [lacks('pass')], objects: body.objects.slice(1) })));
     await show('helm-rollback', { to: 'r3' });
-    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+    await later(15 * 60_000 + 30_000);
     expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed'), said().includes('StorageClass fast')]).toEqual([2, false, false, true]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    await later(20 * 60_000 + 30_000);
     expect(call).toHaveBeenCalledTimes(3);
     expect(said()).toContain('Plan changed: Deployment checkoutLook');
   });
@@ -1111,11 +1127,11 @@ describe('the review', () => {
     answerPlans(fresh(first), fresh(answers.plan({ expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ basis: 'two', digest: 'two', expires: '2026-12-23T20:45:00Z', objects: first.objects.slice(1) })));
     await show('helm-rollback', { to: 'r3' });
     expect(call).toHaveBeenCalledTimes(1);
-    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
+    await later(15 * 60_000 + 30_000);
     expect(call).toHaveBeenCalledTimes(2);
     expect(said()).toContain('Plan unchanged');
     expect(isOff('Roll back')).toBe(false);
-    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    await later(20 * 60_000 + 30_000);
     expect(call).toHaveBeenCalledTimes(3);
     expect(said()).toContain('Plan changed: Deployment checkout');
     expect(start).not.toHaveBeenCalled();
@@ -1125,8 +1141,8 @@ describe('the review', () => {
     const first = answers.plan(), other = { basis: 'two', digest: 'two', objects: first.objects.slice(1) };
     answerPlans(fresh(first), fresh(answers.plan({ ...other, expires: '2026-12-23T19:45:00Z' })), fresh(answers.plan({ ...other, expires: '2026-12-23T20:45:00Z' })));
     await show('helm-rollback', { to: 'r3' });
-    await act(async () => { await vi.advanceTimersByTimeAsync(15 * 60_000 + 30_000); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(20 * 60_000 + 30_000); });
+    await later(15 * 60_000 + 30_000);
+    await later(20 * 60_000 + 30_000);
     expect(call).toHaveBeenCalledTimes(3);
     expect(said()).toContain('Plan changed: Deployment checkout');
   });
@@ -1147,7 +1163,7 @@ describe('the review', () => {
   it('does not make one plan after another when a plan is over as it comes', async () => {
     answerPlans(...Array.from({ length: 9 }, () => fresh(answers.plan({ expires: '2026-12-23T19:00:00Z' }))));
     await show('helm-rollback', { to: 'r3' });
-    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    await through(5 * 60_000);
     expect(call).toHaveBeenCalledTimes(1);
     expect(said()).toContain('Plan expired');
   });
@@ -1254,7 +1270,7 @@ describe('the review', () => {
 
   describe('a plan that took the place of the one on screen', () => {
     const first = answers.plan(), added = ['x', 'y', 'z'].map(name => ({ ...first.objects[0]!, id: `/ConfigMap//${name}`, kind: 'ConfigMap', name, namespace: 'shop' }));
-    const other = { basis: 'two', digest: 'two', expires: '2026-12-23T23:45:00Z', objects: [...first.objects, ...added] }, later = (time: number) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
+    const other = { basis: 'two', digest: 'two', expires: '2026-12-23T23:45:00Z', objects: [...first.objects, ...added] };
     const click = (name: string) => { const [item] = buttons(name); fireEvent.pointerDown(item!); fireEvent.click(item!); };
     const marked = () => [...document.querySelectorAll('tr, [role="row"]')].filter(row => row.textContent.includes('New in plan')).map(row => ['x', 'y', 'z'].find(name => row.textContent.includes(`ConfigMap${name}`) || row.textContent.includes(name)));
 
@@ -1266,7 +1282,7 @@ describe('the review', () => {
       expect(said()).toContain('Plan changed: ConfigMap x and 2 more');
       expect(document.querySelector('header')?.textContent).toContain('Plan changed');
       for (const time of [750, 60_000]) {
-        await later(time);
+        await through(time);
         click('Roll back');
         expect(start).not.toHaveBeenCalled();
       }
@@ -1422,7 +1438,7 @@ describe('the review', () => {
       await open('helm-rollback', rollback, rollbackAccepted, { ...rollback, expires: '2026-12-24T18:15:00Z' });
       await type('widgets.x.test', 'widgets.x.test');
       expect(isOff('Roll back')).toBe(false);
-      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+      await later(16 * 60_000);
       expect([call.mock.calls.length, field('widgets.x.test')!.value, isOff('Roll back')]).toEqual([3, '', true]);
     });
 
@@ -2015,7 +2031,7 @@ describe('the recovery', () => {
     answerPlans(fresh(answers.recovery()), fresh({ ...answers.recovery(), digest: 'two', expires: '2027-12-23T00:00:00Z', lastWrite: '2026-12-23T19:11:00Z' }));
     question();
     await show('helm-recovery');
-    await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+    await later(16 * 60_000);
     expect(call).toHaveBeenCalledTimes(2);
     expect(said()).toContain('Plan changed: last write');
     await press('Mark r8 as failed');
@@ -2104,7 +2120,7 @@ describe('an upgrade and an install', () => {
       await press('Values');
       await press('Review');
       expect(said()).toContain('8.9 free of 24');
-      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+      await later(16 * 60_000);
       expect([planned().length, said().includes('0.1 free of 24'), said().includes('Plan changed'), isOff('Upgrade')]).toEqual([2, true, false, false]);
     });
 
@@ -2348,7 +2364,7 @@ describe('an upgrade and an install', () => {
       expect(said()).toContain('The repository refused the login');
       expect(editor().value).toBe(TYPED);
       await press('Try again');
-      await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+      await later(16 * 60_000);
       expect(said()).toContain('Plan expired');
       expect(editor().value).toBe(TYPED);
     });
@@ -2985,8 +3001,6 @@ describe('an upgrade and an install', () => {
       await act(async () => { fireEvent.click(link); });
       expect(write).toHaveBeenCalledWith('https://example.com/docs');
       expect(said()).toContain('Copied https://example.com/docs');
-      vi.unstubAllGlobals();
-      stubWindow();
     });
 
     it('takes the name from the chart and the namespace from the choice, and asks for the type, because there is no release', async () => {
@@ -3618,7 +3632,7 @@ describe('an uninstall', () => {
     await review(gone.planHook, {}, { ...gone.planHook, ...skips, basis: 'without' }, { ...gone.planHook, options: skips.options, basis: 'again' });
     await flip('Run hooks');
     expect([inputs().length, rowsIn('Hooks'), isOff('Uninstall'), said().includes('Plan changed')]).toEqual([2, [], false, false]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+    await later(16 * 60_000);
     expect([inputs().length, isOff('Uninstall'), said().includes('Plan changed: hooks')]).toEqual([3, true, true]);
   });
 

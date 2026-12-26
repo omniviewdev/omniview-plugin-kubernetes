@@ -2,7 +2,7 @@ import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
-import { act, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -15,6 +15,7 @@ import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { useNow } from './source';
+import { act, endLast } from './testing';
 import { absent, denied, known, noPods, text, unknown, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
@@ -61,21 +62,34 @@ const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';
-let root: Root, box: HTMLElement;
+let root: Root | undefined, box: HTMLElement;
+const { navigator: navigatorOfWindow } = globalThis;
 beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   HTMLDialogElement.prototype.close = function close() { this.open = false; };
   // The table draws the rows that fit, and in a document without a layout none would.
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
-beforeEach(() => { box = document.body.appendChild(document.createElement('div')); root = createRoot(box); host.asked = []; host.refreshed = []; host.connection = 'connected'; host.why = undefined; host.started = 0; });
-afterEach(() => { act(() => { root.unmount(); }); document.body.replaceChildren(); });
+const leave = () => { act(() => { root?.unmount(); }); root = undefined; document.body.replaceChildren(); };
+// All that a test can leave behind goes before the next one, and not at its own end: one that is cut off never comes there.
+beforeEach(async () => {
+  await endLast();
+  leave();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  vi.stubGlobal('navigator', navigatorOfWindow);
+  vi.stubGlobal('ClipboardItem', undefined);
+  box = document.body.appendChild(document.createElement('div')); root = createRoot(box);
+  Object.assign(host, { asked: [], refreshed: [], called: [], newer: undefined, refused: '', connection: 'connected', why: undefined, started: 0 });
+  tasks.length = 0; opened.length = 0;
+});
+afterEach(leave);
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined, resources: { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined } };
 function show(view: ReactNode): string {
-  act(() => { root.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
+  act(() => { root!.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
   return said();
 }
 const said = () => (document.body.textContent ?? '').replaceAll('\u00a0', ' ');
@@ -426,30 +440,30 @@ describe('the list', () => {
 
   it('reads a source again by itself after it failed, with growing pauses, and not one that can only fail again', async () => {
     vi.useFakeTimers();
-    try {
-      // The page draws after each step, and a pause starts then.
-      const wait = async (ms: number) => {
-        for (let left = ms; left > 0; left -= 1000) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, 1000)); });
-        return host.refreshed.length;
-      };
-      answers(() => ({ state: { phase: 'failed', error: { code: 'INTERNAL', class: 'internal' as never, message: 'x' } }, data: rows }));
-      pageOf(releases, {});
-      expect(await wait(1900)).toBe(0);
-      expect(await wait(200)).toBe(1);
-      expect(await wait(3800)).toBe(1);
-      expect(await wait(300)).toBe(2);
-      // It never gives up, and asks at most once a minute then.
-      expect(await wait(600_000)).toBeGreaterThan(10);
-      const asked = host.refreshed.length;
-      expect(await wait(600_000) - asked).toBeLessThanOrEqual(10);
-      answers(() => ({ state: { phase: 'ready' }, data: rows }));
-      pageOf(releases, {});
-      const healthy = host.refreshed.length;
-      expect(await wait(300_000)).toBe(healthy);
-      answers(() => ({ state: { phase: 'failed', error: { code: 'UNSUPPORTED', class: 'unsupported' as never, message: 'x' } }, data: rows }));
-      pageOf(releases, {});
-      expect(await wait(300_000)).toBe(healthy);
-    } finally { vi.useRealTimers(); }
+    // The page draws after each step, and a pause starts then.
+    const wait = async (ms: number, step = 1000) => {
+      for (let left = ms; left > 0; left -= step) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, step)); });
+      return host.refreshed.length;
+    };
+    const long = (ms: number) => wait(ms, 10_000);
+    answers(() => ({ state: { phase: 'failed', error: { code: 'INTERNAL', class: 'internal' as never, message: 'x' } }, data: rows }));
+    pageOf(releases, {});
+    expect(await wait(1900)).toBe(0);
+    expect(await wait(200)).toBe(1);
+    expect(await wait(3800)).toBe(1);
+    expect(await wait(300)).toBe(2);
+    // It never gives up, and asks once a minute then.
+    const asked = await long(150_000);
+    const more = await long(240_000) - asked;
+    expect(more).toBeGreaterThanOrEqual(3);
+    expect(more).toBeLessThanOrEqual(4);
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, {});
+    const healthy = host.refreshed.length;
+    expect(await long(150_000)).toBe(healthy);
+    answers(() => ({ state: { phase: 'failed', error: { code: 'UNSUPPORTED', class: 'unsupported' as never, message: 'x' } }, data: rows }));
+    pageOf(releases, {});
+    expect(await long(150_000)).toBe(healthy);
   });
 
   it('keeps the last rows of a connection that went away, says so, and forgets them with the login', () => {
@@ -1135,7 +1149,6 @@ describe('a release that others were opened after', () => {
     host.answer = binding => { const told = answering(brokenAnswer)(binding); return !isRead(binding) && live(binding) && (binding as ReleaseBinding).updates !== 'none' ? { ...told, state: { ...told.state, coverage: 'unknown' } } : told; };
     expect(pageOf(release, { namespace: 'shop', name: 'pull-broken' })).toContain('Was Degraded 0/1');
     await vi.waitFor(() => { expect(host.asked.filter(binding => !isRead(binding) && live(binding) && (binding as ReleaseBinding).updates === 'none').length).toBeGreaterThan(0); });
-    vi.restoreAllMocks();
   });
 });
 
@@ -1211,7 +1224,6 @@ describe('the card of the addresses', () => {
     await act(async () => { (tasks.at(-1) as { found: (paths: readonly string[]) => void }).found(['/a', '/b']); tasks.at(-1)!.done(); });
     await expect(several).resolves.toBeInstanceOf(Error);
     expect(said()).toContain('https://shop.example/a');
-    vi.unstubAllGlobals();
   });
 
   it('is not there without an address, and names the right that is missing', () => {
@@ -1256,8 +1268,6 @@ it('copies with the source that an upgrade would take, where nobody stored the o
 });
 
 describe('a release whose cluster is lost', () => {
-  beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
-  afterEach(() => { vi.unstubAllGlobals(); });
   const page = (tab: string, freshness: 'live' | 'stale') => {
     host.answer = answeringOf(freshness);
     return show(<release.Body key={`${tab} ${freshness}`} context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab } }, setParams() {}, openPage() {} } as never} />);
@@ -1301,7 +1311,6 @@ describe('a release whose cluster is lost', () => {
 });
 
 it('looks for changes from outside again with each comparison with the cluster', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : [] });
   host.refused = COMPARE_LIVE;
   show(<release.Body context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab: 'history' } }, setParams() {}, openPage() {} } as never} />);
@@ -1309,13 +1318,10 @@ it('looks for changes from outside again with each comparison with the cluster',
   await act(async () => { press('Compare r6 with live'); });
   await act(async () => undefined);
   await act(async () => { press('Compare again'); });
-  host.refused = '';
-  vi.unstubAllGlobals();
   expect(looks()).toBeGreaterThan(before);
 });
 
 it('asks for no look at what is being read for the first time', () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const page = show(<Resources facts={lived(factsFrom(storefront), { ...unknown('The state is not read yet'), word: 'Loading' })} act={way} params={{}} />);
   expect(page).toContain('Loading');
   expect(page).not.toContain('attention');
@@ -1323,5 +1329,4 @@ it('asks for no look at what is being read for the first time', () => {
   const row = rowOf({ ...storefront, health: undefined }, { key: 'a' })!;
   expect(countReleases([row]).unobserved).toBe(0);
   expect(countReleases([{ ...row, health: unknown('No answer') }]).unobserved).toBe(1);
-  vi.unstubAllGlobals();
 });
