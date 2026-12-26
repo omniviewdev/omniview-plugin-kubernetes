@@ -4,7 +4,7 @@ import type { HostRecord, SignalQuery, SignalQueryOptions } from '@omniviewdev/r
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 
 import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
@@ -633,10 +633,12 @@ describe('a cluster that stops answering under the open page', () => {
   const stops = () => {
     act(() => {
       for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered')) {
-        fake.degrade(read, UNAVAILABLE);
+        fake.degrade(read, UNAVAILABLE, Date.now());
       }
     });
   };
+  const SENTENCE = 'The cluster does not answer, and nothing of it has been read yet.';
+  const nothingRead = (page: DetailPageViewV1) => page.source.state.kind === 'failed' && page.source.state.message === SENTENCE && page.source.view === undefined;
 
   it('keeps the last values of every kind, of one that holds nothing too, and drops the chip', () => {
     const { result } = mount();
@@ -664,8 +666,8 @@ describe('a cluster that stops answering under the open page', () => {
     });
   };
   const warned = (name: string, ago: number) => ({ id: `uid-${name}\nv1\nPod\nshop\n${name}`, at: NOW - ago, severity: 'warning', reason: 'BackOff', message: 'Back-off restarting', count: 1, subject: name });
-  const clock = (at: number) => `As of ${formatTime(at, 'time').slice(0, 5)}`;
-  const asOf = (page: DetailPageViewV1) => page.source.view?.facts?.map((fact) => fact.text).find((text) => text.startsWith('As of'));
+  const clock = (at: number) => `Figures as of ${formatTime(at, 'time').slice(0, 5)}`;
+  const asOf = (page: DetailPageViewV1) => page.source.view?.facts?.map((fact) => fact.text).find((text) => text.startsWith('Figures as of'));
   const chosen = (name: string): ContextV1 => ({ ...CONTEXT, scope: [{ dimension: 'namespace', match: 'oneOf', values: [name] }] });
   const later = (at: number) => {
     act(() => {
@@ -745,7 +747,7 @@ describe('a cluster that stops answering under the open page', () => {
     const { result } = mount();
     unanswered();
 
-    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+    expect(nothingRead(result.current)).toBe(true);
   });
 
   // The host stamps a start on the connection and sends the list later, with no change of the cluster or the person.
@@ -774,7 +776,7 @@ describe('a cluster that stops answering under the open page', () => {
     const { result } = mount();
     unanswered();
 
-    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+    expect(nothingRead(result.current)).toBe(true);
   });
 
   it('shows the warnings that are read now where they are whole, also while a kind is not answered', () => {
@@ -790,7 +792,70 @@ describe('a cluster that stops answering under the open page', () => {
     expect(say(section.rows[0]?.title)).toContain('new');
   });
 
-  it('says plainly that nothing was read yet to a page first opened while the cluster does not answer, and no part of a set', () => {
+  /** Ends every pending read of the types that `error` names, with it. */
+  const end = (error: unknown, types: (type: string) => boolean) => {
+    act(() => {
+      for (const read of fake.pending()) {
+        if (read.collection && types(read.type)) {
+          fake.answer(read, { error });
+        }
+      }
+    });
+  };
+
+  it('does not say that a cluster does not answer while a read of it may still be answered: one kind fails first, the others answer later', () => {
+    const { result } = mount();
+    facts();
+    end(UNAVAILABLE, (type) => type === statefulSetDefinition.type);
+
+    expect(result.current.source.state).toEqual({ kind: 'loading' });
+    answer(TROUBLE);
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'statefulsets')?.status).toEqual({ role: 'error', label: 'Read failed' });
+  });
+
+  it('says it once the reads have all ended unanswered, one after another, and not before the last', () => {
+    const { result } = mount();
+    facts();
+    const types = [...new Set(fake.pending().filter((read) => read.collection).map((read) => read.type))];
+    for (const last of types.slice(0, -1)) {
+      end(UNAVAILABLE, (type) => type === last);
+      expect(result.current.source.state).toEqual({ kind: 'loading' });
+    }
+
+    end(UNAVAILABLE, () => true);
+    expect(nothingRead(result.current)).toBe(true);
+  });
+
+  it.each([
+    ['refused', FORBIDDEN],
+    ['told to sign in', { code: 'UNAUTHORIZED', status: 401 }],
+    ['answered with an error', { code: 'INTERNAL', status: 500 }],
+  ])('never says it where one read is %s, which is an answer, and the rest are unanswered', (_name, answerOf) => {
+    const { result } = mount();
+    facts();
+    end(UNAVAILABLE, (type) => type !== statefulSetDefinition.type);
+    end(answerOf, () => true);
+
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(words(result.current)).not.toContain('does not answer');
+  });
+
+  it('does not say it of a connection for what another one did not answer in between', () => {
+    fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
+    const { result, rerender } = mount();
+    facts();
+    end(UNAVAILABLE, () => true);
+    expect(nothingRead(result.current)).toBe(true);
+
+    rerender({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-b' } });
+    answer(TROUBLE);
+    rerender(CONTEXT);
+
+    expect(nothingRead(result.current)).toBe(false);
+  });
+
+  it('says in one sentence that nothing was read yet to a page first opened while the cluster does not answer, and goes on saying it while it asks again', () => {
     const { result } = mount();
     facts();
     // The first rows came before it stopped answering.
@@ -801,10 +866,56 @@ describe('a cluster that stops answering under the open page', () => {
     });
     unanswered();
 
-    expect(words(result.current)).not.toMatch(/\d\+|Read failed|Not available|can't be listed|of the first/);
-    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' }, total: { text: 'Not read yet' } });
-    expect(attention(result.current)?.rows[0]).toMatchObject({ title: { text: 'Not read yet' } });
-    expect(result.current.source.view?.state).toBeUndefined();
+    expect(nothingRead(result.current)).toBe(true);
+    // What a failed binding's refresh does: the view is read again, and until it ends it says nothing of the cluster.
+    fake.refetch.mockImplementation(() => {
+      for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'failed')) {
+        read.state = 'pending';
+        read.error = undefined;
+      }
+      fake.set({});
+      return Promise.resolve();
+    });
+    onTestFinished(() => {
+      fake.refetch.mockImplementation(() => Promise.resolve());
+    });
+    act(() => {
+      (result.current.source.state as { readonly retry: () => void }).retry();
+    });
+    expect(fake.pending().length).toBeGreaterThan(0);
+    expect(nothingRead(result.current)).toBe(true);
+    answer(TROUBLE);
+    expect(result.current.source.state.kind).toBe('ready');
+    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Needs attention' } });
+  });
+
+  // The walk: the list is left, and back on the overview the host still holds the rows of some reads and says in the header since when.
+  it.each([
+    ['nothing of its own where what it kept is within two minutes of the header', NOW + MINUTE, undefined],
+    ['when its figures were read where the header says much later', NOW + 30 * MINUTE, NOW],
+  ])('says %s', (_name, contact, dated) => {
+    const first = mount();
+    facts();
+    answer(TROUBLE);
+    first.unmount();
+    later(contact);
+    const { result } = mount();
+    act(() => {
+      for (const read of fake.pending()) {
+        if (read.type === podDefinition.type) {
+          fake.answer(read, { records: TROUBLE[read.type]! });
+        } else {
+          fake.answer(read, { error: UNAVAILABLE });
+        }
+      }
+    });
+    act(() => {
+      for (const read of fake.reads.filter((candidate) => candidate.type === podDefinition.type && candidate.collection && candidate.state === 'answered')) {
+        fake.degrade(read, UNAVAILABLE, contact);
+      }
+    });
+
+    expect(asOf(result.current)).toBe(dated === undefined ? undefined : clock(dated));
   });
 
   it('drops what it held of a connection that was stopped, and of one that signs in as another', () => {
@@ -816,17 +927,17 @@ describe('a cluster that stops answering under the open page', () => {
     const { result } = mount();
     unanswered();
 
-    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+    expect(nothingRead(result.current)).toBe(true);
   });
 
   it.each([
-    ['was stopped', () => { fake.set({ phase: 'disconnected' }); }],
-    ['refused a kind', () => {
+    ['was stopped', 'the whole page', () => { fake.set({ phase: 'disconnected' }); }],
+    ['refused a kind', 'that kind', () => {
       for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'answered' && candidate.type === podDefinition.type)) {
         fake.degrade(read, FORBIDDEN);
       }
     }],
-  ])('drops what it held where the connection %s', (_name, happens) => {
+  ])('drops what it held where the connection %s: %s is not read', (_name, what, happens) => {
     const first = mount();
     facts();
     answer(TROUBLE);
@@ -840,7 +951,10 @@ describe('a cluster that stops answering under the open page', () => {
     const { result } = mount();
     unanswered();
 
-    expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' } });
+    expect(nothingRead(result.current)).toBe(what === 'the whole page');
+    if (what === 'that kind') {
+      expect(workloads(result.current)?.rows.find((row) => row.id === 'pods')).toMatchObject({ status: { label: 'Not read yet' }, total: { name: 'Not read yet' } });
+    }
   });
 
   it('keeps nothing of one page for another while the cluster answers: that one loads', () => {

@@ -259,8 +259,9 @@ const NOT_AVAILABLE: Figure = { kind: 'text', text: 'Not available' };
 
 /** What a figure says when there is nothing to count: a read that failed says so, and one that is on its way is a dash. */
 const unknownFigure = ({ problem, unread }: Observation): Figure => {
+  // The row's status says it: a figure's cell is too narrow to say it twice more.
   if (unread === true) {
-    return { kind: 'text', text: NOT_READ_YET };
+    return { kind: 'missing', name: NOT_READ_YET };
   }
 
   return problem === undefined ? LOADING : NOT_AVAILABLE;
