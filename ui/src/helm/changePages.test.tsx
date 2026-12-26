@@ -872,16 +872,34 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(true);
     });
 
-    it('is no news where a person chose something else themselves', async () => {
-      const choose = async (value: string) => { const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!; fireEvent.change(limit, { target: { value } }); fireEvent.blur(limit); await settle(); };
+    const limited = async (value: string) => { const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!; fireEvent.change(limit, { target: { value } }); fireEvent.blur(limit); await settle(); };
+    const stands = () => [call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed: ConfigMap x and 2 more')];
+
+    it('stays news when a person changes an option instead of looking', async () => {
       const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
-      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ ...other, expires: '2026-12-23T19:45:00Z', ...options(600) })), fresh(answers.plan({ ...other, basis: 'three', digest: 'three', objects: first.objects, ...options(600) })));
+      answerPlans(fresh(first), fresh(answers.plan(other)), fresh(answers.plan({ ...other, digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, digest: 'b', options: { ...options(600).options, onFailure: 'removeCreated' } })));
       await show('helm-rollback', { to: 'r3' });
-      await choose('10');
+      await later(15 * 60_000 + 30_000);
+      expect(stands()).toEqual([2, true, true]);
+      await limited('10');
+      expect(stands()).toEqual([3, true, true]);
+      fireEvent.change([...document.querySelectorAll('select')].find(item => item.textContent.includes('Delete created objects'))!, { target: { value: 'removeCreated' } });
+      await settle();
+      expect(stands()).toEqual([4, true, true]);
+      await press('Roll back');
+      expect(start).not.toHaveBeenCalled();
+      await press('Look at the change');
+      expect(isOff('Roll back')).toBe(false);
+    });
+
+    it('is news where the cluster changed together with a limit, which changes no object', async () => {
+      const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
+      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ basis: 'one', digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, ...options(900) })));
+      await show('helm-rollback', { to: 'r3' });
+      await limited('10');
       expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([2, false, false]);
-      // The next one is made without them.
-      await later(40 * 60_000);
-      expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([3, true, true]);
+      await limited('15');
+      expect(stands()).toEqual([3, true, true]);
     });
 
     it('takes no look that was meant for the plan before it', async () => {
@@ -2781,6 +2799,15 @@ describe('an uninstall', () => {
     expect(params()).toMatchObject({ hooks: 'skip', history: 'keep' });
     expect(inputs().at(-1)).toMatchObject({ keepHistory: true, skipHooks: true });
     expect(said()).toContain('Keeps 1 revision');
+  });
+
+  it('calls it no news that a person had the hooks left out, and calls it news when they come back by themselves', async () => {
+    const skips = { hooks: [], options: { ...gone.planHook.options, skipHooks: true } };
+    await review(gone.planHook, {}, { ...gone.planHook, ...skips, basis: 'without' }, { ...gone.planHook, options: skips.options, basis: 'again' });
+    await flip('Run hooks');
+    expect([inputs().length, rowsIn('Hooks'), isOff('Uninstall'), said().includes('Plan changed')]).toEqual([2, [], false, false]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(16 * 60_000); });
+    expect([inputs().length, isOff('Uninstall'), said().includes('Plan changed: hooks')]).toEqual([3, true, true]);
   });
 
   it('lists apart what stays and what belongs to something else, neither of them as deleted', async () => {

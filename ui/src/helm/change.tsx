@@ -68,11 +68,14 @@ export function optionsIn({ wait, minutes, fail, create, crds, history, hooks }:
 export const optionParams = ({ wait, timeout, onFailure, createNamespace, skipCrds, keepHistory, skipHooks }: Options): Params => ({ wait: wait === usual.wait ? undefined : wait, minutes: timeout === usual.timeout ? undefined : String(timeout / 60), fail: onFailure === usual.onFailure ? undefined : onFailure,
   create: createNamespace ? '1' : undefined, crds: skipCrds ? 'skip' : undefined, history: keepHistory ? 'keep' : undefined, hooks: skipHooks ? 'skip' : undefined });
 
-/** A yes is for the plan that a person had on screen. One that took its place and says something else waits until they looked at it. Only plans of one visit to the review and of one input are compared: what a person changed themselves is no news to them, and what was planned before they came here was never shown. `about`: undefined while a step before the review is on screen. `input`: what the plan was asked with, but for the yeses. While there is none, as without a connection, nothing is forgotten. */
+/** A yes is for the plan that a person had on screen. One that took its place and says something else waits until they looked at it. Only plans of one visit to the review and of one input are compared: what a person changed themselves is no news to them, unless there was some already, and what was planned before they came here was never shown. `about`: undefined while a step before the review is on screen. `input`: what the plan was asked with, but for the yeses. While there is none, as without a connection, nothing is forgotten. */
 export function useNews<T>(plan: T | undefined, about: string | undefined, input: object | undefined, differ: (old: T, now: T) => readonly string[] | undefined): News<T> | undefined {
-  const asked = useMemo(() => input && JSON.stringify(input), [input]);
+  // How long and for what a run waits changes no object, so a plan that differs after such a choice differs by something else.
+  const asked = useMemo(() => input && JSON.stringify({ ...input, wait: undefined, timeoutSeconds: undefined }), [input]);
   const [held, setHeld] = useState<{ readonly about: string | undefined; readonly asked: string | undefined; readonly plan?: T | undefined; /** The last one that a person looked at. */ readonly seen?: T | undefined; readonly from?: T | undefined; readonly said?: readonly string[] | undefined }>({ about, asked });
-  let next = held.about === about && (asked === undefined || held.asked === asked) ? held : { about, asked };
+  // A choice does not answer news that nobody looked at.
+  const isOpen = held.from !== undefined && held.seen === held.from;
+  let next = held.about !== about ? { about, asked } : asked === undefined || held.asked === asked ? held : isOpen ? { ...held, asked } : { about, asked };
   if (about !== undefined && asked !== undefined && plan !== undefined && plan !== next.plan) {
     const from = next.seen, said = from && differ(from, plan);
     next = from && said?.length ? { about, asked, plan, seen: from, from, said } : { about, asked, plan, seen: plan };
