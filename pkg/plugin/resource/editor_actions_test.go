@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -445,5 +446,26 @@ func TestEditorActionDTORejectsNonObjectWithoutAPICall(t *testing.T) {
 	_, err := editorAction(context.Background(), &clients.ClientSet{KubeClient: client}, binding, resourcev2.ActionRequest{TypeTarget: &resourcev2.TypeActionTarget{}, Action: editorReview, Input: editorTestValue(t, []any{})})
 	if resourcev2.ErrorCode(err) != "INVALID_REQUEST" || len(client.Actions()) != 0 {
 		t.Fatal("non-object request reached Kubernetes")
+	}
+}
+
+// The host asks an action of the access group in its own window, whatever a page says, where the action declares that no agent may run it: these give a
+// credential or widen who holds one, so each pins the three facts the host reads.
+func TestActionsThatGrantAccessAreAskedByTheHost(t *testing.T) {
+	account := editorTestBinding("", "v1", "serviceaccounts", "ServiceAccount", true)
+	account.Subresources["token"] = metav1.APIResource{Verbs: metav1.Verbs{"create"}}
+	request := editorTestBinding("certificates.k8s.io", "v1", "certificatesigningrequests", "CertificateSigningRequest", false)
+
+	for id, binding := range map[string]nativeType{"kubernetes.service-account-token.v1": account, "kubernetes.csr-approval.v1": request} {
+		t.Run(id, func(t *testing.T) {
+			descriptors := editorActionDescriptors(binding)
+			at := slices.IndexFunc(descriptors, func(d sdkaction.Descriptor) bool { return d.ID == id })
+			require.NotEqual(t, -1, at)
+			require.Equal(t, "access", descriptors[at].Group)
+			require.NotNil(t, descriptors[at].Confirmation)
+			require.False(t, descriptors[at].AgentEligible(), "Presentation.Agent is false")
+			require.NotNil(t, descriptors[at].Presentation)
+			require.False(t, *descriptors[at].Presentation.Agent)
+		})
 	}
 }
