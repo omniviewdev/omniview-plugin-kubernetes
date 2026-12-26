@@ -96,6 +96,15 @@ func TestAnInvalidObjectIsToldByItsPlaces(t *testing.T) {
 	require.Equal(t, "The cluster rejected the resource request: spec.replicas: not valid; spec.ports[0].name: required; metadata.labels[app.kubernetes.io/name]: not one of the allowed values; data: not valid; stringData: not valid.", refused.Message)
 	require.Equal(t, "The cluster rejected the resource request.", said(t, k8sStatus(invalidAt())).Message)
 
+	// Under a member that is named for a secret, what follows may be one: a map's key, a member of an object a type of the cluster's own takes as it likes.
+	for field, path := range map[string]string{
+		"spec.secretEnv.hunter2": "spec.secretEnv", "spec.apiKeys[hunter2]": "spec.apiKeys", "spec.Tokens.hunter2": "spec.Tokens",
+		"spec.db.password.hunter2": "spec.db.password", "spec.credentials[0].hunter2": "spec.credentials",
+	} {
+		status := invalidAt(metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: field})
+		require.Equal(t, "The cluster rejected the resource request: "+path+": not valid.", said(t, k8sStatus(status)).Message, field)
+	}
+
 	var many []metav1.StatusCause
 	for i := range 200 {
 		many = append(many, metav1.StatusCause{Type: metav1.CauseTypeFieldValueRequired, Field: "spec.containers[" + strings.Repeat("1", 1+i%9) + "].image"})

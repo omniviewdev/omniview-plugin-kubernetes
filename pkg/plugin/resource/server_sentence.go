@@ -31,6 +31,8 @@ var (
 	podSecurity = regexp.MustCompile(`^[\w.-]+ "[\w.:-]*" is forbidden: violates PodSecurity "[a-z]+:[\w.]+"`)
 	// knownConflict is the API server's own sentences of a 409.
 	knownConflict = regexp.MustCompile(`^(?:Operation cannot be fulfilled on [\w.-]+ "[\w.:-]*": (?:the object has been modified; please apply your changes to the latest version and try again|[Tt]he system is ensuring all content is removed from this namespace\.\s+Upon completion, this namespace will automatically be purged by the system\.)|(?:object is being deleted: )?[\w.-]+ "[\w.:-]*" already exists)$`)
+	// secretMember is a member whose own members or keys may be secrets: the values of a map, or a name that says so.
+	secretMember = regexp.MustCompile(`^(?:data|stringData|binaryData)$|(?i:secret|token|password|credential|key)`)
 	// pathSegment is a member's name as a path can say it.
 	pathSegment = regexp.MustCompile(`^[\w./-]{1,63}$`)
 )
@@ -88,8 +90,8 @@ func invalidSentence(details *metav1.StatusDetails) string {
 	return invalidObject + strings.Join(said, "; ") + "."
 }
 
-// shownPath is a cause's place as a sentence says it. The keys of a map that holds values (a Secret's or a ConfigMap's data) are not named: a key of it can be as
-// secret as its value. A segment that is no member's name ends the path before it.
+// shownPath is a cause's place as a sentence says it. Nothing is named under a map that holds values (a Secret's or a ConfigMap's data) or under a member named
+// for a secret: a key there can be as secret as its value. A segment that is no member's name ends the path before it.
 func shownPath(field string) string {
 	var said strings.Builder
 	for _, segment := range causePath(field) {
@@ -105,7 +107,7 @@ func shownPath(field string) string {
 			}
 			said.WriteString(segment)
 		}
-		if segment == "data" || segment == "stringData" || segment == "binaryData" || segment == "tokens" {
+		if secretMember.MatchString(segment) {
 			break
 		}
 	}
