@@ -12,6 +12,7 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -30,11 +31,11 @@ func (s *sent) Changes(ctx context.Context, changes []resource.SourceChange, cov
 	return err
 }
 
-// A release with 500 objects of which ten change in each second, for a minute.
+// A release with 1,000 objects of which ten change in each second, for a minute.
 func TestALargeReleaseThatNeverRestsIsToldAtAPace(t *testing.T) { synctest.Test(t, aLargeRelease) }
 
 func aLargeRelease(t *testing.T) {
-	const pairs, second = 250, 10
+	const pairs, second = manifests.MaxObjects / 2, 10
 	server := kubetest.InMemory(t)
 	everyKind(server)
 	deployment := func(name string, ready int) {
