@@ -141,6 +141,7 @@ func changeActions() []sdkaction.Descriptor {
 	accept := sdkaction.SchemaProperty{Type: sdkaction.SchemaArray, Items: &yes, Description: "Accept the risk of these checks. Each holds for the objects and the data that the plan named, and for no others."}
 	accepted := text("The risks that were accepted.")
 	note := text("One line about this change, stored in the release and read by everybody who can read that. It is given with the start, and no plan has one.")
+	limit := sdkaction.SchemaProperty{Type: sdkaction.SchemaInteger, Description: "The limit of each wait. It is given with the start, and changes nothing that a plan says.", Minimum: sdkaction.Number("60"), Maximum: sdkaction.Number("3600")}
 	schema := func(required []string, properties map[string]sdkaction.SchemaProperty) *sdkaction.Schema {
 		return sdkaction.Schema{Properties: properties, Required: required, AdditionalProperties: &never}.Ptr()
 	}
@@ -188,7 +189,7 @@ func changeActions() []sdkaction.Descriptor {
 		ParamsSchema: schema([]string{"plan", "digest", "release", "from", "to", "result", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "from": number("The newest revision now."),
 			"to": number("The revision to go back to."), "result": number("The revision that is stored."), "summary": text("What the plan does."), "deletesData": text("What holds data and is deleted."),
-			"rights": text("What the release can do more than before."), "accepted": accepted, "note": note,
+			"rights": text("What the release can do more than before."), "accepted": accepted, "note": note, "timeoutSeconds": limit,
 		}),
 	}, {
 		ID: planUpgrade, Group: "inspection", Order: 130, Label: "Plan an upgrade", Description: "Fetch a chart, render it once, and say what an upgrade would change. Nothing is changed, and values that can be secret are hidden.",
@@ -216,7 +217,7 @@ func changeActions() []sdkaction.Descriptor {
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "from": number("The newest revision now."),
 			"result": number("The revision that is stored."), "chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."),
 			"deletesData": text("What holds data and is deleted."), "onFailure": text("What a rollback after a failure deletes."), "rights": text("What the release can do more than before."),
-			"accepted": accepted, "note": note,
+			"accepted": accepted, "note": note, "timeoutSeconds": limit,
 		}),
 	}, {
 		ID: planInstall, Group: "inspection", Order: 140, Label: "Plan an install", Description: "Fetch a chart, render it once, and say what an install would make. Nothing is changed, and values that can be secret are hidden.",
@@ -242,7 +243,7 @@ func changeActions() []sdkaction.Descriptor {
 		ParamsSchema: schema([]string{"plan", "digest", "release", "result", "chart", "package", "summary"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "result": number("The revision that is stored."),
 			"chart": text("The chart and its version."), "source": text("Where the chart comes from."), "package": text("The digest of the package."), "summary": text("What the plan does."), "namespace": text("The namespace that is made."),
-			"clusterWide": text("What acts outside of the namespace."), "onFailure": text("What happens after a failure."), "accepted": accepted, "note": note,
+			"clusterWide": text("What acts outside of the namespace."), "onFailure": text("What happens after a failure."), "accepted": accepted, "note": note, "timeoutSeconds": limit,
 		}),
 	}, {
 		ID: planUninstall, Group: "inspection", Order: 150, Label: "Plan an uninstall", Description: "Say what an uninstall would delete and what it would leave. Nothing is changed.",
@@ -264,7 +265,7 @@ func changeActions() []sdkaction.Descriptor {
 		},
 		ParamsSchema: schema([]string{"plan", "digest", "release", "result", "summary", "history"}, map[string]sdkaction.SchemaProperty{
 			"plan": text("The plan that was reviewed."), "digest": text("Its digest."), "release": text("Namespace and name."), "result": number("The newest revision."),
-			"summary": text("What the plan does."), "history": text("What happens to the records."), "deletesData": text("What holds data and is deleted."), "accepted": accepted,
+			"summary": text("What the plan does."), "history": text("What happens to the records."), "deletesData": text("What holds data and is deleted."), "accepted": accepted, "timeoutSeconds": limit,
 		}),
 	}, {
 		ID: planRecovery, Group: "inspection", Order: 120, Label: "Plan a recovery", Description: "Say what is known of a Helm operation without a result. Nothing is changed.",

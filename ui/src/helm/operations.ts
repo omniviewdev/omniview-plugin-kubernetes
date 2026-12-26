@@ -1,4 +1,4 @@
-import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
+import { jsonToValue, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
@@ -81,8 +81,11 @@ function executeOf(answer: Value, action: string): Execute | undefined {
   const { action: named, input } = execute.value;
   return named?.kind === 'string' && named.value === action && input ? { action, input } : undefined;
 }
-/** The start that a plan names, with a note beside what the plan says. */
-export const withNote = ({ action, input }: Execute, note: string): Execute => ({ action, input: input.kind === 'map' ? { ...input, value: { ...input.value, note: { kind: 'string', value: note } } } : input });
+/** The start that a plan names, with what a person says beside the plan: a note, and how long each wait may take. */
+export function withStart({ action, input }: Execute, beside: { readonly note?: string; readonly timeoutSeconds: number }): Execute {
+  const more = jsonToValue(beside);
+  return { action, input: input.kind === 'map' && more.kind === 'map' ? { ...input, value: { ...input.value, ...more.value } } : input };
+}
 export type Startable<T> = { readonly plan: T; readonly execute: Execute | undefined };
 
 function planned(answer: Value, operation: string, action: string, { namespace, name }: ReleaseName) {

@@ -2,7 +2,7 @@ import { LoadingBody, Stack, ViewFrame } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { newTextOf, optionParams, optionsIn, useReview } from './change';
+import { limitIn, newTextOf, optionParams, optionsIn, useReview } from './change';
 import { readyIn, useAnswer, useCharts } from './charts/ask';
 import { useAllowed } from './charts/hub';
 import { choiceIn, contentsOf, fileTextOf, withPicked } from './charts/model';
@@ -64,8 +64,8 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const name = useSettled(release.name, PAUSE), namespace = useSettled(release.namespace, PAUSE), settled = name === release.name && namespace === release.namespace && !wrong;
   const asking = settled && chosen !== undefined;
   const about = useMemo(() => ({ namespace, name }), [namespace, name]);
-  const options = optionsIn(params, 'install'), { wait, timeout, onFailure, createNamespace = false, skipCrds = false } = options;
-  const taken = copying?.input, input = useMemo(() => asking && (!from || taken) ? { name, ...sourceOf(chosen), values: checked, ...taken, createNamespace, skipCrds, wait, timeoutSeconds: timeout, onFailure } : undefined, [asking, from, taken, name, chosen, checked, createNamespace, skipCrds, wait, timeout, onFailure]);
+  const options = optionsIn(params, 'install'), { wait, onFailure, createNamespace = false, skipCrds = false } = options;
+  const taken = copying?.input, input = useMemo(() => asking && (!from || taken) ? { name, ...sourceOf(chosen), values: checked, ...taken, createNamespace, skipCrds, wait, onFailure } : undefined, [asking, from, taken, name, chosen, checked, createNamespace, skipCrds, wait, onFailure]);
   const { subject, refused: unreached } = useTypeIn(plugin, id, asking ? namespace : undefined), version = versionIn(chosen);
   const made = namingLogin(usePlan(plugin, subject, PLAN_INSTALL, input, useCallback((answer: Value) => installPlanOf(answer, about, version), [about, version])), chosen);
   const planning = unreached ? { ...made, making: false, refused: unreached } : copying?.reading ? { ...made, making: true } : copying && !taken ? { ...made, making: false } : made, { plan, refused, making } = planning;
@@ -74,7 +74,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   useEffect(() => { if (over && isOld?.()) lendAgain?.(); }, [over]); // eslint-disable-line react-hooks/exhaustive-deps
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, input, noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, input, timeout: limitIn(params), noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
 
   // A page of a connection asks the plugin by way of it. The package of a chart that a person opened is held, so this fetches nothing, and a page that comes back asks for none.
   const charts = useCharts(plugin, { id, pending: id === undefined }), hub = choice.source === 'hub' ? `hub:${choice.repository}` : '', allowed = useAllowed(hub, choice.chart);

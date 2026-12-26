@@ -147,6 +147,23 @@ const tick = async (text: string) => { fireEvent.click(tickOf(text)!); await set
 const sentTo = (lane: typeof start) => lane.mock.calls.map(([{ request }]) => ({ action: request.action, type: 'reference' in request ? request.reference?.address.type : undefined, input: valueToJSON(request.input!) }));
 const rejection = (code: string, message: string, fields?: Record<string, string>) => Object.assign(new Error(message), { code, title: 'Refused', message, detail: message, status: 409, type: 'omniview:x', ...(fields ? { fields } : {}) });
 const answerPlans = (...plans: readonly object[]) => { let at = 0; call.mockImplementation(async () => jsonToValue(JSON.parse(JSON.stringify(plans[Math.min(at++, plans.length - 1)])))); };
+/** What a start says beside its plan: how long each wait may take. */
+const LIMIT = { timeoutSeconds: 300 };
+const limitField = () => document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!;
+const limitTo = async (value: string) => { const limit = limitField(); fireEvent.change(limit, { target: { value } }); fireEvent.blur(limit); await settle(); };
+/** Another limit goes with the start. No plan is made for it, and the one on screen can start. */
+async function takesAnotherLimit(page: { readonly params: () => object }, button: string) {
+  const plans = () => call.mock.calls.filter(([{ request }]) => request.action.endsWith('.plan')).length, before = plans();
+  expect(limitField().value).toBe('7');
+  await limitTo('9');
+  await limitTo('12');
+  expect([page.params(), limitField().value, plans(), isOff(button)]).toEqual([expect.objectContaining({ minutes: '12' }), '12', before, false]);
+  question();
+  await press(button);
+  expect(sentTo(start)[0]?.input).toMatchObject({ timeoutSeconds: 720 });
+}
+/** A choice that makes another plan. */
+const waitFor = async (value: string) => { fireEvent.change([...document.querySelectorAll('select')].find(item => [...item.options].some(option => option.value === 'hooks'))!, { target: { value } }); await settle(); };
 /** A question that stays open until a test answers it. */
 function question() {
   const { promise, resolve } = Promise.withResolvers<ActionOutcome>();
@@ -490,7 +507,7 @@ describe('the review', () => {
   it('asks for the plan on the quiet lane, for the storage that holds the release, and starts nothing', async () => {
     answerPlans(answers.plan());
     await show('helm-rollback', { to: 'r3' });
-    expect(sentTo(call as unknown as typeof start)).toEqual([{ action: 'helm.release.rollback.plan', type: 'helm:releases', input: { to: 3, wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave', storage: 'secret' } }]);
+    expect(sentTo(call as unknown as typeof start)).toEqual([{ action: 'helm.release.rollback.plan', type: 'helm:releases', input: { to: 3, wait: 'workloads', onFailure: 'leave', storage: 'secret' } }]);
     expect(start).not.toHaveBeenCalled();
   });
 
@@ -636,11 +653,11 @@ describe('the review', () => {
     expect(rowsIn('Not rolled back')).toEqual(['Job checkout-migrateRan for r6']);
   });
 
-  it('shows a limit of a plan that is shorter than a minute in seconds, and calls it no error', async () => {
-    answerPlans(fresh(answers.plan({ options: { wait: 'hooks', timeoutSeconds: 5, onFailure: 'leave' } })));
-    await show('helm-rollback', { to: 'r3', wait: 'hooks' });
+  it('shows a limit that is no whole number of minutes in seconds, and calls it no error', async () => {
+    answerPlans(fresh(answers.plan()));
+    await show('helm-rollback', { to: 'r3', minutes: '1.5' });
     const input = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!;
-    expect(input.value).toBe('5');
+    expect(input.value).toBe('90');
     expect(said()).not.toContain('60 to 3600');
     fireEvent.change(input, { target: { value: '9' } });
     expect(said()).toContain('60 to 3600');
@@ -670,7 +687,7 @@ describe('the review', () => {
       question();
       await press('Roll back');
       expect(call).toHaveBeenCalledTimes(1);
-      expect(sentTo(start)).toEqual([expect.objectContaining({ input: { ...planned as object, note: 'Fix the rounding' } })]);
+      expect(sentTo(start)).toEqual([expect.objectContaining({ input: { ...planned as object, ...LIMIT, note: 'Fix the rounding' } })]);
       expect(start.mock.calls[0]![0]).toMatchObject({ reviewed: true });
     });
     it('keeps what was typed while a plan is made again, and asks nothing more', async () => {
@@ -705,16 +722,18 @@ describe('the review', () => {
   it('makes another plan for another choice, and never starts the old one', async () => {
     answerPlans(fresh(answers.plan()), new Promise(() => undefined));
     const page = await show('helm-rollback', { to: 'r3', wait: 'hooks', minutes: '7', fail: 'removeCreated' });
-    expect(sentTo(call as unknown as typeof start)[0]?.input).toMatchObject({ wait: 'hooks', timeoutSeconds: 420, onFailure: 'removeCreated' });
+    expect(sentTo(call as unknown as typeof start)[0]?.input).toMatchObject({ wait: 'hooks', onFailure: 'removeCreated' });
     call.mockImplementation(() => new Promise(() => undefined));
-    const input = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!;
-    fireEvent.change(input, { target: { value: '9' } });
-    fireEvent.blur(input);
-    await settle();
-    expect(page.params()).toMatchObject({ minutes: '9' });
+    await waitFor('workloads');
+    expect(page.params().wait).toBeUndefined();
     expect(call).toHaveBeenCalledTimes(2);
     expect(isOff('Roll back')).toBe(true);
     expect(said()).toContain('Planning');
+  });
+
+  it('takes another time limit for the start, and makes no other plan for it', async () => {
+    answerPlans(fresh(answers.plan()));
+    await takesAnotherLimit(await show('helm-rollback', { to: 'r3', minutes: '7' }), 'Roll back');
   });
 
   it('names what the cluster lacks, the gravest first, and lets a person go on', async () => {
@@ -783,7 +802,7 @@ describe('the review', () => {
     await show('helm-rollback', { to: 'r3' });
     await press('Roll back');
     await press('Roll back');
-    expect(sentTo(start)).toEqual([{ action: 'helm.release.rollback', type: 'helm:releases', input: (plan as unknown as { execute: { input: object } }).execute.input }]);
+    expect(sentTo(start)).toEqual([{ action: 'helm.release.rollback', type: 'helm:releases', input: { ...(plan as unknown as { execute: { input: object } }).execute.input, ...LIMIT } }]);
     expect(said()).toContain('Starting');
     expect(said()).not.toContain('Deployed');
   });
@@ -954,7 +973,7 @@ describe('the review', () => {
       expect(said()).not.toContain('Plan changed');
       question();
       await press('Roll back');
-      expect(sentTo(start).map(({ input }) => input)).toEqual([(last as { readonly execute?: { readonly input: object } }).execute?.input]);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...(last as { readonly execute?: { readonly input: object } }).execute?.input, ...LIMIT }]);
     });
 
     it('forgets the yes with every other plan', async () => {
@@ -964,10 +983,9 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(true);
       await accept();
       expect(isOff('Roll back')).toBe(false);
-      const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!;
-      fireEvent.change(limit, { target: { value: '90' } });
-      fireEvent.blur(limit);
-      await settle();
+      await limitTo('90');
+      expect(isOff('Roll back')).toBe(false);
+      await waitFor('hooks');
       expect(asked()).toEqual([undefined, [YES], undefined, [YES], undefined]);
       expect(isOff('Roll back')).toBe(true);
     });
@@ -1248,16 +1266,17 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(true);
     });
 
-    const limited = async (value: string) => { const limit = document.querySelector<HTMLInputElement>('input[inputmode="numeric"], input[role="spinbutton"], input[type="number"]')!; fireEvent.change(limit, { target: { value } }); fireEvent.blur(limit); await settle(); };
     const stands = () => [call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed: ConfigMap x and 2 more')];
 
     it('stays news when a person changes an option instead of looking', async () => {
-      const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
-      answerPlans(fresh(first), fresh(answers.plan(other)), fresh(answers.plan({ ...other, digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, digest: 'b', options: { ...options(600).options, onFailure: 'removeCreated' } })));
+      const options = { ...first.options, wait: 'hooks' };
+      answerPlans(fresh(first), fresh(answers.plan(other)), fresh(answers.plan({ ...other, digest: 'a', options })), fresh(answers.plan({ ...other, digest: 'b', options: { ...options, onFailure: 'removeCreated' } })));
       await show('helm-rollback', { to: 'r3' });
       await later(15 * 60_000 + 30_000);
       expect(stands()).toEqual([2, true, true]);
-      await limited('10');
+      await limitTo('10');
+      expect(stands()).toEqual([2, true, true]);
+      await waitFor('hooks');
       expect(stands()).toEqual([3, true, true]);
       fireEvent.change([...document.querySelectorAll('select')].find(item => item.textContent.includes('Delete created objects'))!, { target: { value: 'removeCreated' } });
       await settle();
@@ -1268,13 +1287,12 @@ describe('the review', () => {
       expect(isOff('Roll back')).toBe(false);
     });
 
-    it('is news where the cluster changed together with a limit, which changes no object', async () => {
-      const options = (timeoutSeconds: number) => ({ options: { ...first.options, timeoutSeconds } });
-      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ basis: 'one', digest: 'a', ...options(600) })), fresh(answers.plan({ ...other, ...options(900) })));
+    it('is news where the cluster changed together with what is waited for, which changes no object', async () => {
+      answerPlans(fresh({ ...first, basis: 'one' }), fresh(answers.plan({ basis: 'one', digest: 'a', options: { ...first.options, wait: 'hooks' } })), fresh(answers.plan(other)));
       await show('helm-rollback', { to: 'r3' });
-      await limited('10');
+      await waitFor('hooks');
       expect([call.mock.calls.length, isOff('Roll back'), said().includes('Plan changed')]).toEqual([2, false, false]);
-      await limited('15');
+      await waitFor('workloads');
       expect(stands()).toEqual([3, true, true]);
     });
 
@@ -2124,7 +2142,7 @@ describe('an upgrade and an install', () => {
       await show('helm-upgrade');
       expect(planned()).toEqual([]);
       await press('Values');
-      const rest = { values: '', strategy: 'resetThenReuse', wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave', storage: 'secret' };
+      const rest = { values: '', strategy: 'resetThenReuse', wait: 'workloads', onFailure: 'leave', storage: 'secret' };
       expect(planned()).toEqual([{ source: 'release', ...rest }]);
       await goTo('Chart');
       await pick('Repository');
@@ -2505,7 +2523,7 @@ describe('an upgrade and an install', () => {
       await field('Note', 'Fix the rounding');
       await press('Upgrade');
       expect(planned()).toHaveLength(asked);
-      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, note: 'Fix the rounding' }]);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, ...LIMIT, note: 'Fix the rounding' }]);
     });
 
     it('gives the plan back as it came, and goes to its run once that began', async () => {
@@ -2516,7 +2534,7 @@ describe('an upgrade and an install', () => {
       await press('Values');
       await press('Review');
       await press('Upgrade');
-      expect(sentTo(start)).toEqual([{ action: 'helm.release.upgrade', type: 'helm:releases', input: (plan as unknown as { execute: { input: object } }).execute.input }]);
+      expect(sentTo(start)).toEqual([{ action: 'helm.release.upgrade', type: 'helm:releases', input: { ...(plan as unknown as { execute: { input: object } }).execute.input, ...LIMIT } }]);
       await tell(RUN, { ...upgrades.run('checking'), plan: plan.plan });
       expect(opened).toEqual([]);
       await tell(RUN, { ...upgrades.run('running'), plan: plan.plan });
@@ -2893,7 +2911,7 @@ describe('an upgrade and an install', () => {
       expect(asked()).toHaveLength(1);
       expect(asked()[0]).toMatchObject({ typeTarget: { provider: 'kubernetes', type: 'helm:releases', scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }] } });
       expect('reference' in asked()[0]!).toBe(false);
-      expect(inputs()[0]).toEqual({ name: 'checkout', source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', values: '', createNamespace: false, skipCrds: false, wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' });
+      expect(inputs()[0]).toEqual({ name: 'checkout', source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', values: '', createNamespace: false, skipCrds: false, wait: 'workloads', onFailure: 'leave' });
       expect(start).not.toHaveBeenCalled();
     });
 
@@ -3045,9 +3063,15 @@ describe('an upgrade and an install', () => {
       question();
       await press('Install');
       expect(start.mock.calls[0]![0].request).toMatchObject({ action: 'helm.release.install', typeTarget: { type: 'helm:releases' } });
-      expect(valueToJSON(start.mock.calls[0]![0].request.input!)).toEqual(plan.execute.input);
+      expect(valueToJSON(start.mock.calls[0]![0].request.input!)).toEqual({ ...plan.execute.input, ...LIMIT });
       await tell(RUN, { ...installed.waiting, metadata: answers.release, plan: plan.plan });
       expect(opened).toEqual([{ page: 'helm-run', params: { ...answers.release, plan: plan.plan } }]);
+    });
+
+    it('takes another time limit for the start, and makes no other plan for it', async () => {
+      const page = await review(fresh(installs.plan()) as ReturnType<typeof installs.plan>);
+      await limitTo('7');
+      await takesAnotherLimit(page, 'Install');
     });
 
     it('takes a note for the start', async () => {
@@ -3058,7 +3082,7 @@ describe('an upgrade and an install', () => {
       question();
       await press('Install');
       expect(call.mock.calls).toHaveLength(asked);
-      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, note: 'Fix the rounding' }]);
+      expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, ...LIMIT, note: 'Fix the rounding' }]);
     });
 
     it('asks before it leaves typed values, and writes none of them anywhere', async () => {
@@ -3353,7 +3377,7 @@ describe('an uninstall', () => {
       expect(text()).toContain(`work / ${gone.plan.release.namespace}`);
       expect(text()).toContain('Deletes 3 objects and 2 revisions, keeps 2 volumes');
       expect(document.activeElement?.textContent).toBe('Cancel');
-      expect(sentTo(call as unknown as typeof start).at(-1)?.input).toEqual({ keepHistory: false, skipHooks: false, timeoutSeconds: 300, storage: 'secret' });
+      expect(sentTo(call as unknown as typeof start).at(-1)?.input).toEqual({ keepHistory: false, skipHooks: false, storage: 'secret' });
       question();
       await press('Uninstall');
       expect(start).toHaveBeenCalledTimes(1);
@@ -3473,9 +3497,13 @@ describe('an uninstall', () => {
     });
   });
 
+  it('takes another time limit for the start, and makes no other plan for it', async () => {
+    await takesAnotherLimit(await review(gone.plan, { minutes: '7' }), 'Uninstall');
+  });
+
   it('asks for a plan that starts nothing, marks everything as deleted, and starts exactly what the plan says', async () => {
     const { opened } = await review(gone.plan);
-    expect(inputs()).toEqual([{ keepHistory: false, skipHooks: false, timeoutSeconds: 300, storage: 'secret' }]);
+    expect(inputs()).toEqual([{ keepHistory: false, skipHooks: false, storage: 'secret' }]);
     expect(marks('Deleted: ')).toEqual(['3']);
     expect(document.querySelectorAll('tbody [aria-label="Deleted"]')).toHaveLength(3);
     expect(said()).toContain('Deletes 2 revisions');
@@ -3616,7 +3644,7 @@ describe('an uninstall', () => {
   it('deletes only the history of a release that is uninstalled, and has nothing else to choose', async () => {
     await review(gone.planHistoryOnly as unknown as typeof gone.plan, { history: 'keep' });
     // The history is all there is, so it cannot stay.
-    expect(inputs()).toEqual([{ keepHistory: false, skipHooks: false, timeoutSeconds: 300, storage: 'secret' }]);
+    expect(inputs()).toEqual([{ keepHistory: false, skipHooks: false, storage: 'secret' }]);
     expect([...document.querySelectorAll('h2')].map(item => item.textContent)).toEqual(['History', 'Checks']);
     expect(said()).not.toContain('No object changes');
     expect(isOff('Delete history')).toBe(false);

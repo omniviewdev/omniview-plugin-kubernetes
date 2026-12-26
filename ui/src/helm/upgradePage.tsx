@@ -2,7 +2,7 @@ import { LoadingBody, Stack, ViewFrame } from '@omniviewdev/kit';
 import type { Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { newTextOf, optionParams, optionsIn, storageIn, textOf, useChange, useReview } from './change';
+import { limitIn, newTextOf, optionParams, optionsIn, storageIn, textOf, useChange, useReview } from './change';
 import { mayAsk } from './charts/pressed';
 import { withPicked } from './charts/model';
 import { draftOf, dropDraft, keepDraft } from './drafts';
@@ -44,12 +44,12 @@ export function Upgrade(props: ReleaseProps) {
   const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
   const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, release.namespace);
 
-  const options = optionsIn(params, 'upgrade'), { wait, timeout, onFailure } = options, storage = facts && storageIn(facts);
-  const input = useMemo(() => storage && chosen ? { ...sourceOf(chosen), values: checked, strategy, wait, timeoutSeconds: timeout, onFailure, storage } : undefined, [storage, chosen, checked, strategy, wait, timeout, onFailure]);
+  const options = optionsIn(params, 'upgrade'), { wait, onFailure } = options, storage = facts && storageIn(facts);
+  const input = useMemo(() => storage && chosen ? { ...sourceOf(chosen), values: checked, strategy, wait, onFailure, storage } : undefined, [storage, chosen, checked, strategy, wait, onFailure]);
   const version = versionIn(chosen);
   const planning = namingLogin(usePlan(plugin, subject, PLAN_UPGRADE, input, useCallback((answer: Value) => upgradePlanOf(answer, release, version), [release, version])), chosen);
   const { plan, refused, making } = planning;
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, noted: params.note ?? '', about: step === 'review' ? `${release.namespace}/${release.name}` : undefined, follows: goesOn });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts, run, reach, clock, openRun: act.openRun, input, timeout: limitIn(params), noted: params.note ?? '', about: step === 'review' ? `${release.namespace}/${release.name}` : undefined, follows: goesOn });
   const made = newTextOf(plan, params), asked = made?.asked ?? textOf(plan, params), object = useKept(asked?.chosen), before = useStored(plugin, subject, release, asked?.before, object, true);
   const affected = useAffected(plugin, subject, plan?.id);
   const held = useOwnHolds(plugin, id).holdLine({ ...release, chart: base?.chart, version: base?.version, revision: base?.number ?? 0, status: base?.status ?? 'Unknown state', firstDeployed: facts?.record.firstDeployed });
