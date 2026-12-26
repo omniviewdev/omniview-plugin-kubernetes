@@ -7,7 +7,7 @@ import { desiredOf, type WorkloadKind } from '../kinds/detail/rollout';
 import { member, text } from '../kinds/object';
 
 import { podAmount, podUnbounded } from './bounds';
-import { HISTORY_NONE, HISTORY_PRIORITY, HISTORY_WORDS, historyChart, historyRows, HOUR, OF_THE_SOURCE, USAGE_PRIORITY, type ChartBeingRead, type ChartNeedingSource } from './usage';
+import { drawsTwo, emptyChart, HISTORY_NONE, HISTORY_PRIORITY, HISTORY_WORDS, historyChart, historyRows, HOUR, OF_THE_SOURCE, readingHour, USAGE_PRIORITY, useHourSeen, type ChartNeedingSource } from './usage';
 import { amount, clockNow, CURRENT_WORDS, currentRead, NOW_INTERVAL_MS, OFF, RESOURCES, SIGNALS, UNREAD } from './words';
 
 // The CPU and memory of a workload. Now: what its running Pods use between them, against what the same Pods ask for, with how many of them answered; a Pod that did not answer is in neither side. The last hour: what a source summed for the workload
@@ -166,11 +166,6 @@ function wholeOf(results: ReadonlyArray<SignalResult | undefined>, waiting: bool
   return waiting && results.every((result) => result === undefined) ? 'reading' : 'unknown';
 }
 
-const reading = (): readonly DetailSection[] => {
-  const card: ChartBeingRead = { ...historyChart(RESOURCES[0], [], undefined, undefined, ''), id: 'history', title: 'Last hour', loading: true };
-  return [card];
-};
-const said = (words: string): readonly DetailSection[] => [kv('history', 'Last hour', 'History', words, HISTORY_PRIORITY)];
 const charted = (charts: readonly DetailSection[], without: ReadonlyArray<{ readonly label: string; readonly words: string }>): readonly DetailSection[] => {
   const [first] = without;
   if (first === undefined) {
@@ -181,17 +176,27 @@ const charted = (charts: readonly DetailSection[], without: ReadonlyArray<{ read
   return [...charts, { id: 'history', kind: 'kv', title: 'Last hour', priority: HISTORY_PRIORITY, rows: rows.map(({ label, words }) => ({ id: label, label, cell: { kind: 'text', text: words } })) }];
 };
 
+/** A chart of a workload's hour with nothing drawn, with the lines of its running Pods, or of its template while those are not known: it is as high as the one with readings. */
+function unread(workload: HostRecord, pods: readonly HostRecord[] | undefined | null) {
+  const of = pods ?? [{ ...workload, record: { ...workload.record, body: member(member(workload.record.body, 'spec'), 'template') } } as HostRecord];
+  return (resource: (typeof RESOURCES)[number]) => historyChart(resource, [], together(of, 'requests', resource.id), together(of, 'limits', resource.id), '');
+}
+
 /**
  * The charts of the last hour. This is the one place that says whose hour is drawn: what the source summed for the workload where it knows its Pods' owners, else the sum of the Pods of now, which `alone` asked.
  */
-function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefined>, pods: readonly HostRecord[] | undefined | null, alone: Asked, off: boolean): readonly DetailSection[] {
+function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefined>, workload: HostRecord, pods: readonly HostRecord[] | undefined | null, alone: Asked, off: boolean, two: boolean): readonly DetailSection[] {
   const mark = off ? ' · live metrics off' : '';
   const running = pods ?? [];
+  const bare = unread(workload, pods);
+  /** One line in place of the charts, or both of them saying it where two are expected. */
+  const said = (words: string, of = words): readonly DetailSection[] =>
+    two ? RESOURCES.map((resource) => emptyChart(bare(resource), of)) : [kv('history', 'Last hour', 'History', words, HISTORY_PRIORITY)];
   if (whole === 'reading') {
-    return reading();
+    return readingHour(two, bare);
   }
   if (whole === 'sourceless') {
-    const chart: ChartNeedingSource = { ...historyChart(RESOURCES[0], [], undefined, undefined, mark), id: 'history', title: `Last hour${mark}`, needsSource: 'metrics' };
+    const chart: ChartNeedingSource = { ...bare(RESOURCES[0]), id: 'history', title: `Last hour${mark}`, needsSource: 'metrics' };
     return [chart];
   }
   if (whole === 'summed') {
@@ -200,7 +205,12 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
     RESOURCES.forEach((resource, which) => {
       const points = hourOf(ofWorkload[which]);
       if (points === undefined) {
-        without.push({ label: resource.label, words: HISTORY_NONE });
+        if (two) {
+          charts.push(emptyChart(bare(resource), HISTORY_NONE));
+        } else {
+          without.push({ label: resource.label, words: HISTORY_NONE });
+        }
+
         return;
       }
 
@@ -212,10 +222,10 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
 
   // The source knows nothing of the workload.
   if (pods === null || pods?.length === 0) {
-    return said(historyRows(RESOURCES.map(({ label }) => ({ label, words: HISTORY_NONE })))[0].words);
+    return said(historyRows(RESOURCES.map(({ label }) => ({ label, words: HISTORY_NONE })))[0].words, HISTORY_NONE);
   }
   if (pods === undefined) {
-    return reading();
+    return readingHour(two, bare);
   }
   if (pods.length > MAX_PODS_OF_NOW) {
     return said('Needs kube-state-metrics, or this cluster’s name in Data sources.');
@@ -223,7 +233,7 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
 
   const results = SIGNALS.map((signal) => pods.map((_, at) => alone.result(at, signal)));
   if (alone.waiting && results.every((of) => of.every((result) => result === undefined))) {
-    return reading();
+    return readingHour(two, bare);
   }
 
   const charts: DetailSection[] = [];
@@ -236,7 +246,13 @@ function history(whole: Whole, ofWorkload: ReadonlyArray<SignalResult | undefine
     });
     if (counted.length === 0) {
       const read = of.find((result) => result !== undefined && !OF_THE_SOURCE.has(result.status));
-      without.push({ label: resource.label, words: read === undefined ? (off ? OFF : UNREAD) : HISTORY_WORDS[read.status as keyof typeof HISTORY_WORDS] ?? HISTORY_NONE });
+      const words = read === undefined ? (off ? OFF : UNREAD) : HISTORY_WORDS[read.status as keyof typeof HISTORY_WORDS] ?? HISTORY_NONE;
+      if (two) {
+        charts.push(emptyChart(bare(resource), words));
+      } else {
+        without.push({ label: resource.label, words });
+      }
+
       return;
     }
 
@@ -336,7 +352,9 @@ export function useWorkloadUsage(pluginID: string, kind: WorkloadKind, workload:
   const off = range.off || current.off;
   const changedAt = useChangedAt(of, listed);
   const tooFull = whole === 'summed' && foreign(answers[RESOURCES.length], listed?.has, changedAt);
-  const hour = workload === undefined ? [] : tooFull ? overfull(pods ?? []) : history(whole, ofWorkload, pods, alone, off);
+  const where = workload === undefined ? '' : `${pluginID}\n${workload.route.connection}`;
+  const hour = workload === undefined ? [] : tooFull ? overfull(pods ?? []) : history(whole, ofWorkload, workload, pods, alone, off, drawsTwo(where));
+  useHourSeen(where, hour);
   // Switched off, or while the Pods of now are asked again, the page keeps the hour it drew.
   const drawn = hour.some((section) => section.kind === 'chart' && section.series.some(({ points }) => points.length > 0));
   // A sum that cannot be trusted takes the place of the hour that was drawn.

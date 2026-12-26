@@ -10,7 +10,7 @@ import { podDetail } from '../pod/data/object';
 import * as read from '../pod/data/usePod';
 import { usePodPage } from '../pod/usePodPage';
 
-import { forgetMissingMetrics, usePodHistory } from './usage';
+import { forgetWhatConnectionsSaid, usePodHistory } from './usage';
 
 // The CPU and memory of the Pod's page and of a Node's, as the pages' own hooks draw them from what the host's signals answer.
 
@@ -112,7 +112,7 @@ beforeEach(() => {
   host.phase = 'ready';
   host.last = {};
   host.off = false;
-  forgetMissingMetrics();
+  forgetWhatConnectionsSaid();
   host.current = { 'cpu.usage': series([0.12]), 'memory.working_set': series([96 * 1024 ** 2]) };
   host.history = both(series([0.1, 0.2]));
 });
@@ -216,6 +216,30 @@ describe('CPU and memory on the Pod page', () => {
     expect(charts(sections)[0]).toMatchObject({ series: [{ id: 'cpu', points: [] }] });
     expect(charts(sections)[0]).not.toHaveProperty('needsSource');
     expect(sections.filter(({ id, kind }) => id === 'history' && kind === 'kv')).toEqual([]);
+  });
+
+  it('holds two charts while it reads on a connection that has drawn both, and keeps two where a Pod has nothing of one', () => {
+    podSections();
+    cleanup();
+    host.history = {};
+    host.phase = 'loading';
+    expect(charts(podSections())).toMatchObject([{ id: 'history-cpu', title: 'CPU, last hour', loading: true }, { id: 'history-memory', title: 'Memory, last hour', loading: true }]);
+    cleanup();
+
+    host.phase = 'ready';
+    host.history = { 'cpu.usage': series([0.1]), 'memory.working_set': refused('missing') };
+    const sections = podSections();
+    expect(charts(sections)).toMatchObject([{ id: 'history-cpu' }, { id: 'history-memory', title: 'Memory, last hour · No points in the last hour' }]);
+    expect(section(sections, 'history')).toBeUndefined();
+    cleanup();
+
+    // The source is gone: one card again, from the next page on.
+    host.history = both(refused('unsupported'));
+    podSections();
+    cleanup();
+    host.history = {};
+    host.phase = 'loading';
+    expect(charts(podSections())).toMatchObject([{ id: 'history', loading: true }]);
   });
 
   it('a null point is a gap', () => {

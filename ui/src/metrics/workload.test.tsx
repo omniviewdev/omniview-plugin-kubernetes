@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { hostRecord } from '../kinds/testing';
 import { useWorkloadSections } from '../kinds/detail/useWorkloadSections';
+import { forgetWhatConnectionsSaid } from './usage';
 
 // The page of a workload: what its Pods use between them, with how many of them answered, and how its rollout stands.
 
@@ -108,6 +109,7 @@ describe('CPU and memory on the page of a workload', () => {
     host.asked.length = 0;
     host.current.clear();
     host.history.clear();
+    forgetWhatConnectionsSaid();
     host.sets = [set('web-new', 4, 2), set('web-old', 3, 1), set('web-older', 2, 0), set('web-oldest', 1, 0)];
     host.pods = [pod('a', 'web-new'), pod('b', 'web-new'), pod('c', 'web-old'), pod('other', 'elsewhere'), pod('done', 'web-new', { phase: 'Succeeded' })];
   });
@@ -200,6 +202,37 @@ describe('CPU and memory on the page of a workload', () => {
     expect(section(found, 'history-cpu')).toMatchObject({ title: 'CPU, last hour', thresholds: [{ label: 'Request 300 mCPU' }, { label: 'Limit 1.5 cores' }] });
     const ranged = (host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined && options.subjects.length > 0);
     expect(ranged.every((options) => options.subjects.length === 1)).toBe(true);
+  });
+
+  it('reads with the lines of its template before the Pods are known, and holds two charts once the connection has drawn both', () => {
+    const workload = hostRecord({ metadata: { name: 'web', namespace: 'shop', uid: uid('web') }, spec: { replicas: 3, template: { spec: { containers: [{ name: 'app', resources }] } } } }, undefined, 'k8s:apps/deployments');
+    const hourOfIt = () => renderHook(() => useWorkloadSections('Deployment', { graph: undefined, pluginID: 'kubernetes', shown: workload, record: workload, target: undefined })).result.current.sections.filter(({ kind }) => kind === 'chart');
+    const reading = () => {
+      cleanup();
+      host.phase = 'reading';
+      host.waiting = true;
+      host.history.clear();
+      return hourOfIt();
+    };
+
+    expect(reading()).toMatchObject([{ id: 'history', loading: true, thresholds: [{ label: 'Request 100 mCPU' }, { label: 'Limit 500 mCPU' }] }]);
+    cleanup();
+    host.phase = 'ready';
+    host.waiting = false;
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-20), 0.8], [t(10), 0.8]]));
+    }
+    hourOfIt();
+
+    expect(reading()).toMatchObject([{ id: 'history-cpu', title: 'CPU, last hour', loading: true }, { id: 'history-memory', title: 'Memory, last hour', loading: true }]);
+
+    // Scaled to none and nothing summed: still two, saying so.
+    cleanup();
+    host.phase = 'ready';
+    host.waiting = false;
+    host.history.clear();
+    host.pods = [];
+    expect(hourOfIt()).toMatchObject([{ id: 'history-cpu', title: 'CPU, last hour · No points in the last hour' }, { id: 'history-memory', title: 'Memory, last hour · No points in the last hour' }]);
   });
 
   it('says from when it knows, where the source knows less than the hour', () => {
@@ -395,6 +428,7 @@ describe('the rollout on the page of a Deployment', () => {
     host.phase = 'ready';
     host.current.clear();
     host.history.clear();
+    forgetWhatConnectionsSaid();
     host.sets = [set('web-new', 4, 2), set('web-old', 3, 1), set('web-older', 2, 0), set('web-oldest', 1, 0)];
     host.pods = [pod('a', 'web-new'), pod('b', 'web-new', { ready: false }), pod('c', 'web-old')];
   });
