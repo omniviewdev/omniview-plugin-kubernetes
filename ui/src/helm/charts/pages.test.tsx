@@ -256,7 +256,9 @@ it('shows where a link of a readme leads, whatever its author says, and copies t
 });
 
 it('draws a long readme in parts, and says where it cuts one', async () => {
-  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `[a](https://bad.test/x "https://good.test")\n\n|a|b|\n|-|-|\n${'|a|b|\n'.repeat(70_000)}` } });
+  // More than is drawn, in few rows: each row that is drawn takes time.
+  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: async () => undefined } } }));
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `[a](https://bad.test/x "https://good.test")\n\n|a|b|\n|-|-|\n${`|${'a'.repeat(1000)}|b|\n`.repeat(420)}` } });
   await show('helm-chart', web);
   await allParts();
   expect(document.querySelectorAll('table').length).toBeGreaterThan(3);
@@ -265,7 +267,7 @@ it('draws a long readme in parts, and says where it cuts one', async () => {
   expect(document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')?.dataset.ovTip).toBe('https://bad.test/x');
   expect(fireEvent.click(document.querySelector('a[href="https://bad.test/x"]')!)).toBe(false);
   await press('Show all as text');
-  expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/\|a\|b\|\n$/);
+  expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/a\|b\|\n$/);
 });
 
 it('asks for each file of the package on screen, and reads the chart again when there is another one', async () => {
