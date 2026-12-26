@@ -206,13 +206,20 @@ func (p *kubernetesProvider) StartConnection(ctx context.Context, id string) (ty
 	return p.Controller.StartConnection(ctx, id)
 }
 
+// contextOf is the kubeconfig of a connection and the context in it.
+func contextOf(connection *types.Connection) (path, name string, ok bool) {
+	if path, ok = connection.Data["kubeconfig"].(string); !ok {
+		return "", "", false
+	}
+	name, err := kubeauth.ConnectionContext(connection.Data)
+	return path, name, err == nil
+}
+
 // StopConnection also ends the login program that the connection waits for: its person gave up on it.
 func (p *kubernetesProvider) StopConnection(ctx context.Context, id string) (types.Connection, error) {
 	if connection, err := p.GetConnection(ctx, id); err == nil {
-		if path, ok := connection.Data["kubeconfig"].(string); ok {
-			if name, err := kubeauth.ConnectionContext(connection.Data); err == nil {
-				kubeauth.EndLogin(path, name)
-			}
+		if path, name, ok := contextOf(&connection); ok {
+			kubeauth.EndLogin(path, name)
 		}
 	}
 	return p.Controller.StopConnection(ctx, id)

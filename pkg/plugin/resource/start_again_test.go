@@ -205,3 +205,31 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 		})
 	}
 }
+
+// A check whose request was refused waits for the login that is made then, and does not call the cluster silent.
+func TestACheckThatMeetsTheEndOfALoginSaysThatOneIsMade(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the login program is a shell script")
+	}
+	program := filepath.Join(t.TempDir(), "login")
+	writes := func(lines string) {
+		require.NoError(t, os.WriteFile(program+".new", []byte("#!/bin/sh\n"+lines+"\n"), 0o700))
+		require.NoError(t, os.Rename(program+".new", program))
+	}
+	writes(`echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one"}}'`)
+	f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
+	ctx := t.Context()
+	require.NoError(t, f.start(ctx))
+	require.NoError(t, f.list(ctx))
+	was := checkPatience
+	checkPatience = 3 * time.Second
+	t.Cleanup(func() { checkPatience = was })
+	writes("exec sleep 120")
+	f.takes.Store("two")
+	status, err := f.provider.CheckConnection(context.WithoutCancel(ctx), "connection")
+	require.NoError(t, err)
+	require.Equal(t, types.ConnectionStatusPending, status.Status, status.Error)
+	require.Equal(t, "Logging in", status.Details)
+	_, err = f.provider.StopConnection(ctx, "connection")
+	require.NoError(t, err)
+}

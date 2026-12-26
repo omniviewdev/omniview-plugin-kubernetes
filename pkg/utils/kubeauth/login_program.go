@@ -34,6 +34,14 @@ func EndLogin(kubeconfigPath, kubeContext string) {
 	}
 }
 
+// MakesLogin says whether a login program runs for a connection to the context.
+func MakesLogin(kubeconfigPath, kubeContext string) bool {
+	loginGates.mu.Lock()
+	gate := loginGates.m[[2]string{kubeconfigPath, kubeContext}].gate
+	loginGates.mu.Unlock()
+	return gate.stillRuns() != nil
+}
+
 // programOf is the login program of one connection, for all of its clients. Two connections that name the same program run one each, so that none ends that of
 // the other.
 type programOf struct {
