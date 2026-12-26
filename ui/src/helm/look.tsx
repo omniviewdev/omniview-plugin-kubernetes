@@ -1,6 +1,6 @@
 import { ResourceGlyph } from '@omniviewdev/kit';
 import * as host from '@omniviewdev/runtime/ui/v2';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
 import { PROVIDER } from './host';
 import { RELEASE_TYPE } from './releases';
@@ -33,6 +33,14 @@ export function useChartVisual(chart: ChartLook | undefined): string | undefined
   const key = useMemo(() => name ? keyOf({ name, icon, sources }) : undefined, [name, icon, sources]);
   host.useWatchedVisual(key);
   return key;
+}
+
+/** What the tab of a page about `subject` says to tell it from another: only words that are whole, and the last ones of this subject while the page reads again. Half of them would read as another source. */
+export function useTabWords(subject: string, words: string | undefined): string | undefined {
+  const [held, hold] = useState({ subject, words });
+  const now = words ?? (held.subject === subject ? held.words : undefined);
+  if (held.subject !== subject || held.words !== now) hold({ subject, words: now });
+  return now;
 }
 
 /** A chart in a list or on a card. `chart`: none until it has answered. */
