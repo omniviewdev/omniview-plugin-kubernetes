@@ -44,6 +44,9 @@ func classifyResourceError(err error) error {
 			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Resource limit", Message: "The request exceeded a cluster resource or rate limit."}
 		case kind == "UNAVAILABLE":
 			return unavailableError(err)
+		case code == 403 && diag.QuotaExceeded.MatchString(message):
+			// A limit of the namespace, not a request that is not valid: a host says which of the two it was.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Quota exceeded", Message: diag.OwnSentence(message, "A quota does not allow this.", diag.KnownForbidden)}
 		case code == 403 && kind == "INVALID_REQUEST":
 			// Not the class FORBIDDEN: a host words that one itself ("not permitted"), and would show none of the server's sentence.
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: diag.OwnSentence(message, diag.RefusedRequest, diag.KnownForbidden, diag.PodSecurityForm)}

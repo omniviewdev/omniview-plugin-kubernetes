@@ -45,7 +45,6 @@ func TestOnlyARefusalOfARightIsSaidToBeOne(t *testing.T) {
 
 	for message, sentence := range map[string]string{
 		protected:       "The cluster says: " + protected,
-		overQuota:       "The cluster says: " + overQuota,
 		overLimit:       "The cluster says: " + overLimit,
 		closingSpace:    "The cluster says: " + closingSpace,
 		belowPodSecured: `The cluster says: pods "web" is forbidden: violates PodSecurity "restricted:latest"`,
@@ -60,6 +59,21 @@ func TestOnlyARefusalOfARightIsSaidToBeOne(t *testing.T) {
 		require.Equal(t, sentence, refused.Message, message)
 		require.Empty(t, refused.Suggestions, message)
 	}
+}
+
+// A quota that is used up is a limit that was reached, not a request that is not valid. A rule of a quota about what a request must say is one.
+func TestAQuotaThatIsUsedUpIsALimit(t *testing.T) {
+	for message, sentence := range map[string]string{
+		overQuota: "The cluster says: " + overQuota,
+		`pods "web" is forbidden: exceeded quota: compute, requested: the value hunter2`: "A quota does not allow this.",
+	} {
+		refused := said(t, k8sStatusError(403, message))
+		require.Equal(t, "RESOURCE_LIMIT", refused.Code, message)
+		require.Equal(t, "Quota exceeded", refused.Title, message)
+		require.Equal(t, sentence, refused.Message, message)
+	}
+
+	require.Equal(t, "INVALID_REQUEST", said(t, k8sStatusError(403, `pods "web" is forbidden: failed quota: compute: must specify cpu`)).Code)
 }
 
 func TestAConflictSaysWhatTheAPIServerSays(t *testing.T) {
