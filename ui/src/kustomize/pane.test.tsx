@@ -17,6 +17,8 @@ const show = async (first: PaneContextV1) => {
 beforeEach(() => { vi.resetModules(); call.mockReset(); call.mockResolvedValue(jsonToValue({ folders: [{ id: 'f1', name: 'shop' }] })); });
 afterEach(cleanup);
 
+vi.setConfig({ testTimeout: 20_000 }); // Each test loads the modules anew.
+
 // The host lets a plugin ask without a connection only from a page that is read in none.
 it('asks nothing on a page of a cluster, and leads to the folders', async () => {
   const { tree, go } = await show(context('pods', 'work'));
@@ -37,4 +39,16 @@ it('says a failure only on its own page, and asks again there', async () => {
   expect(labels(tree())).toEqual(['Folders']);
   await go(context('kustomize'));
   expect(tree()).toEqual({ state: 'unavailable', reason: 'failed' });
+});
+
+it('keeps the newer list when an older question is answered late', async () => {
+  let late = (_: Awaited<ReturnType<typeof callAction>>) => undefined as void;
+  call.mockImplementationOnce(() => new Promise(go => { late = go; }));
+  const older = await show(context('kustomize'));
+  expect(older.tree()).toEqual({ state: 'loading' });
+  await show(context('kustomize'));
+  expect(labels(older.tree())).toEqual(['shop']);
+  late(jsonToValue({ folders: [{ id: 'f0', name: 'gone' }] }));
+  await settle();
+  expect(labels(older.tree())).toEqual(['shop']);
 });
