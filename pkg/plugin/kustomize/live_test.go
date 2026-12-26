@@ -435,3 +435,37 @@ stringData: {a: x}
 		t.Errorf("%d\n%s\n%s", out.Live.Matches, got, text)
 	}
 }
+
+func TestAnApplyTakesOnlyWhatNobodyElseOwns(t *testing.T) {
+	const name = "cm"
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [a.yaml]\n", "a.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: cm}\ndata: {keep: x}\n"}
+	owner := func(manager, operation string) string {
+		return `{manager: ` + manager + `, operation: ` + operation + `, fieldsV1: {"f:data": {"f:old": {}}}}`
+	}
+	const applied = `annotations: {kubectl.kubernetes.io/last-applied-configuration: '{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"cm"},"data":{"old":"y"}}'}, `
+	for label, c := range map[string]struct{ metadata, want string }{
+		"kubectl alone":              {"managedFields: [" + owner("kubectl", "Apply") + "]", "differs data.old=goes@kubectl=hidden"},
+		"and an operator":            {"managedFields: [" + owner("kubectl", "Apply") + ", " + owner("operator", "Apply") + "]", "more data.old=onlyLive=hidden"},
+		"and an edit":                {"managedFields: [" + owner("kubectl", "Apply") + ", " + owner("kubectl-edit", "Update") + "]", "more data.old=onlyLive=hidden"},
+		"Flux alone":                 {"managedFields: [" + owner("kustomize-controller", "Apply") + "]", "more data.old=kept@flux=hidden"},
+		"Argo CD alone":              {"managedFields: [" + owner("argocd-controller", "Apply") + "]", "more data.old=kept@argocd=hidden"},
+		"kubectl of the client, too": {applied + "managedFields: [" + owner("operator", "Update") + "]", "differs data.old=goes@operator=hidden"},
+	} {
+		from := &fakeCluster{objects: map[string]string{"ConfigMap/shop/cm": "{apiVersion: v1, kind: ConfigMap, metadata: {name: " + name + ", namespace: shop, " + c.metadata + "}, data: {keep: x, old: y}}"}}
+		if out, _ := live(t, files, from, map[string]any{}); statesOf(out.Live) != "ConfigMap/cm "+c.want {
+			t.Errorf("%s: %s", label, statesOf(out.Live))
+		}
+	}
+}
+
+func TestLabelsOfAReleaseAreHiddenInTheTableToo(t *testing.T) {
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [a.yaml]\n", "a.yaml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: a, labels: {team: mine}}\n"}
+	// Flux installs charts as well, and its mark comes first.
+	from := &fakeCluster{objects: map[string]string{"ConfigMap/shop/a": "{apiVersion: v1, kind: ConfigMap, metadata: {name: a, namespace: shop, labels: {motto: hunter, team: other, helm.toolkit.fluxcd.io/name: rel}, annotations: {meta.helm.sh/release-name: rel}}}"}}
+	if out, text := live(t, files, from, map[string]any{}); strings.Contains(text, "hunter") || strings.Contains(text, "other") || len(out.Live.Objects) != 1 {
+		t.Error(text)
+	}
+	if _, text := live(t, files, from, map[string]any{"apiVersion": "v1", "kind": "ConfigMap", "namespace": "shop", "name": "a"}); strings.Contains(text, "hunter") {
+		t.Error(text)
+	}
+}

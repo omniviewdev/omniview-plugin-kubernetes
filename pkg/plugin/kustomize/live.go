@@ -255,6 +255,7 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		return out
 	}
 	out.Owner = ownerOf(found)
+	tells := maskerOf(found)
 	stated, live := manifests.Normal(b.Fields), numbered(found.Object)
 	if live == nil {
 		out.State = unread
@@ -265,20 +266,20 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	}
 	live = manifests.Own(live)
 	is, earlier := l.names.cut(live, false)
-	list := differences(b, stated, is)
+	list := differences(tells, b, stated, is)
 	out.Fields, out.More = list.fields, list.more
 	if earlier {
 		// An earlier name counts as another one here, and only where the files name the object.
 		other, _ := l.names.cut(live, true)
-		all := differences(b, stated, other)
+		all := differences(tells, b, stated, other)
 		out.Renamed = len(all.fields)+all.more > len(list.fields)+list.more
 	}
 	applied := lastApplied(found)
 	if applied != nil {
 		applied, _ = l.names.cut(applied, false)
 	}
-	extra := extras(b, stated, is, applied, manifests.WritersOf(found.Object))
-	slips, checked := l.slips(ctx, b, stated, live)
+	extra := extras(tells, b, stated, is, applied, manifests.WritersOf(found.Object))
+	slips, unlisted, checked := l.slips(ctx, b, stated, live)
 	switch {
 	case len(slips)+len(out.Fields)+out.More != 0 || out.Renamed || extra.goes:
 		out.State = differs
@@ -289,7 +290,7 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 	default:
 		out.State = matches
 	}
-	out.Fields, out.More = append(append(slips, out.Fields...), extra.fields...), out.More+extra.more
+	out.Fields, out.More = append(append(slips, out.Fields...), extra.fields...), out.More+extra.more+unlisted
 	return out
 }
 
@@ -301,7 +302,7 @@ type fieldsFound struct {
 }
 
 // differences are the places of the files that the cluster has otherwise. What only the cluster has is none.
-func differences(b built, stated, is map[string]any) fieldsFound {
+func differences(masker manifests.Masker, b built, stated, is map[string]any) fieldsFound {
 	left := maxObjectFields
 	list := manifests.NewThreeList(maxObjectFields, &left)
 	masker.CompareThree(&list, b.id(), stated, is, is)
@@ -309,7 +310,7 @@ func differences(b built, stated, is map[string]any) fieldsFound {
 }
 
 // extras are what only the cluster has.
-func extras(b built, stated, is, applied map[string]any, writers []manifests.Writer) fieldsFound {
+func extras(masker manifests.Masker, b built, stated, is, applied map[string]any, writers []manifests.Writer) fieldsFound {
 	left := maxObjectFields
 	list := manifests.NewThreeList(maxObjectFields, &left)
 	masker.CompareMore(&list, b.id(), stated, is, applied, writers)
@@ -397,9 +398,16 @@ func (l *looking) one(ctx context.Context, objects []built, wanted Object, out *
 		out.fail(refusal(unread), ".")
 		return
 	}
-	// A chart puts values into its labels, so those of a release are told as Helm's are.
-	out.Object = textIn(b, manifests.Masker{Labels: !strings.HasPrefix(ownerOf(live), "Helm ")})
+	out.Object = textIn(b, maskerOf(live))
 }
+
+// maskerOf says what is told of a live object. A chart puts values into its labels, so those of a release are told as Helm's are.
+func maskerOf(object *unstructured.Unstructured) manifests.Masker {
+	_, ofHelm := object.GetAnnotations()[helmRelease]
+	return manifests.Masker{Labels: !ofHelm}
+}
+
+const helmRelease = "meta.helm.sh/release-name"
 
 // ownerOf is what Flux, Argo CD or Helm wrote on an object to say that it is theirs.
 func ownerOf(object *unstructured.Unstructured) string {
@@ -408,7 +416,7 @@ func ownerOf(object *unstructured.Unstructured) string {
 		return tool + " " + marks[0].Name
 	}
 	notes := object.GetAnnotations()
-	if name := notes["meta.helm.sh/release-name"]; name != "" {
+	if name := notes[helmRelease]; name != "" {
 		return "Helm " + manifests.Clip(manifests.Plain(name[:min(len(name), 4*manifests.MaxText)]), manifests.MaxText)
 	}
 	return ""
@@ -529,7 +537,7 @@ type slip struct {
 
 // slips are the fields that the kind does not know. A server drops them without a word, so that they look like nothing. Only the schema of
 // the cluster can say it: this program can be older or newer. Without one, checked is false when there is a field to ask about.
-func (l *looking) slips(ctx context.Context, b built, stated, live map[string]any) (fields []any, checked bool) {
+func (l *looking) slips(ctx context.Context, b built, stated, live map[string]any) (fields []any, more int, checked bool) {
 	fields = []any{}
 	var found []slip
 	findSlips(slip{}, b.Fields, stated, live, &found)
@@ -537,18 +545,22 @@ func (l *looking) slips(ctx context.Context, b built, stated, live map[string]an
 		found = slices.DeleteFunc(found, func(s slip) bool { return s.path[0] == "stringData" })
 	}
 	if len(found) == 0 {
-		return fields, true
+		return fields, 0, true
 	}
 	lacks, err := l.from.Lacks(ctx, b.APIVersion, b.Kind)
 	if err != nil {
-		return fields, !slices.ContainsFunc(found, func(s slip) bool { return s.lost })
+		return fields, 0, !slices.ContainsFunc(found, func(s slip) bool { return s.lost })
 	}
-	for _, s := range found[:min(len(found), maxObjectFields)] {
-		if lacks(s.path) {
+	for _, s := range found {
+		switch {
+		case !lacks(s.path):
+		case len(fields) == maxObjectFields:
+			more++
+		default:
 			fields = append(fields, map[string]any{"path": s.told, "change": "unknown", "hidden": true})
 		}
 	}
-	return fields, true
+	return fields, more, true
 }
 
 func findSlips(at slip, files, known, live any, out *[]slip) {

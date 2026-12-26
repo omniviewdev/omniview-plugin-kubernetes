@@ -1,6 +1,7 @@
 package manifests
 
 import (
+	"cmp"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -14,6 +15,8 @@ const (
 	OnlyLive = "onlyLive"
 	// Goes is one that the files had before, so that an apply takes it away.
 	Goes = "goes"
+	// Kept is one that another tool applied, so that an apply of a person leaves it. By is that tool.
+	Kept = "kept"
 	// HasMore is a place of which only that is told: something in it is not in the files.
 	HasMore = "more"
 )
@@ -21,14 +24,14 @@ const (
 // CompareMore adds what only the live object has, with who wrote it last. The defaults of the API server and what its controllers
 // write are none, as far as they are known here (server.go). Of a kind that is not built in nobody knows them, so all of it counts.
 //
-// applied is what was applied last, as kubectl keeps it with the object, or nil. It says what goes, and so does a writer that Applies. Without
-// either nobody knows.
+// applied is what was applied last, as kubectl keeps it with the object, or nil. It says what goes. So do the owners of
+// a field, when kubectl applied it and nobody else owns it: the server keeps a field for as long as it has an owner. Without either nobody knows.
 func (m Masker) CompareMore(out *ThreeList, object Object, stated, is, applied map[string]any, writers []Writer) {
 	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), applied: missing{}}
 	if applied != nil {
 		w.applied = applied
 	}
-	w.traced = applied != nil || slices.ContainsFunc(writers, func(by Writer) bool { return by.Applies })
+	w.traced = applied != nil || slices.ContainsFunc(writers, func(by Writer) bool { return by.Applies != "" })
 	w.maps("", ruleFor(object), stated, is, authors(writers), 0)
 }
 
@@ -147,13 +150,18 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 			return
 		}
 	}
-	goes := w.applied != any(missing{}) || slices.ContainsFunc(by, func(it authored) bool { return it.by.Applies })
-	last := lastOf(by)
+	last, change := lastOf(by), ""
+	switch {
+	case w.applied != any(missing{}) || len(by) == 1 && by[0].by.Applies == kubectl:
+		change = Goes
+	case len(by) == 1 && by[0].by.Applies != "":
+		change, last.Name = Kept, by[0].by.Applies
+	}
 	if w.anchor != "" {
 		if !w.out.told[w.anchor] {
 			f := ThreeField{Path: w.anchor, Change: HasMore, Hidden: true, By: last.Name, At: last.At, Unsure: !w.traced}
-			if goes {
-				f.Change = Goes
+			if change != "" {
+				f.Change = change
 			}
 			w.out.add(f)
 		}
@@ -161,9 +169,7 @@ func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int)
 	}
 	f := w.told(path, r, [sides]any{missing{}, value, missing{}}, false, last)
 	f.Unsure = !w.traced
-	if f.Change = OnlyLive; goes {
-		f.Change = Goes
-	}
+	f.Change = cmp.Or(change, OnlyLive)
 	w.out.add(f)
 }
 

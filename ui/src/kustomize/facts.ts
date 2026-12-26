@@ -56,7 +56,7 @@ export type Comparison = { readonly change?: Change | undefined; readonly proble
 export const comparisonIn = (body: unknown): Comparison | undefined => { const fields = members(body), change = members(fields?.change), problems = fields && problemsIn(fields); return problems && (change || problems.length) ? { problems, change: problems.length ? undefined : change && changeIn(change) } : undefined; };
 
 /** Whether only the cluster has this field, or something in it. */
-export const isMore = ({ change }: FieldChange) => change === 'onlyLive' || change === 'goes' || change === 'more';
+export const isMore = ({ change }: FieldChange) => change === 'onlyLive' || change === 'goes' || change === 'kept' || change === 'more';
 /** An object of the files, and how the cluster has it. A state that this page does not know is no difference and no match. */
 export type LiveObject = ChangedObject & { readonly state: string; readonly owner?: string | undefined };
 /** `matches`: so many have all that the files say and no more. `more` were not looked at. `homeless` need a namespace that nobody named, and until then nothing was read. */

@@ -53,9 +53,10 @@ export function standingsOf(read: readonly Kustomization[], outcomes = unopened)
 }
 
 /** What a cluster has that the files do not, or how it has a field of theirs. Nothing: both sides say it themselves. */
-export function liveSaid({ change, hidden, to }: Pick<FieldChange, 'change' | 'hidden' | 'to'>): string | undefined {
+export function liveSaid({ change, hidden, to, by }: Pick<FieldChange, 'change' | 'hidden' | 'to' | 'by'>): string | undefined {
   switch (change) {
     case 'goes': return 'Removed by apply';
+    case 'kept': return `Kept · applied by ${by ?? 'others'}`;
     case 'more': return 'Has more';
     case 'onlyLive': return hidden || to === undefined ? 'Only in the cluster' : `Only here: ${to}`;
     case 'unknown': return 'Unknown field';
