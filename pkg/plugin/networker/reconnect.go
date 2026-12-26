@@ -31,8 +31,9 @@ const (
 	// maxWithoutPod is how long a workload that is there is waited for while it has no pod, not even one that starts. Nothing listens on the local port
 	// meanwhile, and the session cannot say so.
 	maxWithoutPod = 5 * time.Minute
-	// maxWithoutPodOfJob is longer than the six minutes that a Job waits at the most between two tries.
-	maxWithoutPodOfJob = 10 * time.Minute
+	// maxNotRunning is how long it is waited for while no pod of it runs, though one may start: time for a large image. It is the only bound of a Job, which
+	// waits up to six minutes between two tries and has no pod meanwhile.
+	maxNotRunning = 10 * time.Minute
 
 	// longestBackoffAttempt is the first attempt that waits maxReconnectBackoff.
 	longestBackoffAttempt = 5
@@ -108,12 +109,9 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 	log := l.log
 	sessionStarted := time.Now()
 	firstAttempt := true
-	// The pauses since a pod was there last. They are added up and not read from the clock, so that a computer that slept adds nothing.
-	var withoutPod time.Duration
-	longest := maxWithoutPod
-	if l.resourceKey == "k8s:batch/jobs" {
-		longest = maxWithoutPodOfJob
-	}
+	// The pauses since a pod was there last, and since one ran. They are added up and not read from the clock, so that a computer that slept adds nothing.
+	var withoutPod, notRunning time.Duration
+	job := l.resourceKey == "k8s:batch/jobs"
 
 	for attempt := 0; attempt < maxReconnectAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -154,10 +152,11 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 				// A workload that has no pod for a while uses up no tries: it is looked at again at the longest pause.
 				attempt = min(attempt, longestBackoffAttempt-1)
 				withoutPod += backoff
-				if errors.Is(err, errPodStarting) {
+				notRunning += backoff
+				if job || errors.Is(err, errPodStarting) {
 					withoutPod = 0
 				}
-				if withoutPod >= longest {
+				if withoutPod >= maxWithoutPod || notRunning >= maxNotRunning {
 					log.Infow(ctx, "workload port-forward: no pod is looked for any more", "reason", errNoPodForLong.Error())
 					return errNoPodForLong
 				}
@@ -167,7 +166,7 @@ func (l *reconnectLoop) run(ctx context.Context, podName string) error {
 					append([]any{"attempt", attempt + 1}, diag.ClassifyError(err, false).LogFields()...)...)
 				continue
 			}
-			podName, withoutPod = resolved, 0
+			podName, withoutPod, notRunning = resolved, 0, 0
 			log.Info(ctx, "workload port-forward: re-resolved backing pod",
 				logging.String("pod", podName),
 			)

@@ -303,6 +303,22 @@ func TestReconnectEndsWhereNoPodRunsForFiveMinutes(t *testing.T) {
 	require.Equal(t, 5*time.Minute, total(clock.Waits()))
 }
 
+func TestReconnectEndsWhereAPodNeverStarts(t *testing.T) {
+	for name, steps := range map[string][]string{
+		"all the time":           {"starting"},
+		"and is made anew":       {"starting", "", "", "starting", "", "starting"},
+		"after a time with none": append(make([]string, 9), "starting"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			clock := &fakeClock{now: time.Unix(1000, 0)}
+			loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
+			lookups(loop, steps)
+			require.EqualError(t, loop.run(context.Background(), "pod-a"), "No running Pod")
+			require.Equal(t, 10*time.Minute, total(clock.Waits()))
+		})
+	}
+}
+
 func TestReconnectWaitsLongerForTheNextTryOfAJob(t *testing.T) {
 	clock := &fakeClock{now: time.Unix(1000, 0)}
 	loop, _ := newTestLoop(clock, []tunnelStep{{uptime: time.Hour, err: lost()}})
@@ -316,7 +332,7 @@ func TestReconnectCountsTheTimeWithoutAPodAnew(t *testing.T) {
 	none := func(n int) []string { return make([]string, n) }
 	for name, between := range map[string][]string{
 		"a pod that ran":                  {"pod-b"},
-		"a pod with a slow image":         slices.Repeat([]string{"starting"}, 40),
+		"a pod with a slow image":         {"starting"},
 		"a pod that ran for a short time": {"pod-b", "pod-c"},
 	} {
 		t.Run(name, func(t *testing.T) {
