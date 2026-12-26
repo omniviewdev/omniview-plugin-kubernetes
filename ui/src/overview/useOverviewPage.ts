@@ -1,6 +1,6 @@
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v2';
-import { createElement, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
@@ -279,6 +279,34 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
 
   const unanswered = views.some(silent) || ended.includes(true);
   const deaf = ended.includes(true) && views.every(({ state }, index) => ended[index] === true || state.kind === 'unsupported');
+  // Once a cluster that answered no read answers one, what still says it did not is asked again at once, and once: the host's own next try can be half a minute away.
+  const standing = views.some(({ complete }) => complete);
+  const recovery = useRef<{ readonly connection: string | undefined; readonly asked: Set<number> }>(undefined);
+  useEffect(() => {
+    // Two or more: one kind that fails alone, before the others have answered a first time, is no silent cluster.
+    if (!standing && ended.filter(Boolean).length > 1) {
+      recovery.current = { connection: connectionID, asked: new Set() };
+      return;
+    }
+
+    const since = recovery.current;
+    if (since === undefined || since.connection !== connectionID || !standing) {
+      return;
+    }
+
+    views.forEach((view, index) => {
+      if (!since.asked.has(index) && silent(view)) {
+        since.asked.add(index);
+        void settled(view.retry);
+      }
+    });
+    // Every read has got over it: one that fails from here on fails alone.
+    if (views.every((view) => !silent(view) && view.state.kind !== 'loading')) {
+      recovery.current = undefined;
+    }
+  });
+  // The connection whose reads the sentence's Retry is asking for.
+  const [retrying, setRetrying] = useState<string>();
   const of = { connection: connectionID ?? '', login: loginOf(connection.chosen), unanswered, deaf, waiting: unanswered && !answered && !deaf };
   useForgetWhenStopped(connectionID, phase);
   const podsSaid = useObservation(podDefinition, pods, podRule, now, of, chosen, stateCounts);
@@ -337,12 +365,16 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   // Where nothing was read of a cluster that answers no read, the page says one thing, and not one in every card: that it does not answer, once every read has ended so, and until then that it is loading.
   const nothingRead = (deaf || of.waiting) && Object.values(inputs).every(({ complete }) => !complete) && usage.at === undefined && warnings.at === undefined;
   const readAgain = () => {
-    for (const { view } of reads) {
-      void settled(view.retry);
-    }
+    const asked = of.connection;
+    setRetrying(asked);
+    void Promise.allSettled(reads.map(({ view }) => settled(view.retry))).then(() => {
+      setRetrying((held) => (held === asked ? undefined : held));
+    });
   };
   const unreadBody: DetailState = deaf ? { kind: 'failed', message: NOTHING_READ, retry: readAgain } : WAITING;
   const body = nothingRead ? unreadBody : READY;
+  // The Retry of the sentence says that it is working while what it asked for is under way.
+  const reading = deaf && nothingRead && (retrying === of.connection || views.some((view) => view.state.kind === 'loading'));
   const state = connection.chosen === undefined ? (connection.pending ? WAITING : nothing) : (pageState(phase, message, retryConnection) ?? body);
 
   const { snapshot, transportAvailable, supported, isLoading, error } = metadata;
@@ -360,7 +392,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
     }
   };
   // The facts are refreshing while a refresh runs on facts that are on screen; the first observation of a connection is not a refresh of anything.
-  const refreshing = reads.some(({ view }) => view.refreshing) || (snapshot?.refreshing === true && Object.keys(snapshot.entries).length > 0);
+  const refreshing = reading || reads.some(({ view }) => view.refreshing) || (snapshot?.refreshing === true && Object.keys(snapshot.entries).length > 0);
 
   const source: DetailSource = {
     state,

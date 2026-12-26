@@ -855,6 +855,104 @@ describe('a cluster that stops answering under the open page', () => {
     expect(nothingRead(result.current)).toBe(false);
   });
 
+  it('shows that its Retry is working while the reads are under way, and not once they have ended', async () => {
+    const { result } = mount();
+    facts();
+    end(UNAVAILABLE, () => true);
+    expect(result.current.source.refreshing).toBe(false);
+    const under: (() => void)[] = [];
+    fake.refetch.mockImplementation(() => new Promise<void>((resolve) => {
+      under.push(resolve);
+    }));
+    onTestFinished(() => {
+      fake.refetch.mockImplementation(() => Promise.resolve());
+    });
+
+    act(() => {
+      (result.current.source.state as { readonly retry: () => void }).retry();
+    });
+    expect(result.current.source.refreshing).toBe(true);
+    expect(result.current.source.state).toMatchObject({ kind: 'failed', message: SENTENCE });
+    await act(async () => {
+      for (const finish of under) {
+        finish();
+      }
+    });
+    expect(result.current.source.refreshing).toBe(false);
+  });
+
+  it('asks again at once for what still did not answer when the cluster answers one read, once', () => {
+    const { result, rerender } = mount();
+    facts();
+    end(UNAVAILABLE, () => true);
+    fake.refetch.mockClear();
+    const collections = fake.reads.filter((read) => read.collection && read.state === 'failed').length;
+    act(() => {
+      (result.current.source.state as { readonly retry: () => void }).retry();
+    });
+    fake.refetch.mockClear();
+    act(() => {
+      const [first] = fake.reads.filter((read) => read.collection && read.state === 'failed');
+      first!.state = 'pending';
+      first!.error = undefined;
+      fake.set({});
+    });
+    answer(TROUBLE);
+
+    expect(fake.refetch).toHaveBeenCalledTimes(collections - 1);
+    rerender(CONTEXT);
+    expect(fake.refetch).toHaveBeenCalledTimes(collections - 1);
+  });
+
+  it('asks nothing again of a kind that fails alone, long after an outage that every read got over', () => {
+    mount();
+    facts();
+    end(UNAVAILABLE, () => true);
+    act(() => {
+      for (const read of fake.reads.filter((candidate) => candidate.collection && candidate.state === 'failed')) {
+        read.state = 'pending';
+        read.error = undefined;
+      }
+      fake.set({});
+    });
+    answer(TROUBLE);
+    fake.refetch.mockClear();
+    later(NOW + 60 * MINUTE);
+    fails(statefulSetDefinition.type, UNAVAILABLE);
+
+    expect(fake.refetch).not.toHaveBeenCalled();
+  });
+
+  it('does not show a Retry of one connection as working on another that does not answer either', () => {
+    fake.set({ connections: [{ id: 'kind-a' }, { id: 'kind-b' }] });
+    const { result, rerender } = mount();
+    facts();
+    end(UNAVAILABLE, () => true);
+    fake.refetch.mockImplementation(() => new Promise<void>(() => {}));
+    onTestFinished(() => {
+      fake.refetch.mockImplementation(() => Promise.resolve());
+    });
+    act(() => {
+      (result.current.source.state as { readonly retry: () => void }).retry();
+    });
+
+    rerender({ ...CONTEXT, route: { ...CONTEXT.route, connection: 'kind-b' } });
+    end(UNAVAILABLE, () => true);
+
+    expect(nothingRead(result.current)).toBe(true);
+    expect(result.current.source.refreshing).toBe(false);
+  });
+
+  it('asks nothing again of itself where one kind alone did not answer a cluster that did', () => {
+    mount();
+    facts();
+    answer(TROUBLE);
+    fake.refetch.mockClear();
+    fails(statefulSetDefinition.type, UNAVAILABLE);
+
+    expect(fake.refetch).not.toHaveBeenCalled();
+  });
+
   it('says in one sentence that nothing was read yet to a page first opened while the cluster does not answer, and goes on saying it while it asks again', () => {
     const { result } = mount();
     facts();
