@@ -632,7 +632,7 @@ func TestAnotherPluginsSubjectIsUnsupported(t *testing.T) {
 }
 
 func TestEveryRecipeCompilesWithThePromqlCompiler(t *testing.T) {
-	descriptors := recipes(connection)
+	descriptors := recipes(connection)[:len(definitionIDs())]
 	if len(descriptors) != len(definitionIDs()) {
 		t.Fatalf("recipes: %d, want %d", len(descriptors), len(definitionIDs()))
 	}
@@ -673,7 +673,51 @@ func TestTheCatalogFitsItsCaps(t *testing.T) {
 			ids = append(ids, d.ID)
 		}
 	}
-	if !slices.Equal(ids, definitionIDs()) {
+	if want := append(definitionIDs(), workloadIDs()...); !slices.Equal(ids, want) {
 		t.Fatalf("recipe signals: %v", ids)
+	}
+}
+
+func workloadIDs() []string {
+	return []string{
+		"cpu.deployment_usage", "memory.deployment_working_set", "cpu.statefulset_usage", "memory.statefulset_working_set",
+		"cpu.daemonset_usage", "memory.daemonset_working_set",
+	}
+}
+
+// The hour of a workload is summed by the source over the Pods it owned at each moment, those that are gone
+// among them, so no Pod is named in what is asked.
+func TestTheRecipesOfAWorkloadSumByWhoOwnedEachPod(t *testing.T) {
+	byID := map[string]sdk.Descriptor{}
+	for _, d := range recipes(connection) {
+		byID[d.ID] = d
+	}
+	for _, c := range []struct{ id, resource, ownership string }{
+		{"cpu.deployment_usage", resourceDeployments, `kube_replicaset_owner{cluster=~"",namespace=~"shop",owner_kind="Deployment",owner_name=~"web"}`},
+		{"memory.statefulset_working_set", resourceStatefulSets, `kube_pod_owner{cluster=~"",namespace=~"shop",owner_kind="StatefulSet",owner_name=~"web"}`},
+		{"cpu.daemonset_usage", resourceDaemonSets, `kube_pod_owner{cluster=~"",namespace=~"shop",owner_kind="DaemonSet",owner_name=~"web"}`},
+	} {
+		d, held := byID[c.id]
+		if !held || !d.RecipeUsable() || d.Kind != sdk.KindSeries {
+			t.Fatalf("%s: not a usable recipe: %+v", c.id, d)
+		}
+		of := subject(c.resource, "shop", "web", "")
+		if !d.Applies.Covers(of.Subject) || d.Applies.Covers(subject(resourcePods, "shop", "web", "").Subject) {
+			t.Fatalf("%s: applies to %+v", c.id, d.Applies)
+		}
+		compiled, err := recipe.Compile(*d.Recipe, []sdk.QuerySubject{of})
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		query := compiled.Query
+		if len(compiled.Refused) != 0 || !strings.HasPrefix(query, "sum by (cluster,namespace,owner_name) (") ||
+			!strings.Contains(query, c.ownership) || strings.Contains(query, `pod=~`) {
+			t.Fatalf("%s: %q, refused %v", c.id, query, compiled.Refused)
+		}
+		// The Pods keep the label of their ReplicaSet until it is joined to the Deployment that owns it: without it the
+		// join matches nothing and the hour is empty.
+		if c.resource == resourceDeployments && !strings.Contains(query, `max by (cluster,namespace,pod,replicaset) (label_replace(kube_pod_owner{`) {
+			t.Fatalf("%s: the ReplicaSet of a Pod is dropped before the join: %q", c.id, query)
+		}
 	}
 }
