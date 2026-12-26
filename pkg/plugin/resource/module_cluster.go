@@ -185,6 +185,20 @@ func (c *moduleCluster) List(ctx context.Context, query cluster.Query, visit fun
 	return errListTooLong
 }
 
+func (c *moduleCluster) Heads(ctx context.Context, query cluster.Query, after string) ([]metav1.PartialObjectMetadata, string, error) {
+	gvr, _, err := c.served(query.Kind)
+	if err != nil {
+		return nil, "", err
+	}
+	ctx, cancel := withInformers(diag.ResourceRead(ctx, gvr, "list"), c.client)
+	defer cancel()
+	page, err := c.client.MetadataClient.Resource(gvr).Namespace(query.Namespace).List(ctx, metav1.ListOptions{Limit: moduleListPage, Continue: after})
+	if err != nil {
+		return nil, "", err
+	}
+	return page.Items, page.Continue, nil
+}
+
 var errListTooLong = resourcev2.NewError("RESOURCE_LIMIT", "The cluster has too many objects of this kind for one read.")
 
 // errWatchLost ends a follow whose cluster does not answer. The module asks again after a pause.
