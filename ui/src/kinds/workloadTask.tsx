@@ -27,7 +27,8 @@ const kinds = {
   ReplicaSet: known(replicaSetDefinition, replicaSetPodCounts), Job: known(jobDefinition, jobPodCounts),
 } as const;
 
-const RESTART = 'rollout-restart', PATIENCE = 15_000;
+/** The restart that the page of a workload has too: Activity follows its rollout. `rollout-restart` tells of none. */
+const RESTART = 'restart', PATIENCE = 15_000;
 
 export type WorkloadTaskProps = {
   readonly plugin: string;
@@ -70,7 +71,7 @@ export function WorkloadTask({ plugin, connection, scope, panel, task, kind, nam
       if (disabledReason === undefined) onSelect();
       done(disabledReason);
     }
-    /** The host asks the person. A no, or a question that was closed, is no failure. */
+    /** The host asks the person. A no, or a question that was closed, is no failure. It answers when the restart began: how that goes is told in Activity. */
     async function restart({ route, record: { reference } }: HostRecord) {
       const outcome = await runAction({ pluginID: plugin, request: { route, reference, action: RESTART, input: jsonToValue({}) } });
       return outcome.status === 'error' ? `${kind} ${name} not restarted: ${outcome.message.replace(/\.$/, '')}` : undefined;

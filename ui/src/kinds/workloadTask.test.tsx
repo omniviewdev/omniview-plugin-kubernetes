@@ -33,8 +33,18 @@ it('asks the host for one restart of the object that is there now, and says why 
   runAction.mockResolvedValue({ status: 'error', code: 'FORBIDDEN', message: 'No access.' });
   await act(async () => { render(task({ task: 'restart' })); });
   expect(runAction).toHaveBeenCalledTimes(1);
-  expect(runAction.mock.calls[0]![0].request).toMatchObject({ action: 'rollout-restart', reference: record.record.reference, route: { connection: 'work' } });
+  expect(runAction.mock.calls[0]![0].request).toMatchObject({ action: 'restart', reference: record.record.reference, route: { connection: 'work' } });
   expect(done).toHaveBeenCalledExactlyOnceWith('Deployment web not restarted: No access');
+});
+
+// Of the two restarts that a workload has, this one follows its rollout, so that Activity says how it goes and how it ends.
+it.each([['Deployment', 'k8s:apps/deployments'], ['StatefulSet', 'k8s:apps/statefulsets'], ['DaemonSet', 'k8s:apps/daemonsets']] as const)('has the host run and follow the restart of a %s, and is over when it began', async (kind, type) => {
+  const found = { ...hostRecord({ metadata: { name: 'web', namespace: 'shop' } }, undefined, type), route: { connection: 'work' } };
+  shows({ currentRecord: found });
+  runAction.mockResolvedValue({ status: 'ok', value: runtime.jsonToValue(null), activityId: 'run-1' });
+  await act(async () => { render(task({ task: 'restart', kind })); });
+  expect(runAction.mock.calls.map(([{ request }]) => request)).toEqual([{ action: 'restart', reference: found.record.reference, route: { connection: 'work' }, input: runtime.jsonToValue({}) }]);
+  expect(done).toHaveBeenCalledExactlyOnceWith(undefined);
 });
 
 it('takes the no of a person for no failure', async () => {
