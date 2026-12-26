@@ -34,7 +34,7 @@ export type LiveDiff = {
   readonly byCluster: number; readonly cluster: readonly { readonly id: ObjectId; readonly places: readonly LivePlace[] }[];
 };
 /** A comparison that a person asked for. The last answer stays while another one is made. */
-export type LiveReading = { readonly revision: number; readonly diff?: LiveDiff | undefined; readonly making: boolean; readonly refused?: Refusal | undefined; readonly again: () => void };
+export type LiveReading = { readonly revision: number; readonly diff?: LiveDiff | undefined; readonly making: boolean; readonly refused?: Refusal | undefined; readonly again: () => void; /** The object that a person came for stands first. */ readonly first?: ObjectId | undefined };
 
 type Row = { readonly id: string; readonly label: string; readonly path: string; readonly from: Side; readonly to: Side; readonly by: string; readonly dry?: LiveObject['dry']; readonly owner?: string | undefined; readonly why?: string | undefined; /** Somebody wrote it, whether that is known or not. */ readonly whose?: boolean; /** To where a person can take away what was added. */ readonly open?: (() => void) | undefined };
 const states = { missing: 'Missing', taken: 'Other release', unknown: 'Unknown', unsure: 'Additions not known', differs: 'Differs' } as const;
@@ -66,8 +66,9 @@ function side(id: string, header: string, read: (row: Row) => Side): DataTableCo
 }
 
 /** Where the cluster is not as the deployed revision states it, who changed that, and the way to the review of a rollback that puts it back. */
-export function LiveCard({ live: { revision, diff, making, refused, again }, facts, act }: { readonly live: LiveReading; readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
+export function LiveCard({ live: { revision, diff: read, making, refused, again, first }, facts, act }: { readonly live: LiveReading; readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { now, head, connection, release, members } = facts, { rollback } = act;
+  const diff = useMemo(() => read && first ? { ...read, objects: read.objects.toSorted((a, b) => Number(b.id === first) - Number(a.id === first)) } : read, [read, first]);
   const { openObject } = act;
   const openerOf = useCallback((id: ObjectId) => { const member = members.find(item => item.id === id); return member && openObject ? () => { openObject(member); } : undefined; }, [members, openObject]);
   const [all, showAll] = useState(false), rows = useMemo(() => diff ? rowsOf(diff, now, all, openerOf) : [], [diff, now, all, openerOf]);

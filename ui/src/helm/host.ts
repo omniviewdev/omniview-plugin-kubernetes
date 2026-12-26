@@ -21,3 +21,5 @@ export { feedOf } from '../pod/logs/excerpt';
 export { useClusterIdentity, useServerVersion } from '../serverVersion';
 export { ALL_NAMESPACES, MAX_NAMESPACE_READS, namespacesOf, type NamespaceScope } from '../sidebar/scope';
 export { useNamespaceScope } from '../sidebar/useNamespaceScope';
+export { usePageGraph, type PageGraph } from '../history/pageGraph';
+export { useRecording } from '../history/useRecording';

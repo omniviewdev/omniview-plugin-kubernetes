@@ -24,7 +24,7 @@ const (
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || id == outsideAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -38,7 +38,7 @@ func readActions() []sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
-	return []sdkaction.Descriptor{compareLive(), {
+	return []sdkaction.Descriptor{compareLive(), outsideWrites(), {
 		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
@@ -200,6 +200,10 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 		answer = comparison.Object()
 	case liveAction:
 		if answer, err = c.operations.CompareLive(ctx, c.from, k, number("revision"), req.Input.Map["storage"].String); err != nil {
+			return resource.Value{}, err
+		}
+	case outsideAction:
+		if answer, err = c.operations.Outside(ctx, c.from, k, number("revision"), req.Input.Map["storage"].String); err != nil {
 			return resource.Value{}, err
 		}
 	case manifestAction:

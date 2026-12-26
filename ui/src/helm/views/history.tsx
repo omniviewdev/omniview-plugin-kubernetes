@@ -1,5 +1,5 @@
 import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { ChangeLine, PlaceTable } from './changes';
 import { hasPlaces, pairOf } from './compared';
@@ -9,6 +9,8 @@ import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type Cha
 import { shownText } from './objects';
 import { BlockedNotice } from './overview';
 import { LiveCard, type LiveReading } from './live';
+import { LifeCard } from './life';
+import type { Life } from './living';
 import { FactsCard, Masked, Unknown, When, Word } from './parts';
 import { chartLine, headFace, isRunning } from './standing';
 import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, runningWord, statusProps, when } from './words';
@@ -46,11 +48,16 @@ type HistoryProps = ReleaseViewProps & {
   readonly live?: LiveReading | undefined;
   /** A revision that came while a person reads another pair. The page offers it, and never goes to it by itself. */
   readonly arrived?: { readonly number: number; readonly show: () => void } | undefined;
+  /** What happened over time. Absent where a page does not ask for it. */
+  readonly life?: Life | undefined;
 };
 /** Every stored revision, and under them what the chosen one changed. */
-export function History({ facts, act, params, compared, arrived, live }: HistoryProps) {
+export function History({ facts, act, params, compared, arrived, live, life }: HistoryProps) {
   const { revisions: { items, missing, omitted }, head, deployed, now, release } = facts;
   const { link, rollback, setParams, compareLive } = act;
+  // Who comes from an object that was changed wants to see the answer about it, which stands further down.
+  const place = useRef<HTMLDivElement>(null), came = live?.first, answered = live?.diff !== undefined;
+  useEffect(() => { if (came) place.current?.scrollIntoView?.({ block: 'nearest' }); }, [came, answered]);
   const { shown, from } = pairOf(facts, params, compared !== undefined);
   const own = valueOf(shown.change);
   const answer = !from || !compared || compared.state === 'reading' ? undefined : compared;
@@ -77,12 +84,13 @@ export function History({ facts, act, params, compared, arrived, live }: History
   return <Stack gap={16}>
     {arrived && <Notice tone="info" live="status" title={`${rev(arrived.number)} arrived`} actions={<Button size="compact" onClick={arrived.show}>{`Show ${rev(arrived.number)}`}</Button>} />}
     {deployed && <BlockedNotice facts={facts} act={act} />}
+    {life && <LifeCard life={life} facts={facts} act={act} />}
     <SectionCard title="Revisions" count={items.length} meta={lost || undefined}
-      actions={deployed && compareLive && <Button size="row" variant="ghost" icon="file-diff" onClick={compareLive}>{`Compare ${rev(deployed.number)} with live`}</Button>}>
+      actions={deployed && compareLive && <Button size="row" variant="ghost" icon="file-diff" onClick={() => { compareLive(); }}>{`Compare ${rev(deployed.number)} with live`}</Button>}>
       <DataTable label={`Revisions of ${release.name}`} columns={columns} rows={items} getRowKey={row => rev(row.number)} maxHeight={256}
         sort={sortIn(params) ?? { column: 'revision', direction: 'descending' }} onSortChange={sort => { setParams(sortParam(sort)); }} onRowActivate={row => { setParams({ to: rev(row.number), from: undefined }); }} />
     </SectionCard>
-    {live && <LiveCard live={live} facts={facts} act={act} />}
+    {live && <div ref={place}><LiveCard live={live} facts={facts} act={act} /></div>}
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
         meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}
