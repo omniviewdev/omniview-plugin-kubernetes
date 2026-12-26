@@ -296,7 +296,7 @@ func freeName(list []configured, name, own string) error {
 	}
 	for _, source := range list {
 		// Two names that differ only in the case have one file on many machines.
-		if source.id != own && strings.EqualFold(source.entry.Name, name) {
+		if source.id != own && strings.EqualFold(source.title(), name) {
 			return refuse("name", "Another source has this name.")
 		}
 	}
@@ -306,14 +306,14 @@ func freeName(list []configured, name, own string) error {
 func freeAddress(list []configured, next configured, own string) error {
 	for _, source := range list {
 		if source.id != own && source.address() == next.address() {
-			return refuse("address", source.entry.Name+" has this address already.")
+			return refuse("address", source.title()+" has this address already.")
 		}
 	}
 	return nil
 }
 
 func ownOf(source configured) ownSource {
-	return ownSource{source.entry.Name, source.address(), source.entry.CAFile, source.entry.CertFile, source.entry.KeyFile, source.entry.InsecureSkipTLSverify, source.plainHTTP}
+	return ownSource{source.title(), source.address(), source.entry.CAFile, source.entry.CertFile, source.entry.KeyFile, source.entry.InsecureSkipTLSverify, source.plainHTTP, source.stranger}
 }
 
 // add stores a source that answers. untested stores it also when nobody asked it. word stands for an address that has a
@@ -397,11 +397,11 @@ func sourcesOf(file *repo.File) []configured {
 
 // freeAmong looks once more, with the list of the plugin held.
 func freeAmong(next configured, held *stored) error {
-	list := make([]configured, 0, len(held.Registries)+len(held.Repositories))
-	for _, one := range slices.Concat(held.Registries, held.Repositories) {
+	list := make([]configured, 0, len(held.Registries)+len(held.ofHub.Kept))
+	for _, one := range held.own() {
 		list = append(list, fromOwn(one))
 	}
-	if err := freeName(list, next.entry.Name, ""); err != nil {
+	if err := freeName(list, next.title(), ""); err != nil {
 		return err
 	}
 	return freeAddress(list, next, "")
@@ -452,8 +452,9 @@ func (m *Manager) edit(ctx context.Context, id, revision string, name, text *str
 		return "", resource.NewError("CONFLICT", "Another program changed this source. Open it again.")
 	}
 	next := source
+	named := source.title()
 	if name != nil {
-		next.entry.Name = strings.TrimSpace(*name)
+		named = strings.TrimSpace(*name)
 	}
 	moved := false
 	if text != nil {
@@ -477,7 +478,7 @@ func (m *Manager) edit(ctx context.Context, id, revision string, name, text *str
 			if source.hasLogin() {
 				return "", refuse("address", "Log out before you change the address.")
 			}
-			next.entry.URL = place.address
+			next.entry.URL, next.stranger = place.address, false
 		}
 	}
 	if err := options.into(&next); err != nil {
@@ -489,14 +490,19 @@ func (m *Manager) edit(ctx context.Context, id, revision string, name, text *str
 	if source.hasLogin() && next.entry.InsecureSkipTLSverify && !source.entry.InsecureSkipTLSverify {
 		return "", refuse("insecure", "Log out before you turn verification off.")
 	}
-	changed := fromEntry(next.entry)
-	next.id = changed.id
+	if source.label == "" {
+		next.entry.Name = named
+		next.id = fromEntry(next.entry).id
+	} else {
+		next.label = named
+		next = fromOwn(ownOf(next))
+	}
 	list, _, err := m.all()
 	if err != nil {
 		return "", err
 	}
-	if next.entry.Name != source.entry.Name {
-		if err := freeName(list, next.entry.Name, id); err != nil {
+	if named != source.title() {
+		if err := freeName(list, named, id); err != nil {
 			return "", err
 		}
 	}
@@ -514,14 +520,9 @@ func (m *Manager) edit(ctx context.Context, id, revision string, name, text *str
 	// Whether a registry has no encryption is nothing that Helm can keep, so the plugin does.
 	if source.own || source.kind == registryKind && next.plainHTTP != source.plainHTTP {
 		err = m.store.change(func(held *stored) error {
-			list := held.list(source.kind)
-			for i, one := range *list {
-				if fromOwn(one).id == id {
-					(*list)[i] = ownOf(next)
-					return nil
-				}
+			if one := ownOf(next); !held.replace(id, &one) {
+				held.Registries = append(held.Registries, one)
 			}
-			*list = append(*list, ownOf(next))
 			return nil
 		})
 		if err != nil {
@@ -574,8 +575,7 @@ func (m *Manager) remove(ctx context.Context, id string) (kept bool, _ error) {
 		}
 	}
 	err = m.store.change(func(held *stored) error {
-		list := held.list(source.kind)
-		*list = slices.DeleteFunc(*list, func(one ownSource) bool { return fromOwn(one).id == id })
+		held.replace(id, nil)
 		delete(held.Checks, id)
 		delete(held.Allowed, id)
 		return nil

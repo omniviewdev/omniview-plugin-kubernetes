@@ -1,10 +1,12 @@
 package helmsources
 
 import (
+	"maps"
 	"net/http"
 	neturl "net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,7 +19,7 @@ import (
 // hubWorld answers an index at every address. chosen are the addresses that the client was told a person chose.
 func hubWorld(t *testing.T) (w *world, chosen *[]string) {
 	w, chosen = newWorld(t), new([]string)
-	require.NoError(t, os.Remove(filepath.Join(w.own, storeName)))
+	require.NoError(t, os.Remove(filepath.Join(w.own, hubStoreName)))
 	server := repository(t, false)
 	to, err := neturl.Parse(server.URL)
 	require.NoError(t, err)
@@ -41,70 +43,88 @@ func TestAKeptSourceIsNotInHelmsFile(t *testing.T) {
 	w, chosen := hubWorld(t)
 	const before = "# mine\nrepositories:\n- {name: good, url: 'https://a.example.com'}\n"
 	w.repositories(before)
-	id, mark, err := w.m.Keep(t.Context(), "good", "https://charts.good.test/")
+	id, err := w.m.Keep("good", "https://charts.good.test/")
 	require.NoError(t, err)
-	require.Equal(t, []string{"repo:good-2", AddressMark("https://charts.good.test")}, []string{id, mark}, "another source has the name")
-	require.Equal(t, []string{""}, *chosen, "no person chose the address")
+	require.Regexp(t, `^repo:good-2~hub[0-9a-f]{12}$`, id, "another source has the name")
+	require.Empty(t, *chosen, "to keep one asks nobody")
 	require.Equal(t, before, w.read(cli.New().RepositoryConfig))
-	require.Contains(t, w.read(filepath.Join(w.own, storeName)), "https://charts.good.test")
-	facts := w.sources()["repo:good-2"]
-	require.Equal(t, []any{"omniview", "ok", int64(2)}, []any{facts["keptIn"], facts["state"], facts["charts"]})
-
-	again, _, err := w.m.Keep(t.Context(), "good", "https://charts.good.test")
+	facts := w.sources()[id]
+	require.Equal(t, []any{"good-2", "omniview", "never"}, []any{facts["name"], facts["keptIn"], facts["state"]})
+	again, err := w.m.Keep("good", "https://charts.good.test")
 	require.NoError(t, err)
 	require.Equal(t, id, again)
-	require.Len(t, *chosen, 1, "it is there already")
-
-	id, _, err = w.m.Keep(t.Context(), "team", "oci://ghcr.test/org")
+	_, err = w.m.Refresh(t.Context(), id)
 	require.NoError(t, err)
-	require.Equal(t, "oci:ghcr.test/org", id)
+	facts = w.sources()[id]
+	require.Equal(t, []any{"ok", int64(2)}, []any{facts["state"], facts["charts"]})
 	for _, address := range []string{"http://charts.good.test", "file:///etc", "https://me:pw@charts.good.test", "https://charts.good.test?x=1"} {
-		_, _, err := w.m.Keep(t.Context(), "bad", address)
+		_, err := w.m.Keep("bad", address)
 		require.Error(t, err, address)
 	}
-	_, err = w.try("repo:good-2", checkAction, map[string]any{"username": user, "password": secret})
+	_, err = w.try(id, checkAction, map[string]any{"username": user, "password": secret})
 	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
 
-	next := w.do("repo:good-2", editAction, map[string]any{"revision": facts["revision"], "name": "better"})
-	require.Equal(t, "repo:better", next["id"])
-	require.FileExists(t, filepath.Join(cli.New().RepositoryCache, "better-index.yaml"))
-	require.Contains(t, w.sources(), "repo:better")
-	w.do("repo:better", removeAction, nil)
-	require.NotContains(t, w.sources(), "repo:better")
-	require.NoFileExists(t, filepath.Join(cli.New().RepositoryCache, "better-index.yaml"))
+	next := w.do(id, editAction, map[string]any{"revision": facts["revision"], "name": "better"})["id"].(string)
+	require.Equal(t, "better", w.sources()[next]["name"])
+	require.Equal(t, "ok", w.sources()[next]["state"], "its index goes with the name")
+	w.do(next, removeAction, map[string]any{"name": "better"})
+	require.Equal(t, []string{"hub", "repo:good"}, slices.Sorted(maps.Keys(w.sources())))
+	files, err := filepath.Glob(filepath.Join(cli.New().RepositoryCache, "*good*"))
+	require.NoError(t, err)
+	require.Empty(t, files)
 	require.Equal(t, before, w.read(cli.New().RepositoryConfig))
 }
 
-// The Helm client can add the same repository later. Then it is one source, and it is that of Helm.
-func TestARepositoryInBothListsIsOne(t *testing.T) {
-	w, _ := hubWorld(t)
-	_, _, err := w.m.Keep(t.Context(), "good", "https://charts.good.test")
+// What Artifact Hub named stays a stranger's address, whatever is done with the source later. Only a person makes it another.
+func TestTheOriginOfAnAddressIsKept(t *testing.T) {
+	w, chosen := hubWorld(t)
+	for _, address := range []string{"https://charts.good.test", "oci://ghcr.test/org"} {
+		id, err := w.m.Keep("good", address)
+		require.NoError(t, err)
+		*chosen = nil
+		w.m = New(w.m.options) // The application was started again.
+		_, err = w.m.Refresh(t.Context(), id)
+		require.NoError(t, err)
+		w.do(id, testAction, nil)
+		require.Equal(t, []string{"", ""}, *chosen, address)
+	}
+	require.True(t, w.m.Access("oci://ghcr.test/org/web").Stranger)
+	w.do("", addAction, map[string]any{"address": "oci://typed.test/org", "name": "typed", "untested": true})
+	require.False(t, w.m.Access("oci://typed.test/org/web").Stranger)
+
+	own := w.m.Own(nil)
+	require.Len(t, own, 1)
+	require.True(t, w.m.Stranger(own[0]))
+	id := IDOf(own[0])
+	*chosen = nil
+	next := w.do(id, editAction, map[string]any{"revision": w.sources()[id]["revision"], "address": "https://inside.corp.test"})["id"].(string)
+	_, err := w.m.Refresh(t.Context(), next)
 	require.NoError(t, err)
-	w.repositories("repositories:\n- {name: other, url: 'https://charts.good.test/'}\n")
-	list, _, err := w.m.all()
-	require.NoError(t, err)
-	require.Len(t, list, 1)
-	require.Equal(t, "repo:other", list[0].id)
-	require.Empty(t, w.m.Own([]*repo.Entry{{Name: "other", URL: "https://charts.good.test/"}}))
-	require.Len(t, w.m.Own(nil), 1)
+	require.Equal(t, []string{"https://inside.corp.test"}, *chosen, "a person typed this one")
 }
 
-func TestAnAddressWithoutAnIndexIsNotKept(t *testing.T) {
-	w := newWorld(t)
-	server := repository(t, true)
-	w.m.options.Client = func(*repo.Entry, *neturl.URL) (*http.Client, error) {
-		to, _ := neturl.Parse(server.URL)
-		return &http.Client{Transport: steered{to}}, nil
-	}
-	_, _, err := w.m.Keep(t.Context(), "good", "https://charts.good.test")
-	require.Equal(t, "UNAUTHORIZED", resource.ErrorCode(err))
-	require.Empty(t, w.sources())
+// The Helm client can add a repository of the same name, or of the same address, later.
+func TestAKeptSourceIsNeverMixedWithOneOfHelm(t *testing.T) {
+	w, _ := hubWorld(t)
+	id, err := w.m.Keep("good", "https://charts.good.test")
+	require.NoError(t, err)
+	_, err = w.m.Refresh(t.Context(), id)
+	require.NoError(t, err)
+	w.repositories("repositories:\n- {name: good, url: 'https://other.test'}\n")
+	list := w.sources()
+	require.Equal(t, []any{"https://other.test", "never"}, []any{list["repo:good"]["address"], list["repo:good"]["state"]}, "it has not the index of the other")
+	require.Equal(t, []any{"https://charts.good.test", "ok"}, []any{list[id]["address"], list[id]["state"]})
+	w.do("repo:good", removeAction, nil)
+	require.Equal(t, "ok", w.sources()[id]["state"])
+
+	w.repositories("repositories:\n- {name: other, url: 'https://charts.good.test/'}\n")
+	require.Equal(t, []string{"hub", "repo:other"}, slices.Sorted(maps.Keys(w.sources())), "one address is one source")
 }
 
 func TestArtifactHubIsListedUntilItIsRemoved(t *testing.T) {
 	w, chosen := hubWorld(t)
 	hub := w.sources()["hub"]
-	require.Equal(t, []any{"hub", "Artifact Hub", "https://artifacthub.io", "omniview", "never"}, []any{hub["kind"], hub["name"], hub["address"], hub["keptIn"], hub["state"]})
+	require.Equal(t, []any{"hub", "Artifact Hub", hubAddress, "omniview", "never"}, []any{hub["kind"], hub["name"], hub["address"], hub["keptIn"], hub["state"]})
 	for _, action := range []string{testAction, editAction, checkAction, logoutAction} {
 		_, err := w.try("hub", action, map[string]any{"username": "u", "password": "p", "revision": "x"})
 		require.Error(t, err, action)
@@ -124,15 +144,30 @@ func TestArtifactHubIsListedUntilItIsRemoved(t *testing.T) {
 	require.False(t, w.m.Hub())
 	require.Empty(t, w.sources())
 	require.Contains(t, names(), "Artifact Hub")
-	for _, typed := range []string{"artifacthub.io", "https://artifacthub.io/"} {
+	for _, typed := range []string{hubHost, hubAddress + "/"} {
 		found := w.do("", probeAction, map[string]any{"address": typed})
 		require.Equal(t, []any{"hub", "", ""}, []any{found["kind"], found["cause"], found["exists"]})
 	}
-	w.do("", addAction, map[string]any{"address": "https://artifacthub.io", "name": "Artifact Hub"})
+	w.do("", addAction, map[string]any{"address": hubAddress, "name": "Artifact Hub"})
 	require.True(t, w.m.Hub())
 	require.Empty(t, *chosen)
 
 	// Nobody can say whether it was removed, so it is not asked.
-	require.NoError(t, os.WriteFile(filepath.Join(w.own, storeName), []byte("{"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(w.own, hubStoreName), []byte("{"), 0o600))
 	require.False(t, w.m.Hub())
+}
+
+// A version of the plugin that knows nothing of Artifact Hub writes the list as it knows it.
+func TestAnOlderPluginForgetsNothing(t *testing.T) {
+	w, _ := hubWorld(t)
+	id, err := w.m.Keep("good", "https://charts.good.test")
+	require.NoError(t, err)
+	registry, err := w.m.Keep("org", "oci://ghcr.test/org")
+	require.NoError(t, err)
+	w.do("hub", removeAction, nil)
+	w.write(filepath.Join(w.own, storeName), `{"version":1,"registries":[],"checks":{}}`)
+	require.False(t, w.m.Hub())
+	require.Equal(t, []string{registry, id}, slices.Sorted(maps.Keys(w.sources())))
+	require.True(t, w.m.Access("oci://ghcr.test/org/web").Stranger)
+	require.NotContains(t, w.read(filepath.Join(w.own, storeName)), "good")
 }

@@ -99,7 +99,7 @@ func (m *Module) configured() ([]source, error) {
 			continue
 		}
 		paths = append(paths, r.Index)
-		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Name, 253), name: r.Name, path: r.Index, address: r.Address, mark: r.Mark})
+		out = append(out, source{id: repositoryPrefix + r.Name, label: plain(r.Label, 253), name: r.Name, path: r.Index, address: r.Address, mark: r.Mark})
 	}
 	if m.registries != nil {
 		for _, r := range m.registries() {
@@ -166,6 +166,8 @@ type place struct {
 	source source
 	// url and digest are what the index says. A registry says nothing before it is asked.
 	url, digest string
+	// home is the address of the repository of a chart of Artifact Hub.
+	home string
 }
 
 func (m *Module) place(ctx context.Context, s source, r ref) (place, error) {
@@ -201,7 +203,12 @@ func (m *Module) place(ctx context.Context, s source, r ref) (place, error) {
 func (m *Module) fetch(ctx context.Context, p place) (host.Package, error) {
 	switch p.source.kind() {
 	case hubKind:
-		return m.hub.fetch(ctx, p.url, p.Version, p.digest, hubLabel)
+		found, err := m.hub.fetch(ctx, p.url, p.Version, p.digest, hubLabel)
+		if err == nil && p.digest != "" && found.ManifestDigest != "" && found.ManifestDigest != "sha256:"+p.digest && found.Digest != "sha256:"+p.digest {
+			return found, refused("CONFLICT", "digest", "The registry has another package than the one that Artifact Hub states.")
+		}
+		found.Repository = p.home
+		return found, err
 	case "registry":
 		return helm.FetchChart(ctx, host.ChartRef{Reference: p.source.reference(p.Name), Version: p.Version})
 	}

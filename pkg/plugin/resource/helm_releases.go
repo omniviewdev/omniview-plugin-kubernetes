@@ -250,5 +250,12 @@ func (c *helmConnection) Derive(kept any, release resourcev2.ResourceReference) 
 
 // Chart fetches a chart as the Helm client of this machine would.
 func (c *helmConnection) Chart(ctx context.Context, ref host.ChartRef) (host.Package, error) {
+	if ref.Hub {
+		return c.provider.helmCharts.HubChart(ctx, ref)
+	}
 	return helm.FetchChart(ctx, ref)
+}
+
+func (c *helmConnection) KeepSource(name, address, chart, version string) error {
+	return helm.KeepSource(name, address, chart, version)
 }

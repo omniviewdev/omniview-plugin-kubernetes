@@ -97,7 +97,7 @@ func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref h
 		if err != nil {
 			return host.Package{}, resource.NewError("UNSUPPORTED", "The address of this repository is not valid.")
 		}
-		if sourceList.Owns(entry) {
+		if sourceList.Stranger(entry) {
 			index = nobody
 		}
 		return fetchFromRegistry(ctx, file, nil, index, reference, ref.Version, ref.Repository)
@@ -109,7 +109,7 @@ func fetchIndexed(ctx context.Context, file *repo.File, entry *repo.Entry, ref h
 	if err != nil {
 		return host.Package{}, err
 	}
-	out.Origin = ref.Repository
+	out.Origin = sourceList.Title(entry)
 	if digest = strings.TrimPrefix(strings.ToLower(digest), "sha256:"); digest != "" {
 		out.Digest = "sha256:" + digest
 	}
@@ -141,7 +141,7 @@ func fetchPackage(ctx context.Context, entry *repo.Entry, address string) (host.
 		return host.Package{}, resource.NewError("UNSUPPORTED", "The address of this repository is not valid.")
 	}
 	chosen := home
-	if sourceList.Owns(entry) {
+	if sourceList.Stranger(entry) {
 		chosen = nobody
 	}
 	client, err := clientThat(entry, chosen, func(to *neturl.URL) bool { return sourceList.Carries(entry, to) })
@@ -258,12 +258,14 @@ func refusedAddress(err error) string {
 // resolveHost is the resolver of this machine.
 var resolveHost = net.DefaultResolver.LookupNetIP
 
-var sharedNetwork = netip.MustParsePrefix("100.64.0.0/10")
+// reserved are networks that nobody has on the internet, or in whose addresses one of the fourth version is hidden.
+// 198.18.0.0/15 is not among them: some programs that lead requests elsewhere answer every name with it.
+var reserved = []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("fec0::/10"), netip.MustParsePrefix("2002::/16")}
 
 // isPublic says that an address is one of the internet.
 func isPublic(address netip.Addr) bool {
 	address = inner(address)
-	return address.IsGlobalUnicast() && !address.IsPrivate() && !sharedNetwork.Contains(address)
+	return address.IsGlobalUnicast() && !address.IsPrivate() && !slices.Contains(metadata, address) && !slices.ContainsFunc(reserved, func(p netip.Prefix) bool { return p.Contains(address) })
 }
 
 // leads says where a name leads: public and private are both false when it has addresses of both kinds, or none that
@@ -576,7 +578,9 @@ func wayToRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, inde
 		}
 	}
 	if index == nil {
-		index = target
+		if index = target; access.Stranger {
+			index = nobody
+		}
 	}
 	client, err := repositoryClient(entry, index)
 	if err != nil {

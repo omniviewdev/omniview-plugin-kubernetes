@@ -1,6 +1,7 @@
 package operate
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -12,6 +13,8 @@ import (
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 )
 
 const (
@@ -505,5 +508,61 @@ func loseInstall(t *testing.T) {
 				l.whole(fmt.Sprint("fails=", fails, " ", n, " ", hit.Load()))
 			})
 		}
+	}
+}
+
+// The repository of a chart of Artifact Hub becomes a source with the start of its install, and not with a look at it.
+func TestAnInstallFromArtifactHubKeepsItsSourceWhenItStarts(t *testing.T) {
+	ofHub := func(l *installLab) map[string]any {
+		give := l.charts
+		l.charts = func(ref host.ChartRef) (host.Package, error) {
+			expect(t, ref, host.ChartRef{Repository: "org", Chart: "web", Version: "2.0.0", Hub: true})
+			found, err := give(ref)
+			found.Repository = "https://charts.org.test"
+			return found, err
+		}
+		asked := Upgrade{Source: Source{Kind: FromHub, ChartRef: host.ChartRef{Repository: "org", Chart: "web", Version: "2.0.0"}}}
+		plan, err := l.PlanInstall(t.Context(), l.api, shop, installOptions(), asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expect(t, plan["chart"].(map[string]any)["source"], "hub")
+		return plan
+	}
+	l := newInstallLab(t, nil)
+	plan := ofHub(l)
+	expect(t, l.kept, []string(nil))
+
+	// Without its source nobody finds its next version, so nothing begins.
+	l.unkept = errors.New("the list cannot be written")
+	run := l.does(plan)
+	expect(t, []any{run["state"], outcomeOf(run)["code"]}, []any{refused, "sourceNotKept"})
+	expect(t, l.wrote(), []string(nil))
+
+	l = newInstallLab(t, nil) // The install fails, and the source stays.
+	plan = ofHub(l)
+	l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
+		if c.verb != "create" || c.resource != "configmaps" || c.dry {
+			return false
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		return true
+	}
+	run = l.does(plan)
+	expect(t, run["state"] == succeeded, false)
+	expect(t, l.kept, []string{"org https://charts.org.test web 2.0.0"})
+
+	l = newInstallLab(t, nil) // Something else has the name since. The run is refused, and leaves nothing.
+	plan = ofHub(l)
+	l.record(1, common.StatusDeployed, second)
+	expect(t, l.does(plan)["state"], refused)
+	expect(t, l.kept, []string(nil))
+
+	l = newInstallLab(t, nil)
+	l.does(l.plans(installOptions(), ""))
+	expect(t, l.kept, []string(nil))
+	for _, name := range []string{"../x", "Org", ""} {
+		_, err := l.PlanInstall(t.Context(), l.api, shop, installOptions(), Upgrade{Source: Source{Kind: FromHub, ChartRef: host.ChartRef{Repository: name, Chart: "web", Version: "2.0.0"}}})
+		expect(t, sdk.ErrorCode(err), "INVALID_INPUT")
 	}
 }

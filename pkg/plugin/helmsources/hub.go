@@ -1,8 +1,6 @@
 package helmsources
 
 import (
-	"context"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,11 +28,11 @@ func hubSource() configured {
 // Hub says that Artifact Hub is listed. When nobody can read whether it was removed, it is not.
 func (m *Manager) Hub() bool {
 	held, err := m.store.read()
-	return err == nil && !held.HubRemoved
+	return err == nil && !held.ofHub.Removed
 }
 
 func (m *Manager) listHub(listed bool) error {
-	return m.store.change(func(held *stored) error { held.HubRemoved = !listed; return nil })
+	return m.store.change(func(held *stored) error { held.ofHub.Removed = !listed; return nil })
 }
 
 // listed is every source with Artifact Hub at the end.
@@ -46,112 +44,99 @@ func (m *Manager) listed() ([]configured, stored, error) {
 	return list, held, err
 }
 
-// Own are the repositories of the plugin's own list, without those that Helm has too, by their name or their address.
+// Own are the repositories that installed charts of Artifact Hub came from, without those whose address Helm has too.
 func (m *Manager) Own(helm []*repo.Entry) []*repo.Entry {
 	held, _ := m.store.read()
-	return ownBeside(held, helm)
+	list := ownBeside(held, helm)
+	out := make([]*repo.Entry, len(list))
+	for i := range list {
+		out[i] = &list[i].entry
+	}
+	return out
 }
 
-// Owns says that a repository is in the plugin's own list. No person chose its address.
-func (m *Manager) Owns(entry *repo.Entry) bool {
-	held, _ := m.store.read()
-	return slices.ContainsFunc(held.Repositories, func(one ownSource) bool { return one.Name == entry.Name && one.Address == entry.URL })
-}
-
-func ownBeside(held stored, helm []*repo.Entry) []*repo.Entry {
-	var out []*repo.Entry
-	for _, one := range held.Repositories {
+func ownBeside(held stored, helm []*repo.Entry) []configured {
+	out := make([]configured, 0, len(held.ofHub.Kept))
+	for _, one := range held.ofHub.Kept {
 		source := fromOwn(one)
-		if !slices.ContainsFunc(helm, func(entry *repo.Entry) bool {
-			return entry != nil && (entry.Name == one.Name || bare(openAddress(entry.URL)) == bare(source.address()))
+		if source.kind == repositoryKind && !slices.ContainsFunc(helm, func(entry *repo.Entry) bool {
+			return entry != nil && bare(openAddress(entry.URL)) == bare(source.address())
 		}) {
-			out = append(out, &source.entry)
+			out = append(out, source)
 		}
 	}
 	return out
 }
 
-// fetched fetches the index of a repository that has none yet.
-func (m *Manager) fetched(ctx context.Context, id string) error {
-	source, _, err := m.find(id)
-	if err != nil || source.kind != repositoryKind {
-		return err
-	}
-	if files, ok := cacheFiles(source.entry.Name); ok {
-		if _, err := os.Stat(files.index); err == nil {
-			return nil
+// owned is the entry of the plugin's own list that an entry was made of.
+func (m *Manager) owned(entry *repo.Entry) (configured, bool) {
+	held, _ := m.store.read()
+	for _, one := range held.ofHub.Kept {
+		if source := fromOwn(one); source.entry.Name == entry.Name && source.entry.URL == entry.URL {
+			return source, true
 		}
 	}
-	return m.Fetch(ctx, id)
+	return configured{}, false
+}
+
+// Stranger says that Artifact Hub named the address of a repository, and no person.
+func (m *Manager) Stranger(entry *repo.Entry) bool {
+	source, _ := m.owned(entry)
+	return source.stranger
+}
+
+// Title is the name of a repository that a person knows.
+func (m *Manager) Title(entry *repo.Entry) string {
+	if source, ok := m.owned(entry); ok {
+		return source.title()
+	}
+	return entry.Name
 }
 
 func bare(address string) string { return strings.TrimSuffix(address, "/") }
 
-// Keep puts a source into the plugin's own list, and never into Helm's file. A source with this address stays as it is.
-// It answers the id of the source and the mark of its address. name is what the source is called when nobody has the name.
-func (m *Manager) Keep(ctx context.Context, name, address string) (id, mark string, _ error) {
+// Keep puts a source that Artifact Hub names into the plugin's own list, and never into Helm's file. It asks nobody. A
+// source with this address stays as it is. name is what the source is called when nobody has the name.
+func (m *Manager) Keep(name, address string) (id string, _ error) {
 	place, wrong := readAddress(address)
 	if wrong != "" || !strings.HasPrefix(place.address, "https://") && place.kind != registryKind {
-		return "", "", resource.NewError("UNSUPPORTED", "The address of this source is not one over https or oci.")
+		return "", resource.NewError("UNSUPPORTED", "The address of this source is not one over https or oci.")
 	}
 	next := fromTarget(place, "")
-	known := func() (string, string, []configured, error) {
-		list, _, err := m.all()
-		at := slices.IndexFunc(list, func(source configured) bool {
-			return source.kind == next.kind && bare(source.address()) == bare(next.address())
-		})
-		if err != nil || at < 0 {
-			return "", "", list, err
-		}
-		return list[at].id, AddressMark(list[at].entry.URL), nil, nil
-	}
-	id, mark, list, err := known()
+	list, _, err := m.all()
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	if id != "" {
-		return id, mark, m.fetched(ctx, id)
+	if at := slices.IndexFunc(list, func(source configured) bool {
+		return source.kind == next.kind && bare(source.address()) == bare(next.address())
+	}); at >= 0 {
+		return list[at].id, nil
 	}
 	if nameFault(name) != "" {
 		name = proposedName(place)
 	}
-	next.entry.Name = name
-	for at := 2; freeName(list, next.entry.Name, "") != nil; at++ {
-		if at > maxPage {
-			return "", "", resource.NewError("CONFLICT", "Too many sources have this name.")
-		}
-		next.entry.Name = name[:min(len(name), 58)] + "-" + strconv.Itoa(at)
-	}
-	next = fromEntry(next.entry)
-	next.helm, next.own = false, true
-	came := new(answer)
-	if next.kind == repositoryKind {
-		came = m.ask(ctx, next, noCredential)
-		defer came.end()
-		if came.cause != "" {
-			return "", "", failure(ctx, came.cause)
-		}
-	}
 	err = m.store.change(func(held *stored) error {
-		if err := freeAmong(next, held); err != nil {
-			return err
+		if at := slices.IndexFunc(held.own(), func(one ownSource) bool { return bare(one.Address) == bare(next.address()) }); at >= 0 {
+			id = fromOwn(held.own()[at]).id // Another window was sooner.
+			return nil
 		}
-		list := held.list(next.kind)
-		*list = append(*list, ownOf(next))
+		for _, one := range held.own() {
+			list = append(list, fromOwn(one))
+		}
+		free := name
+		for at := 2; freeName(list, free, "") != nil; at++ {
+			if at > maxPage {
+				return resource.NewError("CONFLICT", "Too many sources have this name.")
+			}
+			free = name[:min(len(name), 58)] + "-" + strconv.Itoa(at)
+		}
+		one := ownSource{Name: free, Address: next.address(), Hub: true}
+		held.ofHub.Kept, id = append(held.ofHub.Kept, one), fromOwn(one).id
 		return nil
 	})
 	if err != nil {
-		if id, mark, _, again := known(); again == nil && id != "" { // Another window was sooner.
-			return id, mark, nil
-		}
-		return "", "", err
-	}
-	if came.place != nil {
-		if came.place() != nil {
-			came.cause = causeFiles
-		}
-		m.keep(next, came)
+		return "", err
 	}
 	m.tell()
-	return next.id, AddressMark(next.entry.URL), nil
+	return id, nil
 }

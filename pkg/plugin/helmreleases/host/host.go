@@ -52,6 +52,8 @@ type ChartRef struct {
 	Repository, Chart, Reference, Version string
 	// Mark tells which address the repository had when it was chosen. Another repository can take the name.
 	Mark string
+	// Hub says that Repository is the name of one on Artifact Hub.
+	Hub bool
 }
 
 // Package is a chart as its source gave it.
@@ -66,12 +68,16 @@ type Package struct {
 	// repository over HTTP answered that it has none. Everything else is "notChecked", also a registry without one: it
 	// often holds signatures of Cosign or Notation.
 	Signature string
+	// Repository is the address of the repository of a chart of Artifact Hub. No source has it yet.
+	Repository string
 }
 
 // Charts fetches charts with the logins that the Helm client of this machine has. No login is in an answer or an error.
 // An error that is an sdk error can be printed.
 type Charts interface {
 	Chart(ctx context.Context, ref ChartRef) (Package, error)
+	// KeepSource puts the repository of a chart of Artifact Hub into the list of sources, once its install starts.
+	KeepSource(name, address, chart, version string) error
 }
 
 // Connection is one login to one cluster.

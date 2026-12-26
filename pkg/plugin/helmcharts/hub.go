@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -23,6 +24,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	"github.com/omniview/kubernetes/pkg/pluginid"
 )
 
 // Artifact Hub, asked with its public API (https://artifacthub.io/docs/api). It learns the words of a search that a person
@@ -39,18 +41,23 @@ const (
 	maxHubFrom  = 6000
 	maxHubBytes = 4 << 20
 	// The hub allows its answers to be kept for so long.
-	hubFor       = 5 * time.Minute
-	maxHubKept   = 32
-	maxHubHeld   = 16 << 20
-	hubPause     = time.Minute
-	maxHubPause  = time.Hour
+	hubFor      = 5 * time.Minute
+	maxHubKept  = 32
+	maxHubHeld  = 16 << 20
+	hubPause    = time.Minute
+	maxHubPause = time.Hour
+	// maxHubAsked is how many requests all windows send in an hour. The hub states no limit, and blocks who asks too much.
+	maxHubAsked  = 120
 	hubKubeChart = "0"
 )
 
 var (
 	hubSource = regexp.MustCompile(`^hub:[a-z0-9][a-z0-9-]{0,99}$`)
-	hubDigest = regexp.MustCompile(`^(sha256:)?[0-9a-f]{64}$`)
-	hubLogo   = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+	// addressText are the signs of an address of a package, also in an index.
+	addressText  = regexp.MustCompile(`^[A-Za-z0-9:/._~%+@\[\]?&=#,!*()-]+$`)
+	plainAddress = regexp.MustCompile(`^[A-Za-z0-9:/._~%+@\[\]-]+$`)
+	hubDigest    = regexp.MustCompile(`^(sha256:)?[0-9a-f]{64}$`)
+	hubLogo      = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 )
 
 // hub is the client of Artifact Hub. All windows share it.
@@ -59,13 +66,14 @@ type hub struct {
 	listed func() bool
 	client func() (*http.Client, error)
 	fetch  func(ctx context.Context, address, version, digest, origin string) (host.Package, error)
-	keep   func(ctx context.Context, name, address string) (id, mark string, err error)
 	// turn holds one: whoever asks.
 	turn chan struct{}
 
 	mu sync.Mutex
 	// until is the end of the pause that the hub asked for.
 	until time.Time
+	// asked are the times of the requests of the last hour.
+	asked []time.Time
 	kept  []hubAnswer // The newest at the end.
 }
 
@@ -77,7 +85,7 @@ type hubAnswer struct {
 }
 
 func newHub() *hub {
-	return &hub{site: hubSite, listed: helm.HubListed, client: helm.PublicClient, fetch: helm.FetchPublic, keep: helm.KeepSource, turn: make(chan struct{}, 1)}
+	return &hub{site: hubSite, listed: helm.HubListed, client: helm.PublicClient, fetch: helm.FetchPublic, turn: make(chan struct{}, 1)}
 }
 
 // paused is what the hub answers with until a pause ends.
@@ -125,7 +133,7 @@ func (h *hub) ask(ctx context.Context, path string) (hubAnswer, error) {
 		return found, nil
 	}
 	h.mu.Lock()
-	left := time.Until(h.until)
+	left := h.wait(time.Now())
 	h.mu.Unlock()
 	if left > 0 {
 		return hubAnswer{}, hubFault{paused, left}
@@ -140,6 +148,19 @@ func (h *hub) ask(ctx context.Context, path string) (hubAnswer, error) {
 		h.hold(found)
 	}
 	return found, err
+}
+
+// wait is how long nobody may ask, and counts a request that may go. It is called with the lock held.
+func (h *hub) wait(now time.Time) time.Duration {
+	h.asked = slices.DeleteFunc(h.asked, func(at time.Time) bool { return now.Sub(at) >= time.Hour })
+	if left := h.until.Sub(now); left > 0 {
+		return left
+	}
+	if len(h.asked) >= maxHubAsked {
+		return h.asked[0].Add(time.Hour).Sub(now)
+	}
+	h.asked = append(h.asked, now)
+	return 0
 }
 
 func (h *hub) held(path string) (hubAnswer, bool) {
@@ -185,8 +206,8 @@ func (h *hub) request(ctx context.Context, path string) (hubAnswer, error) {
 	if err != nil {
 		return away()
 	}
-	// Whoever runs the hub can see which program asks, and nothing of the person.
-	request.Header.Set("User-Agent", "Omniview (https://github.com/omniviewdev)")
+	// Whoever runs the hub can see which program asks, and nothing of the person or the machine.
+	request.Header.Set("User-Agent", "Omniview-Kubernetes/"+pluginid.Version+" (+https://github.com/omniviewdev/omniview-plugin-kubernetes)")
 	request.Header.Set("Accept", "application/json")
 	response, err := client.Do(request)
 	if err != nil {
@@ -265,10 +286,14 @@ type hubPackage struct {
 	} `json:"available_versions"`
 }
 
-// publicAddress says that an address of a stranger can be one of a chart. helm.FetchPublic looks where it leads.
-func publicAddress(text string) bool {
+// publicAddress says that an address of a stranger can be the one of a repository. helm.FetchPublic looks where it leads.
+// It has only signs that no shell and no reader takes for something else: people copy it.
+func publicAddress(text string) bool { return plainAddress.MatchString(text) && packageAddress(text) }
+
+// packageAddress is the same for a package, whose address can have a query.
+func packageAddress(text string) bool {
 	at, err := url.Parse(text)
-	return err == nil && len(text) <= maxAddress && (at.Scheme == "https" || at.Scheme == "oci") && at.Hostname() != "" && at.User == nil
+	return err == nil && addressText.MatchString(text) && len(text) <= maxAddress && (at.Scheme == "https" || at.Scheme == "oci") && at.Hostname() != "" && at.User == nil
 }
 
 func (p hubPackage) good() bool {
@@ -283,11 +308,19 @@ func (p hubPackage) icon() string {
 	return facts.IconAddress(hubSite + "/image/" + p.Logo)
 }
 
+func hostOf(address string) string {
+	at, err := url.Parse(address)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(at.Host)
+}
+
 // facts are what a page says of a chart of the hub beside what it says of any.
 func (p hubPackage) facts() map[string]any {
 	r := p.Repository
 	return map[string]any{
-		"publisher": plain(cmp.Or(r.OrganizationName, r.Organization, r.Display, r.User, r.Name), manifests.MaxText), "verified": r.Verified, "official": p.Official || r.Official,
+		"publisher": plain(cmp.Or(r.OrganizationName, r.Organization, r.Display, r.User, r.Name), manifests.MaxText), "repository": r.Name, "host": hostOf(r.URL), "verified": r.Verified, "official": p.Official || r.Official,
 		"stars": max(p.Stars, 0), "signed": p.Signed || len(p.Signatures) != 0, "icon": p.icon(),
 	}
 }
@@ -367,8 +400,16 @@ func (m *Module) hubSearch(ctx context.Context, q hubQuery) (map[string]any, err
 		seen[id+"/"+p.Name] = true
 		one := p.facts()
 		one["source"], one["name"], one["version"], one["appVersion"] = id, p.Name, p.Version, plain(p.App, manifests.MaxText)
-		one["description"], one["deprecated"], one["created"], one["category"] = shortened(plain(p.Description, 4*maxDescription)), p.Deprecated, instant(max(p.At, 0)), p.Category
+		if number, _, _ := strings.Cut(p.Version, "+"); strings.Contains(number, "-") {
+			one["version"], one["appVersion"] = "", "" // A pre-release is offered first by no source, and the hub names no other one here.
+		}
+		told, gaveUp := givenUp(plain(p.Description, 4*maxDescription))
+		one["description"], one["deprecated"], one["created"], one["category"] = shortened(told), p.Deprecated || gaveUp, instant(max(p.At, 0)), p.Category
 		if s := m.ownHome(sources, p.Repository.URL, p.Name); s != nil {
+			if s.index != nil { // The page of the source says the same.
+				maps.Copy(one, match{source: s, chart: s.index.find(p.Name)}.answer())
+				one["source"] = id
+			}
 			one["own"] = map[string]any{"source": s.id, "mark": s.mark, "label": s.label}
 		}
 		charts = append(charts, one)
@@ -469,50 +510,44 @@ func (m *Module) hubPlace(ctx context.Context, is place) (place, error) {
 	if err != nil {
 		return is, err
 	}
-	is.url = p.Content
+	is.url, is.home = p.Content, repositoryOf(p.Repository.URL, p.Name)
 	if strings.HasPrefix(p.Repository.URL, "oci://") {
 		is.url = p.Repository.URL
-	} else if hubDigest.MatchString(strings.ToLower(p.Digest)) {
+	}
+	if hubDigest.MatchString(strings.ToLower(p.Digest)) {
 		is.digest = strings.TrimPrefix(strings.ToLower(p.Digest), "sha256:")
 	}
-	if !publicAddress(is.url) {
+	if !packageAddress(is.url) {
 		return is, resource.NewError("UNSUPPORTED", "Artifact Hub names no address over https or oci for this package.")
 	}
 	return is, nil
 }
 
-// hubKeep puts the repository of a chart of the hub into the plugin's own list, for an install and its later upgrades.
-func (m *Module) hubKeep(ctx context.Context, id, name, version string) (map[string]any, error) {
-	if err := (ref{Name: name, Version: version}).check(); err != nil {
-		return nil, err
-	}
-	s, err := m.sourceOf(id, "")
-	if err != nil {
-		return nil, err
-	}
-	if s.kind() != hubKind {
-		return nil, refused("INVALID_INPUT", "source", "This is no chart of Artifact Hub.")
-	}
-	p, err := m.hub.chart(ctx, s, name, version)
-	if fault := (hubFault{}); errors.As(err, &fault) {
-		return nil, fault.refusal()
-	}
-	if err != nil {
-		return nil, err
-	}
-	address := strings.TrimRight(p.Repository.URL, "/")
-	if strings.HasPrefix(address, "oci://") { // It lists each chart of a registry with its own address.
-		above, last := address[:strings.LastIndex(address, "/")], address[strings.LastIndex(address, "/")+1:]
-		if last != name || above == "oci:/" {
-			return nil, resource.NewError("UNSUPPORTED", "The address of this chart does not end with its name.")
+// repositoryOf is the address of the repository of a chart. The hub lists each chart of a registry with its own.
+func repositoryOf(address, name string) string {
+	address = strings.TrimRight(address, "/")
+	if strings.HasPrefix(address, "oci://") {
+		above, ok := strings.CutSuffix(address, "/"+name)
+		if !ok || above == "oci:/" {
+			return ""
 		}
-		address = above
+		return above
 	}
-	kept, mark, err := m.hub.keep(ctx, s.name, address)
+	return address
+}
+
+// HubChart answers the package of a chart of Artifact Hub, for a plan. Its repository is the one to keep when that plan starts.
+func (m *Module) HubChart(ctx context.Context, r host.ChartRef) (host.Package, error) {
+	found, err := m.open(ctx, ref{Source: hubPrefix + r.Repository, Name: r.Chart, Version: r.Version})
 	if err != nil {
-		return nil, err
+		return host.Package{}, err
 	}
-	return map[string]any{"source": kept, "mark": mark}, nil
+	out := found.Package
+	out.Origin = r.Repository // The name that a publisher gives itself is none to trust, so its address is beside this one.
+	if host := hostOf(cmp.Or(out.Repository, out.Address)); host != "" {
+		out.Origin += " · " + host
+	}
+	return out, nil
 }
 
 // wellKnown are charts that many people use. The list is part of the plugin: nobody is asked for it.

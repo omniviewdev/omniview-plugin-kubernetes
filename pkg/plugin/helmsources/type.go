@@ -414,7 +414,7 @@ func (m *Manager) list() (map[string]any, error) {
 // isNamed says whether the question named the source that is changed.
 func (m *Manager) isNamed(id, name string) error {
 	source, _, err := m.find(id)
-	if err == nil && source.entry.Name != name {
+	if err == nil && source.title() != name {
 		err = resource.NewError("CONFLICT", "Another program changed this source. Open it again.")
 	}
 	return err

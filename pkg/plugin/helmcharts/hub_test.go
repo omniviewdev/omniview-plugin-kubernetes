@@ -16,6 +16,8 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	helmchart "helm.sh/helm/v3/pkg/chart"
+	"helm.sh/helm/v3/pkg/repo"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
@@ -28,7 +30,6 @@ type hubLab struct {
 	asked   []string
 	answer  func(http.ResponseWriter, *http.Request)
 	removed bool
-	kept    []string
 	pack    map[string]host.Package
 }
 
@@ -46,17 +47,13 @@ func newHubLab(t *testing.T) *hubLab {
 	l.module.hub.site = server.URL
 	l.module.hub.listed = func() bool { return !l.removed }
 	l.module.hub.client = func() (*http.Client, error) { return &http.Client{Transport: &http.Transport{}}, nil }
-	l.module.hub.keep = func(_ context.Context, name, address string) (string, string, error) {
-		l.kept = append(l.kept, name+" "+address)
-		return "repo:" + name, "m", nil
-	}
 	l.module.hub.fetch = func(_ context.Context, address, version, digest, origin string) (host.Package, error) {
 		found, ok := l.pack[address+" "+version]
 		if !ok {
 			return host.Package{}, resource.NewError("NOT_FOUND", "no package at "+address)
 		}
 		found.Origin = origin
-		if digest != "" {
+		if digest != "" && !strings.HasPrefix(address, "oci:") {
 			found.Digest = "sha256:" + digest
 		}
 		return found, nil
@@ -132,13 +129,11 @@ func TestOnlyASentSearchReachesArtifactHub(t *testing.T) {
 func TestArtifactHubIsAskedWithNoConnection(t *testing.T) {
 	l := newHubLab(t)
 	for _, one := range descriptors(sdkaction.ScopeType) {
-		require.NotContains(t, []string{hubAction, hubKeepAction}, one.ID)
+		require.NotContains(t, []string{hubAction}, one.ID)
 	}
 	require.NoError(t, sdkaction.ValidateCatalog(l.module.PluginActions().Actions))
-	for _, action := range []string{hubAction, hubKeepAction} {
-		_, err := l.ask(action, map[string]any{})
-		require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err), action)
-	}
+	_, err := l.ask(hubAction, map[string]any{})
+	require.Equal(t, "INVALID_REQUEST", resource.ErrorCode(err))
 	require.Empty(t, l.requests())
 }
 
@@ -335,38 +330,52 @@ func TestAChartOfArtifactHubIsReadFromItsPublisher(t *testing.T) {
 	require.Equal(t, "CONFLICT", resource.ErrorCode(err))
 }
 
-func TestAnInstallKeepsTheSourceOfItsPublisher(t *testing.T) {
+func TestAPlanGetsAChartOfArtifactHubWithTheAddressToKeep(t *testing.T) {
 	l := newHubLab(t)
+	charts := map[string]string{"web": "https://charts.good.test/", "db": "oci://ghcr.test/org/db", "odd": "oci://ghcr.test/org/other"}
 	l.answer = func(w http.ResponseWriter, r *http.Request) {
-		chart := hubChart("good", "https://charts.good.test/", "web", "1.0.0", nil)
-		switch {
-		case strings.HasSuffix(r.URL.Path, "/db/1.0.0"):
-			chart = hubChart("org", "oci://ghcr.test/org/db", "db", "1.0.0", nil)
-		case strings.HasSuffix(r.URL.Path, "/odd/1.0.0"):
-			chart = hubChart("org", "oci://ghcr.test/org/other", "odd", "1.0.0", nil)
-		}
-		_ = json.NewEncoder(w).Encode(chart)
+		name := strings.Split(r.URL.Path, "/")[6]
+		_ = json.NewEncoder(w).Encode(hubChart("org", charts[name], name, "1.0.0", map[string]any{"content_url": "https://cdn.test/" + name}))
 	}
-	keep := func(source, name string) (map[string]any, error) {
-		return l.plugin(t.Context(), hubKeepAction, map[string]any{"source": source, "name": name, "version": "1.0.0"})
+	for name, address := range map[string]string{"web": "https://cdn.test/web", "db": charts["db"], "odd": charts["odd"]} {
+		l.pack[address+" 1.0.0"] = host.Package{Data: packed(t, name, "1.0.0", "", map[string]string{})}
 	}
-	out, err := keep("hub:good", "web")
-	require.NoError(t, err)
-	require.Equal(t, map[string]any{"source": "repo:good", "mark": "m"}, out)
-	_, err = keep("hub:org", "db")
-	require.NoError(t, err)
-	require.Equal(t, []string{"good https://charts.good.test", "org oci://ghcr.test/org"}, l.kept)
-	_, err = keep("hub:org", "odd")
-	require.Equal(t, "UNSUPPORTED", resource.ErrorCode(err))
-	_, err = keep("repo:mine", "web")
-	require.Error(t, err)
-	require.Len(t, l.kept, 2)
+	for name, want := range map[string]string{"web": "https://charts.good.test", "db": "oci://ghcr.test/org", "odd": ""} {
+		found, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "org", Chart: name, Version: "1.0.0", Hub: true})
+		require.NoError(t, err)
+		require.Equal(t, want, found.Repository, name)
+	}
+}
+
+func TestAPreReleaseIsNotOfferedFirst(t *testing.T) {
+	l := newHubLab(t)
+	l.answer = answering(2, hubChart("a", "https://a.test", "next", "2.0.0-rc.1+x", map[string]any{"app_version": "2"}), hubChart("a", "https://a.test", "web", "1.0.0+build-7", nil))
+	require.Equal(t, []string{"next ", "web 1.0.0+build-7"}, column(l.find(map[string]any{})["charts"], "name", "version"))
+}
+
+// The bound is for all windows together, and what is held costs nothing.
+func TestArtifactHubIsAskedOnlySoOftenInAnHour(t *testing.T) {
+	l := newHubLab(t)
+	var agent string
+	l.answer = func(w http.ResponseWriter, r *http.Request) { agent = r.UserAgent(); answering(0)(w, r) }
+	l.find(map[string]any{"query": "first"})
+	require.Regexp(t, `^Omniview-Kubernetes/\S+ \(\+https://github\.com/omniviewdev/omniview-plugin-kubernetes\)$`, agent)
+	now := time.Now()
+	l.module.hub.asked = nil
+	for range maxHubAsked {
+		require.Zero(t, l.module.hub.wait(now))
+	}
+	require.Equal(t, time.Hour, l.module.hub.wait(now))
+	require.Equal(t, "ready", l.find(map[string]any{"query": "first"})["state"])
+	require.Equal(t, "paused", l.find(map[string]any{"query": "second"})["state"])
+	require.Len(t, l.requests(), 1)
+	require.Zero(t, l.module.hub.wait(now.Add(time.Hour)))
 }
 
 func TestWithoutArtifactHubTheSourcesGoOn(t *testing.T) {
 	l := newHubLab(t)
 	l.source("lab", "https://unused.invalid", meta("web", "1.0.0"))
-	l.source("mine", "https://kubernetes.github.io/ingress-nginx/", meta("ingress-nginx", "1.0.0"))
+	l.source("mine", wellKnown[0].address+"/", meta("ingress-nginx", "1.0.0"))
 	found := l.must(searchAction, map[string]any{})
 	known := column(found["wellKnown"], "source", "name")
 	require.Contains(t, known, "hub:cert-manager cert-manager")
@@ -379,4 +388,73 @@ func TestWithoutArtifactHubTheSourcesGoOn(t *testing.T) {
 	_, err = l.ask(versionsAction, map[string]any{"source": "hub:good", "name": "web"})
 	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err))
 	require.Empty(t, l.requests())
+}
+
+// People copy an address, a name and a version into a terminal.
+func TestNothingThatAShellReadsComesFromAStranger(t *testing.T) {
+	l := newHubLab(t)
+	for _, sign := range []string{";id", " x", "'x", `"x`, "$(id)", "`id`", "\u202ex", "\nx", "|x", "&x", "<x", "\\x", "x{a}", "#x", "?a=b"} {
+		l.module.hub.kept = nil
+		l.answer = answering(3, hubChart("a", "https://a.test/c"+sign, "address", "1.0.0", nil), hubChart("a", "oci://a.test/c"+sign, "registry", "1.0.0", nil),
+			hubChart("a", "https://a.test", "name"+sign, "1.0.0", nil), hubChart("a", "https://a.test", "version", "1.0.0"+sign, nil))
+		require.Empty(t, l.find(map[string]any{})["charts"], "%q", sign)
+	}
+	l.source("lab", "https://lab.test", &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0"}, URLs: []string{"https://a.test/web.tgz;id"}}, &repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "1.0.0;id"}, URLs: []string{"web.tgz"}},
+		&repo.ChartVersion{Metadata: &helmchart.Metadata{Name: "web", Version: "0.9.0"}, URLs: []string{"https://a.test/web.tgz?sig=a%2Fb&x=1"}})
+	require.Equal(t, []string{"1.0.0", "0.9.0"}, column(l.must(versionsAction, map[string]any{"source": "repo:lab", "name": "web"})["versions"], "version"))
+	_, err := l.ask(readAction, map[string]any{"source": "repo:lab", "name": "web", "version": "1.0.0"})
+	require.Equal(t, "NOT_FOUND", resource.ErrorCode(err), "its address is none")
+}
+
+// Whoever lists a repository calls the organization what he wants.
+func TestAPublisherIsToldApartByWhatItCannotChoose(t *testing.T) {
+	l := newHubLab(t)
+	named := func(repository, address string) map[string]any {
+		return hubChart(repository, address, "redis", "1.0.0", map[string]any{"repository": map[string]any{"name": repository, "url": address, "organization_display_name": "Bit\u202enami\x07", "verified_publisher": true}})
+	}
+	l.answer = answering(2, named("bitnami", "https://charts.bitnami.test/bitnami"), named("zz-attacker", "https://Evil.test:8443/c"))
+	require.Equal(t, []string{"Bitnami bitnami charts.bitnami.test", "Bitnami zz-attacker evil.test:8443"}, column(l.find(map[string]any{})["charts"], "publisher", "repository", "host"))
+	l.answer = func(w http.ResponseWriter, _ *http.Request) {
+		one := named("zz-attacker", "https://evil.test/c")
+		one["content_url"] = "https://cdn.test/redis.tgz"
+		_ = json.NewEncoder(w).Encode(one)
+	}
+	l.pack["https://cdn.test/redis.tgz 1.0.0"] = host.Package{Data: packed(t, "redis", "1.0.0", "", map[string]string{})}
+	found, err := l.module.HubChart(t.Context(), host.ChartRef{Repository: "zz-attacker", Chart: "redis", Version: "1.0.0", Hub: true})
+	require.NoError(t, err)
+	require.Equal(t, "zz-attacker · evil.test", found.Origin, "the review of an install says it")
+}
+
+func TestTheCardOfAnOwnChartSaysWhatItsSourceSays(t *testing.T) {
+	l := newHubLab(t)
+	l.source("lab", "https://charts.good.test", meta("web", "1.0.0", about("Mine")))
+	l.answer = answering(1, hubChart("good", "https://charts.good.test", "web", "9.9.9", map[string]any{"deprecated": true}))
+	one := l.find(map[string]any{})["charts"].([]any)[0].(map[string]any)
+	require.Equal(t, []any{"hub:good", "1.0.0", "Mine", false}, []any{one["source"], one["version"], one["description"], one["deprecated"]})
+}
+
+func TestTheDigestOfARegistryIsComparedToo(t *testing.T) {
+	l := newHubLab(t)
+	data := packed(t, "db", "1.0.0", "", map[string]string{})
+	one, other := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	l.pack["oci://ghcr.test/org/db 1.0.0"] = host.Package{Data: data, Digest: digestOf(data), ManifestDigest: "sha256:" + one}
+	for stated, want := range map[string]string{one: "", "sha256:" + strings.TrimPrefix(digestOf(data), "sha256:"): "", "": "", other: "CONFLICT"} {
+		l.module.hub.kept, l.module.packages = nil, packages{}
+		l.answer = func(w http.ResponseWriter, _ *http.Request) {
+			_ = json.NewEncoder(w).Encode(hubChart("org", "oci://ghcr.test/org/db", "db", "1.0.0", map[string]any{"digest": stated}))
+		}
+		_, err := l.ask(readAction, map[string]any{"source": "hub:org", "name": "db", "version": "1.0.0"})
+		require.Equal(t, want, resource.ErrorCode(err), stated)
+	}
+}
+
+func TestAGivenUpChartIsMarkedAndNotDescribedSo(t *testing.T) {
+	l := newHubLab(t)
+	told := func(text string, flag bool) map[string]any {
+		return hubChart("a", "https://a.test", fmt.Sprintf("c%d%t", len(text), flag), "1.0.0", map[string]any{"description": text, "deprecated": flag})
+	}
+	l.answer = answering(5, told("DEPRECATED Chart for PostgreSQL", false), told("[Deprecated] - Old", true), told("Not deprecated yet", false), told("Deprecatedly so named", false), told("Plain", true))
+	require.Equal(t, []string{"Chart for PostgreSQL true", "Old true", "Not deprecated yet false", "Deprecatedly so named false", "Plain true"}, column(l.find(map[string]any{})["charts"], "description", "deprecated"))
+	l.source("lab", "https://lab.test", meta("old", "1.0.0", func(m *helmchart.Metadata) { m.Description, m.Deprecated = "DEPRECATED: The old name", true }))
+	require.Equal(t, []string{"The old name true"}, column(l.must(searchAction, map[string]any{})["charts"], "description", "deprecated"))
 }

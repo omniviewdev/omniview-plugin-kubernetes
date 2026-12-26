@@ -180,7 +180,7 @@ func changeActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, OpenWorld: true, DeadlineSeconds: 180, Presentation: hidden(false),
 		ParamsSchema: schema([]string{"name", "source", "version"}, map[string]sdkaction.SchemaProperty{
 			"name":       text("The name of the new release."),
-			"source":     choice("Where the chart comes from: a configured repository, or a registry.", operate.FromRepository, operate.FromRegistry),
+			"source":     choice("Where the chart comes from: a configured repository, a registry, or a repository on Artifact Hub.", operate.FromRepository, operate.FromRegistry, operate.FromHub),
 			"repository": text("The name of the configured repository."), "mark": text("Which address that repository has to have: a hash of it."), "chart": text("The name of the chart in it."), "reference": text("The chart in a registry: oci://host/path/chart."),
 			"version": text("One exact version."), "digest": text("The digest that the package must have: sha256:…"),
 			"values":          text("The values, as YAML. They are kept only as long as the plan."),

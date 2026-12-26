@@ -77,6 +77,7 @@ func repoEntryToMap(entry *repo.Entry) map[string]interface{} {
 	}
 	return map[string]interface{}{
 		"name":                     entry.Name,
+		"label":                    sourceList.Title(entry),
 		"url":                      publicURL(entry.URL),
 		"mark":                     helmsources.AddressMark(entry.URL),
 		"type":                     repoType,

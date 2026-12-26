@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -267,11 +268,23 @@ func (m match) answer() map[string]any {
 	if c.library {
 		kind = "library"
 	}
+	about := c.description
+	if v.deprecated {
+		about, _ = givenUp(about) // A mark says it.
+	}
 	return map[string]any{
-		"source": m.source.id, "name": c.name, "version": v.text, "appVersion": v.app, "description": shortened(c.description), "type": kind,
+		"source": m.source.id, "name": c.name, "version": v.text, "appVersion": v.app, "description": shortened(about), "type": kind,
 		"deprecated": v.deprecated, "created": instant(v.created), "versions": int64(len(c.versions)), "installed": int64(m.installed), "update": m.update,
 		"icon": c.icon, "sources": manifests.List(c.sources),
 	}
+}
+
+var givenUpText = regexp.MustCompile(`(?i)^[^\pL\pN]*deprecated\b[^\pL\pN]*`)
+
+// givenUp takes the word off a description that begins with it, which is how many authors say that they gave a chart up.
+func givenUp(text string) (rest string, said bool) {
+	rest = givenUpText.ReplaceAllString(text, "")
+	return rest, rest != text
 }
 
 func shortened(text string) string {

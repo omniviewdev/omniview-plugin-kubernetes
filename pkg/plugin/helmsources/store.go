@@ -1,11 +1,13 @@
 package helmsources
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 const (
 	storeName    = "helm-sources.json"
+	hubStoreName = "helm-hub.json"
 	storeVersion = 1
 )
 
@@ -29,6 +32,8 @@ type ownSource struct {
 	KeyFile   string `json:"keyFile,omitempty"`
 	Insecure  bool   `json:"insecure,omitempty"`
 	PlainHTTP bool   `json:"plainHttp,omitempty"`
+	// Hub says that Artifact Hub named the address. No person chose it, so it never leads to a private one.
+	Hub bool `json:"hub,omitempty"`
 }
 
 // check is what came of the last request to a source.
@@ -45,23 +50,43 @@ type check struct {
 type stored struct {
 	Version    int         `json:"version"`
 	Registries []ownSource `json:"registries"`
-	// Repositories are those that are not in Helm's file.
-	Repositories []ownSource `json:"repositories,omitempty"`
-	// HubRemoved says that a person removed Artifact Hub.
-	HubRemoved bool             `json:"hubRemoved,omitempty"`
-	Checks     map[string]check `json:"checks"`
+	// ofHub is a file of its own: a version of the plugin that does not know it would drop it with its next change.
+	ofHub  hubStored
+	Checks map[string]check `json:"checks"`
 	// Logins are those that Omniview put into Helm's file of logins, by their server.
 	Logins map[string]ownLogin `json:"logins,omitempty"`
 	// Allowed are the other addresses that get the login of a source, by its id.
 	Allowed map[string][]allowance `json:"allowed,omitempty"`
 }
 
-// list is that of a kind.
-func (s *stored) list(kind string) *[]ownSource {
-	if kind == registryKind {
-		return &s.Registries
+// hubStored is what the plugin keeps of Artifact Hub.
+type hubStored struct {
+	Version int `json:"version"`
+	// Removed says that a person removed Artifact Hub.
+	Removed bool `json:"removed,omitempty"`
+	// Kept are the repositories and the registries that installed charts came from.
+	Kept []ownSource `json:"kept,omitempty"`
+}
+
+// own are the sources of the plugin alone.
+func (s *stored) own() []ownSource { return slices.Concat(s.Registries, s.ofHub.Kept) }
+
+// replace puts another source in the place of one, or removes it for nil. It says whether there was one.
+func (s *stored) replace(id string, next *ownSource) (found bool) {
+	for _, list := range []*[]ownSource{&s.Registries, &s.ofHub.Kept} {
+		for i, one := range *list {
+			if fromOwn(one).id != id {
+				continue
+			}
+			if next == nil {
+				*list = slices.Delete(*list, i, i+1)
+			} else {
+				(*list)[i] = *next
+			}
+			return true
+		}
 	}
-	return &s.Repositories
+	return false
 }
 
 // allowance is the yes of a person to one more address for a login. It ends when the source has another address.
@@ -87,25 +112,14 @@ func (s *store) read() (stored, error) {
 }
 
 func (s *store) readLocked() (stored, error) {
-	out := stored{Version: storeVersion, Checks: map[string]check{}}
+	out := stored{Version: storeVersion, Checks: map[string]check{}, ofHub: hubStored{Version: storeVersion}}
 	err := func() error {
 		root, err := s.open()
 		if err != nil {
 			return err
 		}
 		defer func() { _ = root.Close() }()
-		if err := state.RejectSymlink(root, storeName); err != nil {
-			return err
-		}
-		file, err := root.Open(storeName)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { _ = file.Close() }()
-		return json.NewDecoder(io.LimitReader(file, maxFile)).Decode(&out)
+		return cmp.Or(readFrom(root, storeName, &out), readFrom(root, hubStoreName, &out.ofHub))
 	}()
 	if out.Checks == nil {
 		out.Checks = map[string]check{}
@@ -115,13 +129,29 @@ func (s *store) readLocked() (stored, error) {
 			out.Checks[id] = held
 		}
 	}
-	if err == nil && out.Version != storeVersion {
+	if err == nil && (out.Version != storeVersion || out.ofHub.Version != storeVersion) {
 		err = errors.New("the file is of another version")
 	}
 	if err != nil {
 		return out, errStore
 	}
 	return out, nil
+}
+
+// readFrom leaves what is there when the file is not.
+func readFrom(root *os.Root, name string, into any) error {
+	if err := state.RejectSymlink(root, name); err != nil {
+		return err
+	}
+	file, err := root.Open(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	return json.NewDecoder(io.LimitReader(file, maxFile)).Decode(into)
 }
 
 // change writes what the function makes of the file, unless it refuses.
@@ -132,17 +162,23 @@ func (s *store) change(change func(*stored) error) error {
 	if err != nil {
 		return err
 	}
+	before, kept := held.ofHub, slices.Clone(held.ofHub.Kept)
 	if err := change(&held); err != nil {
 		return err
 	}
-	if s.writeLocked(held) != nil {
+	if before.Removed != held.ofHub.Removed || !slices.Equal(kept, held.ofHub.Kept) {
+		if s.writeLocked(hubStoreName, held.ofHub) != nil {
+			return errStore
+		}
+	}
+	if s.writeLocked(storeName, held) != nil {
 		return errStore
 	}
 	s.checks = nil
 	return nil
 }
 
-func (s *store) writeLocked(held stored) error {
+func (s *store) writeLocked(name string, held any) error {
 	data, err := json.MarshalIndent(held, "", "  ")
 	if err != nil {
 		return err
@@ -152,11 +188,11 @@ func (s *store) writeLocked(held stored) error {
 		return err
 	}
 	defer func() { _ = root.Close() }()
-	staged := storeName + "." + strconv.Itoa(os.Getpid()) + ".tmp"
+	staged := name + "." + strconv.Itoa(os.Getpid()) + ".tmp"
 	if err := root.WriteFile(staged, data, 0o600); err != nil {
 		return err
 	}
-	if err := root.Rename(staged, storeName); err != nil {
+	if err := root.Rename(staged, name); err != nil {
 		_ = root.Remove(staged)
 		return err
 	}

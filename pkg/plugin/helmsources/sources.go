@@ -96,6 +96,10 @@ type configured struct {
 	helm, own bool
 	// named says that the person called it a registry. Otherwise the server has to say so.
 	named bool
+	// label is the name to show, when the one of the entry has more in it.
+	label string
+	// stranger says that Artifact Hub named the address, and no person.
+	stranger bool
 }
 
 // address can have a token in its path, so it goes to no window and no agent. shown does, and clear to the person alone.
@@ -157,10 +161,19 @@ func fromEntry(entry repo.Entry) configured {
 }
 
 func fromOwn(held ownSource) configured {
-	out := fromEntry(repo.Entry{Name: held.Name, URL: held.Address, CAFile: held.CAFile, CertFile: held.CertFile, KeyFile: held.KeyFile, InsecureSkipTLSverify: held.Insecure})
-	out.helm, out.own, out.plainHTTP = false, true, held.PlainHTTP
+	name, label := held.Name, ""
+	if !registry.IsOCI(held.Address) {
+		// Helm can have a repository of the same name. The two are never one, so this one has its address in its name.
+		label = held.Name
+		name += "~hub" + AddressMark(held.Address)[:12]
+	}
+	out := fromEntry(repo.Entry{Name: name, URL: held.Address, CAFile: held.CAFile, CertFile: held.CertFile, KeyFile: held.KeyFile, InsecureSkipTLSverify: held.Insecure})
+	out.helm, out.own, out.plainHTTP, out.label, out.stranger = false, true, held.PlainHTTP, label, held.Hub
 	return out
 }
+
+// title is the name that a person knows.
+func (c configured) title() string { return cmp.Or(c.label, c.entry.Name) }
 
 // plainByDefault is the rule of the Docker client: a registry on this machine has no certificate, unless somebody says
 // something of its certificate.
@@ -198,13 +211,16 @@ func (m *Manager) all() ([]configured, stored, error) {
 	for _, held := range held.Registries {
 		add(fromOwn(held))
 	}
-	for _, entry := range ownBeside(held, file.Repositories) {
-		source := fromEntry(*entry)
-		source.helm, source.own = false, true
+	for _, source := range ownBeside(held, file.Repositories) {
 		add(source)
 	}
+	for _, one := range held.ofHub.Kept {
+		if source := fromOwn(one); source.kind == registryKind {
+			add(source)
+		}
+	}
 	slices.SortStableFunc(out, func(a, b configured) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.entry.Name), strings.ToLower(b.entry.Name)), strings.Compare(a.id, b.id))
+		return cmp.Or(strings.Compare(strings.ToLower(a.title()), strings.ToLower(b.title())), strings.Compare(a.id, b.id))
 	})
 	if ownErr != nil && len(out) == 0 && !missingStore(m.options.Store) {
 		return nil, held, ownErr
@@ -281,6 +297,8 @@ type Access struct {
 	PlainHTTP bool
 	// Login says that a stored login may go along. It may not when it would go to another machine without encryption.
 	Login bool
+	// Stranger says that Artifact Hub named the address of the source, so no private one is asked.
+	Stranger bool
 }
 
 func (m *Manager) Access(reference string) Access {
@@ -305,7 +323,7 @@ func (m *Manager) Access(reference string) Access {
 			continue
 		}
 		found := source.entry
-		out, longest = Access{Entry: &found, PlainHTTP: source.plainHTTP, Login: here || !source.plainHTTP}, len(place)
+		out, longest = Access{Entry: &found, PlainHTTP: source.plainHTTP, Login: here || !source.plainHTTP, Stranger: source.stranger}, len(place)
 	}
 	return out
 }
@@ -359,8 +377,8 @@ func (m *Manager) surrounding(list []configured, held stored) around {
 	m.mu.Unlock()
 	out := around{checks: held.Checks, allowed: held.Allowed, heldBack: heldBack, logins: openLogins(), looks: make(map[string]string, len(list)), hosts: map[string]int{}, now: time.Now()}
 	for _, source := range list {
-		if name := look(source.entry.Name); out.looks[name] == "" {
-			out.looks[name] = source.entry.Name
+		if name := look(source.title()); out.looks[name] == "" {
+			out.looks[name] = source.title()
 		}
 		if source.kind == registryKind && !source.hasLogin() {
 			out.hosts[serverOf(source.host())]++
@@ -443,8 +461,8 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 	if source.kind == registryKind && !source.hasLogin() {
 		shared = by.hosts[serverOf(source.host())] - 1
 	}
-	imitates := imitated(source.entry.Name, source.address())
-	if first := by.looks[look(source.entry.Name)]; imitates == "" && first != source.entry.Name {
+	imitates := imitated(source.title(), source.address())
+	if first := by.looks[look(source.title())]; imitates == "" && first != source.title() {
 		imitates = first
 	}
 	keptIn := "helm"
@@ -452,7 +470,7 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 		keptIn = "omniview"
 	}
 	out := map[string]any{
-		"id": source.id, "kind": source.kind, "name": source.entry.Name, "address": source.shown(), "host": source.host(), "keptIn": keptIn,
+		"id": source.id, "kind": source.kind, "name": source.title(), "address": source.shown(), "host": source.host(), "keptIn": keptIn,
 		"state": state, "cause": cause, "checkedAt": instant(checkedAt), "fetchedAt": instant(fetched),
 		"login": map[string]any{"state": known.state, "plain": known.plain, "place": known.place, "helper": known.helper, "store": words, "storePlain": strings.HasPrefix(words, "Plain"), "shared": int64(max(shared, 0)), "docker": known.docker, "heldBack": PublicAddress(held.To), "allowed": allowed},
 		"tls": map[string]any{

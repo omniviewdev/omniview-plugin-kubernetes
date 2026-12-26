@@ -3,9 +3,7 @@ package helm
 import (
 	"context"
 	"net/http"
-	"net/netip"
 	neturl "net/url"
-	"slices"
 	"strings"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -70,16 +68,22 @@ func FetchPublic(ctx context.Context, address, version, digest, origin string) (
 	return out, nil
 }
 
-// KeepSource puts a source that a stranger names into the plugin's own list (helmsources.Manager.Keep).
-func KeepSource(ctx context.Context, name, address string) (id, mark string, _ error) {
-	target, err := publicTarget(address)
-	if err != nil {
-		return "", "", err
+// KeepSource puts a source that Artifact Hub names into the plugin's own list. When what is stored of it does not have the
+// chart in this version, its index is fetched, behind the back of whoever waits for an install.
+func KeepSource(name, address, chart, version string) error {
+	if _, err := publicTarget(address); err != nil {
+		return err
 	}
-	// Without a resolver there can still be a proxy. An address that is a number is its own answer.
-	addresses, err := resolveHost(ctx, "ip", target.Hostname())
-	if err == nil && slices.ContainsFunc(addresses, func(a netip.Addr) bool { return !isPublic(a) }) || linkLocal(target.Hostname()) {
-		return "", "", errNotPublic
+	id, err := sourceList.Keep(strings.TrimSpace(name), address)
+	source, indexed := strings.CutPrefix(id, "repo:")
+	if err != nil || !indexed {
+		return err
 	}
-	return sourceList.Keep(ctx, strings.TrimSpace(name), address)
+	go func() {
+		ctx := context.Background()
+		if index, ok, err := loadConfiguredIndex(ctx, source); err != nil || !ok || !index.Has(chart, version) {
+			_, _ = sourceList.Refresh(ctx, id) // It has a limit of its own, and the list says what came of it.
+		}
+	}()
+	return nil
 }
