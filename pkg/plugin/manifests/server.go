@@ -25,24 +25,18 @@ type around struct {
 }
 
 // filling is a place that the server fills where nobody sets it.
-type filling struct {
-	with func(value any, at around) bool
-	// chosen says that the server picks the value, so that it can be another one after an apply that gives the field up.
-	chosen bool
-}
+type filling func(value any, at around) bool
 
 func one(texts ...string) filling {
-	return filling{with: func(value any, _ around) bool { return slices.Contains(texts, plainText(value)) }}
+	return func(value any, _ around) bool { return slices.Contains(texts, plainText(value)) }
 }
 
-func when(with func(value any, at around) bool) filling { return filling{with: with} }
-
-// anything is for what the server picks, and for what nobody can set by hand.
-var anything = filling{chosen: true, with: func(any, around) bool { return true }}
+// anything is for what the server picks. It leaves that as it is when an apply gives the field up.
+func anything(any, around) bool { return true }
 
 // only says that a list has nothing but some of these texts.
 func only(texts ...string) filling {
-	return when(func(value any, _ around) bool {
+	return filling(func(value any, _ around) bool {
 		all, ok := value.([]any)
 		return ok && !slices.ContainsFunc(all, func(one any) bool { return !slices.Contains(texts, plainText(one)) })
 	})
@@ -50,7 +44,7 @@ func only(texts ...string) filling {
 
 // likeBeside is a field that repeats another one of its group.
 func likeBeside(name string) filling {
-	return when(func(value any, at around) bool {
+	return filling(func(value any, at around) bool {
 		return at.beside[name] != nil && reflect.DeepEqual(value, at.beside[name])
 	})
 }
@@ -58,8 +52,8 @@ func likeBeside(name string) filling {
 var uidShape = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 var (
-	theUID  = when(func(value any, _ around) bool { return uidShape.MatchString(plainText(value)) })
-	theName = when(func(value any, at around) bool { return plainText(value) == at.object.Name })
+	theUID  = filling(func(value any, _ around) bool { return uidShape.MatchString(plainText(value)) })
+	theName = filling(func(value any, at around) bool { return plainText(value) == at.object.Name })
 )
 
 type places map[string]filling
@@ -87,10 +81,10 @@ var (
 
 	containerFills = places{
 		"terminationMessagePath": one("/dev/termination-log"), "terminationMessagePolicy": one("File"), "ports.protocol": one("TCP"), "ports.hostPort": one("0"),
-		"imagePullPolicy": when(func(value any, at around) bool {
+		"imagePullPolicy": filling(func(value any, at around) bool {
 			return plainText(value) == pullPolicyOf(plainText(at.beside["image"]))
 		}),
-		"resources.requests": when(func(value any, at around) bool {
+		"resources.requests": filling(func(value any, at around) bool {
 			asked, _ := value.(map[string]any)
 			limits, _ := at.beside["limits"].(map[string]any)
 			for name, amount := range asked {
@@ -118,7 +112,7 @@ var (
 
 	barePodFills = with(podFills, places{
 		"enableServiceLinks": one("true"), "preemptionPolicy": one("PreemptLowerPriority"), "priority": one("0"), "serviceAccountName": one("default"), "nodeName": anything,
-		"tolerations": when(func(value any, _ around) bool {
+		"tolerations": filling(func(value any, _ around) bool {
 			all, _ := value.([]any)
 			return !slices.ContainsFunc(all, func(one any) bool {
 				toleration, _ := one.(map[string]any)
@@ -129,11 +123,11 @@ var (
 	})
 
 	jobFills = places{
-		"backoffLimit": when(func(value any, at around) bool {
+		"backoffLimit": filling(func(value any, at around) bool {
 			return plainText(value) == "6" || plainText(value) == "2147483647" && at.beside["backoffLimitPerIndex"] != nil
 		}),
 		"completions": one("1"), "parallelism": one("1"), "completionMode": one("NonIndexed"), "suspend": one("false"), "manualSelector": one("false"),
-		"podReplacementPolicy": when(func(value any, at around) bool {
+		"podReplacementPolicy": filling(func(value any, at around) bool {
 			if at.beside["podFailurePolicy"] != nil || plainText(at.beside["completionMode"]) == "Indexed" {
 				return slices.Contains([]string{"Failed", "TerminatingOrFailed"}, plainText(value))
 			}
@@ -155,12 +149,12 @@ var (
 
 	deviceFills = places{"exactly.allocationMode": one("ExactCount"), "exactly.count": one("1"), "firstAvailable.allocationMode": one("ExactCount"), "firstAvailable.count": one("1")}
 
-	bindingFills = places{"roleRef.apiGroup": one("rbac.authorization.k8s.io"), "subjects.apiGroup": when(func(value any, at around) bool {
+	bindingFills = places{"roleRef.apiGroup": one("rbac.authorization.k8s.io"), "subjects.apiGroup": filling(func(value any, at around) bool {
 		return plainText(value) == "rbac.authorization.k8s.io" && plainText(at.beside["kind"]) != "ServiceAccount"
 	})}
 
 	// fromTemplate are the labels of the Pods, which an object without its own gets.
-	fromTemplate = when(func(value any, at around) bool {
+	fromTemplate = filling(func(value any, at around) bool {
 		labels, _ := valueAt(at.live, "spec", "template", "metadata", "labels").(map[string]any)
 		own, _ := value.(map[string]any)
 		for name := range own {
@@ -171,7 +165,7 @@ var (
 		return true
 	})
 
-	scalePolicies = when(func(value any, _ around) bool {
+	scalePolicies = filling(func(value any, _ around) bool {
 		all, _ := value.([]any)
 		return !slices.ContainsFunc(all, func(one any) bool {
 			policy, _ := one.(map[string]any)
@@ -180,9 +174,9 @@ var (
 		})
 	})
 
-	ofAccount = filling{chosen: true, with: func(_ any, at around) bool {
+	ofAccount = filling(func(_ any, at around) bool {
 		return plainText(at.live["type"]) == "kubernetes.io/service-account-token"
-	}}
+	})
 )
 
 // serverFills are the places of each kind, by its group and its name.
@@ -206,7 +200,7 @@ var serverFills = map[string]places{
 	}.under("spec.template.spec", podFills),
 	"batch/Job": places{
 		"metadata.labels": fromTemplate,
-		"spec.selector": when(func(value any, _ around) bool {
+		"spec.selector": filling(func(value any, _ around) bool {
 			selector, _ := value.(map[string]any)
 			labels, _ := selector["matchLabels"].(map[string]any)
 			for name, label := range labels {
@@ -222,7 +216,7 @@ var serverFills = map[string]places{
 	}.under("spec.jobTemplate.spec", jobFills),
 	"autoscaling/HorizontalPodAutoscaler": places{
 		"spec.minReplicas": one("1"), "spec.targetCPUUtilizationPercentage": one("80"),
-		"spec.metrics": when(func(value any, _ around) bool {
+		"spec.metrics": filling(func(value any, _ around) bool {
 			all, _ := value.([]any)
 			if len(all) != 1 {
 				return false
@@ -239,22 +233,22 @@ var serverFills = map[string]places{
 		"metadata.finalizers": only("service.kubernetes.io/load-balancer-cleanup"),
 		"spec.type":           one("ClusterIP"), "spec.clusterIP": anything, "spec.clusterIPs": anything, "spec.ipFamilies": anything, "spec.sessionAffinity": one("None"), "spec.internalTrafficPolicy": one("Cluster"),
 		"spec.externalTrafficPolicy": one("Cluster"), "spec.allocateLoadBalancerNodePorts": one("true"), "spec.sessionAffinityConfig.clientIP.timeoutSeconds": one("10800"), "spec.ports.protocol": one("TCP"), "spec.ports.targetPort": likeBeside("port"),
-		"spec.ipFamilyPolicy": when(func(value any, at around) bool {
+		"spec.ipFamilyPolicy": filling(func(value any, at around) bool {
 			return plainText(value) == "SingleStack" || plainText(value) == "RequireDualStack" && plainText(at.beside["clusterIP"]) == "None" && nothing(at.beside["selector"])
 		}),
-		"spec.ports.nodePort": {chosen: true, with: func(_ any, at around) bool {
+		"spec.ports.nodePort": func(_ any, at around) bool {
 			return slices.Contains([]string{"NodePort", "LoadBalancer"}, plainText(valueAt(at.files, "spec", "type")))
-		}},
-		"spec.healthCheckNodePort": {chosen: true, with: func(_ any, at around) bool {
+		},
+		"spec.healthCheckNodePort": func(_ any, at around) bool {
 			return plainText(valueAt(at.files, "spec", "externalTrafficPolicy")) == "Local"
-		}},
+		},
 	},
 	"/Endpoints":                     {"subsets.ports.protocol": one("TCP")},
 	"discovery.k8s.io/EndpointSlice": {"ports.protocol": one("TCP")},
 	"/Secret": {
 		"type": one("Opaque"), "data.token": ofAccount, "data.namespace": ofAccount, "data.ca.crt": ofAccount, "metadata.annotations.kubernetes.io/service-account.uid": theUID,
 	},
-	"/ServiceAccount": {"secrets": when(func(value any, at around) bool { // Up to Kubernetes 1.23.
+	"/ServiceAccount": {"secrets": filling(func(value any, at around) bool { // Up to Kubernetes 1.23.
 		all, _ := value.([]any)
 		return !slices.ContainsFunc(all, func(one any) bool {
 			secret, _ := one.(map[string]any)
@@ -275,7 +269,7 @@ var serverFills = map[string]places{
 	}.under("spec", sourceFills),
 	"networking.k8s.io/NetworkPolicy": {
 		"spec.ingress.ports.protocol": one("TCP"), "spec.egress.ports.protocol": one("TCP"),
-		"spec.policyTypes": when(func(value any, at around) bool {
+		"spec.policyTypes": filling(func(value any, at around) bool {
 			all, _ := value.([]any)
 			return len(all) == 1 && plainText(all[0]) == "Ingress" || len(all) == 2 && at.beside["egress"] != nil
 		}),
@@ -300,8 +294,8 @@ var serverFills = map[string]places{
 	"apiextensions.k8s.io/CustomResourceDefinition": {
 		"metadata.finalizers":      only("customresourcecleanup.apiextensions.k8s.io"),
 		"spec.conversion.strategy": one("None"),
-		"spec.names.listKind":      when(func(value any, at around) bool { return plainText(value) == plainText(at.beside["kind"])+"List" }),
-		"spec.names.singular": when(func(value any, at around) bool {
+		"spec.names.listKind":      filling(func(value any, at around) bool { return plainText(value) == plainText(at.beside["kind"])+"List" }),
+		"spec.names.singular": filling(func(value any, at around) bool {
 			return plainText(value) == strings.ToLower(plainText(at.beside["kind"]))
 		}),
 	},
@@ -313,36 +307,36 @@ var markNames = []string{
 	"meta.helm.sh/release-name", "meta.helm.sh/release-namespace",
 }
 
-// written says that a field which the files do not have is one that the server fills, and whether the server also chose its value.
-func (w moreWalk) written(value any, beside map[string]any) (fills, chosen bool) {
+// written says that a field which the files do not have is one that the server fills.
+func (w moreWalk) written(value any, beside map[string]any) bool {
 	name, parent := w.words[len(w.words)-1], strings.Join(w.words[:len(w.words)-1], ".")
 	switch parent {
 	case "metadata.labels", "metadata.annotations":
 		if slices.Contains(markNames, name) {
-			return true, false
+			return true
 		}
 	case "metadata":
 		if name == "namespace" {
-			return true, false // It is where the object was looked for.
+			return true // It is where the object was looked for.
 		}
 	}
 	at := around{object: w.object, files: w.files, live: w.live, beside: beside, above: w.above}
 	path := strings.Join(w.words, ".")
-	if how, ok := w.fills[path]; ok && how.with(value, at) {
-		return true, how.chosen
+	if how, ok := w.fills[path]; ok && how(value, at) {
+		return true
 	}
 	// Of the requests, each amount that is not there comes from the limits.
 	if _, ok := w.fills[parent]; ok && strings.HasSuffix(parent, ".resources.requests") {
 		limits, _ := at.above["limits"].(map[string]any)
-		return limits[name] != nil && reflect.DeepEqual(value, limits[name]), false
+		return limits[name] != nil && reflect.DeepEqual(value, limits[name])
 	}
 	if w.defaults != nil && w.defaults(w.place, value) {
-		return true, false
+		return true
 	}
 	// A group is one of defaults when each field in it is.
 	group, ok := value.(map[string]any)
 	if !ok || len(group) == 0 {
-		return false, false
+		return false
 	}
 	for inner := range group {
 		if nothing(group[inner]) {
@@ -350,13 +344,11 @@ func (w moreWalk) written(value any, beside map[string]any) (fills, chosen bool)
 		}
 		next := w.into(inner)
 		next.above = beside
-		also, picked := next.written(group[inner], group)
-		if !also {
-			return false, false
+		if !next.written(group[inner], group) {
+			return false
 		}
-		chosen = chosen || picked
 	}
-	return true, chosen
+	return true
 }
 
 // ofKubernetes says that the kind is one of Kubernetes itself. The group alone does not: projects of Kubernetes have own kinds as well.

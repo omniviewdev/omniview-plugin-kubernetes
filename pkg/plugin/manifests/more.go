@@ -67,7 +67,6 @@ func (w moreWalk) into(name string) moreWalk {
 func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []authored, depth int) {
 	for _, name := range SortedNames(is) {
 		next, below, at := w.into(name), w.field(r, name), join(path, name)
-		fills, chosen := false, false
 		if next.anchor == "" && (r == nil || !r.names(name)) && (!w.builtin || !Tellable(name)) {
 			if next.anchor = path; r != nil && r.free {
 				next.anchor = join(path, hiddenName)
@@ -78,7 +77,7 @@ func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []aut
 		}
 		value, known := stated[name]
 		if !known || value == nil {
-			if fills, chosen = next.written(is[name], is); !fills || chosen && next.applied != any(missing{}) {
+			if !next.written(is[name], is) {
 				next.add(at, below, is[name], w.member(by, name), depth+1)
 			}
 			continue
