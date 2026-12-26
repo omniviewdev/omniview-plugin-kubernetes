@@ -54,7 +54,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const release = { name: typed.name ?? from?.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (from ? '' : only.length === 1 ? only[0] : home ?? 'default') };
   const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => lacking(choice) === undefined && mayAsk(choice));
-  const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, again: again !== undefined, given: named, known: knownIn(choice, sources) });
+  const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, given: named, known: knownIn(choice, sources) });
 
   // Each value that is left out waits for a decision, and there is no plan and no review before that.
   const source = useSource(context.connections, from), copying = useCopying(plugin, from, id, chosen, checked, text, draft?.copy, source?.away === true), lacksValues = copying?.holds, step = wanted === 'review' && copying && !copying.input && !copying.reading ? 'values' : wanted;
@@ -92,7 +92,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { setParams(written({ ...params, ...next })); };
   const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection, visual };
   const act = {
-    ...own, start: () => { if (chosen) keepDraft(where, about, { choice: chosen, text: checked, copy: copying?.draft }); own.start(); }, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
+    ...own, start: () => { if (chosen && plan) keepDraft(where, about, { plan: plan.id, choice: chosen, text: checked, copy: copying?.draft }); own.start(); }, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
     openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),
   };
   const { fix, instead, toValues } = waysBack(planning, sources, open), planned = newTextOf(plan, params);

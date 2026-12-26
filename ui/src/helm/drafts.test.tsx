@@ -2,14 +2,14 @@ import { act, renderHook } from '@testing-library/react';
 import { jsonToValue, type ActionOutcome } from '@omniviewdev/runtime/ui/v2';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { draftOf, dropDraft, keepDraft, type Draft } from './drafts';
+import { draftOf, dropDraft, keepDraft, typedGone, type Draft } from './drafts';
 import { OF_PLUGIN, send, useSent } from './operate';
 
 const answers = vi.hoisted(() => [] as ((outcome: ActionOutcome) => void)[]);
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<object>(), runAction: async () => new Promise<ActionOutcome>(resolve => { answers.push(resolve); }) }));
 
 const release = (at: number) => ({ namespace: 'shop', name: `web-${at}` });
-const typed = (text: string): Draft => ({ choice: {} as Draft['choice'], text });
+const typed = (text: string, plan = text): Draft => ({ plan, choice: {} as Draft['choice'], text });
 const held = (many: number) => Array.from({ length: many }, (_, at) => at).filter(at => draftOf('work', release(at)));
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -23,6 +23,18 @@ it('holds the last eight drafts', () => {
   keepDraft('work', release(10), typed('one more'));
   expect(held(11)).toEqual([2, 4, 5, 6, 7, 8, 9, 10]);
   expect(draftOf('work', release(2))?.text).toBe('again');
+});
+
+it('knows of the last eight drafts that are gone whether something was typed', () => {
+  keepDraft('work', release(0), typed('password: 1', 'one'));
+  keepDraft('work', release(1), typed(' \n', 'blank'));
+  expect([typedGone('one'), typedGone('blank'), typedGone('never')]).toEqual([false, false, false]);
+  vi.advanceTimersByTime(4 * 3_600_000);
+  expect([typedGone('one'), typedGone('blank'), typedGone('never')]).toEqual([true, false, false]);
+  for (let at = 0; at < 15; at += 1) keepDraft('work', release(at), typed('x', `plan-${at}`));
+  expect([typedGone('one'), typedGone('plan-0'), typedGone('plan-7')]).toEqual([true, true, false]);
+  keepDraft('work', release(15), typed('x', 'plan-15'));
+  expect([typedGone('one'), typedGone('plan-0'), typedGone('plan-7')]).toEqual([false, true, true]);
 });
 
 it('lets go of a draft after four hours, counted from its last start', () => {

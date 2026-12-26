@@ -39,14 +39,12 @@ type Wizard = {
   readonly holds?: string | undefined;
   /** What was typed for the run that the page comes back from. */
   readonly draft?: Draft | undefined;
-  /** The page comes back from a run. Without a draft, what was typed for that run is gone. */
-  readonly again: boolean;
   /** The address names one version of a chart, and it may be asked for. Then the chart is no question any more. */
   readonly given?: boolean | undefined;
   /** What is known of the chart that the address names (`knownIn`). Until it is known to be there, nothing is asked with it. */
   readonly known?: Known | undefined;
 };
-export function useWizard({ noun, icon, params, setParams, choice, lacks, holds, draft, again, given = false, known = 'ready' }: Wizard) {
+export function useWizard({ noun, icon, params, setParams, choice, lacks, holds, draft, given = false, known = 'ready' }: Wizard) {
   const [first] = useState<Step>(given && !draft ? 'values' : 'chart'), [chosen, setChosen] = useState(draft?.choice ?? (first === 'values' ? choice : undefined)), [begun, begin] = useState(draft !== undefined), [sure, settle] = useState(begun), [text, write] = useState(draft?.text ?? ''), [checked, setChecked] = useState(text);
   const [leaving, leave] = useState<{ readonly go: () => void }>();
   // A tab that comes back at a later step has no text any more, so it begins again: at the values where the address has the chart, and else at the chart.
@@ -70,11 +68,11 @@ export function useWizard({ noun, icon, params, setParams, choice, lacks, holds,
   return {
     step, open, chosen: waits || doubts ? undefined : chosen, /** The chart of the address is not known to be the one that is meant yet. */ waits, text, write, checked, blocked,
     discard: () => { write(''); setChecked(''); },
-    check: (planAgain: () => void) => { if (checked === text) planAgain(); else setChecked(text); },
+    check: (again: () => void) => { if (checked === text) again(); else setChecked(text); },
     /** Asks before it goes away from a text that was not sent. */
     guard: (sent: boolean) => (go: () => void) => () => { if (text.trim() !== '' && !sent) leave({ go }); else go(); },
     line: <div className={styles.line}><WizardSteps label={`${noun === 'upgrade' ? 'Upgrade' : 'Install'} steps`} steps={steps} current={step} reach={step === 'chart' && lacks ? 'done' : 'all'} onSelect={next => { open(next as Step); }} /></div>,
-    unkept: again && !draft && text === '' && <Notice tone="warning" title="Values not kept" />,
+    unkept: params.gone && !draft && text === '' && <Notice tone="warning" title="Values not kept" />,
     question: leaving && <ConfirmDialog title="Discard your values" icon={icon} tone="danger" confirmLabel="Discard" message="Your values are not saved" onCancel={() => { leave(undefined); }} onConfirm={() => { leave(undefined); leaving.go(); }} />,
   };
 }

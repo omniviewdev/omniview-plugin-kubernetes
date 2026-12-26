@@ -250,7 +250,7 @@ it('stays a copy when it is planned again, also in a window that knows nothing o
   expect(page.of('helm.release.lend')).toHaveLength(1);
   expect(page.of('helm.release.install.plan')).toEqual([]);
   expect(said()).toContain('Copy shop');
-  expect(said()).toContain('Values not kept');
+  expect(said()).not.toContain('Values not kept');
 });
 
 it('says that the first cluster is not connected, and asks it nothing', async () => {
@@ -274,10 +274,9 @@ it('takes over what was decided only for the very same record of the same releas
   const from = { cluster: 'stage', namespace: 'pay', name: 'shop' }, chosen = { source: 'oci', repository: '', mark: '', chart: '', version: '', reference: 'oci://lab.test/web', tag: '1.0.0', digest: '' } as const;
   const leftIn = async (copy: { from: typeof from; record: string }) => {
     cleanup();
-    keepDraft('work', { namespace: 'live', name: 'shop' }, { choice: chosen, text: '', copy: { leave: ['db.password', 'ingress.host', 'extraEnv'], unnamed: true, ...copy } });
+    keepDraft('work', { namespace: 'live', name: 'shop' }, { plan: 'PLAN-1', choice: chosen, text: '', copy: { leave: ['db.password', 'ingress.host', 'extraEnv'], unnamed: true, ...copy } });
     openCopy({}, { again: 'shop' });
     await settle();
-    expect(said()).not.toContain('Values not kept');
     return isOff('Review');
   };
   expect(await leftIn({ from, record: 'u7 7' })).toBe(false);

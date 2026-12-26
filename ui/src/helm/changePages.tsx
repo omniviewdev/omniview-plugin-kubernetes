@@ -5,7 +5,7 @@ import { useAffected } from './useAffected';
 import { awayFor, limitIn, optionParams, optionsIn, storageIn, textOf, useChange, useMoved, useReview, useFresh, useNews } from './change';
 import { copyParams, copyTitle } from './copying';
 import type { PodReader } from './contribution';
-import { dropDraft } from './drafts';
+import { dropDraft, typedGone } from './drafts';
 import { feedOf } from './host';
 import { lookOf, useChartVisual } from './look';
 import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
@@ -96,8 +96,8 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;
   const home = homeOf(facts.release);
-  const again = ({ operation, options }: LiveRun) => {
-    const with_ = { ...optionParams(options), step: 'values' };
+  const again = ({ plan, operation, options }: LiveRun) => {
+    const with_ = { ...optionParams(options), step: 'values', gone: typedGone(plan) ? '1' : undefined };
     openPage?.(operation === 'install' ? { page: options.copyOf ? COPY_PAGE : INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name, ...(options.copyOf ? { ...copyParams(options.copyOf), copy: copyTitle(options.copyOf.name) } : {}) }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
   };
   // Of a run that this page saw, Pods that still move say nothing: it is known not to run any more.

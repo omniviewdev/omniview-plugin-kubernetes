@@ -41,7 +41,7 @@ export function Upgrade(props: ReleaseProps) {
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
   const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => mayAsk(choice));
-  const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, again: !anew, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
+  const { step, open, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'upgrade', icon: 'arrow-up', params, setParams: props.context.setParams, choice, lacks, draft, given: named, known: facts ? knownIn(choice, sources) : 'reading' });
   const help = useValueHelp(plugin, id, step === 'chart' ? undefined : chosen, release.namespace);
 
   const options = optionsIn(params, 'upgrade'), { wait, onFailure } = options, storage = facts && storageIn(facts);
@@ -57,7 +57,7 @@ export function Upgrade(props: ReleaseProps) {
   if (waits) return <LoadingBody label="Chart" columns={2} />;
 
   const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { act.setParams(next); };
-  const start = () => { if (chosen) keepDraft(where, release, { choice: chosen, text: checked, strategy }); own.start(); };
+  const start = () => { if (chosen && plan) keepDraft(where, release, { plan: plan.id, choice: chosen, text: checked, strategy }); own.start(); };
   const ways = { ...act, ...own, start, openReleases: guarded(act.openReleases), openRelease: guarded(act.openRelease), openRun: guarded(own.openRun), recover: act.recover && guarded(act.recover) };
   const { fix, instead } = waysBack(planning, sources, open);
   if (step === 'review') return <>
