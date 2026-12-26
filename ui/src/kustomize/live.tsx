@@ -29,9 +29,10 @@ export function rowsOf({ objects }: Live): readonly Row[] {
   });
 }
 const textOf = ({ object, field }: Row) => [titleOf(object), object.namespace, object.owner, field?.path].filter(Boolean).join(' ');
+const lastOf = ({ by, change }: FieldChange) => by && change !== 'kept' ? `Last by ${by}` : undefined;
 function InFiles({ of: { stands, field } }: { readonly of: Row }) { return stands === 'differs' || stands === 'more' ? field ? isMore(field) ? <Text tone="muted">–</Text> : liveSaid(field) ? <Text>Here</Text> : <FieldSide field={field} side="from" /> : null : <Text>Here</Text>; }
 function Live({ of: { stands, field, object: { state } } }: { readonly of: Row }) {
-  if (stands === 'differs' || stands === 'more') return field ? liveSaid(field) ? <span className={styles.line}><Text>{liveSaid(field)}</Text>{field.unsure && <Unknown why="Nobody can say whether an apply removes it" />}{field.by && <Text tone="muted">{`Last by ${field.by}`}</Text>}</span> : <FieldSide field={field} side="to" /> : null;
+  if (stands === 'differs' || stands === 'more') return field ? liveSaid(field) ? <span className={styles.line}><Text>{liveSaid(field)}</Text>{field.unsure && <Unknown why="Nobody can say whether an apply removes it" />}{lastOf(field) && <Text tone="muted">{lastOf(field)}</Text>}</span> : <FieldSide field={field} side="to" /> : null;
   const { word } = verdictOf(state);
   return stands === 'missing' ? <Text>{verdictOf('absent').word}</Text> : <span className={styles.line}><Unknown word />{word !== 'Unknown' && <Text tone="muted">{word}</Text>}</span>;
 }
@@ -39,7 +40,7 @@ const columnsOf = (files: string, cluster: string, open: (key: string) => void, 
   { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, stands, object }) => first && <span className={styles.line}>{stands === 'unknown' ? <Unknown /> : stands === 'more' ? <More /> : <Sign of={stands === 'missing' ? 'added' : 'changed'} label={stands === 'missing' ? 'Not in the cluster' : undefined} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} />{object.owner && <Text tone="muted">{object.owner}</Text>}</span> },
   { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more, object }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'files', header: files, fit: 'id', text: ({ field }) => field && !liveSaid(field) ? fieldWidth(field, 'from') : 'Here', cell: row => <InFiles of={row} /> },
-  { id: 'cluster', header: cluster, fit: 'id', text: ({ field, stands, object: { state } }) => field ? liveSaid(field) ? [{ text: [liveSaid(field), field.by && `Last by ${field.by}`].filter(Boolean).join('  '), extra: 40 }] : fieldWidth(field, 'to') : stands === 'unknown' ? [{ text: `Unknown ${verdictOf(state).word}`, extra: 40 }] : 'Not there', cell: row => <Live of={row} /> },
+  { id: 'cluster', header: cluster, fit: 'id', text: ({ field, stands, object: { state } }) => field ? liveSaid(field) ? [{ text: [liveSaid(field), lastOf(field)].filter(Boolean).join('  '), extra: 40 }] : fieldWidth(field, 'to') : stands === 'unknown' ? [{ text: `Unknown ${verdictOf(state).word}`, extra: 40 }] : 'Not there', cell: row => <Live of={row} /> },
 ];
 
 type TableProps = { readonly plugin: string; readonly folder: string; readonly path: string; readonly turn: number; readonly live: Live; readonly title: string; readonly cluster: string; readonly at: InCluster | undefined };

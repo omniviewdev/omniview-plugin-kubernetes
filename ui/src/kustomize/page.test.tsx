@@ -543,10 +543,11 @@ it('says what only the cluster has, and by whom, and calls that no match', async
 
 it('tells what an apply removes from what it leaves, and a field that is none', async () => {
   clusters = { connections: [cluster('a')] };
-  answers['kustomize.live'] = liveOf({ objects: [{ ...object('ConfigMap', 'a'), state: 'differs', fields: [{ path: 'data.old', change: 'goes', hidden: true, by: 'kubectl' }, { path: 'spec.replica', change: 'unknown', hidden: true }] }, { ...object('ConfigMap', 'b'), state: 'more', fields: [{ path: 'data.hand', change: 'onlyLive', hidden: true, unsure: true }] }, { ...object('ConfigMap', 'c'), state: 'unchecked', fields: [] }] });
+  answers['kustomize.live'] = liveOf({ objects: [{ ...object('ConfigMap', 'a'), state: 'differs', fields: [{ path: 'data.old', change: 'goes', hidden: true, by: 'kubectl' }, { path: 'spec.replica', change: 'unknown', hidden: true }] }, { ...object('ConfigMap', 'b'), state: 'more', fields: [{ path: 'data.hand', change: 'onlyLive', hidden: true, unsure: true }, { path: 'data.theirs', change: 'kept', hidden: true, by: 'flux' }] }, { ...object('ConfigMap', 'c'), state: 'unchecked', fields: [] }] });
   await show(inCluster);
   expect(row('data.old').textContent).toMatch(/–\s*Removed by apply\s*Last by kubectl$/);
   expect(row('spec.replica').textContent).toMatch(/Here\s*Unknown field$/);
+  expect(row('data.theirs').textContent).toMatch(/–\s*Kept · applied by flux$/);
   expect(row('data.hand').querySelector('[aria-label*="Unknown"]')).not.toBeNull();
   expect(row('data.old').querySelector('[aria-label*="Unknown"]')).toBeNull();
   expect(row('ConfigMap/c').textContent).toContain('Fields not checked');
