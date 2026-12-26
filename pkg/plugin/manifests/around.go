@@ -306,9 +306,9 @@ func (b *board) selected(o *LiveObject, objects []LiveObject, read []*template, 
 	return out
 }
 
-// unserved answers the named ports that a Service leads to and that no Pod has. The cluster leaves such a port
-// out of the endpoints, of a Pod that is not ready too. Where some are ready only they count, and without a Pod nobody can
-// say it.
+// unserved answers the named ports that a Service leads to and that some of its Pods do not have. The cluster puts the
+// Pods with the same ports in a slice of their own, and leaves a port that they have not out of it. Where some Pods are
+// ready only they count. Without a Pod nobody can say it.
 func (b *board) unserved(k Key) []any {
 	out := []any{}
 	service, there, _ := b.find(serviceKind, k)
@@ -316,24 +316,41 @@ func (b *board) unserved(k Key) []any {
 	if !there || !g.none() || len(fieldsAt(service.object.Object, "spec", "selector")) == 0 {
 		return out
 	}
-	serves, some := make(map[string]bool), false
+	pods := make(map[string]map[string]bool) // Of each Pod, however many addresses it has, the ports.
 	for _, waiting := range []bool{false, true} {
 		for _, s := range found {
-			if slices.ContainsFunc(listAt(s.object.Object, "endpoints"), func(value any) bool {
-				endpoint, _ := value.(map[string]any)
-				return waiting || fieldsAt(endpoint, "conditions")["ready"] != false
-			}) {
-				some = true
-				each(s.object.Object, func(port map[string]any) { serves[textAt(port, "name")] = true }, "ports")
-			}
+			each(s.object.Object, func(endpoint map[string]any) {
+				if !waiting && fieldsAt(endpoint, "conditions")["ready"] == false {
+					return
+				}
+				name := textAt(endpoint, "targetRef", "name")
+				if name == "" {
+					return
+				}
+				if pods[name] == nil {
+					pods[name] = make(map[string]bool)
+				}
+				each(s.object.Object, func(port map[string]any) { pods[name][textAt(port, "name")] = true }, "ports")
+			}, "endpoints")
 		}
-		if some {
+		if len(pods) != 0 {
 			break
 		}
 	}
 	each(service.object.Object, func(port map[string]any) {
-		if target := textAt(port, "targetPort"); some && target != "" && !serves[textAt(port, "name")] && len(out) < maxHosts {
-			out = append(out, Clip(target, maxName))
+		target := textAt(port, "targetPort")
+		if target == "" || len(out) == maxHosts {
+			return
+		}
+		var without []string
+		for name, has := range pods {
+			if !has[textAt(port, "name")] {
+				without = append(without, name)
+			}
+		}
+		if len(without) != 0 {
+			slices.Sort(without)
+			out = append(out, map[string]any{"port": Clip(target, maxName), "pods": int64(len(without)), "of": int64(len(pods)), "names": List(without[:min(len(without), maxHosts)])})
 		}
 	}, "spec", "ports")
 	return out

@@ -39,6 +39,24 @@ export function routeOf(a: Box, b: Box, track: number, stacked: boolean, boxes: 
   const y = [y2, y1, ...between.flatMap(({ top, bottom }) => [top - 4, bottom + 4])].filter(isFree).sort((one, other) => Math.abs(one - y2) - Math.abs(other - y2))[0] ?? y2;
   return { path: rounded([[from, y1], [first, y1], [first, y], [last, y], [last, y2], [end, y2]]), end: [end, y2], turn };
 }
+/** How far the page has to go so that what a person looks at stays: as far as most of the cards on the screen went. */
+export function shiftOf(before: ReadonlyMap<string, number>, after: ReadonlyMap<string, number>, top: number, height: number): number {
+  const votes = new Map<number, number>();
+  let best = 0;
+  for (const [id, was] of [...before].filter(([, at]) => at >= top && at < top + height).sort(([, a], [, b]) => a - b)) {
+    const is = after.get(id);
+    if (is === undefined) continue;
+    const by = Math.round(is - was), count = (votes.get(by) ?? 0) + 1;
+    votes.set(by, count);
+    if (count > (votes.get(best) ?? 0)) best = by;
+  }
+  return best;
+}
+const scrolls = (element: HTMLElement) => element.scrollHeight > element.clientHeight && /auto|scroll/.test(getComputedStyle(element).overflowY);
+function scrollerOf(root: HTMLElement): HTMLElement | undefined {
+  for (let at = root.parentElement; at; at = at.parentElement) if (scrolls(at)) return at;
+  return undefined;
+}
 /** The lines between the cards as they stand. */
 function linesIn(root: HTMLElement, lines: readonly LayerLine[]): readonly Drawn[] {
   const origin = root.getBoundingClientRect(), boxes = new Map<string, Box>();
@@ -71,7 +89,27 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, c
   const root = useRef<HTMLDivElement>(null), [drawn, setDrawn] = useState<readonly Drawn[]>([]), [focused, setFocused] = useState<string>();
   const order = strands.flatMap(({ cells }) => lanes.flatMap(({ id }) => cells[id] ?? []));
   const stop = focused && order.includes(focused) ? focused : selected && order.includes(selected) ? selected : order[0];
-  const measure = useCallback(() => { if (root.current) setDrawn(linesIn(root.current, lines)); }, [lines]);
+  // A card that something happens to goes up, and the engine of a browser that keeps the place of a card would go up with it. So the place is kept here: of the cards that stay beside each other.
+  const places = useRef<ReadonlyMap<string, number>>(new Map()), seen = useRef<{ readonly of: HTMLElement; /** Where a person wants it, */ readonly top: number; /** and as far as it can go for now: a map can be short for a moment. */ readonly at: number }>(undefined);
+  const measure = useCallback(() => {
+    const map = root.current;
+    if (!map) return;
+    const last = seen.current, from = map.getBoundingClientRect().top;
+    const next = new Map([...map.querySelectorAll<HTMLElement>('[data-node]')].map(card => [card.dataset.node!, card.getBoundingClientRect().top - from] as const));
+    if (last?.of.isConnected && last.top > 0) {
+      // Where the map begins in what scrolls. What is above it does not move with it.
+      const start = from - last.of.getBoundingClientRect().top + last.of.scrollTop, by = shiftOf(places.current, next, last.top - start, last.of.clientHeight);
+      if (by || last.top !== last.at) last.of.scrollTop = last.top + by;
+      seen.current = { of: last.of, top: last.top + by, at: last.of.scrollTop };
+    }
+    places.current = next;
+    setDrawn(linesIn(map, lines));
+  }, [lines]);
+  useLayoutEffect(() => {
+    const note = ({ target }: Event) => { if (target instanceof HTMLElement && root.current && target.contains(root.current) && target === scrollerOf(root.current) && (target !== seen.current?.of || target.scrollTop !== seen.current.at)) seen.current = { of: target, top: target.scrollTop, at: target.scrollTop }; };
+    document.addEventListener('scroll', note, { capture: true, passive: true });
+    return () => { document.removeEventListener('scroll', note, { capture: true }); };
+  }, []);
   useLayoutEffect(() => {
     measure();
     const observer = new ResizeObserver(measure);

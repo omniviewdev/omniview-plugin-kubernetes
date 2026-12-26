@@ -3,6 +3,7 @@ import { Fragment, useMemo, useState } from 'react';
 
 import type { Edge, ObjectRef, ReleaseFacts } from './facts';
 import { Layers, reachOf, type Lane } from './layers';
+import { ObjectMark } from './objectMark';
 import { glyphOf } from './objects';
 import { Word } from './parts';
 import { laneNames, pathOf, type PathLane, type PathMap, type PathNode, type Pip } from './path';
@@ -24,7 +25,7 @@ function Card({ node: { ref, title, lines, tone, state, of, pods, count }, facts
   return <div className={styles.card} data-tone={tone}>
     {of && <div className={styles.of} {...tip(of)}>{of}</div>}
     <div className={styles.top}>
-      <ResourceGlyph {...glyphOf(connection, ref)} decorative />
+      <ObjectMark connection={connection} of={ref} />
       <div className={styles.text}><div className={styles.title}><span><Name>{title}</Name></span>{state && <Badge status={statusProps(state).role} label={state.label} focusable={false} />}</div>{lines.map(line => <div key={line} className={styles.small}><Name>{line}</Name></div>)}</div>
     </div>
     {(pods || count) && <Pips pods={pods ?? []} count={count} selected={selected} onSelect={onSelect} />}

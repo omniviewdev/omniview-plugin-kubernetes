@@ -77,12 +77,19 @@ describe('the path of a release', () => {
 
   it('says why a connection carries nothing, and what others run behind a Service', () => {
     const live = answer(objects, {
-      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: ['metrics'], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
+      services: listed(item(known({ ready: 1, notReady: 1, pods: [] }), { workloads: [web], noPort: [{ port: 'metrics', pods: 1, of: 2, names: ['gone-from-the-answer'] }], others: [{ kind: 'Deployment', name: 'canary', uid: 'c', claimedBy: 'edge/canary', pods: 1, ready: 0 }] })),
       ingresses: listed({ name: 'front', namespace: 'shop', claimedBy: 'shop/gateway', hosts: ['a.example'], services: ['web'], rules: [{ index: 0, service: 'web', port: 80, there: true }, { index: 1, service: 'web', port: 8081, there: true, noPort: true }], addresses: 1 }),
     });
-    expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);
+    expect(pathOf(live)?.map(({ to, field, fault }) => [to, field, fault])).toEqual([[web, 'spec.selector', 'Port metrics missing · 1 of 2 Pods'], ['apps/Deployment//canary', 'spec.selector', undefined], ['/Service//web', 'spec.rules[1]', 'Port 8081 missing']]);
     expect(live.neighbours.find(({ ref }) => ref.name === 'canary')).toMatchObject({ of: 'edge/canary', live: { value: { state: { role: 'attention', label: '0/1 ready here' } } } });
     expect(live.objects.get('/Service//web')).toMatchObject({ value: { others: 1 } });
+  });
+
+  it('blames of two workloads behind a Service the one whose Pods lack the port', () => {
+    const both = [...objects, workload('Deployment', 'side', known({ total: 1, ready: 1, more: 0, items: [pod('side-1-a')] }))], side = 'apps/Deployment//side';
+    const faults = (names: readonly string[], pods: number) => pathOf(answer(both, { services: listed(item(known({ ready: 2, notReady: 0, pods: [] }), { workloads: [side, web], noPort: [{ port: 'web', pods, of: 2, names }] })) })).map(({ to, fault }) => [to, fault]);
+    expect(faults(['side-1-a'], 1)).toEqual([[side, 'Port web missing · 1 of 2 Pods'], [web, undefined]]);
+    expect(faults(['side-1-a', 'web-1-a'], 2)).toEqual([[side, 'Port web missing'], [web, 'Port web missing']]);
   });
 
   it('comes from an Ingress of another release, which is no object of this one', () => {

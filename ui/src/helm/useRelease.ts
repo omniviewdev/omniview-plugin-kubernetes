@@ -7,7 +7,8 @@ import { momentsOf } from './live';
 import { factsOf, storedTextOf } from './record';
 import { liveOf, manifestOf, releaseOf, RELEASES_PAGE } from './releases';
 import { newestOf, useAsked, useLive, useNow, useRows, type PageConnection } from './source';
-import { valueOf, type Params, type StoredObject } from './views/facts';
+import { valueOf, type ObjectRef, type Params, type StoredObject } from './views/facts';
+import { isWorkload } from './views/objects';
 
 // What every page about one release reads: its record, and its objects as the cluster has them.
 
@@ -44,7 +45,10 @@ export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVis
   // Every delivery of the record is another object. The questions about it stay the same ones.
   const [subject, setSubject] = useState(record);
   if (record && subject?.key !== record.key) setSubject(record);
-  const connection = useMemo(() => ({ ...connectedTo, objectVisual }), [connectedTo, objectVisual]);
+  const authority = subject?.record.reference.address.authority;
+  const connection = useMemo(() => ({
+    ...connectedTo, objectVisual, logo: authority ? (ref: ObjectRef) => isWorkload(ref) ? objectVisual(ref, { authority, namespace: ref.namespace ?? namespace, name: ref.name }) : undefined : undefined,
+  }), [connectedTo, objectVisual, authority, namespace]);
   const answer = valueOf(live);
   const now = useNow(useMemo(() => newestOf([read, ...momentsOf(answer)]), [read, answer]), counting);
   const facts = useMemo(() => row && factsOf(row, body, { connection, now, reading, live, followed }), [row, body, connection, now, reading, live, followed]);

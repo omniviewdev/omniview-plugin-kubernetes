@@ -50,6 +50,8 @@ export type Connection = {
   readonly releaseVisual: string;
   /** The key of the look of an object's kind in the same store. */
   readonly objectVisual?: ((object: Pick<ObjectRef, 'group' | 'kind'>) => string | undefined) | undefined;
+  /** The key of the look of one workload: the logo of what it runs. */
+  readonly logo?: ((object: ObjectRef) => string | undefined) | undefined;
 };
 /** How the facts were read. Only an open and healthy watch is live. */
 export type Reading =
