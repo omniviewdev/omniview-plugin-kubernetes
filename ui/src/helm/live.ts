@@ -1,5 +1,5 @@
 import { amountOf, count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
-import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
+import { denied, homeOf, idOf, isUnanswered, known, unknown, valueOf, type CauseKind, type Edge, type Gap, type Health, type Known, type LiveObject, type Manager, type Member, type Neighbour, type ObjectId, type ObjectRef, type PodsRead, type ReleaseFacts, type ReleaseName, type Unanswered } from './views/facts';
 import { face, healthFace, plural, type Face, type HealthWord } from './views/words';
 
 // The live state of a release, as the backend judged it, in the words of the views. This adds no judgment of its own.
@@ -20,6 +20,14 @@ function because(cause: Fields): string {
   const where = container ? `${cause.init === true ? 'Init container' : 'Container'} ${container}: ` : '';
   return `${where}${stop(textOf(cause.reason) ?? 'Not ready')}${message ? ` ${stop(message)}` : ''}`;
 }
+
+const causes: Readonly<Record<string, CauseKind>> = {
+  ImagePullBackOff: 'image', ErrImagePull: 'image', InvalidImageName: 'image', ErrImageNeverPull: 'image', RegistryUnavailable: 'image', ImageInspectError: 'image',
+  OOMKilled: 'memory', CreateContainerConfigError: 'config', Unschedulable: 'place', CrashLoopBackOff: 'exit', Error: 'exit',
+};
+/** A container that was ended for its memory waits in the same word as one that ended by itself. */
+const causeKindOf = (cause: Fields | undefined): CauseKind | undefined => !cause || cause.problem === false ? undefined
+  : /\(OOMKilled\)/.test(textOf(cause.message) ?? '') ? 'memory' : causes[textOf(cause.reason) ?? ''] ?? (count(cause.exitCode) > 0 ? 'exit' : undefined);
 
 /** The cause in one line, and below it where it is, in the word of Kubernetes, with what else was said of it. */
 function reasonOf(cause: Fields): { readonly title: string; readonly brief?: string; readonly message: string | undefined } {
@@ -113,7 +121,7 @@ export function healthIn(field: unknown, notJudged: readonly ObjectId[] = [], po
     unobserved.length > 0 && `${plural(unobserved.length, 'workload')} unknown`,
     notJudged.length > 0 && `Pods not counted: ${notJudged.slice(0, 3).map(titleIn).join(', ')}${notJudged.length > 3 ? ` +${notJudged.length - 3}` : ''}`,
   ].filter(Boolean).join(' · ');
-  return known({ word, ready, desired, problem, title, detail: detail || undefined, gaps: gaps || undefined, since: instant(value.since), failing: opens ? [opens, ...failing] : failing });
+  return known({ word, ready, desired, problem, title, detail: detail || undefined, gaps: gaps || undefined, cause: causeKindOf(cause), since: instant(value.since), failing: opens ? [opens, ...failing] : failing });
 }
 
 /** Which tools marked the objects that were seen. It stands beside the health, because both come from one look at the same objects. */

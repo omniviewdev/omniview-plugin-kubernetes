@@ -177,12 +177,16 @@ export type Revision = {
   readonly by?: string | undefined;
 };
 
+/** An image that cannot be pulled, a container that ends, one that takes too much memory, a Secret, ConfigMap or key that is not there, and no node that fits. */
+export type CauseKind = 'image' | 'exit' | 'memory' | 'config' | 'place';
 export type Health = HealthFact & {
   /** The cause in a few words, else what is wrong: `Image not pulled: web:1`. */
   readonly title: string;
   /** The whole of it, for a description. */
   readonly detail?: string | undefined;
   readonly since?: string | undefined;
+  /** What kind of cause it is, where the cluster named one that leads somewhere. */
+  readonly cause?: CauseKind | undefined;
   /** What to open first. */
   readonly failing: readonly ObjectId[];
   /** What this judgment leaves out: `2 workloads unknown`. */

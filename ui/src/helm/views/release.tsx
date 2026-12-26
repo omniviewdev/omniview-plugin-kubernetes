@@ -9,6 +9,7 @@ import { loggedKind, releaseTile, restarts, titleOf } from './objects';
 import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
 import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
+import { waysOut } from './wayOut';
 import { absolute, amount, clock, face, isPending, makerWord, rev, runningWord, when, type Face } from './words';
 
 /** An operation that runs leads. Otherwise health does, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
@@ -66,11 +67,13 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct): PageHeaderCommands {
     menu: [...recovery, ...listed, ...restart, ...reads, ...(next ? [] : last)], utility,
   };
   const view: PageHeaderCommand | undefined = openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun };
+  // Where the notice offers the way back for its cause, the header has it in the menu.
+  const [shown, folded] = waysOut(facts, act).some(({ id }) => id === 'rollback') ? [[], rollback.map(({ id, icon, label, disabledReason, onSelect }): PageHeaderMenuItem => ({ id, icon, label, disabled: disabledReason, onSelect }))] : [rollback, []];
   // A release in trouble has no write as the strongest command.
   const word = valueOf(health)?.word;
   if (head !== deployed || (word !== undefined && word !== 'Ready')) return {
-    primary: view, secondary: [...rollback, ...seen, ...logs, ...compare], utility,
-    menu: [...recovery, ...listed, ...restart, ...reads, ...last],
+    primary: view, secondary: [...shown, ...seen, ...logs, ...compare], utility,
+    menu: [...recovery, ...folded, ...listed, ...restart, ...reads, ...last],
   };
   // The tool that works on it would undo an upgrade beside it, so that one is no button here.
   if (toolOf(manager)) return { primary: view, secondary: [...logs, ...compare], menu: [...upgradeItem, ...restart, ...rollback, ...reads, ...last], utility };
