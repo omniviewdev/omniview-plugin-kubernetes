@@ -1,0 +1,173 @@
+package manifests
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// What a live object has more than its files say.
+const (
+	// OnlyLive is a field, a named item or a key that the files do not have.
+	OnlyLive = "onlyLive"
+	// HasMore is a place of which only that is told: something in it is not in the files.
+	HasMore = "more"
+)
+
+// CompareMore adds what only the live object has, with who wrote it last. The defaults of the API server and what its controllers
+// write are none, as far as they are known here (server.go). Of a kind that is not built in nobody knows them, so all of it counts.
+func (m Masker) CompareMore(out *ThreeList, object Object, stated, is map[string]any, writers []Writer) {
+	w := moreWalk{threeWalk: threeWalk{Masker: m, out: out}, builtin: object.builtin(), top: stated}
+	w.maps("", ruleFor(object), stated, is, authors(writers), 0)
+}
+
+type moreWalk struct {
+	threeWalk
+	builtin bool
+	top     map[string]any
+	// anchor is the last place that may be told, when the walk is below one.
+	anchor string
+	// words are the names on the way from the top, without those of items.
+	words []string
+}
+
+func (w moreWalk) into(name string) moreWalk {
+	w.words = append(slices.Clone(w.words), name)
+	return w
+}
+
+func (w moreWalk) maps(path string, r *rule, stated, is map[string]any, by []authored, depth int) {
+	for _, name := range SortedNames(is) {
+		next, below, at := w.into(name), w.field(r, name), join(path, name)
+		if next.anchor == "" && (r == nil || !r.names(name)) && (!w.builtin || !Tellable(name)) {
+			if next.anchor = path; r != nil && r.free {
+				next.anchor = join(path, hiddenName)
+			}
+			if path == "" {
+				next.anchor = at // A field of a whole object is told by its name.
+			}
+		}
+		value, known := stated[name]
+		if !known || value == nil {
+			if !w.written(next.words, is[name], stated, is) {
+				next.add(at, below, is[name], w.member(by, name), depth+1)
+			}
+			continue
+		}
+		next.compare(at, below, value, is[name], w.member(by, name), depth+1)
+	}
+}
+
+func (w moreWalk) compare(path string, r *rule, stated, is any, by []authored, depth int) {
+	if depth >= maxDepth || reflect.DeepEqual(stated, is) {
+		return
+	}
+	switch live := is.(type) {
+	case map[string]any:
+		if asked, ok := stated.(map[string]any); ok {
+			w.maps(path, r, asked, live, by, depth)
+		}
+	case []any:
+		if asked, ok := stated.([]any); ok {
+			w.items(path, r, asked, live, by, depth)
+		}
+	}
+}
+
+func (w moreWalk) items(path string, r *rule, stated, is []any, by []authored, depth int) {
+	keys := []string{"name"}
+	if r != nil && len(r.keys) != 0 {
+		keys = r.keys
+	}
+	if slices.Contains(keys, protocolKey) {
+		stated, is = withProtocol(stated), withProtocol(is)
+	}
+	asked, ok := keyed(stated, keys)
+	have, also := keyed(is, keys)
+	if !ok || !also {
+		// Such a list goes by its places. That it is longer is a difference, and said as one.
+		for n := range min(len(stated), len(is)) {
+			w.compare(path+"["+strconv.Itoa(n)+"]", r.item(), stated[n], is[n], w.item(by, is[n]), depth+1)
+		}
+		return
+	}
+	for _, key := range orderOf(is, keys) {
+		label := strings.TrimSuffix(key, "/")
+		if !Tellable(label) {
+			label = hiddenName
+		}
+		at, item := path+"["+label+"]", have[key]
+		if asked[key] != nil {
+			w.compare(at, r.item(), asked[key], item, w.item(by, item), depth+1)
+		} else if !ofToken(key, item) {
+			w.add(at, r.item(), item, w.item(by, item), depth+1)
+		}
+	}
+}
+
+// add tells one place. Of a group whose names somebody chose, such as labels, each name is one, and of a list each named item.
+func (w moreWalk) add(path string, r *rule, value any, by []authored, depth int) {
+	if nothing(value) {
+		return
+	}
+	switch v := value.(type) {
+	case map[string]any:
+		if r != nil && r.free || slices.Contains([]string{"labels", "annotations", "matchLabels", "nodeSelector"}, w.words[len(w.words)-1]) {
+			w.maps(path, r, nil, v, by, depth)
+			return
+		}
+	case []any:
+		keys := []string{"name"}
+		if r != nil && len(r.keys) != 0 {
+			keys = r.keys
+		}
+		if _, ok := keyed(v, keys); ok {
+			w.items(path, r, nil, v, by, depth)
+			return
+		}
+	}
+	last := lastOf(by)
+	if w.anchor != "" {
+		if !w.out.told[w.anchor] {
+			w.out.add(ThreeField{Path: w.anchor, Change: HasMore, Hidden: true, By: last.Name, At: last.At})
+		}
+		return
+	}
+	f := w.told(path, r, [sides]any{missing{}, value, missing{}}, false, last)
+	f.Change = OnlyLive
+	w.out.add(f)
+}
+
+// nothing is a value that an API server also writes for a field that nobody set.
+func nothing(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case map[string]any:
+		for _, inner := range v {
+			if !nothing(inner) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		return len(v) == 0
+	}
+	return false
+}
+
+func plainText(value any) string {
+	switch v := value.(type) {
+	case string:
+		return v
+	case json.Number:
+		return v.String()
+	case bool:
+		return strconv.FormatBool(v)
+	}
+	return ""
+}

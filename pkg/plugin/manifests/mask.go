@@ -37,7 +37,7 @@ type Masker struct {
 	Labels bool
 }
 
-var secretive = regexp.MustCompile(`(?i)pass|secret|token|key|cred|auth|private|cert`)
+var secretive = regexp.MustCompile(`(?i)passw|secret|token|credential|(?:^|[^a-z])(?:pass|pwd|key|apikey|creds?|auth|private|cert|dsn)(?:$|[^a-z])`)
 
 // anyLabel is the rule of a label that nobody defined.
 var anyLabel = &rule{show: func(value any) (string, bool) {

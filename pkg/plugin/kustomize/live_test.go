@@ -11,6 +11,7 @@ import (
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	kubeyaml "sigs.k8s.io/yaml"
@@ -23,6 +24,7 @@ type fakeCluster struct {
 	objects    map[string]string
 	errs       map[string]error
 	namespaces []string
+	always     error
 	mu         sync.Mutex
 	asked      []string
 }
@@ -35,7 +37,7 @@ func (f *fakeCluster) Resolve(_ context.Context, apiVersion, kind string) (clust
 	if !ok {
 		group = ""
 	}
-	return cluster.Served{Kind: cluster.Kind{Group: group, Resource: kind}, Namespaced: kind != "ClusterRole"}, nil
+	return cluster.Served{Kind: cluster.Kind{Group: group, Resource: kind}, Namespaced: kind != "ClusterRole" && kind != "Zone"}, nil
 }
 
 func (f *fakeCluster) Body(ctx context.Context, _ string, ref cluster.Ref) (*unstructured.Unstructured, error) {
@@ -43,18 +45,25 @@ func (f *fakeCluster) Body(ctx context.Context, _ string, ref cluster.Ref) (*uns
 	f.mu.Lock()
 	f.asked = append(f.asked, key)
 	f.mu.Unlock()
-	if err := cmpErr(ctx.Err(), f.errs[key]); err != nil {
+	if err := cmpErr(ctx.Err(), f.errs[key], f.always); err != nil {
 		return nil, err
 	}
 	text, known := f.objects[key]
 	if !known {
-		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: ref.Resource}, ref.Name)
+		return nil, apierrors.NewNotFound(schema.GroupResource{Group: ref.Group, Resource: ref.Resource}, ref.Name)
 	}
 	out := &unstructured.Unstructured{}
 	return out, kubeyaml.Unmarshal([]byte(text), &out.Object)
 }
 
-func cmpErr(errs ...error) error { return errors.Join(errs...) }
+func cmpErr(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func (f *fakeCluster) Namespaces(context.Context) ([]string, error) {
 	if f.namespaces == nil {
@@ -94,6 +103,12 @@ func statesOf(l *Live) string {
 		for _, f := range o.Fields {
 			field := f.(map[string]any)
 			line += " " + field["path"].(string)
+			if field["change"] != "changed" {
+				line += "=" + field["change"].(string)
+			}
+			if by, ok := field["by"].(string); ok {
+				line += "@" + by
+			}
 			if field["hidden"] == true {
 				line += "=hidden"
 			}
@@ -115,7 +130,7 @@ const (
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: web, namespace: shop, uid: x, managedFields: [{manager: kubectl}], annotations: {meta.helm.sh/release-name: shop, kubectl.kubernetes.io/last-applied-configuration: SECRETTEXT}}
-spec: {replicas: 3, progressDeadlineSeconds: 600, template: {spec: {dnsPolicy: ClusterFirst, containers: [{name: web, image: "nginx:1", imagePullPolicy: Always, resources: {limits: {cpu: "1"}}}]}}}
+spec: {replicas: 3, progressDeadlineSeconds: 600, template: {spec: {dnsPolicy: ClusterFirst, containers: [{name: web, image: "nginx:1", imagePullPolicy: IfNotPresent, resources: {limits: {cpu: "1"}}}]}}}
 status: {replicas: 3}
 `
 	fileWeb = `
@@ -151,11 +166,12 @@ func TestTheClusterIsAskedForWhatTheFilesSay(t *testing.T) {
 	want := `Deployment/web differs spec.replicas (Helm shop)
 Gadget/g unserved
 Secret/login differs data.password=hidden
+Secret/same more data.more=onlyLive=hidden
 Service/gone absent
 Service/login noLogin
 Service/mute unread
 Service/shut denied`
-	if got := statesOf(out.Live); got != want || out.Live.Matches != 2 {
+	if got := statesOf(out.Live); got != want || out.Live.Matches != 1 {
 		t.Errorf("%d match\n%s", out.Live.Matches, got)
 	}
 	for _, secret := range []string{"bmV3", "b2xk", "SECRETTEXT", "refused"} {
@@ -227,5 +243,109 @@ func TestOneThatHasNoResultAsksNoCluster(t *testing.T) {
 	out, _ := live(t, map[string]string{"kustomization.yaml": "resources: [https://git.test/base]\n"}, from, map[string]any{})
 	if out.Live != nil || out.Problems[0].Code != remote || len(from.asked) != 0 {
 		t.Errorf("%+v %v", out, from.asked)
+	}
+}
+
+func TestWhatOnlyTheClusterHasIsSaid(t *testing.T) {
+	const managed = "managedFields: [{manager: kubectl-edit, time: '2026-01-02T03:04:05Z', fieldsV1: {'f:spec': {'f:containers': {'k:{\"name\":\"miner\"}': {}}}}}]"
+	files := map[string]string{"kustomization.yaml": "resources: [all.yaml]\nnamespace: shop\n", "all.yaml": `
+apiVersion: v1
+kind: Pod
+metadata: {name: web, labels: {app: web}}
+spec: {containers: [{name: web, image: "nginx:1", env: [{name: A, value: a}], ports: [{containerPort: 80}]}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec: {selector: {app: web}, ports: [{port: 80}]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: all}
+spec: {podSelector: {}}
+---
+apiVersion: x.test/v1
+kind: Thing
+metadata: {name: it}
+spec: {size: 1}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: plain}
+data: {a: b}
+`}
+	from := &fakeCluster{objects: map[string]string{
+		"Pod/shop/web": `
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: shop, labels: {app: web, team: x}, ` + managed + `}
+spec:
+  hostNetwork: true
+  dnsPolicy: ClusterFirst
+  restartPolicy: Always
+  schedulerName: default-scheduler
+  serviceAccountName: default
+  serviceAccount: default
+  nodeName: node-1
+  securityContext: {}
+  terminationGracePeriodSeconds: 30
+  enableServiceLinks: true
+  priority: 0
+  preemptionPolicy: PreemptLowerPriority
+  tolerations: [{key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 300}, {key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 300}]
+  volumes: [{name: kube-api-access-x7k2p, projected: {defaultMode: 420}}, {name: extra, emptyDir: {}}]
+  containers:
+  - {name: web, image: "nginx:1", imagePullPolicy: IfNotPresent, terminationMessagePath: /dev/termination-log, terminationMessagePolicy: File, resources: {}, env: [{name: A, value: a}, {name: B, value: SECRETTEXT}], ports: [{containerPort: 80, protocol: TCP}, {containerPort: 81, protocol: TCP}], volumeMounts: [{name: kube-api-access-x7k2p, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true}]}
+  - {name: miner, image: "evil:1"}
+`,
+		"Service/shop/web":       "apiVersion: v1\nkind: Service\nmetadata: {name: web, namespace: shop}\nspec: {selector: {app: web, track: canary}, ports: [{port: 80, protocol: TCP, targetPort: 80}], type: ClusterIP, clusterIP: 10.0.0.1, clusterIPs: [10.0.0.1], ipFamilies: [IPv4], ipFamilyPolicy: SingleStack, sessionAffinity: None, internalTrafficPolicy: Cluster}\n",
+		"NetworkPolicy/shop/all": "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: all, namespace: shop}\nspec: {podSelector: {matchLabels: {a: b}}, policyTypes: [Ingress]}\n",
+		"Thing/shop/it":          "apiVersion: x.test/v1\nkind: Thing\nmetadata: {name: it, namespace: shop}\nspec: {size: 1, color: SECRETTEXT}\n",
+		"ConfigMap/shop/plain":   "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: plain, namespace: shop}\ndata: {a: b}\n",
+	}}
+	out, text := live(t, files, from, map[string]any{})
+	want := `NetworkPolicy/all more spec.podSelector.matchLabels.a=onlyLive=hidden
+Pod/web more metadata.labels.team=onlyLive spec.containers[web].env[B]=onlyLive=hidden spec.containers[web].ports[81/TCP]=onlyLive=hidden spec.containers[miner]=onlyLive@kubectl-edit=hidden spec.hostNetwork=onlyLive spec.volumes[extra]=onlyLive=hidden
+Service/web more spec.selector.track=onlyLive
+Thing/it more spec=more=hidden`
+	if got := statesOf(out.Live); got != want || out.Live.Matches != 1 {
+		t.Errorf("%d match\n%s", out.Live.Matches, got)
+	}
+	if strings.Contains(text, "SECRETTEXT") {
+		t.Error(text)
+	}
+}
+
+func TestOnlyTheAPIServerSaysThatAnObjectIsNotThere(t *testing.T) {
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [a.yaml]\nsecretGenerator:\n- {name: login, literals: [a=b]}\n", "a.yaml": "apiVersion: v1\nkind: Service\nmetadata: {name: web}\n"}
+	// What a proxy answers that does not know the cluster.
+	proxy := &apierrors.StatusError{ErrStatus: metav1.Status{Code: 404, Reason: metav1.StatusReasonNotFound, Message: "no such cluster"}}
+	out, _ := live(t, files, &fakeCluster{always: proxy}, map[string]any{})
+	if got := statesOf(out.Live); got != "Secret/login unread\nService/web unread" {
+		t.Error(got)
+	}
+}
+
+func TestNoDigestOfAFormerNameIsTold(t *testing.T) {
+	pod := func(secret, mine string) string {
+		return "apiVersion: v1\nkind: Pod\nmetadata: {name: web, namespace: shop}\nspec: {containers: [{name: web, image: nginx, envFrom: [{secretRef: {name: " + secret + "}}, {configMapRef: {name: " + mine + "}}]}]}\n"
+	}
+	// The second one is a name that a person wrote, in the files as in the cluster.
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [web.yaml]\n", "web.yaml": strings.Replace(pod("new", "mine-2456789bcd"), ", namespace: shop", "", 1)}
+	from := &fakeCluster{objects: map[string]string{"Pod/shop/web": pod("old-bcdfgh2456", "mine-2456789bcd")}}
+	out, text := live(t, files, from, map[string]any{})
+	if got := statesOf(out.Live); got != "Pod/web differs spec.containers[web].envFrom[0].secretRef.name=hidden" || strings.Contains(text, "bcdfgh2456") {
+		t.Errorf("%s\n%s", got, text)
+	}
+	if _, text = live(t, files, from, map[string]any{"apiVersion": "v1", "kind": "Pod", "namespace": "shop", "name": "web"}); strings.Contains(text, "bcdfgh2456") {
+		t.Error(text)
+	}
+}
+
+func TestAKindOfTheWholeClusterHasNoNamespace(t *testing.T) {
+	files := map[string]string{"kustomization.yaml": "namespace: shop\nresources: [zone.yaml]\n", "zone.yaml": "apiVersion: x.test/v1\nkind: Zone\nmetadata: {name: eu}\nspec: {a: 1}\n"}
+	from := &fakeCluster{objects: map[string]string{"Zone//eu": "apiVersion: x.test/v1\nkind: Zone\nmetadata: {name: eu}\nspec: {a: 1}\n"}}
+	if out, text := live(t, files, from, map[string]any{}); out.Live.Matches != 1 {
+		t.Error(text)
 	}
 }

@@ -15,6 +15,7 @@ import (
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
+	live "github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/utils"
 )
 
@@ -122,7 +123,7 @@ func (w *workload) read(ctx context.Context) (over, failed error) {
 	w.zero = false
 	object, err := w.objects.Get(ctx, w.name, metav1.GetOptions{})
 	switch {
-	case missing(err, w.resource, w.name):
+	case live.Missing(err, w.resource, w.name):
 		return errWorkloadDeleted, nil
 	case err != nil:
 		return nil, err

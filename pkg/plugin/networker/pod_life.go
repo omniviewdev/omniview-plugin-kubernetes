@@ -10,13 +10,13 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/portforward"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	live "github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -134,7 +134,7 @@ func (l podLife) end(ctx context.Context) error {
 // follow reads the pod and watches it until the watch ends. uid is the pod that is followed, from the first read on.
 func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	pod, err := l.pods.Get(ctx, l.name, metav1.GetOptions{})
-	if missing(err, corev1.Resource("pods"), l.name) {
+	if live.Missing(err, corev1.Resource("pods"), l.name) {
 		return errPodDeleted
 	}
 	if err != nil {
@@ -188,16 +188,6 @@ func pathRefused(err error) bool {
 	}
 	text := err.Error()
 	return diag.ClassifyError(err, false).PathRefused || strings.HasPrefix(text, "error upgrading connection: ") && strings.HasSuffix(text, ": "+diag.PathRefused)
-}
-
-// missing says whether the API server answered that it has no such object. A proxy in front of it answers 404 too, for a path or a cluster it does not know.
-func missing(err error, resource schema.GroupResource, name string) bool {
-	var answer apierrors.APIStatus
-	if !apierrors.IsNotFound(err) || apierrors.IsUnexpectedServerError(err) || !errors.As(err, &answer) {
-		return false
-	}
-	details := answer.Status().Details
-	return details != nil && details.Kind == resource.Resource && details.Group == resource.Group && details.Name == name
 }
 
 // goneBy says how the pod uid is gone, by what the API server has under its name.

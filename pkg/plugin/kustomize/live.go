@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
@@ -43,7 +45,8 @@ const (
 type standing string
 
 const (
-	matches  standing = "matches"  // It has all that the files say. It can have more.
+	matches  standing = "matches"  // It has all that the files say, and nothing else but what the server writes.
+	hasMore  standing = "more"     // It has all that the files say, and something that they do not.
 	differs  standing = "differs"  // A field of the files is another one there.
 	absent   standing = "absent"   // The cluster says that it is not there.
 	newName  standing = "newName"  // The same, and its name is made of its content, so an earlier one can be there.
@@ -137,6 +140,8 @@ type liveRef struct {
 	state standing // when it cannot be looked at
 	// homeless says that it needs a namespace, and that neither the files nor the person name one.
 	homeless bool
+	// whole says that the kind is of the whole cluster. Kustomize can write a namespace into it, and the server drops that.
+	whole bool
 }
 
 func (l *looking) locate(ctx context.Context, b built) liveRef {
@@ -149,6 +154,7 @@ func (l *looking) locate(ctx context.Context, b built) liveRef {
 		ref.Namespace = cmp.Or(b.Namespace, l.home)
 		ref.homeless = ref.Namespace == ""
 	}
+	ref.whole = !served.Namespaced
 	return ref
 }
 
@@ -210,8 +216,11 @@ func (l *looking) read(ctx context.Context, b built, ref liveRef) (*unstructured
 	defer cancel()
 	found, err := l.from.Body(ctx, b.APIVersion, ref.Ref)
 	switch {
-	case err != nil && apierrors.IsNotFound(err) && b.Generated:
-		return nil, newName
+	case cluster.Missing(err, schema.GroupResource{Group: ref.Group, Resource: ref.Resource}, ref.Name):
+		if b.Generated {
+			return nil, newName
+		}
+		return nil, absent
 	case err != nil:
 		return nil, whyNoAnswer(err)
 	}
@@ -222,8 +231,6 @@ func whyNoAnswer(err error) standing {
 	switch {
 	case errors.Is(err, cluster.ErrNotServed):
 		return unserved
-	case apierrors.IsNotFound(err):
-		return absent
 	case apierrors.IsForbidden(err):
 		return denied
 	case apierrors.IsUnauthorized(err):
@@ -246,6 +253,9 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		out.State = unread
 		return out
 	}
+	if ref.whole {
+		stated = homeless(stated)
+	}
 	live = manifests.Own(live)
 	is, earlier := l.names.cut(live, false)
 	list := differences(b, stated, is)
@@ -256,9 +266,16 @@ func (l *looking) look(ctx context.Context, b built, ref liveRef) LiveObject {
 		all := differences(b, stated, other)
 		out.Renamed = len(all.fields)+all.more > len(list.fields)+list.more
 	}
-	if out.State = matches; len(out.Fields)+out.More != 0 || out.Renamed {
+	extra := extras(b, stated, is, manifests.WritersOf(found.Object))
+	switch {
+	case len(out.Fields)+out.More != 0 || out.Renamed:
 		out.State = differs
+	case len(extra.fields)+extra.more != 0:
+		out.State = hasMore
+	default:
+		out.State = matches
 	}
+	out.Fields, out.More = append(out.Fields, extra.fields...), out.More+extra.more
 	return out
 }
 
@@ -267,11 +284,35 @@ type fieldsFound struct {
 	more   int
 }
 
-// differences are the places of the files that the cluster has otherwise. What only the cluster has, such as a default, is none.
+// differences are the places of the files that the cluster has otherwise. What only the cluster has is none.
 func differences(b built, stated, is map[string]any) fieldsFound {
 	left := maxObjectFields
 	list := manifests.NewThreeList(maxObjectFields, &left)
 	masker.CompareThree(&list, b.id(), stated, is, is)
+	return foundIn(list)
+}
+
+// extras are what only the cluster has.
+func extras(b built, stated, is map[string]any, writers []manifests.Writer) fieldsFound {
+	left := maxObjectFields
+	list := manifests.NewThreeList(maxObjectFields, &left)
+	masker.CompareMore(&list, b.id(), stated, is, writers)
+	return foundIn(list)
+}
+
+// homeless is an object without its namespace.
+func homeless(object map[string]any) map[string]any {
+	metadata, _ := object["metadata"].(map[string]any)
+	if metadata["namespace"] == nil {
+		return object
+	}
+	object, metadata = maps.Clone(object), maps.Clone(metadata)
+	delete(metadata, "namespace")
+	object["metadata"] = metadata
+	return object
+}
+
+func foundIn(list manifests.ThreeList) fieldsFound {
 	out := fieldsFound{fields: make([]any, 0, len(list.Fields)), more: list.More}
 	for _, f := range list.Fields {
 		field := map[string]any{"path": f.Path, "change": "changed", "hidden": f.Hidden || f.Whole}
@@ -283,6 +324,9 @@ func differences(b built, stated, is map[string]any) fieldsFound {
 		}
 		if f.Live != nil {
 			field["to"] = *f.Live
+		}
+		if f.By != "" {
+			field["by"] = f.By
 		}
 		out.fields = append(out.fields, field)
 	}
@@ -330,7 +374,8 @@ func (l *looking) one(ctx context.Context, objects []built, wanted Object, out *
 		out.fail(refusal(unread), ".")
 		return
 	}
-	out.Object = textOf(b)
+	// A chart puts values into its labels, so those of a release are told as Helm's are.
+	out.Object = textIn(b, manifests.Masker{Labels: !strings.HasPrefix(ownerOf(live), "Helm ")})
 }
 
 // ownerOf is what Flux, Argo CD or Helm wrote on an object to say that it is theirs.
@@ -350,6 +395,8 @@ func ownerOf(object *unstructured.Unstructured) string {
 type cutter struct {
 	names *strings.Replacer
 	stems map[string]bool
+	// own are the texts of the files that look like a name with a digest, and are what somebody wrote.
+	own map[string]bool
 }
 
 func newCutter(objects []built) cutter {
@@ -361,7 +408,28 @@ func newCutter(objects []built) cutter {
 			stems[b.Name] = stems[b.Name] || b.Generated
 		}
 	}
-	return cutter{strings.NewReplacer(longestFirst(pairs)...), stems}
+	own := map[string]bool{}
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			if digested.MatchString(v) {
+				own[v] = true
+			}
+		case []any:
+			for _, inner := range v {
+				walk(inner)
+			}
+		case map[string]any:
+			for _, inner := range v {
+				walk(inner)
+			}
+		}
+	}
+	for _, b := range objects {
+		walk(b.Fields)
+	}
+	return cutter{strings.NewReplacer(longestFirst(pairs)...), stems, own}
 }
 
 // cut answers a copy, and whether it names an earlier content of a generated object. With apart that name stays another one.
@@ -374,12 +442,18 @@ func (c cutter) cut(fields map[string]any, apart bool) (map[string]any, bool) {
 			if now := c.names.Replace(v); now != v {
 				return now
 			}
-			if parts := digested.FindStringSubmatch(v); parts != nil && c.stems[parts[1]] {
-				if earlier = true; apart {
-					return parts[1] + "-" + manifests.HiddenText
-				}
-				return parts[1]
+			parts := digested.FindStringSubmatch(v)
+			if parts == nil || c.own[v] {
+				return value
 			}
+			// Also one of a generator that the files do not have any more.
+			if !c.stems[parts[1]] {
+				return parts[1] + "-" + manifests.HiddenText
+			}
+			if earlier = true; apart {
+				return parts[1] + "-" + manifests.HiddenText
+			}
+			return parts[1]
 		case []any:
 			out := make([]any, len(v))
 			for i := range v {
