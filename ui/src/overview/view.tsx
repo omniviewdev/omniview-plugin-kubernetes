@@ -17,6 +17,11 @@ import type { WarningRow, Warnings } from './warnings';
 /** What comes before a row's title: the severity, as the glyph of its role beside its word (the kit's error and warning glyphs). */
 const leadCell = ({ severity }: AttentionRow): StatusCell => (severity === 'error' ? { kind: 'status', label: 'Error', role: 'error' } : { kind: 'status', label: 'Attention', role: 'attention' });
 
+/** The section is this many rows of two lines, whatever it has to say, so that nothing below it moves while the reads answer and rows come and go. */
+const PLACES = 4;
+/** An empty line: a row without a detail is one line high. */
+const BLANK = '\u00a0';
+
 /**
  * A fact that is not current says so: the age of its last read is the row's trailing value, kept current by the host's one age clock, and the instant is in the row's tip. What the model says of the objects stays the line under the title.
  */
@@ -28,14 +33,31 @@ const listRow = (row: AttentionRow): DetailListRow => {
     id,
     lead: leadCell(row),
     title: { kind: 'text', text: row.title },
-    ...(detail === undefined || detail.text === '' ? {} : { detail: detail.text }),
+    detail: detail === undefined || detail.text === '' ? BLANK : detail.text,
     ...(stale === undefined ? {} : { meta: read === undefined ? none('Read at an unknown time') : ({ kind: 'age', at: read } satisfies Cell) }),
     ...(stale === undefined ? {} : { tip: read === undefined ? 'Not current: last read at an unknown time' : `Not current: last read ${utcStamp(read) ?? ''}` }),
     ...(to === undefined ? {} : { to }),
   };
 };
 
-function attentionSection({ rows, count, retry }: Attention): DetailListSection {
+/** The one row of a section with nothing to list. */
+const QUIET_ROWS: Readonly<Record<NonNullable<Attention['quiet']>, DetailListRow>> = {
+  none: { id: 'quiet', lead: { kind: 'status', label: 'Healthy', role: 'healthy' }, title: { kind: 'text', text: 'Nothing needs attention' }, detail: 'Everything that was read is as it should be.' },
+  reading: { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Looking for problems' }, detail: 'The cluster is still being read.' },
+  'so-far': { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Nothing needs attention so far' }, detail: 'Part of the cluster is not read yet.' },
+};
+
+/** Whether the person asked for the rows past the places, and how they ask. */
+export type AttentionShown = { readonly all: boolean; readonly toggle: () => void };
+
+function attentionSection({ rows, count, retry, quiet }: Attention, { all, toggle }: AttentionShown): DetailListSection {
+  const said = quiet === undefined ? rows.map(listRow) : [QUIET_ROWS[quiet]];
+  const more = said.length > PLACES;
+  // One action fits the heading. A read that failed is asked again by the page's Refresh too.
+  const action = more
+    ? { label: all ? 'Show fewer' : `Show all ${said.length.toLocaleString('en-US')}`, onSelect: toggle }
+    : retry === undefined ? undefined : { label: 'Retry', icon: 'refresh' as const, onSelect: retry };
+  const blank = Array.from({ length: Math.max(0, PLACES - said.length) }, (_, at): DetailListRow => ({ id: `blank-${String(at)}`, title: { kind: 'text', text: BLANK }, detail: BLANK }));
   return {
     id: 'attention',
     kind: 'list',
@@ -43,8 +65,8 @@ function attentionSection({ rows, count, retry }: Attention): DetailListSection 
     placement: 'main',
     priority: 10,
     ...(count === undefined ? {} : { count }),
-    ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
-    rows: rows.map(listRow),
+    ...(action === undefined ? {} : { action }),
+    rows: more && !all ? said.slice(0, PLACES) : [...said, ...blank],
   };
 }
 
@@ -150,9 +172,13 @@ function warningsSection({ title, rows, note, retry }: Warnings): DetailListSect
  * The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. `placement` is what the page gives the cards of other plugins (`kubernetes/cluster-overview`: the scope key, which is the
  * connection, and the card point with the cluster's facts), which the host draws after these sections; absent, the page places nothing.
  */
-export function overviewView({ state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel, placement?: ClusterPlacement): DetailView {
+export function overviewView(
+  { state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel,
+  placement?: ClusterPlacement,
+  shown: AttentionShown = { all: false, toggle: () => undefined },
+): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
-    attention === undefined ? undefined : attentionSection(attention),
+    attentionSection(attention, shown),
     cluster.length === 0 ? undefined : clusterSection(cluster),
     workloads === undefined ? undefined : workloadsSection(workloads),
     podStates.length === 0 ? undefined : podStatesSection(podStates),

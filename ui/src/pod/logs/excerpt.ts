@@ -16,7 +16,7 @@ const MOST = 1000;
 const EXCERPT = 12;
 const FAULT = /\b(?:panic|panicked|fatal|error|exception|traceback|uncaught|unhandled)\b/i;
 /** A line inside a trace of Go, Java, Python or JavaScript: indented, empty, or a frame. */
-const FRAME = /^\s|^$|^goroutine \d|^\[signal |^created by |^exit status |^Caused by: |^\S+\([^)]*\)$/;
+export const FRAME = /^\s|^$|^goroutine \d|^\[signal |^created by |^exit status |^Caused by: |^\S+\([^)]*\)$/;
 
 /** Which lines are left out, so that the last ones say what went wrong: a trace longer than the excerpt is cut at its foot. */
 function footOfTrace() {
@@ -28,7 +28,7 @@ function footOfTrace() {
   };
 }
 
-function stateOf({ state, cause, stalled, sources }: LogSessionSnapshot, wrote: boolean): ExcerptState {
+export function stateOf({ state, cause, stalled, sources }: LogSessionSnapshot, wrote: boolean): ExcerptState {
   const failed = sources.find(source => source.state === 'failed'), broken = state === 'failed' || stalled !== undefined || failed !== undefined;
   if (broken && [cause?.failureClass, stalled?.failureClass, failed?.code].some(code => code !== undefined && REFUSED.includes(code))) return 'denied';
   if (wrote) return 'lines';

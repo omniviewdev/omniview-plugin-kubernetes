@@ -30,7 +30,9 @@ import { usePod, type PodView } from './data/usePod';
 import { useDebugContainer } from './debug/useDebugContainer';
 import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
+import { useCrashWords } from './logs/lastLines';
 import { useMakingProblem } from './overview/making';
+import { useProbeWords } from './overview/probes';
 import { usePodProblems } from './overview/usePodProblems';
 import { podOverview } from './overview/model';
 import { podView } from './overview/view';
@@ -111,6 +113,9 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   const forward = usePodForward({ plugin, panel, record, pod, name });
   // What is wrong, from the Pod's own status. A Pod of which no container runs has nothing to measure.
   const found = usePodProblems(pod);
+  const wrong = useMemo(() => (record === undefined || found === undefined ? [] : [{ record, found }]), [record, found]);
+  const [logged] = useCrashWords(plugin, wrong);
+  const words = useProbeWords(plugin, record, found, logged);
   const usageNow = useUsageNow(plugin, record, podReferences, podUnbounded, found?.idle !== true);
   const usageHistory = usePodHistory(plugin, record);
   const making = useMakingProblem(plugin, record, found?.making);
@@ -213,7 +218,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
           release: releaseFact(release, pod.metadata.labels),
           usage: [...usageNow, ...usageHistory],
           problem: problemSection(
-            making === undefined ? found?.problems ?? [] : [making],
+            making === undefined ? words ?? [] : [making],
             { of: 'Container', figure: 'Last exit' },
             logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect },
             found?.covers,

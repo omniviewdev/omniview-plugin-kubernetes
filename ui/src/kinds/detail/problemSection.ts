@@ -1,7 +1,7 @@
-import type { Cell, StatusRole } from '@omniviewdev/kit';
+import type { Cell, LinkTarget, StatusRole } from '@omniviewdev/kit';
 import type { DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { coveredText } from '../../podspec/command';
+import { coveredText, readable } from '../../podspec/command';
 
 import { notOk, type ConditionRow } from './conditions';
 
@@ -15,6 +15,8 @@ export type Problem = {
   readonly role: StatusRole;
   /** What has it: a container, a condition, the object. */
   readonly subject: string;
+  /** Where what has it has its own page. */
+  readonly to?: LinkTarget | undefined;
   /** One line under it: the last line a container wrote, a message. */
   readonly detail?: string | undefined;
   /** A short figure after it. */
@@ -34,6 +36,8 @@ export type ProblemHeadings = {
   readonly of: string;
   /** What its figure or its time says ("Exit", "Since"). */
   readonly figure: string;
+  /** How wide the subjects are drawn, where they are longer than a container's or a condition's name. */
+  readonly ofWidth?: number | undefined;
 };
 
 const figureCell = ({ meta, at }: Problem): Cell =>
@@ -42,13 +46,13 @@ const figureCell = ({ meta, at }: Problem): Cell =>
 // One set of columns for each pair of headings: a table takes new columns for a change of its shape.
 const columnsOf = new Map<string, DetailTableSection<Problem>['columns']>();
 
-function columns({ of, figure }: ProblemHeadings): DetailTableSection<Problem>['columns'] {
-  const key = `${of}\n${figure}`;
+function columns({ of, figure, ofWidth = 200 }: ProblemHeadings): DetailTableSection<Problem>['columns'] {
+  const key = `${of}\n${figure}\n${String(ofWidth)}`;
   let made = columnsOf.get(key);
   if (made === undefined) {
     made = [
       { id: 'reason', header: 'Reason', width: 200, cell: ({ word, role }) => ({ kind: 'status', label: word, role }) },
-      { id: 'of', header: of, width: 200, cell: ({ subject }) => ({ kind: 'text', text: subject }) },
+      { id: 'of', header: of, width: ofWidth, cell: ({ subject, to }) => (to === undefined ? { kind: 'text', text: subject } : { kind: 'ref', text: subject, to }) },
       { id: 'message', header: 'Message', cell: ({ detail, note }) => ({ kind: 'text', text: detail ?? '', ...(note === undefined ? {} : { tip: note }) }) },
       { id: 'figure', header: figure, width: 180, align: 'end', cell: figureCell },
     ];
@@ -58,12 +62,18 @@ function columns({ of, figure }: ProblemHeadings): DetailTableSection<Problem>['
   return made;
 }
 
-/** A container's last words and the cluster's messages may hold a password: a problem stands at the top of the page, so none is shown, hovered or copied there. */
+/** How much of a line a row draws. */
+const LINE = 500;
+
+/**
+ * A container's last words and the cluster's messages may hold a password: a problem stands at the top of the page, so none is shown, hovered or copied there. What is read of them is covered first and cut to the line a row draws
+ * after, so that no secret is halved.
+ */
 function covered(problem: Problem): Problem {
   const { detail, note } = problem;
   return detail === undefined && note === undefined
     ? problem
-    : { ...problem, ...(detail === undefined ? {} : { detail: coveredText(detail) }), ...(note === undefined ? {} : { note: coveredText(note) }) };
+    : { ...problem, ...(detail === undefined ? {} : { detail: coveredText(readable(detail)).slice(0, LINE) }), ...(note === undefined ? {} : { note: coveredText(readable(note)) }) };
 }
 
 /** The ids of the checks whose findings a section already says, so that the page does not tell them again below. A host that does not know the member shows both. */

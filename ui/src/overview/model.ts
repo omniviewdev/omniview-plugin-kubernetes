@@ -34,6 +34,8 @@ export type Attention = {
   readonly count: number | undefined;
   /** Asks again every read that failed and can be asked again. Absent when none can: a refusal is the same however often it is asked. */
   readonly retry: (() => void) | undefined;
+  /** What a section with no rows says: every read is whole and nothing fails, a kind of which nothing is held yet is read, or nothing fails in the part that is held. */
+  readonly quiet?: 'none' | 'reading' | 'so-far' | undefined;
 };
 
 /** A number or a state in a cell: text, a link (a count of what fails), or a dash that says what is missing. */
@@ -80,7 +82,7 @@ export type OverviewModel = {
   readonly state: PageHeaderState;
   /** The header's facts: which cluster this is. */
   readonly facts: readonly PageHeaderFact[];
-  readonly attention: Attention | undefined;
+  readonly attention: Attention;
   readonly workloads: Workloads | undefined;
   readonly cluster: readonly ClusterRow[];
   readonly podStates?: readonly ClusterRow[] | undefined;
@@ -184,7 +186,7 @@ function groupsFactRow(fact: Fact): AttentionRow | undefined {
   return { id: 'api-groups', severity: 'attention', title: `${grouped(groups.count)} API ${groups.count === 1 ? 'group is' : 'groups are'} unavailable`, detail, to: undefined };
 }
 
-function attentionOf(ranked: readonly Observation[], groups: Fact): Attention | undefined {
+function attentionOf(ranked: readonly Observation[], groups: Fact): Attention {
   const served = ranked.filter((observation) => observation.served);
   const failing = served.flatMap(groupsOfKind);
   // The errors first, then the kinds in the mock's rank; the sort is stable, so the words of one kind keep their order.
@@ -201,7 +203,8 @@ function attentionOf(ranked: readonly Observation[], groups: Fact): Attention | 
   }
 
   if (rows.length === 0) {
-    return undefined;
+    const quiet = served.every(isWhole) ? 'none' : served.some(({ complete, loaded }) => !complete && loaded === 0) ? 'reading' : 'so-far';
+    return { rows, count: undefined, retry: undefined, quiet };
   }
 
   const items = served.reduce((total, observation) => total + observation.failing.length, 0);

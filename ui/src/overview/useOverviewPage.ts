@@ -1,6 +1,6 @@
 import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v2';
-import { createElement, useEffect, useMemo } from 'react';
+import { createElement, useEffect, useMemo, useState } from 'react';
 
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
@@ -103,6 +103,8 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const nodeRows = nodes.rows;
   const nodesReady = useMemo(() => nodeRows.filter(nodeIsReady).length, [nodeRows]);
   const usage = useClusterUsage(plugin, nodes);
+  // The connection whose rows of Needs attention the person asked to see all of.
+  const [allOf, setAllOf] = useState<string | undefined>(undefined);
   const counts = useMemo(() => stateCounts(pods.rows), [pods.rows]);
   const podStates = podStatesOf(inputs.pods, counts);
   const warnings = useRecentWarnings(plugin, connectionID, connected, narrowed);
@@ -147,7 +149,12 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
     state,
     view: state.kind === 'ready'
       ? {
-          ...overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata) }), placement),
+          ...overviewView(overviewModel({ ...inputs, nodesReady, usage, podStates, warnings, facts: readFacts(metadata) }), placement, {
+            all: allOf === connectionID,
+            toggle: () => {
+              setAllOf((held) => (held === connectionID ? undefined : connectionID));
+            },
+          }),
           // The rows of the warnings stay where they are while the person is on them.
           layer: createElement(WhileOnSection, { section: 'warnings', onChange: warnings.hold }),
         }

@@ -92,9 +92,21 @@ describe('the page: the header and the sections', () => {
   });
 
   it('leaves out a section the model has none of: a section with nothing to say is not drawn', () => {
-    const { sections } = overview(overviewView(model({ attention: undefined, workloads: undefined })));
+    const { sections } = overview(overviewView(model({ workloads: undefined })));
 
-    expect(sections.map((candidate) => candidate.id)).toEqual(['cluster']);
+    expect(sections.map((candidate) => candidate.id)).toEqual(['attention', 'cluster']);
+  });
+
+  it.each([
+    ['none', 'healthy', 'Nothing needs attention'],
+    ['reading', 'progress', 'Looking for problems'],
+    ['so-far', 'progress', 'Nothing needs attention so far'],
+  ] as const)('keeps the place of Needs attention with one row when it lists nothing (%s)', (quiet, role, title) => {
+    const view = overviewView(model({ attention: { rows: [], count: undefined, retry: undefined, quiet } }));
+
+    const [first, ...blank] = listOf(view).rows;
+    expect(first).toMatchObject({ lead: { role }, title: { text: title } });
+    expect(blank).toHaveLength(3);
   });
 
   it('places the cards of other plugins after its own sections when the page gives a placement, and places nothing without one', () => {
@@ -133,6 +145,33 @@ describe('Needs attention', () => {
     expect(listOf(overviewView(model())).rows.map((row) => row.id)).toEqual(ATTENTION.map((row) => row.id));
   });
 
+  const rowsOf = (count: number): AttentionRow[] => Array.from({ length: count }, (_, at) => ({ ...(ATTENTION[0] as AttentionRow), id: `row-${String(at)}`, title: `${String(at)} Pods` }));
+  const attentionOf = (rows: readonly AttentionRow[], shown?: { readonly all: boolean; readonly toggle: () => void }, retry?: () => void) =>
+    listOf(overviewView(model({ attention: { rows, count: undefined, retry } }), undefined, shown));
+
+  // What stands below the section must not move while the reads answer: it is four rows of two lines, whatever it has to say.
+  it.each([0, 1, 4, 9])('is four rows of two lines with %i rows to say', (count) => {
+    const { rows } = attentionOf(rowsOf(count));
+
+    expect(rows).toHaveLength(4);
+    expect(new Set(rows.map((row) => row.id)).size).toBe(4);
+    expect(rows.every((row) => typeof row.detail === 'string' && row.detail !== '')).toBe(true);
+  });
+
+  it('keeps the rows past the fourth behind Show all, and takes them back with Show fewer', () => {
+    const toggle = vi.fn();
+    const few = attentionOf(rowsOf(6), { all: false, toggle });
+    expect(few.rows.map((row) => row.id)).toEqual(['row-0', 'row-1', 'row-2', 'row-3']);
+    expect(few.action).toMatchObject({ label: 'Show all 6' });
+    few.action?.onSelect();
+    expect(toggle).toHaveBeenCalledTimes(1);
+
+    const all = attentionOf(rowsOf(6), { all: true, toggle });
+    expect(all.rows).toHaveLength(6);
+    expect(all.action).toMatchObject({ label: 'Show fewer' });
+    expect(attentionOf(rowsOf(4), { all: false, toggle }).action).toBeUndefined();
+  });
+
   it('leads each row with the glyph and word of its severity (the kit\'s error and warning roles), and the row that goes somewhere is one link to it, drawn by the host around the title', () => {
     const { rows } = listOf(overviewView(model()));
 
@@ -154,7 +193,7 @@ describe('Needs attention', () => {
   it('says the detail under the title, and none for a row that has none', () => {
     const { rows } = listOf(overviewView(model({ attention: { rows: [{ ...(ATTENTION[0] as AttentionRow), detail: undefined }, ATTENTION[1] as AttentionRow], count: 4, retry: undefined } })));
 
-    expect(rows[0]?.detail).toBeUndefined();
+    expect(rows[0]?.detail).toBe('\u00a0');
     expect(rows[1]?.detail).toBe('api · shop · 1 of 3 ready');
   });
 

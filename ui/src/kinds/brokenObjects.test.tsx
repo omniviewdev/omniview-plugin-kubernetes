@@ -3,7 +3,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { deploymentOverview } from './deployments/detail';
+import { deploymentDefinition } from './deployments/definition';
 import { nodeOverview } from './nodes/detail';
 import { useMakingProblem } from '../pod/overview/making';
 import { persistentVolumeClaimDefinition } from './persistentvolumeclaims/definition';
@@ -31,14 +31,16 @@ describe('the page of a broken object', () => {
     expect(problem(nodeOverview(node('True'), resolve).sections)).toBeUndefined();
   });
 
+  const workloadOf = (record: ReturnType<typeof hostRecord>) => renderHook(() => deploymentDefinition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined })).result.current.sections;
+
   it('says why a Deployment is not available', () => {
     const record = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { replicas: 2 }, status: { conditions: [{ type: 'Available', status: 'False', reason: 'MinimumReplicasUnavailable', message: 'Deployment does not have minimum availability.' }, { type: 'Progressing', status: 'True', reason: 'NewReplicaSetAvailable' }] } }, undefined, 'k8s:apps/deployments');
 
-    expect(problem(deploymentOverview(record, resolve).sections)).toMatchObject({ title: 'Problem', rows: [{ word: 'MinimumReplicasUnavailable', subject: 'Available' }] });
+    expect(problem(workloadOf(record))).toMatchObject({ title: 'Problem', rows: [{ word: 'MinimumReplicasUnavailable', subject: 'Available' }] });
   });
 
   it('calls no Problem what a Deployment does as it should: paused, or still rolling out', () => {
-    const of = (...conditions: object[]) => problem(deploymentOverview(hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { replicas: 2 }, status: { conditions } }, undefined, 'k8s:apps/deployments'), resolve).sections);
+    const of = (...conditions: object[]) => problem(workloadOf(hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { replicas: 2 }, status: { conditions } }, undefined, 'k8s:apps/deployments')));
     const unavailable = { type: 'Available', status: 'False', reason: 'MinimumReplicasUnavailable' };
 
     expect(of({ type: 'Progressing', status: 'Unknown', reason: 'DeploymentPaused' })).toBeUndefined();

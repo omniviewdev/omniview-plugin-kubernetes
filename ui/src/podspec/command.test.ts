@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-import { commandLine, maskedArgs, tokensOf } from './command';
+import { commandLine, coveredText, maskedArgs, tokensOf } from './command';
 
 // A container's command line as the kubelet reads it: the arguments in order, a `--flag=value` split into its flag and its value, and the references of the form `$(VAR)` found in them. The kubelet's own rules of the syntax: `$$` is one `$`,
 // `$(NAME)` is a reference, a `$(` that is never closed is text, and a `$` before anything else is text.
@@ -101,5 +101,34 @@ describe('a credential in a command line', () => {
     ['the word alone', ['kubectl', 'get', 'secret', 'app']],
   ])('is left open for %s', (_, args) => {
     expect(covered(...args)).toEqual(args.map(() => undefined));
+  });
+});
+
+describe('covering a long line', () => {
+  it('copies the line once, not once for every secret in it', () => {
+    const line = 'password=hunter2 '.repeat(2_000);
+    const slice = vi.spyOn(String.prototype, 'slice');
+    const covered = coveredText(line);
+    const copied = slice.mock.results.reduce((sum, { value }) => sum + String(value).length, 0);
+    slice.mockRestore();
+
+    expect(covered).not.toContain('hunter2');
+    expect(copied).toBeLessThan(line.length * 4);
+  });
+
+  it('keeps the user of a database address and covers the password, in an address and before one', () => {
+    const mask = '\u2022'.repeat(8);
+
+    expect(coveredText('dsn="root:s3cr:et@tcp(db:3306)/shop"')).toBe(`dsn="root:${mask}@tcp(db:3306)/shop"`);
+    expect(coveredText('postgres://shop:s3cret@db/shop')).toBe(`postgres://shop:${mask}@db/shop`);
+  });
+});
+
+describe('covering JSON that stands inside JSON', () => {
+  it('covers what a name is given behind escaped quotes, and keeps the rest', () => {
+    const mask = '\u2022'.repeat(8);
+
+    expect(coveredText('{"log":"{\\"user\\":\\"ann\\",\\"password\\":\\"hunter2\\",\\"ok\\":true}"}')).toBe(`{"log":"{\\"user\\":\\"ann\\",\\"password\\":\\"${mask}\\",\\"ok\\":true}"}`);
+    expect(coveredText('password=a\\b\\c done')).toBe(`password=${mask} done`);
   });
 });
