@@ -885,10 +885,10 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 
 // The cordon is the first write of a drain. Where it was refused, or not sent, nothing was changed, whatever the class of the error is.
 func TestADrainThatChangedNothingHasAKnownEndThroughGRPC(t *testing.T) {
-	for code, want := range map[int]string{
-		http.StatusForbidden:          "Could not cordon the node: Forbidden.",
-		http.StatusTooManyRequests:    "Could not cordon the node: TooManyRequests.",
-		http.StatusServiceUnavailable: "Pods could not be read: ServiceUnavailable. Nothing was changed.",
+	for code, want := range map[int]struct{ class, says string }{
+		http.StatusForbidden:          {"FORBIDDEN", "Could not cordon the node: Forbidden."},
+		http.StatusTooManyRequests:    {"RESOURCE_LIMIT", "Could not cordon the node: TooManyRequests."},
+		http.StatusServiceUnavailable: {"UNAVAILABLE", "Pods could not be read: ServiceUnavailable. Nothing was changed."},
 	} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -912,7 +912,7 @@ func TestADrainThatChangedNothingHasAKnownEndThroughGRPC(t *testing.T) {
 				}
 				return true
 			})
-			client.Announce(resourcev2.FeatureActivityRun)
+			client.Announce(resourcev2.FeatureActivityRun, resourcev2.FeatureStreamWriteProof)
 			ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
 			uid := "worker-uid"
 			request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
@@ -932,9 +932,9 @@ func TestADrainThatChangedNothingHasAKnownEndThroughGRPC(t *testing.T) {
 			}
 			require.NoError(t, err, "the last event has the outcome")
 			require.Equal(t, sdkaction.EventError, last.Type)
-			// An event carries no proof, so a host goes by its class: a rate limit says nothing of a write there.
-			require.Equal(t, map[bool]string{true: "FORBIDDEN", false: "CONFLICT"}[code == http.StatusForbidden], last.Error.Code)
-			require.Equal(t, want, says)
+			require.Equal(t, want.class, last.Error.Code)
+			require.True(t, resourcev2.IsWriteRefused(last.Error), "a rate limit alone says nothing of a write")
+			require.Equal(t, want.says, says)
 		})
 	}
 }

@@ -548,20 +548,14 @@ func (n *NodeResourcer) executeDrain(
 			state, end = resource.ActivitySkipped, sdkaction.EventCancelled
 		}
 		var refusal *resource.ResourceOperationError
-		// changedNothing ends a drain that wrote nothing. An event carries no proof of that, so its class has to say it: a host takes
-		// that of a rate limit, or of a cluster that is away, for an end that nobody knows.
-		// plugin-sdk v0.76.0 (omniviewdev/plugin-sdk#314) carries the proof on the event: with it the error can keep its own class.
-		changedNothing := func(reason string, why *resource.ResourceOperationError) {
-			receipts.finish()
-			run.ends(state, reason)
-			if event, err := eventOf(end, saidStage, why.Message, true); err == nil {
-				event.Data, event.Error = nil, why
-				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
-			}
-		}
 		switch refused := errors.As(resultErr, &refusal); {
 		case !selectionKnown && refused && !changed:
-			changedNothing("Refused", refusal)
+			receipts.finish()
+			run.ends(state, "Refused")
+			if event, err := eventOf(end, saidStage, refusal.Message, true); err == nil {
+				event.Data, event.Error = nil, refusal
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
 			return
 		case !selectionKnown && cordonKnown:
 			// The node is cordoned: what stopped the drain is told as a part of it done, whatever it was, and a stop as a stop.
@@ -591,11 +585,7 @@ func (n *NodeResourcer) executeDrain(
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
-		case !selectionKnown && !changed && end == sdkaction.EventError && !apierrors.IsForbidden(resultErr): // that class says it already
-			says = drainEarlySays(resultErr, word, queue.node, operation == "patch_node", false)
-			changedNothing(word, &resource.ResourceOperationError{Code: "CONFLICT", Message: says})
-			return
-		case !selectionKnown: // The error has the code, and a host shows the last message.
+		case !selectionKnown: // The error has the code and the proof that nothing was written, and a host shows the last message.
 			endsRun(state, word, drainEarlySays(resultErr, word, queue.node, operation == "patch_node", cordonKnown))
 			return
 		}
