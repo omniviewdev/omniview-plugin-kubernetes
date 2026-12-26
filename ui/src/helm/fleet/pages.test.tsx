@@ -803,7 +803,7 @@ it('ends a hold by the newest revision that is deployed, also where a failed one
 
 const sides = { cluster: 'eu', namespace: 'shop', name: 'checkout', toCluster: 'us', toNamespace: 'shop', toName: 'checkout' };
 const compared = (more: Row = {}) => ({
-  metadata: { namespace: 'shop', name: 'checkout' }, with: { namespace: 'shop', name: 'checkout' }, ownNames: 12, withheld: '',
+  metadata: { namespace: 'shop', name: 'checkout' }, with: { namespace: 'shop', name: 'checkout' }, ownNames: { count: 1, objects: [{ change: 'differs', hook: false, apiVersion: 'v1', kind: 'Service', namespace: '', name: 'prod-web', was: 'stg-web', fields: [{ path: 'metadata.name', change: 'differs', hidden: false, from: 'stg-web', to: 'prod-web' }], moreFields: 0 }] }, withheld: '',
   from: { revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z' }, to: { revision: 2, status: 'deployed', chart: 'web', chartVersion: '0.9.0', appVersion: '6', updated: '2026-12-20T10:00:00Z' },
   values: { state: 'known', value: { fields: [{ path: 'replicaCount', change: 'differs', hidden: true }], moreFields: 0 } },
   manifest: { state: 'known', value: { added: 1, removed: 0, differs: 1, unidentified: false, moreObjects: 0, objects: [
@@ -823,7 +823,14 @@ it('puts two releases of two clusters side by side, by a ticket that the first o
   // The versions are those of the revision that runs, and not of the one that failed.
   expect(lines().slice(0, 2)).toEqual(['Chartweb 1.0.0web 0.9.0', 'App76']);
   expect(said()).toMatch(/Service only.*Missing.*Present.*Deployment checkout.*spec\.replicas.*2.*6/);
-  expect(said()).toContain('Values 1 · Objects 2 · 12 own names');
+  expect(said()).toContain('Values 1 · Objects 2');
+  // What is only a name is out of the way, and there at a press.
+  expect(said()).not.toContain('stg-web');
+  fireEvent.click(screen.getByRole('button', { name: '1 own name' }));
+  // One table and one head, with a quiet line between.
+  expect(screen.getAllByRole('columnheader', { name: 'Object and field' })).toHaveLength(1);
+  expect(lines().filter(line => line === 'Own names 1')).toHaveLength(1);
+  expect(said()).toMatch(/Own names 1.*Service stg-web \/ prod-web.*metadata\.name.*stg-web.*prod-web/);
   expect(said()).not.toContain('Same');
   expect(connections.connected).toEqual([]);
 });

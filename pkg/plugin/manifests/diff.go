@@ -96,6 +96,8 @@ func saidAt(documents []Entry, i int) any {
 type manifestWalk struct {
 	Masker
 	out *FieldList
+	// own gets the places that are equal for the comparison, and where the first version says something else. It can be missing.
+	own *FieldList
 }
 
 func join(path, name string) string {
@@ -111,6 +113,9 @@ func join(path, name string) string {
 // compare goes through two versions. said is what is shown of the first one: before only answers whether both are equal.
 func (w manifestWalk) compare(path string, r *rule, before, said, after any, depth int) {
 	if reflect.DeepEqual(before, after) {
+		if w.own != nil {
+			w.stand(path, said, after)
+		}
 		return
 	}
 	if depth < maxDepth && r != nil {
@@ -136,6 +141,38 @@ func (w manifestWalk) compare(path string, r *rule, before, said, after any, dep
 		}
 	}
 	w.leaf(path, r, said, after)
+}
+
+// stand adds the places of a part that is equal for the comparison, where the first version says something else. Whoever compares let
+// only texts there stand for others that anybody may read, at fields that Kubernetes names. So they are told, whatever the rules
+// hide elsewhere.
+func (w manifestWalk) stand(path string, said, after any) {
+	switch b := after.(type) {
+	case string:
+		if a, ok := said.(string); ok && a != b {
+			f := Field{Path: path, Change: Differs, From: a, To: b}
+			if w.Closed {
+				f = Field{Path: path, Change: Differs, Hidden: true}
+			}
+			w.own.add(f)
+		}
+	case map[string]any:
+		a, _ := said.(map[string]any)
+		for _, name := range SortedNames(b) {
+			w.stand(join(path, name), a[name], b[name])
+		}
+	case []any:
+		a, _ := said.([]any)
+		for i, item := range b {
+			label := strconv.Itoa(i)
+			if fields, _ := item.(map[string]any); fields != nil {
+				if name, _ := fields["name"].(string); name != "" {
+					label = name
+				}
+			}
+			w.stand(path+"["+label+"]", itemAt(a, i), item)
+		}
+	}
 }
 
 func (w manifestWalk) leaf(path string, r *rule, before, after any) {
@@ -333,7 +370,12 @@ func compareNames(out *FieldList, told func(string, int) bool, path string, dept
 
 // Compare adds the places where two versions of one object differ. An object can be there more than once.
 func (m Masker) Compare(out *FieldList, object Object, before, after []Entry) {
-	walk := manifestWalk{m, out}
+	m.CompareSaid(out, nil, object, before, after)
+}
+
+// CompareSaid is Compare, and adds to own the places where what the first version says only stands for what the second one does.
+func (m Masker) CompareSaid(out, own *FieldList, object Object, before, after []Entry) {
+	walk := manifestWalk{m, out, own}
 	for i := range max(len(before), len(after)) {
 		walk.compare("", ruleFor(object), documentAt(before, i), saidAt(before, i), documentAt(after, i), 0)
 	}

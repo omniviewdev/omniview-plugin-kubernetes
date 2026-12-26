@@ -176,7 +176,7 @@ func (c *Client) compareWith(ctx context.Context, connection string, k releases.
 	}
 	answer := found.Object()
 	delete(answer, "notesDiffer") // Notes name the release and its hosts.
-	answer["ownNames"] = found.OwnNames
+	answer["ownNames"] = found.Own.Answer()
 	answer["with"] = map[string]any{"namespace": it.what.Key.Namespace, "name": it.what.Key.Name}
 	return answer, nil
 }

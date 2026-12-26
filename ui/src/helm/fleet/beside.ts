@@ -26,7 +26,7 @@ export const isAt = (row: FleetRow, place: Place | undefined) => !!place && row.
 
 /** What was stored with the revision that was compared. The list knows only the newest one. */
 export type Stored = { readonly revision: number; readonly status?: string | undefined; readonly at?: string | undefined; readonly chart?: string | undefined; readonly version?: string | undefined; readonly app?: string | undefined };
-export type Compared = { readonly one: Stored; readonly other: Stored; readonly change: ChangeSet; /** The places where each release says its own name, which are no difference. */ readonly ownNames: number };
+export type Compared = { readonly one: Stored; readonly other: Stored; readonly change: ChangeSet; /** The places where each release says its own name, which are no difference. */ readonly own: { readonly count: number; readonly change: ChangeSet } };
 /** The last result stays while another one is on its way, and when that one fails. */
 export type Beside = { readonly state: 'waiting' | 'reading' | 'ready' } & { readonly last?: Compared & { readonly at: string } | undefined; readonly why?: undefined } | { readonly state: 'failed'; readonly why: string; readonly last?: Compared & { readonly at: string } | undefined };
 
@@ -34,7 +34,10 @@ const storedIn = (body: unknown): Stored | undefined => { const fields = members
 /** The answer of the plugin about these two releases. Undefined: it is not about them. */
 export function besideOf(body: unknown, one: ReleaseName, other: ReleaseName): Compared | undefined {
   const fields = members(body), lent = members(fields?.with), before = storedIn(fields?.from), after = storedIn(fields?.to), change = before && after && valueOf(comparisonOf(body, other, before.revision, after.revision) ?? { state: 'absent' });
-  return change && lent?.namespace === one.namespace && lent.name === one.name ? { one: before, other: after, change, ownNames: count(fields?.ownNames) } : undefined;
+  // The own names are listed as the differences are.
+  const names = members(fields?.ownNames), nothing = { state: 'known', value: { fields: [], moreFields: 0 } };
+  const own = before && after && names && valueOf(comparisonOf({ ...fields, values: nothing, manifest: { state: 'known', value: { objects: names.objects, moreObjects: 0 } } }, other, before.revision, after.revision) ?? { state: 'absent' });
+  return change && own && lent?.namespace === one.namespace && lent.name === one.name ? { one: before, other: after, change, own: { count: count(names?.count), change: own } } : undefined;
 }
 
 function useSubject(plugin: string, place: Place | undefined): { readonly subject?: Subject | undefined; readonly why?: string | undefined } {

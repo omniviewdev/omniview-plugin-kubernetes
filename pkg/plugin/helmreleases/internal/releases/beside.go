@@ -61,7 +61,7 @@ func (e *OtherError) Unwrap() error { return e.Err }
 
 // Beside compares stored revisions of two releases, which can be in two clusters. theirs is the context of the first one, and
 // ours that of the second. Everything that differs is a difference, but for the places of ownPlaces: there each release has a
-// name of its own by rule, and these are counted.
+// name of its own by rule, and these are told apart.
 func Beside(theirs, ours context.Context, one, other One) (Comparison, error) {
 	left, err := one.open(theirs)
 	if err != nil {
@@ -74,9 +74,7 @@ func Beside(theirs, ours context.Context, one, other One) (Comparison, error) {
 	names := counterpartsOf(&left, &right, one.Key, other.Key)
 	names.rename(&left)
 	left.values, right.values = withoutDefaults(left.values, defaultsOf(&right)), withoutDefaults(right.values, defaultsOf(&left))
-	out, err := compareOpened(ours, other.Key, &left, &right)
-	out.OwnNames = names.counted
-	return out, err
+	return compareOpened(ours, other.Key, &left, &right, &OwnNames{left: maxCompareFields, was: names.was})
 }
 
 // counterparts are the objects of one release by those that they are in the other one.
@@ -86,8 +84,8 @@ type counterparts struct {
 	// named has the pairs by their kind and their names.
 	named map[pairName]bool
 	from  map[part][]manifests.Entry
-	// counted is how many places say the own name of each release.
-	counted int
+	// was is the name that an object of the other release has in this one, where that is another.
+	was map[part]string
 }
 
 type pairName struct{ kind, one, other string }
@@ -113,7 +111,7 @@ func own(p part, of Key, chart string) part {
 }
 
 func counterpartsOf(left, right *opened, one, other Key) counterparts {
-	out := counterparts{one: one, other: other, objects: make(map[part]part), named: make(map[pairName]bool), from: right.documents}
+	out := counterparts{one: one, other: other, objects: make(map[part]part), named: make(map[pairName]bool), from: right.documents, was: make(map[part]string)}
 	free := make(map[part][]part)
 	for _, p := range right.order {
 		as := own(p, other, right.row.Chart)
@@ -163,7 +161,14 @@ func (c *counterparts) rename(left *opened) {
 				}
 			}
 		}
-		order[i], documents[to] = to, entries
+		if order[i], documents[to] = to, entries; p.Name != to.Name {
+			c.was[to] = p.Name
+		}
+	}
+	for i, p := range left.hookParts {
+		if to, found := c.objects[p]; found {
+			left.hookParts[i] = to
+		}
 	}
 	left.order, left.documents = order, documents
 }
@@ -177,7 +182,6 @@ func (c *counterparts) align(at *spot, one, other any) any {
 	switch a := one.(type) {
 	case string:
 		if b, ok := other.(string); ok && a != b && at.own != nil && at.own(c, a, b) {
-			c.counted++
 			return b
 		}
 	case map[string]any:
