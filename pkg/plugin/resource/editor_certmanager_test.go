@@ -4,10 +4,14 @@ import (
 	"context"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/stretchr/testify/require"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 	"testing"
 )
 
@@ -34,4 +38,31 @@ func TestEditorCertificateRenewPreservesOtherStatusConditions(t *testing.T) {
 			t.Fatal("renewal bypassed status subresource")
 		}
 	}
+}
+
+func TestApprovingACertificateRequestIsNotTheWorkflowThatRenews(t *testing.T) {
+	binding := editorTestBinding("cert-manager.io", "v1", "certificaterequests", "CertificateRequest", true)
+	binding.Subresources["status"] = metav1.APIResource{Verbs: metav1.Verbs{"update"}}
+	object := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "cert-manager.io/v1", "kind": "CertificateRequest", "metadata": map[string]any{"name": "tls-1", "namespace": "team", "resourceVersion": "7"}, "spec": map[string]any{"issuerRef": map[string]any{"name": "ca"}}}}
+	dynamic := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), object)
+	kube := fake.NewSimpleClientset()
+	kube.PrependReactor("create", "selfsubjectaccessreviews", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		review := action.(clienttesting.CreateAction).GetObject().(*authorizationv1.SelfSubjectAccessReview)
+		review.Status.Allowed = true
+		return true, review, nil
+	})
+	client := &clients.ClientSet{DynamicClient: dynamic, KubeClient: kube}
+	ask := func(action string) error {
+		_, err := editorAction(context.Background(), client, binding, resourcev2.ActionRequest{Action: action, Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "tls-1", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "team"}}}}, Input: editorTestValue(t, map[string]any{"operation": "approve", "resourceVersion": "7"})})
+		return err
+	}
+
+	require.ErrorContains(t, ask("kubernetes.cert-manager.v1"), "Unsupported")
+	require.NoError(t, ask("kubernetes.cert-manager-approval.v1"))
+
+	result, err := dynamic.Resource(binding.GVR).Namespace("team").Get(context.Background(), "tls-1", metav1.GetOptions{})
+	require.NoError(t, err)
+	conditions, _, _ := unstructured.NestedSlice(result.Object, "status", "conditions")
+	require.Len(t, conditions, 1)
+	require.Equal(t, "Approved", conditions[0].(map[string]any)["type"])
 }

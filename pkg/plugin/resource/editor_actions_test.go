@@ -47,6 +47,8 @@ func TestEditorCatalogSeparatesDiscoverableReadsFromRawProtocols(t *testing.T) {
 	revision := editorTestBinding("pkg.crossplane.io", "v1", "providerrevisions", "ProviderRevision", false)
 	revision.API.Verbs = append(revision.API.Verbs, "patch")
 	metrics := editorTestBinding("metrics.k8s.io", "v1beta1", "pods", "PodMetrics", true)
+	certificateRequest := editorTestBinding("cert-manager.io", "v1", "certificaterequests", "CertificateRequest", true)
+	certificateRequest.Subresources["status"] = metav1.APIResource{Verbs: metav1.Verbs{"update"}}
 
 	for _, tc := range []struct {
 		binding  nativeType
@@ -66,6 +68,8 @@ func TestEditorCatalogSeparatesDiscoverableReadsFromRawProtocols(t *testing.T) {
 		{revision, "kubernetes.crossplane-revision-activation.v1", "editor", 40, sdkaction.ScopeInstance, sdkaction.EffectRead, true, false},
 		{revision, "kubernetes.crossplane-apply.v1", "editor", 50, sdkaction.ScopeInstance, sdkaction.EffectDestructive, true, true},
 		{metrics, "kubernetes.metrics.v1", "inspection", 10, sdkaction.ScopeType, sdkaction.EffectRead, true, false},
+		// Who may approve a certificate request decides who gets a certificate: it is access, not editing.
+		{certificateRequest, "kubernetes.cert-manager-approval.v1", "access", 60, sdkaction.ScopeInstance, sdkaction.EffectWrite, true, true},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			for _, descriptor := range editorActionDescriptors(tc.binding) {
