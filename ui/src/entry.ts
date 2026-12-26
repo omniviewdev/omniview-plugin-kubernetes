@@ -3,6 +3,7 @@ import type { ContributionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { helmPages, helmPane } from './helm';
 import { KIND_PALETTE, kindPages, objectTarget, objectVisual, sidebarNodes } from './kinds';
+import { SecretKeys } from './kinds/secrets/SecretKeys';
 import { WorkloadTask } from './kinds/workloadTask';
 import { LANDING_PAGE } from './landing/entry';
 import { recorded, recordedEach } from './landing/organization/recent';
@@ -56,7 +57,7 @@ export const contributionV1 = {
     panes: [helmPane],
     useOutletContext: useSidebarFacts,
   },
-  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual, PodEvidence, WorkloadTask), ...landingPages },
+  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual, PodEvidence, WorkloadTask, SecretKeys), ...landingPages },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
   palette: KIND_PALETTE,

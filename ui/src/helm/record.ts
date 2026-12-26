@@ -185,7 +185,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   // One object of a followed release can be read once only: a person may get it and not list its kind. That a ConfigMap is there is no verdict, so it does not get old.
   const aged = (fact: Known<LiveObject>): Known<LiveObject> => fact.state === 'known' && fact.value.readAt && fact.value.state.role !== 'info' && Date.parse(now) - Date.parse(fact.value.readAt) > OLD_AFTER ? { state: 'stale', value: fact.value, since: fact.value.readAt } : fact;
   const liveAt = (id: ObjectId): Known<LiveObject> => live ? aged(dated(live.objects.get(id) ?? notRead.live)) : answer === notRead.health ? notRead.live : why;
-  const objects = each(fields.objects, (item): Member | undefined => { const ref = refOf(item); return ref && { id: idOf(ref), ref, relation: 'manifest', live: liveAt(idOf(ref)) }; });
+  const objects = each(fields.objects, (item): Member | undefined => { const ref = refOf(item); return ref && { id: idOf(ref), ref, relation: 'manifest', use: item.use === 'login' || item.use === 'secret' || item.use === 'other' ? item.use : undefined, live: liveAt(idOf(ref)) }; });
   // Helm notes the end of a hook only at the end of the operation. It makes objects after every hook before them has passed, so a new ReplicaSet tells of that end.
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {

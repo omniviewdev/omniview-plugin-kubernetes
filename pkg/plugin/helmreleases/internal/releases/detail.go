@@ -60,6 +60,8 @@ type Detail struct {
 	History []Revision
 	Omitted int
 	Objects []manifests.Object
+	// Secrets says of what use the Secrets of the manifest are.
+	Secrets map[manifests.Object]string
 	// MoreObjects counts readable objects beyond manifests.MaxObjects. Skipped counts documents that
 	// identify no object. ManifestCut says the rest of the manifest was not read.
 	MoreObjects, Skipped int
@@ -87,6 +89,9 @@ func (d Detail) Object() map[string]any {
 	objects := make([]any, len(d.Objects))
 	for i, o := range d.Objects {
 		objects[i] = map[string]any{"apiVersion": o.APIVersion, "kind": o.Kind, "name": o.Name, "namespace": o.Namespace}
+		if use := d.Secrets[o]; use != "" {
+			objects[i].(map[string]any)["use"] = use
+		}
 	}
 	hooks := make([]any, len(d.Hooks))
 	for i, h := range d.Hooks {
@@ -435,6 +440,12 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 			detail.MoreObjects++
 		} else {
 			detail.Objects = append(detail.Objects, e.Object)
+			if e.Use != "" {
+				if detail.Secrets == nil {
+					detail.Secrets = make(map[manifests.Object]string)
+				}
+				detail.Secrets[e.Object] = e.Use
+			}
 		}
 	})
 	slices.SortStableFunc(detail.Objects, manifests.Object.Compare)
