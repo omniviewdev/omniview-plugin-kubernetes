@@ -316,8 +316,11 @@ func foundIn(list manifests.ThreeList) fieldsFound {
 	out := fieldsFound{fields: make([]any, 0, len(list.Fields)), more: list.More}
 	for _, f := range list.Fields {
 		field := map[string]any{"path": f.Path, "change": "changed", "hidden": f.Hidden || f.Whole}
-		if f.Change != manifests.Drift && f.Change != manifests.Changes {
+		switch {
+		case f.Change != manifests.Drift && f.Change != manifests.Changes:
 			field["change"] = f.Change
+		case f.Lacks:
+			field["change"] = manifests.Removed
 		}
 		if f.Stored != nil {
 			field["from"] = *f.Stored

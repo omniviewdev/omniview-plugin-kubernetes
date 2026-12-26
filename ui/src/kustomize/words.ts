@@ -22,6 +22,8 @@ export function endOf(path: string, most: number, between: '/' | '.'): string {
   for (const part of parts.slice(0, -1).reverse()) { if (part.length + end.length + 2 > most) break; end = `${part}${between}${end}`; }
   return `…${between === '/' ? '/' : ''}${end}`;
 }
+/** The end of the name of an object, which tells it from the others. */
+export const cutName = (name: string) => name.length > 24 ? `…${name.slice(-23)}` : name;
 export const roleWords = { overlay: 'Overlay', base: 'Base', component: 'Component' } as const;
 export const groupWords = { overlay: 'Overlays', base: 'Bases', component: 'Components' } as const;
 /** The kustomizations as a person chooses one: the overlays first. */

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/copying"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
 // Original is a stored revision that a new release is made after.
@@ -41,7 +41,7 @@ func (o One) Original(ctx context.Context) (Original, error) {
 			case p.Kind == "ConfigMap":
 				data, _ := e.Fields["data"].(map[string]any)
 				for name, value := range data {
-					if text, _ := value.(string); text != "" && copying.SecretName(name) {
+					if text, _ := value.(string); text != "" && manifests.SecretName(name) {
 						out.Secrets = append(out.Secrets, text)
 					}
 				}
@@ -78,13 +78,13 @@ var points = regexp.MustCompile(`(?i)(name|namespace|ref|path|selector|secrets?)
 func secretFields(value any, out *[]string) {
 	switch v := value.(type) {
 	case map[string]any:
-		if name, _ := v["name"].(string); copying.SecretName(name) {
+		if name, _ := v["name"].(string); manifests.SecretName(name) {
 			if text, _ := v["value"].(string); text != "" {
 				*out = append(*out, text)
 			}
 		}
 		for name, inner := range v {
-			if text, _ := inner.(string); text != "" && copying.SecretName(name) && !points.MatchString(name) {
+			if text, _ := inner.(string); text != "" && manifests.SecretName(name) && !points.MatchString(name) {
 				*out = append(*out, text)
 			}
 			secretFields(inner, out)

@@ -6,7 +6,7 @@ import { Unknown } from '../helm';
 
 import { useAnswer } from './ask';
 import { textOf, told, type Difference } from './differences';
-import { Counts, FieldSide, fieldWidth, ObjectName, short, Sign, Value } from './entries';
+import { Counts, FieldSide, fieldWidth, Front, ObjectName, short, Sign, useWayBack, Value } from './entries';
 import { comparisonIn, KUSTOMIZE_PAGE, type Folder, type Kustomization, type Problem } from './facts';
 import styles from './kustomize.module.css';
 import { LiveComparison } from './live';
@@ -24,18 +24,18 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
   return <FieldSide field={field} side={side} />;
 }
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' || !field ? 'Only here' : fieldWidth(field, side);
-const columnsOf = (from: string, to: string, open: (key: string) => void): readonly DataTableColumn<Difference>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Nobody can say whether the other one has it" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} /></span> },
-  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={`${styles.path} ${styles.clipped}`} {...tip(field.path)}>{short(field.path)}</code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+const columnsOf = (from: string, to: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Difference>[] => [
+  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Nobody can say whether the other one has it" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
   { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
 ];
 
 type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly found: ReturnType<typeof told>; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
 function Differences({ plugin, folder, turn, found: { rows, change, moved }, from, to, title, other }: DifferencesProps) {
-  const [chosen, choose] = useState<string>(), columns = useMemo(() => columnsOf(title, other, choose), [title, other]), open = rows.find(({ key }) => key === chosen);
+  const [chosen, choose] = useState<string>(), open = rows.find(({ key }) => key === chosen), narrow = open !== undefined, columns = useMemo(() => columnsOf(title, other, choose, narrow), [title, other, narrow]), within = useWayBack(open?.object);
   if (!rows.length) return change.more || moved ? null : <EmptyState icon="check" title={change.order ? 'Other order' : 'No differences'} />;
-  return <div className={styles.objects} data-open={open !== undefined || undefined}>
+  return <div ref={within} className={styles.objects} data-open={open !== undefined || undefined}>
     <div className={styles.table}><DataTable label="Differences" rows={rows} columns={columns} getRowKey={({ key }) => key} rowsAreImmutable onRowActivate={({ key }) => { choose(key); }} /></div>
     {open && <aside className={styles.side} aria-label={textOf(open)}><YamlOfBoth plugin={plugin} folder={folder} turn={turn} from={from} to={to} before={open.before} after={open.after} differs={rows.some(({ object, field }) => object === open.object && field?.hidden)} close={() => { choose(undefined); }} /></aside>}
   </div>;

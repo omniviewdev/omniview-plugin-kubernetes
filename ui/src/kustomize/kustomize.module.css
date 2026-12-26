@@ -59,6 +59,15 @@
     flex: 1;
   }
 
+  .front {
+    display: block;
+    overflow: hidden;
+    direction: rtl;
+    text-align: end;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .clipped {
     display: block;
     overflow: hidden;

@@ -37,8 +37,6 @@ type Masker struct {
 	Labels bool
 }
 
-var secretive = regexp.MustCompile(`(?i)passw|secret|token|credential|(?:^|[^a-z])(?:pass|pwd|key|apikey|creds?|auth|private|cert|dsn)(?:$|[^a-z])`)
-
 // anyLabel is the rule of a label that nobody defined.
 var anyLabel = &rule{show: func(value any) (string, bool) {
 	text, ok := labelRule.show(value)
@@ -47,7 +45,7 @@ var anyLabel = &rule{show: func(value any) (string, bool) {
 
 // field is the rule of a named place.
 func (m Masker) field(r *rule, name string) *rule {
-	if own := r.field(name); own != nil || !m.Labels || r != labelsRule || secretive.MatchString(name) {
+	if own := r.field(name); own != nil || !m.Labels || r != labelsRule || SecretName(name) {
 		return own
 	}
 	return anyLabel

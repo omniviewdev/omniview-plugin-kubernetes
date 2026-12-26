@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { age, Unknown, useNow, type Subject } from '../helm';
 
 import { useAnswer } from './ask';
-import { FieldSide, fieldWidth, ObjectName, short, Sign } from './entries';
+import { FieldSide, fieldWidth, Front, ObjectName, short, Sign, useWayBack } from './entries';
 import { isMore, liveIn, objectKey, type FieldChange, type Live, type LiveObject } from './facts';
 import styles from './kustomize.module.css';
 import { YamlOfBoth, type InCluster } from './objects';
@@ -37,18 +37,18 @@ function Live({ of: { stands, field, object: { state } } }: { readonly of: Row }
   const { word } = verdictOf(state);
   return stands === 'missing' ? <Text>{verdictOf('absent').word}</Text> : <span className={styles.line}><Unknown word />{word !== 'Unknown' && <Text tone="muted">{word}</Text>}</span>;
 }
-const columnsOf = (files: string, cluster: string, open: (key: string) => void): readonly DataTableColumn<Row>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, stands, object }) => first && <span className={styles.line}>{stands === 'unknown' ? <Unknown /> : stands === 'more' ? <More /> : <Sign of={stands === 'missing' ? 'added' : 'changed'} label={stands === 'missing' ? 'Not in the cluster' : undefined} />}<ObjectName object={object} open={() => { open(key); }} />{object.owner && <Text tone="muted">{object.owner}</Text>}</span> },
-  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more, object }) => field ? <code className={`${styles.path} ${styles.clipped}`} {...tip(field.path)}>{short(field.path)}</code> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+const columnsOf = (files: string, cluster: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Row>[] => [
+  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, stands, object }) => first && <span className={styles.line}>{stands === 'unknown' ? <Unknown /> : stands === 'more' ? <More /> : <Sign of={stands === 'missing' ? 'added' : 'changed'} label={stands === 'missing' ? 'Not in the cluster' : undefined} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} />{object.owner && <Text tone="muted">{object.owner}</Text>}</span> },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more, object }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'files', header: files, fit: 'id', text: ({ field }) => field && !isMore(field) ? fieldWidth(field, 'from') : 'Here', cell: row => <InFiles of={row} /> },
   { id: 'cluster', header: cluster, fit: 'id', text: ({ field, stands, object: { state } }) => field ? isMore(field) ? [moreWord(field), field.by && `Last by ${field.by}`].filter(Boolean).join('  ') : fieldWidth(field, 'to') : stands === 'unknown' ? [{ text: `Unknown ${verdictOf(state).word}`, extra: 40 }] : 'Not there', cell: row => <Live of={row} /> },
 ];
 
 type TableProps = { readonly plugin: string; readonly folder: string; readonly path: string; readonly turn: number; readonly live: Live; readonly title: string; readonly cluster: string; readonly at: InCluster | undefined };
 function Table({ plugin, folder, path, turn, live, title, cluster, at }: TableProps) {
-  const [chosen, choose] = useState<string>(), rows = useMemo(() => rowsOf(live), [live]), columns = useMemo(() => columnsOf(title, cluster, choose), [title, cluster]), open = rows.find(({ key }) => key === chosen);
+  const [chosen, choose] = useState<string>(), rows = useMemo(() => rowsOf(live), [live]), open = rows.find(({ key }) => key === chosen), narrow = open !== undefined, columns = useMemo(() => columnsOf(title, cluster, choose, narrow), [title, cluster, narrow]), within = useWayBack(open?.object);
   if (!rows.length) return live.more ? null : live.matches ? <EmptyState icon="check" title="Matches the files" /> : <EmptyState icon="box" title="No objects" />;
-  return <div className={styles.objects} data-open={open !== undefined || undefined}>
+  return <div ref={within} className={styles.objects} data-open={open !== undefined || undefined}>
     <div className={styles.table}><DataTable label="Differences" rows={rows} columns={columns} getRowKey={({ key }) => key} rowsAreImmutable onRowActivate={({ key }) => { choose(key); }} /></div>
     {open && <aside className={styles.side} aria-label={textOf(open)}><YamlOfBoth plugin={plugin} folder={folder} turn={turn} from={path} to={path} before={open.object} after={at && (open.stands === 'differs' || open.stands === 'more') ? open.object : undefined} live={at} differs={open.object.fields.some(field => field.hidden && !isMore(field))} close={() => { choose(undefined); }} /></aside>}
   </div>;

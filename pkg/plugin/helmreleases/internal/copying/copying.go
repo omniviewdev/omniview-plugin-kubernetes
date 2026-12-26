@@ -97,7 +97,7 @@ func (s *sorter) group(path []string, given, defaults map[string]any) map[string
 		s.Unnamed = free
 	} else if free != 0 {
 		why := claims(path)
-		if slices.ContainsFunc(path, SecretName) {
+		if slices.ContainsFunc(path, manifests.SecretName) {
 			why = Secret
 		} else if why == "" {
 			why = Unknown
@@ -121,7 +121,7 @@ func length(value any) int {
 // Secret in it.
 func (s *sorter) harmless(path []string, value any) string {
 	last := path[len(path)-1]
-	if slices.ContainsFunc(path, SecretName) || !isSwitch(value) && slices.ContainsFunc(path, func(name string) bool { return strings.HasSuffix(plain(name), "auth") }) {
+	if slices.ContainsFunc(path, manifests.SecretName) || !isSwitch(value) && slices.ContainsFunc(path, func(name string) bool { return strings.HasSuffix(manifests.PlainName(name), "auth") }) {
 		return Secret
 	}
 	if isEmpty(value) {
@@ -178,7 +178,7 @@ func isEmpty(value any) bool {
 // claims answers why nothing at a place goes over, whatever it is: because it would take something that is there only once.
 func claims(path []string) string {
 	for _, name := range path {
-		switch name = plain(name); {
+		switch name = manifests.PlainName(name); {
 		case addresses.MatchString(name):
 			return Address
 		case tied.MatchString(name):
@@ -261,9 +261,9 @@ func isSetting(path []string, text string) bool {
 	if len(text) > maxSetting {
 		return false
 	}
-	last := plain(path[len(path)-1])
+	last := manifests.PlainName(path[len(path)-1])
 	above := path[:len(path)-1]
-	if len(above) != 0 && (last == "level" || last == "format") && logging.MatchString(plain(above[len(above)-1])) {
+	if len(above) != 0 && (last == "level" || last == "format") && logging.MatchString(manifests.PlainName(above[len(above)-1])) {
 		last = "log" + last
 	}
 	return slices.ContainsFunc(settings, func(s setting) bool { return s.name.MatchString(last) && s.form.MatchString(text) })
@@ -288,20 +288,11 @@ var (
 )
 
 func isCount(name string) bool {
-	if counted.MatchString(plain(name)) {
+	if counted.MatchString(manifests.PlainName(name)) {
 		return true
 	}
-	words := slices.DeleteFunc(wordsOf(name), digit.MatchString)
+	words := slices.DeleteFunc(manifests.WordsOf(name), digit.MatchString)
 	return len(words) != 0 && slices.Contains(countWords, words[len(words)-1]) && !slices.ContainsFunc(words, func(word string) bool { return slices.Contains(coded, word) })
-}
-
-// wordsOf are the words of a name, in small letters.
-func wordsOf(name string) []string {
-	words := nameWords.FindAllString(shortWords.ReplaceAllString(name, "$1 $2"), -1)
-	for i := range words {
-		words[i] = strings.ToLower(words[i])
-	}
-	return words
 }
 
 // digits writes a number in one way, however it came.
@@ -351,7 +342,7 @@ func inResources(path []string) bool {
 
 func isAmount(path []string, text string) bool {
 	last := len(path) - 1
-	return sizes.MatchString(plain(path[last])) && isQuantity(united, text) || inResources(path[:last]) && amountNames.MatchString(path[last]) && isQuantity(bare, text)
+	return sizes.MatchString(manifests.PlainName(path[last])) && isQuantity(united, text) || inResources(path[:last]) && amountNames.MatchString(path[last]) && isQuantity(bare, text)
 }
 
 func isQuantity(form *regexp.Regexp, text string) bool {
@@ -363,26 +354,6 @@ func isQuantity(form *regexp.Regexp, text string) bool {
 }
 
 // ---- Secrets ----
-
-func plain(name string) string { return notPlain.ReplaceAllString(strings.ToLower(name), "") }
-
-var (
-	notPlain  = regexp.MustCompile(`[^a-z0-9]`)
-	nameWords = regexp.MustCompile(`[A-Z]?[a-z]+|[A-Z]+|[0-9]+`)
-	// shortWords ends one of capitals where the next word begins: `PINCode`.
-	shortWords = regexp.MustCompile(`([A-Z]+)([A-Z][a-z])`)
-
-	secretPart = regexp.MustCompile(`password|passwd|passphrase|passcode|secret|token|credential|creds|apikey|privatekey|license|licence|htpasswd|connectionstring|connectionurl|brokerurl`)
-	secretEnd  = regexp.MustCompile(`(keys?|dsn|pass|pwd|pw|pin|otp|psk|salt|seed|cookie|jwt|keytab|keystore)$`)
-	secretWord = regexp.MustCompile(`^(keys?|dsn|pass|pwd|pw|pin|otp|psk|salt|seed|cookie|jwt)$`)
-)
-
-// SecretName says that a name alone tells that nobody may hand on what it holds, or what lies below it. It knows no exceptions: a
-// `secretName` holds no secret, but a `secretId` can.
-func SecretName(name string) bool {
-	squashed := plain(name)
-	return secretPart.MatchString(squashed) || secretEnd.MatchString(squashed) || slices.ContainsFunc(wordsOf(name), secretWord.MatchString)
-}
 
 const (
 	// A value or a text of a Secret that is shorter is not compared: `1`, `80` and `yes` are in many Secrets, and say nothing.
