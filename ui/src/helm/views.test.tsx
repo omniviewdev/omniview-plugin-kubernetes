@@ -392,6 +392,23 @@ describe('the list', () => {
     expect(document.querySelector('[aria-label="Refresh releases"]')).toBeNull();
   });
 
+  it('has a health that was refused asked for again at an opening and at a press, by one release alone', async () => {
+    const reads = (asked: readonly unknown[]) => asked.filter(item => (item as ReleaseBinding).updates === 'none').map(item => (item as ReleaseBinding).scope.map(scope => scope.match === 'oneOf' ? scope.values : 'any'));
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, {});
+    expect(reads(host.asked)).toEqual([]);
+    expect(document.querySelector('[aria-label="Refresh releases"]')).toBeNull();
+    const refused = ['storefront', 'checkout'].map(name => stored('shop', name, { health: { state: 'denied', needs: 'list deployments.apps', unobserved: [] } }));
+    answers(() => ({ state: { phase: 'ready' }, data: refused }));
+    pageOf(releases, { read: 'shop' });
+    expect(new Set(reads(host.asked).map(item => JSON.stringify(item))).size).toBe(1);
+    expect(reads(host.asked)[0]).toEqual([['shop'], [expect.stringMatching(/storefront|checkout/)]]);
+    host.refreshed = [];
+    await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh releases"]')!.click(); });
+    expect(reads(host.refreshed)).toHaveLength(1);
+    expect(host.refreshed).toHaveLength(1);
+  });
+
   it('keeps the rows of a read that failed and says that they are old', () => {
     answers(() => ({ state: { phase: 'failed' }, data: rows }));
     const page = pageOf(releases, {});

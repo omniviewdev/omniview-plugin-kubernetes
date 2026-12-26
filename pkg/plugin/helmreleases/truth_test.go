@@ -324,6 +324,50 @@ func TestComingBackReadsEachObjectOnce(t *testing.T) {
 	})
 }
 
+// Nobody tells a list when a right comes back. One read of the health of a release says that somebody looks.
+func TestAListAsksAgainForARefusedHealth(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := kubetest.InMemory(t)
+		everyKind(server)
+		server.Put(helmtest.Release("payments", "checkout", 1, "deployed", map[string]any{"manifest": oneDeployment}))
+		workload{server}.deployment("checkout", 1, 1, 1, 1, "NewReplicaSetAvailable")
+		var allowed atomic.Bool
+		server.Deny = func(words string) bool { return !allowed.Load() && strings.HasPrefix(words, "list deployments") }
+		p := testProviderOn(t, server.Config)
+		ctx, target := start(t, p)
+		target.Scope = resource.QueryScope{{Dimension: "namespace", Match: "any"}, {Dimension: "name", Match: "any"}}
+		target.Representation = healthFormat.ID
+		out := &page{}
+		follow(t, p, ctx, target, out)
+		out.until(t, `"state":"denied"`, "health")
+		look := func() map[string]int {
+			server.Requests()
+			one := target
+			one.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+			if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: one}); err != nil {
+				t.Fatal(err)
+			}
+			synctest.Wait()
+			counts, _ := server.Requests()
+			return counts
+		}
+		time.Sleep(time.Hour)
+		if counts := look(); counts["list deployments"] != 1 {
+			t.Errorf("a look asked %v", counts)
+		}
+		allowed.Store(true)
+		time.Sleep(time.Minute)
+		if !strings.Contains(out.says("health"), "denied") {
+			t.Error("it was asked for by itself")
+		}
+		look()
+		out.until(t, `"word":"ready"`, "health")
+		if counts := look(); counts["list deployments"] != 0 {
+			t.Errorf("a health that is known was asked for again: %v", counts)
+		}
+	})
+}
+
 func TestAnAutoscalerCanGoDownToNothing(t *testing.T) {
 	_, page := openPage(t, liveFormat.ID, oneDeployment, func(s *kubetest.Server) {
 		workload{s}.deployment("checkout", 1, 1, 0, 0, "NewReplicaSetAvailable")

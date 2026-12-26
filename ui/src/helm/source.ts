@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { oldestRead } from './live';
 import { runOf } from './operations';
 import { OLD_AFTER } from './record';
-import { follows, inNamespaces, once, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
+import { follows, inNamespaces, once, oneIn, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
 import { isBroken, readingOf, type Snapshot } from './snapshot';
 import { denied, known, unknown, type Asked, type Connection, type Known, type ReleaseRow, valueOf } from './views/facts';
 
@@ -218,6 +218,15 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
     refresh: binding ? refresh : undefined,
     refreshing: asking || (snapshot.rows.length > 0 && state.phase === 'loading'),
   };
+}
+
+/** Has a health that was refused asked for again: when the list is opened, and at a press. The backend knows by a read of one such release that somebody looks. Undefined: nothing is refused. */
+export function useRefused(binding: ReleaseBinding | undefined, rows: readonly ReleaseRow[]): (() => void) | undefined {
+  const refused = rows.find(({ health }) => health.state === 'denied'), key = JSON.stringify(binding) ?? '';
+  const [asked, ask] = useState<{ readonly key: string; readonly of: ReleaseBinding }>();
+  if (binding && refused && asked?.key !== key) ask({ key, of: once(oneIn(binding, refused)) });
+  const { refresh } = useBinding(asked?.key === key ? asked.of : undefined);
+  return refused && (() => { void refresh().catch(() => undefined); });
 }
 
 /** One press of Refresh: whether it is on its way, and whether the host refused it. */
