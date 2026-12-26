@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/nodewait"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -270,6 +271,9 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 	}
 	var uid string // of the created Pod, when the server's answer says it
 	left := shellRecord{Connection: connection, Namespace: namespace, Name: debugPodName, Node: nodeName, Machine: machineID(), PID: os.Getpid(), Created: time.Now().UTC()}
+	if ctx.Connection != nil {
+		left.Context, _ = connid.ContextFromData(ctx.Connection.Data) // without it the command names none
+	}
 	record := func() {
 		if err := recordShell(left); err != nil {
 			log.Warnw(baseCtx, "node debug pod was not recorded", diag.ClassifyError(err, false).LogFields()...)
@@ -302,24 +306,24 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 				delErr = removeLost(generation, remove, func() {
 					alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
 					defer cancel()
-					mayStay(alertCtx, left)
+					mayStay(alertCtx, left, "Node shell Pod may be left on node "+nodeName)
 				})
 			}
-			if lost && apierrors.IsForbidden(delErr) {
-				alertCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
-				_ = stays(alertCtx, left, delErr)
+			if lost {
+				lastCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
+				switch {
+				case apierrors.IsForbidden(delErr):
+					_ = stays(lastCtx, left, delErr)
+				case delErr == nil:
+					delErr = gone(lastCtx, debugPodName)
+				case time.Since(left.Created) >= lostRecordFor:
+					delErr = removeLeft(lastCtx, detached, left)
+				}
 				cancel()
 			}
 			class := diag.ClassifyError(delErr, false)
 			span.AddEvent("debug_pod_cleanup", trace.WithAttributes(class.SpanAttrs()...))
 			switch {
-			case lost && (delErr == nil || apierrors.IsNotFound(delErr) && time.Since(left.Created) >= lostRecordFor):
-				goneCtx, cancel := context.WithTimeout(context.WithoutCancel(leased), 30*time.Second)
-				if err := gone(goneCtx, debugPodName); err != nil {
-					log.Warnw(baseCtx, "node debug pod record was not removed", diag.ClassifyError(err, false).LogFields()...)
-				}
-				cancel()
-				delErr = nil
 			case delErr == nil:
 				log.Debugw(baseCtx, "node debug pod deleted", "resource_id", debugPodName)
 				forget()
@@ -345,7 +349,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 				_ = tell("Removed · " + debugPodName)
 				return
 			case errors.Is(delErr, errPodUnseen):
-				_ = tell("Not known whether a Pod is left on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName))
+				_ = tell("Not known whether a Pod is left on " + nodeName + " · remove it with: " + left.removal())
 				return
 			case lost && !apierrors.IsForbidden(delErr):
 				_ = tell("Omniview removes it if it appears.")
@@ -353,7 +357,7 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 			case delErr == nil:
 				return
 			}
-			said := "Privileged Pod left running on " + nodeName + " · remove it with: " + removalCommand(namespace, debugPodName)
+			said := "Privileged Pod left running on " + nodeName + " · remove it with: " + left.removal()
 			if tell(said) != nil { // the terminal is closed: the end of the session tells it
 				result, leftBehind = &exec.ExecError{Err: errors.New(said), Title: "Pod left running", Message: said}, true
 			}
@@ -442,18 +446,24 @@ func runNodeShell(generation context.Context, ctx *types.PluginContext, native *
 const nodeShellUnused = 5 * time.Minute
 
 // nodeShellMark is the file on the node with which the shell says that it is there. The exec has no other way to the process of the Pod
-// that needs no further right, and both see the node's files.
-func nodeShellMark(pod string) string { return "/run/" + pod }
+// that needs no further right. Both see the node's processes, and so its files, in whatever namespace of files the runtime put them.
+func nodeShellMark(pod string) string { return "/proc/1/root/run/" + pod }
 
-// nodeShellWaits is what the Pod runs until its shell comes.
+// nodeShellWaits is what the Pod runs until its shell comes. It tries first whether the mark can be written: where it cannot, as on a
+// node whose /run is read-only, it does not wait and does not end itself.
 func nodeShellWaits(mark string, seconds int) string {
-	return fmt.Sprintf("for ((i = 0; i < %d; i++)); do [ -e '%s' ] && rm -f '%s' && exec /bin/bash; sleep 1; done", seconds, mark, mark)
+	return fmt.Sprintf(`PATH=/usr/sbin:/usr/bin:/sbin:/bin:$PATH # these run on the node, whose PATH is not the image's
+{ true > '%[1]s.try' && rm -f '%[1]s.try'; } 2>/dev/null || exec /bin/bash
+for ((i = 0; i < %[2]d; i++)); do
+	[ -e '%[1]s' ] && rm -f '%[1]s' && exec /bin/bash
+	sleep 1
+done`, mark, seconds)
 }
 
-// nodeShellArgv is a Pod shell that says first that it is there. One that cannot is not opened, as its Pod would end under it.
+// nodeShellArgv is a Pod shell that says first that it is there. It opens also where it cannot.
 func nodeShellArgv(mark string) []string {
 	argv := podShellArgv(nil, true)
-	argv[2] = ": > '" + mark + "' || exit 1\n" + argv[2]
+	argv[2] = "{ true > '" + mark + "'; } 2>/dev/null\n" + argv[2]
 	return argv
 }
 

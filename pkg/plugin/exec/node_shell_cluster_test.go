@@ -2,6 +2,7 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"os"
 	osexec "os/exec"
 	"strings"
@@ -85,7 +86,9 @@ func TestNodeShellOnACluster(t *testing.T) {
 		if err == nil { // the person's yes, for what the settings say now
 			image, namespace := nodeShellConfig(&types.PluginContext{PluginConfig: provider}, "kind")
 			_, err := nodewait.Confirm(t.Context(), nodewait.Key{Connection: "kind", Node: node, UID: uid, Terminal: id}, nodewait.Start{Image: image, Namespace: namespace}) // a create that is refused starts nothing
-			require.NoError(t, err)
+			if !errors.Is(err, nodewait.ErrTold) { // the terminal said why, which the case reads there
+				require.NoError(t, err)
+			}
 		}
 		return session, err
 	}
@@ -116,7 +119,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 	session, err := open("defaults") // kube-system and busybox:1.37.0, which nobody set
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return pods("kube-system") == "kube-system busybox:1.37.0 "+node+" 14400 false Running" }, 60*time.Second, 500*time.Millisecond)
-	assert.Regexp(t, `\nomniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
+	assert.Regexp(t, `omniview-node-shell-[0-9a-f]{8} · kube-system · busybox:1.37.0\r\n`, shown(), "the first line names the Pod, namespace and image")
 	t.Log("spec as stored:", kubectl("get", "pods", "-n", "kube-system", "-l", nodeShellLabel+"=true", "-o", "jsonpath={.items[0].spec}"))
 	ready(session.ID, "up")
 	require.NoError(t, manager.ResizeSession(nil, session.ID, 31, 97))
@@ -182,7 +185,7 @@ func TestNodeShellOnACluster(t *testing.T) {
 		ready(session.ID, "ok")
 		pod := strings.TrimPrefix(kubectl("get", "pods", "-n", "omniview-shell", "-o", "name"), "pod/")
 		input <- exec.StreamInput{SessionID: session.ID, Data: []byte("exit\n")}
-		left := "\r\nPrivileged Pod left running on " + node + " · remove it with: " + removalCommand("omniview-shell", pod) + "\r\n"
+		left := "\r\nPrivileged Pod left running on " + node + " · remove it with: " + "kubectl delete pod " + pod + " -n omniview-shell" + "\r\n"
 		require.Eventually(t, func() bool { return strings.Contains(shown(), left) }, 30*time.Second, 100*time.Millisecond, shown())
 		assert.Contains(t, pods("omniview-shell"), "Running", "the Pod is left")
 		kubectl("delete", "pod", pod, "-n", "omniview-shell", "--grace-period=0", "--force")

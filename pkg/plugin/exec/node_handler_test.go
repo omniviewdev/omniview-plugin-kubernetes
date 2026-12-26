@@ -221,7 +221,7 @@ func TestRunNodeShellCreatesTheHardenedPodAndDeletesItWhenTheStartFails(t *testi
 				"terminationMessagePolicy": "FallbackToLogsOnError",
 				"command": ["nsenter", "-t", "1", "-m", "-u", "-i", "-n", "-p", "--", "/bin/bash", "-c", WAITS],
 				"securityContext": {"privileged": true}, "resources": {}}]},
-		"status": {}}`, "NAME", sent.Name, 1), "WAITS", strconv.Quote(nodeShellWaits("/run/"+sent.Name, 300)), 1), string(body))
+		"status": {}}`, "NAME", sent.Name, 1), "WAITS", strconv.Quote(nodeShellWaits(nodeShellMark(sent.Name), 300)), 1), string(body))
 	assert.Equal(t, []string{"delete omniview-shell", "create omniview-shell", "delete omniview-shell"}, changes(kube)) // the ended Pod, then this shell's own
 	assert.ElementsMatch(t, []string{running, elsewhere}, podNames(t, kube))
 	assert.Equal(t, []error{nil, nil}, done, "a delete ran on a context that was already done")
@@ -931,10 +931,14 @@ func TestTheShellMarksItsPodSoThatItDoesNotEnd(t *testing.T) {
 		t.Skip("no bash")
 	}
 	mark := filepath.Join(t.TempDir(), "mark")
-	waits := func() *osexec.Cmd {
-		return osexec.Command("bash", "-c", strings.Replace(nodeShellWaits(mark, 1), "exec /bin/bash", "echo stays", 1))
+	bash, err := osexec.LookPath("bash")
+	require.NoError(t, err)
+	waits := func(mark string) *osexec.Cmd {
+		run := osexec.Command(bash, "-c", strings.ReplaceAll(nodeShellWaits(mark, 1), "exec /bin/bash", "exec echo stays"))
+		run.Env = []string{"PATH=/of/the/image"}
+		return run
 	}
-	out, err := waits().CombinedOutput()
+	out, err := waits(mark).CombinedOutput()
 	require.NoError(t, err)
 	assert.Empty(t, string(out), "nobody came")
 
@@ -943,16 +947,21 @@ func TestTheShellMarksItsPodSoThatItDoesNotEnd(t *testing.T) {
 	out, err = osexec.Command(argv[0], argv[1:]...).CombinedOutput()
 	require.NoError(t, err)
 	assert.Equal(t, "opened\n", string(out))
-	out, err = waits().CombinedOutput()
+	out, err = waits(mark).CombinedOutput()
 	require.NoError(t, err)
 	assert.Equal(t, "stays\n", string(out))
 	assert.NoFileExists(t, mark)
 
-	argv = nodeShellArgv(filepath.Join(t.TempDir(), "no folder", "mark"))
+	// A node that lets nobody write there has its shell as before, and the Pod does not end itself.
+	nowhere := filepath.Join(t.TempDir(), "no folder", "mark")
+	argv = nodeShellArgv(nowhere)
 	argv[2] = strings.Replace(argv[2], podShellScript, "echo opened", 1)
 	out, err = osexec.Command(argv[0], argv[1:]...).CombinedOutput()
-	assert.Error(t, err, "a shell that cannot say that it is there would be ended under the person's hands")
-	assert.NotContains(t, string(out), "opened")
+	require.NoError(t, err)
+	assert.Equal(t, "opened\n", string(out))
+	out, err = waits(nowhere).CombinedOutput()
+	require.NoError(t, err)
+	assert.Equal(t, "stays\n", string(out))
 }
 
 // A server that gave up on its store answers 500, and the store can still take the Pod after that.
@@ -1015,7 +1024,7 @@ func TestALostPodThatMayNotBeDeletedIsCalledLeftOnceItIsThere(t *testing.T) {
 			FinishNodeShells(t.Context())
 			require.Len(t, said.alerts, 1)
 			assert.Equal(t, map[bool]string{false: "Node shell Pod may be left on node worker-1", true: "Privileged Pod left on node worker-1"}[comes], said.alerts[0].Presentation.Title)
-			assert.Len(t, recordedNames(t), 1)
+			assert.Len(t, recordedNames(t), map[bool]int{false: 0, true: 1}[comes], "one that never came is no Pod to remember")
 		})
 	}
 }
