@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/health"
 )
@@ -45,6 +47,10 @@ type Pod struct {
 	Health                               health.Verdict
 	Restarts                             int64
 	Cause                                *health.Cause
+	// Requests and Limits are what bounds all of it, in cores and bytes, and empty where not every container says it.
+	Requests, Limits map[string]float64
+
+	object *unstructured.Unstructured
 }
 
 // writeTemplate names the stored revision whose Pod template this is. Zero: nobody can say.
@@ -80,6 +86,11 @@ func (p *Pods) fields() map[string]any {
 			cause := causeFields(*pod.Cause)
 			delete(cause, "pod")
 			fields["cause"] = cause
+		}
+		for name, amounts := range map[string]map[string]float64{"requests": pod.Requests, "limits": pod.Limits} {
+			if len(amounts) != 0 {
+				fields[name] = amountFields(amounts)
+			}
 		}
 		writeTemplate(fields, p.template)
 		items[i] = fields
@@ -157,7 +168,7 @@ func (o *LiveObject) explain(b *board) {
 			pods.Ended++
 			return
 		}
-		pod := Pod{Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), ReplicaSet: set, Node: textAt(s.object.Object, "spec", "nodeName")}
+		pod := Pod{Name: s.object.GetName(), UID: string(s.object.GetUID()), Created: created(s), ReplicaSet: set, Node: textAt(s.object.Object, "spec", "nodeName"), object: s.object}
 		pod.Health, _ = health.Of(s.object)
 		pod.Restarts = health.Restarts(s.object)
 		if cause, down := health.CauseOf(s.object); down {
@@ -214,7 +225,11 @@ func (o *LiveObject) explain(b *board) {
 		o.Health = &verdict
 	}
 	slices.SortStableFunc(pods.Items, func(a, b Pod) int { return podRank(a) - podRank(b) })
-	pods.Items = pods.Items[:min(len(pods.Items), maxPods)]
+	pods.Items = slices.Clone(pods.Items[:min(len(pods.Items), maxPods)])
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		pod.Requests, pod.Limits, pod.object = boundsOf(pod.object.Object, "requests"), boundsOf(pod.object.Object, "limits"), nil
+	}
 	o.Pods = pods
 }
 
