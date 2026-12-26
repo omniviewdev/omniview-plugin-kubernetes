@@ -3340,7 +3340,8 @@ describe('an upgrade and an install', () => {
       const { uninstalled } = installed, copied = { ...uninstalled, options: { ...uninstalled.options, copyOf: { connection: 'stage', namespace: 'pay', name: 'shop' } } };
       const { opened } = await follow(copied);
       await press('Install again…');
-      expect(opened.at(-1)).toMatchObject({ page: 'helm-copy', params: { again: uninstalled.metadata.name, fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop', copy: 'Copy shop' } });
+      expect(opened.at(-1)).toMatchObject({ page: 'helm-copy', params: { again: uninstalled.metadata.name, fromCluster: 'stage', fromNamespace: 'pay', fromName: 'shop' } });
+      expect(opened.at(-1)?.params).not.toHaveProperty('copy');
       cleanup();
       const plain = await follow(uninstalled);
       await press('Install again…');
