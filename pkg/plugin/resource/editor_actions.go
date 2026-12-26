@@ -142,6 +142,7 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			addProtocol(sdkaction.Descriptor{
 				ID: certManagerApprovalAction, Label: "Update approval", Icon: "clipboard-check",
 				Group: "access", Order: 60, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
+				Presentation: &sdkaction.Presentation{Agent: ptr.To(false)},
 				Confirmation: &sdkaction.Confirmation{
 					Title:   "Decide certificate request {name}?",
 					Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",

@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -12,6 +13,8 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
+	"slices"
 	"testing"
 )
 
@@ -56,6 +59,14 @@ func TestApprovingACertificateRequestIsNotTheWorkflowThatRenews(t *testing.T) {
 		_, err := editorAction(context.Background(), client, binding, resourcev2.ActionRequest{Action: action, Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{ID: "tls-1", Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: "team"}}}}, Input: editorTestValue(t, map[string]any{"operation": "approve", "resourceVersion": "7"})})
 		return err
 	}
+
+	// The host asks about it in its own window for a person only where it is access and no agent's: both are read, hidden or not.
+	declared := editorActionDescriptors(binding)
+	at := slices.IndexFunc(declared, func(d sdkaction.Descriptor) bool { return d.ID == "kubernetes.cert-manager-approval.v1" })
+	require.GreaterOrEqual(t, at, 0)
+	require.Equal(t, "access", declared[at].Group)
+	require.NotNil(t, declared[at].Presentation)
+	require.Equal(t, ptr.To(false), declared[at].Presentation.Agent)
 
 	require.ErrorContains(t, ask("kubernetes.cert-manager.v1"), "Unsupported")
 	require.NoError(t, ask("kubernetes.cert-manager-approval.v1"))
