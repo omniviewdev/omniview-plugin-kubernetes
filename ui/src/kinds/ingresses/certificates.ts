@@ -35,22 +35,21 @@ function certificateCell({ record: { body } }: HostRecord, now: number): Cell {
   const word = certificateState(body) ?? 'Unknown';
   const role = statusOf(word)?.role;
   const notAfter = expiryOf(body);
-  if (notAfter === undefined) {
-    return statusCell({ word, role }, NO_STATE);
+  const notBefore = beginOf(body);
+  const validity = notAfter === undefined ? undefined : validityOf(notBefore, notAfter, now);
+  if (validity?.state === 'expired') {
+    return statusCell({ word: validityLine(validity, notBefore, now), role: 'error' }, NO_STATE);
   }
 
-  const notBefore = beginOf(body);
-  const validity = validityOf(notBefore, notAfter, now);
-  const days = validityLine(validity, notBefore, now);
-  if (validity.state === 'expired') {
-    return statusCell({ word: days, role: 'error' }, NO_STATE);
+  // The card has no room for a state and days: only a ready certificate, whose mark says so, or one that is over says its days.
+  if (validity === undefined || word !== 'Ready') {
+    return statusCell({ word: word === 'NotReady' ? 'Not ready' : word, role }, NO_STATE);
   }
 
   // It is due when cert-manager would have renewed it, which for a short-lived certificate is days before its end; where no renewal is stated, when it is nearly over.
   const renewal = statusTime(body, 'renewalTime');
   const due = renewal === undefined ? validity.state === 'expiring' : now >= renewal;
-  // The mark already says that it is ready, and the card has no room for both.
-  return statusCell({ word: word === 'Ready' ? days : `${word} · ${days}`, role: due && role !== 'error' ? 'attention' : role }, NO_STATE);
+  return statusCell({ word: validityLine(validity, notBefore, now), role: due ? 'attention' : role }, NO_STATE);
 }
 
 export function useIngressCertificates({ pluginID, shown, resolve, onRefresh }: KindSectionsInput): KindSections {

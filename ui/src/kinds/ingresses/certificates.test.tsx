@@ -64,8 +64,9 @@ describe("an Ingress's certificates", () => {
     // Over is over, whatever cert-manager last said of it.
     ['2027-02-20T12:00:00Z', 'True', 'Expired 8 days ago', 'error'],
     ['2027-02-20T12:00:00Z', 'False', 'Expired 8 days ago', 'error'],
-    ['2027-06-01T12:00:00Z', 'False', 'NotReady · Expires in 3 months', 'error'],
-  ])('says the days of the Certificate that writes the Secret, and its state where it is not ready (ends %s, Ready %s)', (notAfter, status, word, role) => {
+    // A state and days do not fit the card: one that is not ready says only its state.
+    ['2027-06-01T12:00:00Z', 'False', 'Not ready', 'error'],
+  ])('says the days of the ready or expired Certificate that writes the Secret, else its state (ends %s, Ready %s)', (notAfter, status, word, role) => {
     host.records = [certificate('other-tls', ready('2027-03-02T00:00:00Z')), certificate('web-tls', ready(notAfter, status))];
 
     const [first, second] = rows()!;
@@ -73,6 +74,12 @@ describe("an Ingress's certificates", () => {
     expect(first!.title).toMatchObject({ kind: 'ref', text: 'web-tls' });
     // The controller's own certificate has no Secret to name.
     expect(second!.meta).toBeUndefined();
+  });
+
+  it('says only that it is being issued, though the old certificate has days left', () => {
+    host.records = [certificate('web-tls', { ...ready('2027-06-01T12:00:00Z', 'False'), conditions: [{ type: 'Ready', status: 'False' }, { type: 'Issuing', status: 'True' }] })];
+
+    expect(rows()![0]!.meta).toEqual({ kind: 'status', label: 'Issuing', role: 'progress' });
   });
 
   it.each([
