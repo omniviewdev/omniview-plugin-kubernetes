@@ -1,74 +1,17 @@
-import type { Cell, StatusCell } from '@omniviewdev/kit';
+import type { Cell } from '@omniviewdev/kit';
 import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableColumn, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
+import { attentionSection, type AttentionShown } from '../attention/section';
 import type { ClusterPlacement } from '../extensions/connection';
 import { utcStamp } from '../kinds/detail/text';
 import { none } from '../kinds/display';
 
-import type { Attention, AttentionRow, ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
+import type { ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
 import type { WarningRow, Warnings } from './warnings';
 
 // The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's sections, all in the
 // main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width, the Pods by state and the recent warnings. What the page says is the model's; the rows are cells of the vocabulary
 // `omniview.cell/v1`, which the host checks and draws. The header has no command of its own (the page owns Refresh), and no operation.
-
-// --- Needs attention ----------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** What comes before a row's title: the severity, as the glyph of its role beside its word (the kit's error and warning glyphs). */
-const leadCell = ({ severity }: AttentionRow): StatusCell => (severity === 'error' ? { kind: 'status', label: 'Error', role: 'error' } : { kind: 'status', label: 'Attention', role: 'attention' });
-
-/** The section is this many rows of two lines, whatever it has to say, so that nothing below it moves while the reads answer and rows come and go. */
-const PLACES = 4;
-/** An empty line: a row without a detail is one line high. */
-const BLANK = '\u00a0';
-
-/**
- * A fact that is not current says so: the age of its last read is the row's trailing value, kept current by the host's one age clock, and the instant is in the row's tip. What the model says of the objects stays the line under the title.
- */
-const listRow = (row: AttentionRow): DetailListRow => {
-  const { id, detail, to } = row;
-  const stale = detail?.stale;
-  const read = stale?.at;
-  return {
-    id,
-    lead: leadCell(row),
-    title: { kind: 'text', text: row.title },
-    detail: detail === undefined || detail.text === '' ? BLANK : detail.text,
-    ...(stale === undefined ? {} : { meta: read === undefined ? none('Read at an unknown time') : ({ kind: 'age', at: read } satisfies Cell) }),
-    ...(stale === undefined ? {} : { tip: read === undefined ? 'Not current: last read at an unknown time' : `Not current: last read ${utcStamp(read) ?? ''}` }),
-    ...(to === undefined ? {} : { to }),
-  };
-};
-
-/** The one row of a section with nothing to list. */
-const QUIET_ROWS: Readonly<Record<NonNullable<Attention['quiet']>, DetailListRow>> = {
-  none: { id: 'quiet', lead: { kind: 'status', label: 'Healthy', role: 'healthy' }, title: { kind: 'text', text: 'Nothing needs attention' }, detail: 'Everything that was read is as it should be.' },
-  reading: { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Looking for problems' }, detail: 'The cluster is still being read.' },
-  'so-far': { id: 'quiet', lead: { kind: 'status', label: 'Reading', role: 'progress' }, title: { kind: 'text', text: 'Nothing needs attention so far' }, detail: 'Part of the cluster is not read yet.' },
-};
-
-/** Whether the person asked for the rows past the places, and how they ask. */
-export type AttentionShown = { readonly all: boolean; readonly toggle: () => void };
-
-function attentionSection({ rows, count, retry, quiet }: Attention, { all, toggle }: AttentionShown): DetailListSection {
-  const said = quiet === undefined ? rows.map(listRow) : [QUIET_ROWS[quiet]];
-  const more = said.length > PLACES;
-  // One action fits the heading. A read that failed is asked again by the page's Refresh too.
-  const action = more
-    ? { label: all ? 'Show fewer' : `Show all ${said.length.toLocaleString('en-US')}`, onSelect: toggle }
-    : retry === undefined ? undefined : { label: 'Retry', icon: 'refresh' as const, onSelect: retry };
-  const blank = Array.from({ length: Math.max(0, PLACES - said.length) }, (_, at): DetailListRow => ({ id: `blank-${String(at)}`, title: { kind: 'text', text: BLANK }, detail: BLANK }));
-  return {
-    id: 'attention',
-    kind: 'list',
-    title: 'Needs attention',
-    placement: 'main',
-    priority: 10,
-    ...(count === undefined ? {} : { count }),
-    ...(action === undefined ? {} : { action }),
-    rows: more && !all ? said.slice(0, PLACES) : [...said, ...blank],
-  };
-}
 
 // --- Workloads ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -178,7 +121,7 @@ export function overviewView(
   shown: AttentionShown = { all: false, toggle: () => undefined },
 ): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
-    attentionSection(attention, shown),
+    attentionSection(attention, shown, 10),
     cluster.length === 0 ? undefined : clusterSection(cluster),
     workloads === undefined ? undefined : workloadsSection(workloads),
     podStates.length === 0 ? undefined : podStatesSection(podStates),

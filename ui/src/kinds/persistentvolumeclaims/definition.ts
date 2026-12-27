@@ -57,7 +57,7 @@ const filters = resourceFilters(
       paths: ['/spec/storageClassName'],
       read: ({ storageClass }) => storageClass,
     },
-    problemFilter<PersistentVolumeClaimRow>(claimRule, ['/metadata/deletionTimestamp', '/status/phase', '/metadata/creationTimestamp']),
+    problemFilter<PersistentVolumeClaimRow>(claimRule, ['/metadata/deletionTimestamp', '/status/phase']),
   ],
   {
     legacy: {

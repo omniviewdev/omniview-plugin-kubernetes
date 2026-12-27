@@ -2,6 +2,7 @@ import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@om
 import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runtime/ui/v2';
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
+import { useAttentionRead } from '../attention/useAttention';
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
@@ -16,21 +17,20 @@ import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
 import { settled, useKindRows, type KindView } from '../kinds/useKindRows';
+import { daemonSetRule, jobRule, podRule, workloadRule, type Rule } from '../kinds/verdicts';
 import { useClusterUsage } from '../metrics/cluster';
 import { CURRENT_WORDS, readWhen, UNREAD } from '../metrics/words';
-import { ALL_NAMESPACES, scopeKey } from '../sidebar/scope';
+import { ALL_NAMESPACES, namespacesOf, scopeKey } from '../sidebar/scope';
 import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 
-import { claimRule, daemonSetRule, jobRule, nodeRule, podRule, workloadRule, type Rule } from '../kinds/verdicts';
-import { failingOf, nextStuck, observe, type KindWords, type Observation } from './assess';
 import { readFacts } from './facts';
 import { datedVersion, forget, keep, leave, loginOf, notAfter, recall, subscribe } from './held';
 import { NOT_READ_YET, overviewModel, type ClusterRow } from './model';
+import { failingOf, observe, type KindWords, type Observation } from './observation';
 import { podStatesOf, stateCounts } from './podStates';
 import { pageState } from './state';
-import { useNow } from './useNow';
-import { overviewView } from './view';
 import { useForgetWhenStopped } from './useForgetWhenStopped';
+import { overviewView } from './view';
 import { NO_WARNINGS, useRecentWarnings, type Warnings } from './warnings';
 import { WhileOnSection } from './WhileOnSection';
 
@@ -123,12 +123,12 @@ function useArrived(key: string, value: unknown): boolean {
  * is said to be not read yet, never as a part of itself, and a refusal takes all back.
  */
 function useObservation<TRow extends KindRow, X>(
-  kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, now: number, { connection, login, unanswered, deaf, waiting }: Of, scope: string, summary: (rows: readonly TRow[]) => X,
+  kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, { connection, login, unanswered, deaf, waiting }: Of, scope: string, summary: (rows: readonly TRow[]) => X,
 ): Said<X> {
   const { rows } = view;
-  const failing = useMemo(() => failingOf(rows, rule, now), [rows, rule, now]);
+  const failing = useMemo(() => failingOf(rows, rule), [rows, rule]);
   const extra = useMemo(() => summary(rows), [rows, summary]);
-  const observed = observe(kind, view, rule, now, failing);
+  const observed = observe(kind, view, rule, failing);
   const { loaded } = observed;
   const arrived = useArrived(connection === '' ? '' : `${connection}\n${login}`, rows);
   const whole = observed.problem === undefined && observed.complete && arrived;
@@ -235,7 +235,7 @@ function useLastWarnings(warnings: Warnings, { connection, login, unanswered, de
   return !deaf ? warnings : { title: warnings.title, rows: [], note: 'Warnings were not read yet.', retry: undefined };
 }
 
-export function useOverviewPage({ plugin, route, scope: selection }: ContextV1): DetailPageViewV1 {
+export function useOverviewPage({ plugin, route, scope: selection, findings }: ContextV1): DetailPageViewV1 {
   const connection = useChosenConnection(plugin, route.connection);
   const connectionID = connection.chosen?.id;
   const readiness = useConnectionReadiness({ pluginID: plugin, connectionID: connectionID ?? '', enabled: connectionID !== undefined });
@@ -262,8 +262,6 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   // The facts of a connection are read for one that is connected: a stopped connection has none to say, and a read of them never starts it.
   const metadata = useConnectionMetadata({ pluginID: plugin, connectionID, enabled: connected });
 
-  // A claim is failing when it has waited long enough, and nothing in the data says when that is: the page looks again at the instant the first one that waits will have.
-  const now = useNow((at) => nextStuck(claims.rows, at));
   // What is held of a kind is of its connection and login, and of the namespaces chosen where it lives in one.
   const chosen = scopeKey(narrowed ?? ALL_NAMESPACES);
   const views = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, namespaces];
@@ -309,20 +307,22 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
   const [retrying, setRetrying] = useState<string>();
   const of = { connection: connectionID ?? '', login: loginOf(connection.chosen), unanswered, deaf, waiting: unanswered && !answered && !deaf };
   useForgetWhenStopped(connectionID, phase);
-  const podsSaid = useObservation(podDefinition, pods, podRule, now, of, chosen, stateCounts);
-  const nodesSaid = useObservation(nodeDefinition, nodes, nodeRule, now, of, '', readyOf);
+  const podsSaid = useObservation(podDefinition, pods, podRule, of, chosen, stateCounts);
+  const nodesSaid = useObservation(nodeDefinition, nodes, undefined, of, '', readyOf);
   const inputs = {
     pods: podsSaid,
-    deployments: useObservation(deploymentDefinition, deployments, workloadRule, now, of, chosen, nothingElse),
-    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, now, of, chosen, nothingElse),
-    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, now, of, chosen, nothingElse),
-    jobs: useObservation(jobDefinition, jobs, jobRule, now, of, chosen, nothingElse),
-    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, now, of, chosen, nothingElse),
-    claims: useObservation(persistentVolumeClaimDefinition, claims, claimRule, now, of, chosen, nothingElse),
+    deployments: useObservation(deploymentDefinition, deployments, workloadRule, of, chosen, nothingElse),
+    statefulSets: useObservation(statefulSetDefinition, statefulSets, workloadRule, of, chosen, nothingElse),
+    daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, of, chosen, nothingElse),
+    jobs: useObservation(jobDefinition, jobs, jobRule, of, chosen, nothingElse),
+    cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, of, chosen, nothingElse),
+    claims: useObservation(persistentVolumeClaimDefinition, claims, undefined, of, chosen, nothingElse),
     nodes: nodesSaid,
-    namespaces: useObservation(namespaceDefinition, namespaces, undefined, now, of, '', nothingElse),
+    namespaces: useObservation(namespaceDefinition, namespaces, undefined, of, '', nothingElse),
   };
   const nodesReady = nodesSaid.extra;
+  // What needs attention is what the checks found in the namespaces chosen, and on the objects that are in none, which a choice does not narrow.
+  const attention = useAttentionRead(findings, connected ? connectionID : undefined, namespacesOf(narrowed ?? ALL_NAMESPACES), true);
   const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes, of);
   // A read that holds rows of a silent server says when it last answered.
   const heard = views.filter(silent).map((view) => Date.parse(view.asOf ?? '')).filter((at) => !Number.isNaN(at));
@@ -398,7 +398,7 @@ export function useOverviewPage({ plugin, route, scope: selection }: ContextV1):
     state,
     view: state.kind === 'ready'
       ? {
-          ...overviewView(overviewModel({ ...inputs, nodesReady, usage: usage.rows, podStates, warnings, facts: readFacts(metadata), unanswered, asOf }), placement, {
+          ...overviewView(overviewModel({ ...inputs, nodesReady, findings: attention, usage: usage.rows, podStates, warnings, facts: readFacts(metadata), unanswered, asOf }), placement, {
             all: allOf === connectionID,
             toggle: () => {
               setAllOf((held) => (held === connectionID ? undefined : connectionID));

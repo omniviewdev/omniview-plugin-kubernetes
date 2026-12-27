@@ -1,0 +1,62 @@
+import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { checked, finding, findingsHost, unchecked } from '../../attention/testing';
+import { valueText } from '../detail/testing';
+import { hostRecord } from '../testing';
+
+import { useNamespaceSections } from './useNamespaceSections';
+
+// What needs attention on a Namespace's page: the findings of the plugin's checks in that namespace, as the Overview says them.
+
+vi.mock('./useNamespaceSummary', () => ({ useNamespaceSummary: () => ({ read: { kind: 'loading' }, retry: () => undefined }), namespaceReadAt: () => undefined }));
+
+afterEach(cleanup);
+
+const SHOP = hostRecord({ metadata: { name: 'shop' }, status: { phase: 'Active' } }, 'shop', 'k8s:/namespaces');
+const NAME = SHOP.record.reference.address.id;
+
+function mount(findings: ReturnType<typeof findingsHost>['host'] | undefined) {
+  return renderHook(() => useNamespaceSections({ graph: undefined, findings, pluginID: 'kubernetes', shown: SHOP, record: SHOP, target: undefined }));
+}
+
+const attention = (sections: readonly unknown[]) => (sections as readonly DetailListSection[]).find((section) => section.id === 'attention');
+const lines = (section: DetailListSection | undefined) => section?.rows.filter((row) => !row.id.startsWith('blank-')).map((row) => [valueText(row.title as never), row.detail?.trim()]);
+
+describe('Needs attention on a Namespace page', () => {
+  it('asks what the checks found in this namespace, and lists it with no namespace on the rows', () => {
+    const host = findingsHost(() => checked({ findings: [finding('api', { members: 3 })] }));
+    const { result } = mount(host.host);
+
+    expect(host.asked).toEqual([{ connection: SHOP.route.connection, scope: { dimension: 'namespace', values: [NAME] } }]);
+    expect(lines(attention(result.current.sections))).toEqual([['A container keeps stopping', 'api']]);
+    expect(attention(result.current.sections)?.rows[0]?.meta).toEqual({ kind: 'text', text: '3' });
+    expect(attention(result.current.sections)?.count).toBe(3);
+  });
+
+  it('says that checks are off, and never that nothing is wrong', () => {
+    const { result } = mount(findingsHost(() => unchecked('off')).host);
+
+    expect(lines(attention(result.current.sections))).toEqual([['Not checked', 'Checks are off']]);
+  });
+
+  it('says Not checked on a host that cannot answer', () => {
+    const { result } = mount(undefined);
+
+    expect(lines(attention(result.current.sections))).toEqual([['Not checked', 'This Omniview does not show findings']]);
+    expect(attention(result.current.sections)?.count).toBeUndefined();
+  });
+
+  it('is there from the first frame and keeps its height as the answer comes and changes', () => {
+    const host = findingsHost(() => ({ state: 'loading' }));
+    const { result } = mount(host.host);
+    const heights = [attention(result.current.sections)?.rows.length];
+    for (const answer of [checked(), checked({ findings: [finding('a'), finding('b')] }), unchecked('off')]) {
+      act(() => { host.set(() => answer); });
+      heights.push(attention(result.current.sections)?.rows.length);
+    }
+
+    expect(heights).toEqual([4, 4, 4, 4]);
+  });
+});

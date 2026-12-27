@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/re
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 
+import { checked, finding, findingsHost, unchecked } from '../attention/testing';
 import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
@@ -22,8 +23,8 @@ import { hostRecord } from '../kinds/testing';
 import { MAX_NAMESPACE_READS } from '../sidebar/scope';
 import { fake, hooks, type FakeRead } from '../sidebar/testing';
 
-import type { WorkloadRow } from './model';
 import { forgetAll } from './held';
+import type { WorkloadRow } from './model';
 import { useOverviewPage } from './useOverviewPage';
 
 // The overview's one data hook (the contribution contract's `usePage` of an overview page): which connection it reads, the nine kinds it reads and the connection's facts, and the state it hands the host. The runtime is
@@ -427,27 +428,6 @@ describe('what the page says of a cluster', () => {
     expect(result.current.source.view?.commands).toBeUndefined();
   });
 
-  it('says what needs attention, in the order of the mock, once the kinds have answered', () => {
-    const { result } = mount();
-    facts();
-    answer(TROUBLE);
-
-    // Four have a place; the others are asked for.
-    expect(titles(result.current)).toHaveLength(4);
-    act(() => {
-      attention(result.current)!.action!.onSelect();
-    });
-    expect(titles(result.current)).toEqual([
-      '1 Pod in CrashLoopBackOff',
-      '1 Job failed',
-      '1 Node not ready',
-      '1 Pod not ready',
-      '1 Deployment partially ready',
-      '1 PersistentVolumeClaim pending',
-    ]);
-    expect(attention(result.current)?.count).toBe(6);
-  });
-
   it('says what runs in it: a row for each kind with its status, its total and what fails', () => {
     const { result } = mount();
     facts();
@@ -475,17 +455,6 @@ describe('what the page says of a cluster', () => {
     expect(clusterRow(result.current, 'api-server')).toBe('https://ABC.gr7.eu-west-1.eks.amazonaws.com');
   });
 
-  it('says nothing needs attention, in the place of the list, when nothing fails and every read is whole', () => {
-    const { result } = mount();
-    facts();
-    answer({
-      [podDefinition.type]: records(podDefinition.type, [pod('web-1', running(true))]),
-      [nodeDefinition.type]: records(nodeDefinition.type, [node('node-1', 'True')]),
-    });
-
-    expect(titles(result.current)).toEqual(['Nothing needs attention']);
-  });
-
   it('says Checking, and does not say everything runs, while only the first page of a kind is here: the first 256 Pods say nothing of the rest', () => {
     const { result } = mount();
     facts();
@@ -509,7 +478,6 @@ describe('what the page says of a cluster', () => {
     facts();
     answer(TROUBLE);
 
-    expect(titles(result.current)).not.toContain('1 Job failed');
     expect(workloads(result.current)?.rows.map((row) => row.id)).not.toContain('jobs');
   });
 
@@ -560,8 +528,9 @@ describe('what the page says of a cluster', () => {
     facts({ ...FACTS, 'kubernetes.unavailable_api_groups': current({ count: 2, groups: [{ groupVersion: 'metrics.k8s.io/v1beta1', reason: 'x' }, { groupVersion: 'apps/v1', reason: 'x' }] }) });
     answer({});
 
-    expect(titles(result.current)).toEqual(['2 API groups are unavailable']);
-    expect(say(attention(result.current)?.rows[0]?.detail)).toBe('metrics.k8s.io/v1beta1, apps/v1');
+    // This host cannot answer for findings, which is said first.
+    expect(titles(result.current)).toEqual(['Not checked', '2 API groups are unavailable']);
+    expect(say(attention(result.current)?.rows[1]?.detail)).toBe('metrics.k8s.io/v1beta1, apps/v1');
   });
 
   it('says what is loading while the connection\'s facts are on their way, and why when they cannot be read at all', () => {
@@ -1144,24 +1113,71 @@ describe('a cluster that stops answering under the open page', () => {
   });
 });
 
-describe('time: a claim that waits turns into a failure with nothing changing in the data', () => {
-  it('lists a claim that has been Pending for more than five minutes when the five minutes pass, and not before', () => {
-    const { result } = mount();
-    facts();
-    answer({ [persistentVolumeClaimDefinition.type]: records(persistentVolumeClaimDefinition.type, [claim('data', 'Pending', 4 * MINUTE)]) });
+describe('Needs attention is what the checks found', () => {
+  const host = (answer: Parameters<typeof findingsHost>[0]) => findingsHost(answer);
+  const open = (findings: ContextV1['findings'], answers: Answers = {}) => {
+    const page = mount({ ...CONTEXT, ...(findings === undefined ? {} : { findings }) });
+    answer(answers);
+    return page;
+  };
+  const lines = (page: DetailPageViewV1) => attention(page)?.rows.filter((row) => !row.id.startsWith('blank-')).map((row) => [say(row.title), row.detail?.trim()]);
 
-    expect(titles(result.current)).toEqual(['Nothing needs attention']);
+  it('lists no claim of its own: one that waits for its first Pod is not on the page', () => {
+    const { result } = open(host(() => checked()).host, { [persistentVolumeClaimDefinition.type]: TROUBLE[persistentVolumeClaimDefinition.type]! });
 
-    act(() => {
-      vi.advanceTimersByTime(MINUTE - 1);
-    });
-    expect(titles(result.current)).toEqual(['Nothing needs attention']);
+    expect(lines(result.current)).toEqual([['Nothing needs attention', 'Everything checked']]);
+  });
 
-    act(() => {
-      vi.advanceTimersByTime(2);
-    });
-    expect(titles(result.current)).toEqual(['1 PersistentVolumeClaim pending']);
-    expect(vi.getTimerCount()).toBe(0);
+  it('lists three Pods of one Deployment as one row that says 3, linked to one of them', () => {
+    const { result } = open(host(() => checked({ findings: [finding('api', { members: 3 })] })).host, TROUBLE);
+
+    expect(lines(result.current)).toEqual([['A container keeps stopping', 'api · shop']]);
+    expect(attention(result.current)?.rows[0]?.meta).toEqual({ kind: 'text', text: '3' });
+    expect(attention(result.current)?.rows[0]?.to).toMatchObject({ resource: { plugin: 'kubernetes', connection: 'kind-a', reference: { address: { type: 'k8s:/pods', id: 'api' } } } });
+    expect(attention(result.current)?.count).toBe(3);
+  });
+
+  it('asks for the namespaces chosen, and for the whole connection for what is in none: a Node that is down is not lost to a choice of namespaces', () => {
+    const node = finding('node-2', { title: 'A Node is not ready', target: { pluginID: 'kubernetes', route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'a1', type: 'k8s:/nodes', scope: [], id: 'node-2' } } } });
+    const findings = host((of) => (of.scope === undefined
+      // The whole connection holds the Pods of other namespaces too, which the choice leaves out.
+      ? unchecked(undefined, [{ type: 'k8s:/nodes', why: 'undecided' }, { type: 'k8s:/pods', why: 'undecided' }], { findings: [node, finding('other')] })
+      : checked({ findings: [finding('api', { severity: 'warning' })] })));
+    const page = mount({ ...CONTEXT, findings: findings.host, scope: [{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }] });
+    answer();
+
+    expect(findings.asked).toEqual([{ connection: 'kind-a', scope: { dimension: 'namespace', values: ['shop'] } }, { connection: 'kind-a' }]);
+    expect(lines(page.result.current)).toEqual([['A Node is not ready', 'node-2'], ['A container keeps stopping', 'api · shop'], ['Nodes partly checked', 'Some objects could not be decided']]);
+  });
+
+  it('says that checks are turned off', () => {
+    const { result } = open(host(() => unchecked('off')).host, TROUBLE);
+
+    expect(lines(result.current)).toEqual([['Not checked', 'Checks are off']]);
+  });
+
+  it('says a type that is denied, beside what was found', () => {
+    const { result } = open(host(() => unchecked(undefined, [{ type: 'k8s:/secrets', why: 'denied' }], { findings: [finding('api')] })).host, {});
+
+    expect(lines(result.current)).toEqual([['A container keeps stopping', 'api · shop'], ['Secrets not checked', 'Access denied']]);
+  });
+
+  it('keeps its height while the answer comes and changes', () => {
+    const findings = host(() => ({ state: 'loading' }));
+    const { result } = open(findings.host);
+    const heights = [attention(result.current)?.rows.length];
+    for (const next of [checked(), checked({ findings: [finding('a'), finding('b')] }), unchecked('off')]) {
+      act(() => { findings.set(() => next); });
+      heights.push(attention(result.current)?.rows.length);
+    }
+
+    expect(heights).toEqual([4, 4, 4, 4]);
+  });
+
+  it('says Not checked, never that nothing is wrong, on a host that cannot answer', () => {
+    const { result } = open(undefined, TROUBLE);
+
+    expect(lines(result.current)).toEqual([['Not checked', 'This Omniview does not show findings']]);
   });
 });
 
@@ -1319,7 +1335,7 @@ describe('the namespaces the host says are chosen', () => {
       expect(fake.reads.every((read) => read.namespaces === undefined)).toBe(true);
     });
 
-    it('keeps the rows of the namespaces chosen: its totals and what needs attention are those of them, and the Nodes and the Namespaces are all of the cluster', () => {
+    it('keeps the rows of the namespaces chosen: its totals are those of them, and the Nodes and the Namespaces are all of the cluster', () => {
       const { result } = mount(within(chosen(...above)));
       facts();
 
@@ -1329,7 +1345,6 @@ describe('the namespaces the host says are chosen', () => {
       });
 
       expect(workloads(result.current)?.rows.map((row) => (row.total.kind === 'text' ? row.total.text : '-'))).toEqual(['4', '2', '0', '0', '1', '0']);
-      expect(titles(result.current)?.[0]).toBe('1 Pod in CrashLoopBackOff');
       expect(clusterRow(result.current, 'namespaces')).toBe('12');
     });
   });

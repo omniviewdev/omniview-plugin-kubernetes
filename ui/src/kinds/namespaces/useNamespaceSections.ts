@@ -1,5 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 
+import { attentionOf } from '../../attention/model';
+import { attentionSection } from '../../attention/section';
+import { useAttentionRead } from '../../attention/useAttention';
 import type { KindSections, KindSectionsInput } from '../definition';
 
 import { namespaceSections } from './sections';
@@ -7,9 +10,26 @@ import { namespaceReadAt, useNamespaceSummary } from './useNamespaceSummary';
 
 const NONE: KindSections = { sections: [] };
 
-/** The sections a Namespace's Overview adds: what it holds, from the backend, kept as `useNamespaceSummary` keeps it. None until the page can name the Namespace's current version. */
-export function useNamespaceSections({ pluginID, record, onRefresh, resolve }: KindSectionsInput): KindSections {
+/** Above the contents (15): the section keeps its height from the first frame, and what grows as it is read stands under it. */
+const ATTENTION = 14;
+
+/**
+ * The sections a Namespace's Overview adds: what needs attention in it (what the plugin's checks found) and what it holds, from the backend, kept as `useNamespaceSummary` keeps it. Needs attention stands as long as the page shows the
+ * Namespace; what it holds is read only while the page can name the Namespace's current version.
+ */
+export function useNamespaceSections({ pluginID, record, shown, findings, onRefresh }: KindSectionsInput): KindSections {
   const { read, retry } = useNamespaceSummary(pluginID, record, onRefresh);
-  const namespace = record?.record.reference.address.id;
-  return useMemo(() => (namespace === undefined ? NONE : { sections: namespaceSections({ read, namespace, retry, resolve }), readAt: namespaceReadAt(read) }), [read, namespace, retry, resolve]);
+  const name = shown?.record.reference.address.id;
+  const current = record !== undefined;
+  const attention = useAttentionRead(findings, shown?.route.connection, name === undefined ? [] : [name]);
+  // The Namespace whose rows of Needs attention the person asked to see all of.
+  const [allOf, setAllOf] = useState<string>();
+  return useMemo(() => {
+    if (name === undefined) {
+      return NONE;
+    }
+
+    const needs = attentionSection(attentionOf(attention), { all: allOf === name, toggle: () => { setAllOf((held) => (held === name ? undefined : name)); } }, ATTENTION);
+    return { sections: [needs, ...(current ? namespaceSections({ read, retry }) : [])], readAt: namespaceReadAt(read) };
+  }, [name, current, attention, allOf, read, retry]);
 }

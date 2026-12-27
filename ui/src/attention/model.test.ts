@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+
+import { attentionOf, type Attention, type AttentionRead, type Unread } from './model';
+import { checked, finding, unchecked } from './testing';
+
+// What Needs attention says of an answer of the host: never "nothing is wrong" where not all was checked.
+
+const of = (read: Partial<AttentionRead>): AttentionRead => ({ supported: true, findings: checked(), ...read });
+const lines = ({ found, said }: Attention) => [...found, ...said].map((row) => [row.title, row.detail?.text ?? '']);
+const onNode = (name: string) => finding(name, { title: 'A Node is not ready', target: { pluginID: 'kubernetes', route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'a1', type: 'k8s:/nodes', scope: [], id: name } } } });
+
+describe('what the host says was not checked', () => {
+  it.each([
+    ['off', 'Not checked', 'Checks are off'],
+    ['no-check', 'Not checked', 'No checks are installed'],
+    ['nothing-checked', 'Not checked', 'No check that is on applies'],
+    ['not-loaded', 'Partly checked', 'A check did not load'],
+    ['left-out', 'Partly listed', 'Too many findings to list'],
+    ['bad-scope', 'Not checked', 'Too many namespaces chosen'],
+    ['not-yet', 'Still checking', 'Results are not in yet'],
+    ['waiting', 'Not checked yet', 'The cluster is still being read'],
+    ['denied', 'Not checked', 'Access denied'],
+    ['unavailable', 'Not checked', 'The cluster could not be read'],
+    ['a-later-word', 'Not checked', 'a-later-word'],
+  ])('of the whole connection, %s, is said in its own words', (why, title, detail) => {
+    expect(lines(attentionOf(of({ findings: unchecked(why) })))).toEqual([[title, detail]]);
+  });
+
+  it.each([
+    ['waiting', 'Secrets not checked yet', 'Not listed yet'],
+    ['not-yet', 'Secrets still being checked', 'Results are not in yet'],
+    ['denied', 'Secrets not checked', 'Access denied'],
+    ['unavailable', 'Secrets not checked', 'Could not be read'],
+    ['unsupported', 'Secrets not checked', 'The host does not follow this type'],
+    ['over-limit', 'Secrets not checked', 'Background read limit reached'],
+    ['incomplete', 'Secrets partly checked', 'Only partly listed'],
+    ['no-body', 'Secrets not checked', 'Content is not read'],
+    ['withheld-labels', 'Secrets not checked', 'Labels are withheld'],
+    ['could-not-judge', 'Secrets not checked', 'The checks could not decide'],
+    ['quarantined', 'Secrets partly checked', 'A check was stopped'],
+    ['undecided', 'Secrets partly checked', 'Some objects could not be decided'],
+    ['a-later-word', 'Secrets not checked', 'a-later-word'],
+  ])('of a type, %s, is said in its own words', (why, title, detail) => {
+    expect(lines(attentionOf(of({ findings: unchecked(undefined, [{ type: 'k8s:/secrets', why }]) })))).toEqual([[title, detail]]);
+  });
+
+  it('says the types of one why in one row, the first two by name', () => {
+    const gaps = ['k8s:/pods', 'k8s:/nodes', 'k8s:cert-manager.io/certificates'].map((type) => ({ type, why: 'denied' }));
+
+    expect(lines(attentionOf(of({ findings: unchecked(undefined, gaps) })))).toEqual([['Pods, Nodes and 1 more not checked', 'Access denied']]);
+  });
+
+  it('does not say a type twice of which the page has a row of its own', () => {
+    const unreadable: readonly Unread[] = [{ type: 'k8s:/pods', denied: true, row: { id: 'pods:unreadable', mark: 'attention', title: 'Pods can\'t be listed' } }];
+
+    expect(lines(attentionOf(of({ findings: unchecked(undefined, [{ type: 'k8s:/pods', why: 'denied' }]) }), { unreadable }))).toEqual([['Pods can\'t be listed', '']]);
+  });
+});
+
+describe('the count, and nothing wrong', () => {
+  it('counts the findings the host counts, and says how many rows are not listed', () => {
+    const read = attentionOf(of({ findings: checked({ findings: [finding('a', { members: 3 })], total: 205 }) }));
+
+    expect(read.count).toBe(205);
+    expect(read.found.map((row) => row.title)).toEqual(['A container keeps stopping', '202 more findings']);
+  });
+
+  it('has no count while the figure is only a floor, and one where what is missing may not be read at all', () => {
+    const found = { findings: [finding('a')] };
+
+    expect(attentionOf(of({ findings: unchecked(undefined, [{ type: 'k8s:/pods', why: 'undecided' }], found) })).count).toBeUndefined();
+    expect(attentionOf(of({ findings: unchecked('left-out', [], found) })).count).toBeUndefined();
+    expect(attentionOf(of({ findings: unchecked(undefined, [{ type: 'k8s:/secrets', why: 'denied' }], found) })).count).toBe(1);
+  });
+
+  it('never says nothing needs attention over a muted finding', () => {
+    expect(lines(attentionOf(of({ findings: checked({ muted: 2 }) })))).toEqual([['2 muted findings', 'Snoozed or suppressed']]);
+    expect(lines(attentionOf(of({ findings: checked() })))).toEqual([['Nothing needs attention', 'Everything checked']]);
+  });
+
+  it('says it is looking while either read is on its way, and not that nothing is wrong', () => {
+    expect(lines(attentionOf(of({ findings: { state: 'loading' } })))).toEqual([['Looking for problems', '']]);
+    expect(lines(attentionOf(of({ cluster: { state: 'loading' } })))).toEqual([['Looking for problems', '']]);
+  });
+
+  it('says a read that failed was not checked', () => {
+    expect(lines(attentionOf(of({ findings: { state: 'unavailable' } })))).toEqual([['Not checked', 'The findings could not be read']]);
+  });
+
+  it('counts what is in no namespace beside the namespaces chosen, and says it is not all of it when the whole connection has more rows than are listed', () => {
+    const whole = attentionOf(of({ cluster: checked({ findings: [onNode('n1'), finding('other')] }) }));
+    expect(whole.count).toBe(1);
+    expect(lines(whole)).toEqual([['A Node is not ready', 'n1']]);
+
+    const cut = attentionOf(of({ cluster: checked({ findings: [onNode('n1')], total: 300 }) }));
+    expect(cut.count).toBeUndefined();
+    expect(lines(cut)).toEqual([['A Node is not ready', 'n1'], ['Partly listed', 'Cluster-wide findings are not all listed']]);
+  });
+});
