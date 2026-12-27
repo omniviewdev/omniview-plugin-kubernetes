@@ -39,7 +39,7 @@ func DetectAuthStrategy(kubeconfigPath, kubeContext string) (AuthStrategy, error
 
 	switch {
 	// An EKS block the plugin does not wholly read is run by client-go, like any other exec block.
-	case signsEKS(authInfo):
+	case SignsEKS(authInfo):
 		return &EKSAuthStrategy{}, nil
 	case isGCPAuth(authInfo):
 		return &DefaultAuthStrategy{exec: true}, nil

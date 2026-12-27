@@ -503,6 +503,9 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		return slices.Clone(ws.paths)
 	}
 
+	// What a connection says of its sign-in is read from these too.
+	profiles := awsProfileFiles()
+
 	addWatch := func(path string) {
 		ws.mu.Lock()
 		defer ws.mu.Unlock()
@@ -532,7 +535,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 	followSetting := func(paths []string) {
 		wantFiles := make(map[string]struct{}, len(paths))
 		wantDirs := make(map[string]struct{}, len(paths))
-		for _, path := range paths {
+		watched := append(slices.Clone(paths), profiles...)
+		for _, path := range watched {
 			expanded, _ := sdkutils.ExpandTilde(path)
 			wantFiles[expanded] = struct{}{}
 			wantDirs[filepath.Dir(expanded)] = struct{}{}
@@ -552,12 +556,12 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			}
 		}
 		ws.mu.Unlock()
-		for _, path := range paths {
+		for _, path := range watched {
 			addWatch(path)
 		}
 	}
 
-	for _, p := range kubeconfigs {
+	for _, p := range append(slices.Clone(kubeconfigs), profiles...) {
 		addWatch(p)
 	}
 
