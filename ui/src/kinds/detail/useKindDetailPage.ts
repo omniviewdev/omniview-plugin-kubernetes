@@ -132,6 +132,11 @@ function placedView(view: DetailView, { overviewOutlets, ...placement }: ObjectP
     : { ...view, ...placement, tabs: { ...view.tabs, overview: { ...overview, outlets: overviewOutlets } } };
 }
 
+/** The page's own sections and the ones its hook adds: one of an id the page already has is that section read further, and takes its place. */
+function withAdded<S extends { readonly id: string }>(own: readonly S[], added: readonly S[]): readonly S[] {
+  return [...own.map((section) => added.find(({ id }) => id === section.id) ?? section), ...added.filter(({ id }) => !own.some((section) => section.id === id))];
+}
+
 /**
  * The hook of the page of a kind's object. The read chain is `useKindObject`. A connection is never started by a read, so this page starts the one it finds stopped, once: the same development
  * shortcut as the lists and the Pod page, which 1a.7 removes in favour of an explicit Connect (plan D4). `resolve` says where a reference to another object goes (the registry knows the pages of the plugin).
@@ -226,7 +231,7 @@ export function useKindDetailPage(
     resolve,
     onRefresh,
   });
-  const extended = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  const extended = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: withAdded(overview.sections ?? [], added.sections) } : overview;
   const shown = extended === undefined || leaving === undefined
     ? extended
     : { ...extended, state: { word: `Deleting for ${goingFor}`, role: own?.status?.role } };
