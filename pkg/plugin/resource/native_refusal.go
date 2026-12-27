@@ -80,7 +80,12 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 	if len(fields) == 0 {
 		return err
 	}
-	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.ClusterRejected, Fields: fields}
+	// A rule's own words name what the words of a field's place do not.
+	message := diag.ClusterRejected
+	if !policy && slices.ContainsFunc(causes, func(cause metav1.StatusCause) bool { _, ok := diag.RuleWords(refusal.Details, cause); return ok }) {
+		message = diag.InvalidSentence(refusal.Details)
+	}
+	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: message, Fields: fields}
 }
 
 // deniedByPolicy reports whether an admission webhook or an admission policy refused the write.
