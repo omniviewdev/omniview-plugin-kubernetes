@@ -5,11 +5,11 @@ import { useWorkloadObjects } from './useWorkloadObjects';
 
 // What a workload's page can tell of its Pods: every list it needs has to have answered, and one that is refused is named.
 
-const lists = vi.hoisted(() => ({ phases: {} as Record<string, string> }));
+const lists = vi.hoisted(() => ({ phases: {} as Record<string, string>, held: {} as Record<string, { readonly data: readonly unknown[]; readonly generation: number }> }));
 vi.mock('../useKindRows', () => ({
   useKindSource: (kind: { readonly type: string }, { connectionID }: { readonly connectionID: string | undefined }) => {
     const phase = connectionID === undefined ? 'idle' : lists.phases[kind.type] ?? 'ready';
-    return { collection: { data: phase === 'ready' ? [] : undefined, state: { phase } } };
+    return { collection: { data: phase === 'ready' ? [] : undefined, state: { phase }, generation: phase === 'ready' ? 1 : 0, ...lists.held[kind.type] } };
   },
 }));
 
@@ -31,5 +31,21 @@ describe('the lists a workload page reads', () => {
     lists.phases = { [SETS]: 'loading' };
     expect(read()).toMatchObject({ phase: 'reading' });
     expect(read(false)).toMatchObject({ phase: 'ready' });
+  });
+
+  it('keeps the rows of the last answer while a list is read again, and shows none of a first read that is under way', () => {
+    lists.phases = { [PODS]: 'loading', [SETS]: 'loading' };
+    const pods = [{ key: 'pod' }];
+    lists.held = { [PODS]: { data: pods, generation: 2 }, [SETS]: { data: [{ key: 'set' }], generation: 2 } };
+    expect(read()).toMatchObject({ phase: 'ready', pods });
+
+    // The first rows of a snapshot that is still read are no answer yet: there may be more of them.
+    lists.held = { [PODS]: { data: pods, generation: 0 }, [SETS]: { data: pods, generation: 0 } };
+    expect(read()).toMatchObject({ phase: 'reading' });
+
+    // A list that was empty, or whose rows were withdrawn, is not said to have none while it is read again.
+    lists.held = { [PODS]: { data: [], generation: 2 }, [SETS]: { data: pods, generation: 2 } };
+    expect(read()).toMatchObject({ phase: 'reading' });
+    lists.held = {};
   });
 });

@@ -23,8 +23,8 @@ export function useWorkloadObjects(pluginID: string, connectionID: string | unde
   const read = namespace === undefined ? undefined : connectionID;
   const pods = useKindSource(PODS, { pluginID, connectionID: read, scope }).collection;
   const sets = useKindSource(REPLICA_SETS, { pluginID, connectionID: withSets ? read : undefined, scope }).collection;
-  const of = phaseOf(pods.state.phase, pods.data);
-  const ofSets = withSets ? phaseOf(sets.state.phase, sets.data) : 'ready';
+  const of = phaseOf(pods);
+  const ofSets = withSets ? phaseOf(sets) : 'ready';
   const refused = (phase: WorkloadObjects['phase']) => phase === 'denied' || phase === 'failed';
   const untold = refused(of) ? 'Pods' : refused(ofSets) ? 'ReplicaSets' : undefined;
   return {
@@ -35,5 +35,17 @@ export function useWorkloadObjects(pluginID: string, connectionID: string | unde
   };
 }
 
-const phaseOf = (phase: string, data: readonly HostRecord[] | undefined): WorkloadObjects['phase'] =>
-  phase === 'denied' ? 'denied' : phase === 'failed' || phase === 'unavailable' ? 'failed' : data === undefined || phase !== 'ready' ? 'reading' : 'ready';
+/**
+ * A list that is read again keeps the rows of its last answer (`generation` above 0) until the new ones arrive, so that what the page said of them stays. The rows of a first read are no answer yet, and a list with none kept is not said to be empty.
+ */
+function phaseOf({ state: { phase }, data, generation }: Pick<ReturnType<typeof useKindSource>['collection'], 'state' | 'data' | 'generation'>): WorkloadObjects['phase'] {
+  if (phase === 'denied') {
+    return 'denied';
+  }
+
+  if (phase === 'failed' || phase === 'unavailable') {
+    return 'failed';
+  }
+
+  return data !== undefined && (phase === 'ready' || (phase === 'loading' && generation > 0 && data.length > 0)) ? 'ready' : 'reading';
+}
