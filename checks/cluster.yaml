@@ -83,7 +83,7 @@ checks:
   - id: kubernetes/autoscaler.cannot-scale
     version: 1.0.0
     title: An autoscaler cannot scale
-    description: The autoscaler has not been able to read its metrics or to scale its target for five minutes. One whose target is scaled to zero is left alone.
+    description: The autoscaler has not been able to read its metrics or to scale its target for five minutes. One whose target is scaled to zero is left alone, and one whose metrics API does not answer, which is told by itself.
     category: reliability
     class: autoscaling.cannot-scale
     severity: warning
