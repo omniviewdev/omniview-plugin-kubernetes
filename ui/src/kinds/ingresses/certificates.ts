@@ -1,6 +1,6 @@
 import type { Cell } from '@omniviewdev/kit';
 import { useBinding, useResourceTypes, type HostRecord, type QueryScope, type ResourcesBinding } from '@omniviewdev/runtime/ui/v2';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { nextChange, validityLine, validityOf } from '../../certs/validity';
 import { useNow } from '../../overview/useNow';
@@ -18,27 +18,42 @@ import { ingressTls, tlsRows, tlsSection } from './detail';
 
 const CERTIFICATES = 'k8s:cert-manager.io/certificates';
 const NOT_READ: Cell = { kind: 'text', text: 'Not read' };
+const NO_STATE = 'The Certificate reports no state.';
 const NO_RECORDS: readonly HostRecord[] = [];
 
 const secretOf = (host: HostRecord) => text(member(member(host.record.body, 'spec'), 'secretName'));
-const beginOf = (body: unknown) => timeOf(text(member(member(body, 'status'), 'notBefore'))) ?? 0;
+const statusTime = (body: unknown, field: string) => timeOf(text(member(member(body, 'status'), field)));
+const beginOf = (body: unknown) => statusTime(body, 'notBefore') ?? 0;
+
+/** The Certificate that answers for a Secret: the ready one where several name it, for cert-manager marks the ones that did not write it as not ready. */
+function certificateFor(secretName: string, certificates: readonly HostRecord[]): HostRecord | undefined {
+  const named = certificates.filter((host) => secretOf(host) === secretName);
+  return named.find((host) => certificateState(host.record.body) === 'Ready') ?? named[0];
+}
 
 function certificateCell({ record: { body } }: HostRecord, now: number): Cell {
   const word = certificateState(body) ?? 'Unknown';
   const role = statusOf(word)?.role;
   const notAfter = expiryOf(body);
   if (notAfter === undefined) {
-    return statusCell({ word, role }, 'The Certificate reports no state.');
+    return statusCell({ word, role }, NO_STATE);
   }
 
   const notBefore = beginOf(body);
   const validity = validityOf(notBefore, notAfter, now);
-  // A certificate that is over, or nearly, says so in its colour whatever cert-manager says of it.
-  const worst = validity.state === 'expired' ? 'error' : validity.state === 'expiring' && role !== 'error' ? 'attention' : role;
-  return statusCell({ word: `${word} · ${validityLine(validity, notBefore, now)}`, role: worst }, 'The Certificate reports no state.');
+  const days = validityLine(validity, notBefore, now);
+  if (validity.state === 'expired') {
+    return statusCell({ word: days, role: 'error' }, NO_STATE);
+  }
+
+  // It is due when cert-manager would have renewed it, which for a short-lived certificate is days before its end; where no renewal is stated, when it is nearly over.
+  const renewal = statusTime(body, 'renewalTime');
+  const due = renewal === undefined ? validity.state === 'expiring' : now >= renewal;
+  // The mark already says that it is ready, and the card has no room for both.
+  return statusCell({ word: word === 'Ready' ? days : `${word} · ${days}`, role: due && role !== 'error' ? 'attention' : role }, NO_STATE);
 }
 
-export function useIngressCertificates({ pluginID, shown, resolve }: KindSectionsInput): KindSections {
+export function useIngressCertificates({ pluginID, shown, resolve, onRefresh }: KindSectionsInput): KindSections {
   const tls = shown === undefined ? [] : ingressTls(member(shown.record.body, 'spec'));
   const namespace = shown?.record.reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value;
   const connection = shown?.route.connection ?? '';
@@ -48,9 +63,10 @@ export function useIngressCertificates({ pluginID, shown, resolve }: KindSection
   const served = resourceTypes.data?.some((entry) => entry.type === CERTIFICATES);
   const scope = useMemo<QueryScope>(() => [{ dimension: 'namespace', match: 'oneOf', values: [namespace ?? ''] }], [namespace]);
   const binding: ResourcesBinding | undefined = asked && served === true ? { source: 'resources', plugin: pluginID, connection, type: CERTIFICATES, scope } : undefined;
-  const { data = NO_RECORDS, state } = useBinding(binding);
+  const { data = NO_RECORDS, state, refresh } = useBinding(binding);
+  useEffect(() => onRefresh?.(refresh), [onRefresh, refresh]);
   const found = new Map(tls.flatMap(({ secretName }) => {
-    const certificate = secretName === undefined ? undefined : data.find((host) => secretOf(host) === secretName);
+    const certificate = secretName === undefined ? undefined : certificateFor(secretName, data);
     return certificate === undefined ? [] : [[secretName!, certificate] as const];
   }));
   const now = useNow((at) => nextChange([...found.values()].flatMap(({ record: { body } }) => {

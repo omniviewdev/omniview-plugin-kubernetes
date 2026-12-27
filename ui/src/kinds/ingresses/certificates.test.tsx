@@ -14,14 +14,20 @@ const host = vi.hoisted(() => ({
   bound: undefined as unknown,
   phase: 'ready',
   records: [] as readonly unknown[],
+  refreshed: 0,
 }));
+
+const refresh = vi.hoisted(() => () => {
+  host.refreshed += 1;
+  return Promise.resolve();
+});
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof runtime>()),
   useResourceTypes: () => ({ resourceTypes: { data: host.types } }),
   useBinding: (binding: unknown) => {
     host.bound = binding;
-    return { data: binding === undefined ? undefined : host.records, state: { phase: binding === undefined ? 'idle' : host.phase }, refresh: () => Promise.resolve() };
+    return { data: binding === undefined ? undefined : host.records, state: { phase: binding === undefined ? 'idle' : host.phase }, refresh };
   },
 }));
 
@@ -43,6 +49,7 @@ beforeEach(() => {
   host.phase = 'ready';
   host.records = [];
   host.bound = undefined;
+  host.refreshed = 0;
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   vi.setSystemTime(new Date('2027-03-01T00:00:00Z'));
 });
@@ -52,11 +59,13 @@ afterEach(() => {
 
 describe("an Ingress's certificates", () => {
   it.each([
-    ['2027-06-01T12:00:00Z', 'True', 'Ready · Expires in 3 months', 'healthy'],
-    ['2027-03-05T12:00:00Z', 'True', 'Ready · Expires in 4 days', 'attention'],
-    ['2027-02-20T12:00:00Z', 'True', 'Ready · Expired 8 days ago', 'error'],
+    ['2027-06-01T12:00:00Z', 'True', 'Expires in 3 months', 'healthy'],
+    ['2027-03-05T12:00:00Z', 'True', 'Expires in 4 days', 'attention'],
+    // Over is over, whatever cert-manager last said of it.
+    ['2027-02-20T12:00:00Z', 'True', 'Expired 8 days ago', 'error'],
+    ['2027-02-20T12:00:00Z', 'False', 'Expired 8 days ago', 'error'],
     ['2027-06-01T12:00:00Z', 'False', 'NotReady · Expires in 3 months', 'error'],
-  ])('says the state and the days of the Certificate that writes the Secret (ends %s, Ready %s)', (notAfter, status, word, role) => {
+  ])('says the days of the Certificate that writes the Secret, and its state where it is not ready (ends %s, Ready %s)', (notAfter, status, word, role) => {
     host.records = [certificate('other-tls', ready('2027-03-02T00:00:00Z')), certificate('web-tls', ready(notAfter, status))];
 
     const [first, second] = rows()!;
@@ -64,6 +73,36 @@ describe("an Ingress's certificates", () => {
     expect(first!.title).toMatchObject({ kind: 'ref', text: 'web-tls' });
     // The controller's own certificate has no Secret to name.
     expect(second!.meta).toBeUndefined();
+  });
+
+  it.each([
+    ['not yet due', '2027-03-03T00:00:00Z', 'healthy'],
+    ['due', '2027-02-28T00:00:00Z', 'attention'],
+  ])('warns of a certificate by when cert-manager renews it, not by the days left (renewal %s)', (_name, renewalTime, role) => {
+    host.records = [certificate('web-tls', { ...ready('2027-03-05T04:00:00Z'), renewalTime })];
+
+    expect(rows()![0]!.meta).toEqual({ kind: 'status', label: 'Expires in 4 days', role });
+  });
+
+  // cert-manager marks the second Certificate of one Secret as not ready: the one that wrote it is the answer, in whatever order they are listed.
+  it.each([[['False', 'True']], [['True', 'False']]])('takes the ready one of two Certificates of one Secret (listed %s)', (states) => {
+    host.records = states.map((status) => certificate('web-tls', ready('2027-06-01T12:00:00Z', status)));
+
+    expect(rows()![0]!.meta).toEqual({ kind: 'status', label: 'Expires in 3 months', role: 'healthy' });
+  });
+
+  it('reads the Certificates again at the page\'s Refresh, and no longer once the page is gone', () => {
+    const listeners = new Set<() => void | Promise<void>>();
+    const onRefresh = (listener: () => void | Promise<void>) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    };
+    const { unmount } = renderHook(() => useIngressCertificates({ pluginID: 'kubernetes', shown: WEB, record: WEB, target: undefined, resolve: undefined, onRefresh } as never));
+    for (const listener of listeners) void listener();
+    expect(host.refreshed).toBe(1);
+
+    unmount();
+    expect(listeners.size).toBe(0);
   });
 
   it('reads the Certificates of its namespace, and no Secret', () => {
