@@ -317,7 +317,7 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 			template, _ = template[step].(map[string]any)
 		}
 		spec, _ := template["spec"].(map[string]any)
-		if n.exposed && (n.template != nil || standsAlone(metadata)) {
+		if n.exposed && runsOnNode(object.Object, metadata, n.template == nil) {
 			controlsNode(spec, facts)
 		}
 		templateMetadata, _ := template["metadata"].(map[string]any)

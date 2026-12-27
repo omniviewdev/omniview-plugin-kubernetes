@@ -3,7 +3,7 @@ checks:
   - id: kubernetes/access.anybody
     version: 1.0.0
     title: Anybody has rights in the cluster
-    description: A ClusterRoleBinding names system:anonymous or system:unauthenticated, which is anybody who reaches the API, or gives cluster-admin to system:authenticated, which is anybody who can sign in. The roles that clusters ship for this are left out.
+    description: A ClusterRoleBinding names system:anonymous or system:unauthenticated, which is anybody who reaches the API, or gives cluster-admin, admin or edit to system:authenticated, which is anybody who can sign in. The roles that clusters ship for this are left out.
     category: security
     class: security.access.anybody
     severity: error
@@ -24,7 +24,7 @@ checks:
   - id: kubernetes/access.account-is-admin
     version: 1.0.0
     title: A program may do everything in the cluster
-    description: A ClusterRoleBinding gives cluster-admin to a ServiceAccount outside kube-system, so whoever breaks into a Pod that runs as it has the cluster. People and groups are left out. A role of its own that allows everything is not found.
+    description: A ClusterRoleBinding gives cluster-admin to a ServiceAccount outside kube-system, or to a group of them, so whoever breaks into a Pod that runs as one has the cluster. People and groups of people are left out. A role of its own that allows everything is not found.
     category: security
     class: security.access.account-is-admin
     severity: info
@@ -38,7 +38,7 @@ checks:
       has(self.facts.adminAccount) && self.facts.adminAccount.account != ''
     evidence:
       account: self.facts.adminAccount.account
-    message: 'The ServiceAccount {evidence.account} is a cluster administrator.'
+    message: 'A program is a cluster administrator: {evidence.account}.'
     tests:
       fires: [fixtures/security.fires.yaml]
       clears: [fixtures/security.clears.yaml]
@@ -46,7 +46,7 @@ checks:
   - id: kubernetes/deployment.controls-node
     version: 1.0.0
     title: It can take over its node
-    description: A container is privileged, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or a volume holds the node's system files, its kubelet's or a container runtime's socket. DaemonSets are not judged, so a privileged agent that nobody expects is not found.
+    description: A container is privileged or has the capability ALL, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or mounts the node's system files, its kubelet's, a container runtime's socket, or, to write, the node's programs. /etc and /proc mounted only to read are left out. DaemonSets are not judged, so a privileged agent that nobody expects is not found, and neither is a workload scaled to zero.
     category: security
     class: security.deployment.controls-node
     severity: info
@@ -70,7 +70,7 @@ checks:
   - id: kubernetes/statefulset.controls-node
     version: 1.0.0
     title: It can take over its node
-    description: A container is privileged, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or a volume holds the node's system files, its kubelet's or a container runtime's socket. DaemonSets are not judged, so a privileged agent that nobody expects is not found.
+    description: A container is privileged or has the capability ALL, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or mounts the node's system files, its kubelet's, a container runtime's socket, or, to write, the node's programs. /etc and /proc mounted only to read are left out. DaemonSets are not judged, so a privileged agent that nobody expects is not found, and neither is a workload scaled to zero.
     category: security
     class: security.statefulset.controls-node
     severity: info
@@ -94,7 +94,7 @@ checks:
   - id: kubernetes/cronjob.controls-node
     version: 1.0.0
     title: It can take over its node
-    description: A container is privileged, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or a volume holds the node's system files, its kubelet's or a container runtime's socket. DaemonSets are not judged, so a privileged agent that nobody expects is not found.
+    description: A container is privileged or has the capability ALL, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or mounts the node's system files, its kubelet's, a container runtime's socket, or, to write, the node's programs. /etc and /proc mounted only to read are left out. DaemonSets are not judged, so a privileged agent that nobody expects is not found, and neither is a workload scaled to zero.
     category: security
     class: security.cronjob.controls-node
     severity: info
@@ -118,7 +118,7 @@ checks:
   - id: kubernetes/pod.controls-node
     version: 1.0.0
     title: It can take over its node
-    description: A container is privileged, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or a volume holds the node's system files, its kubelet's or a container runtime's socket. A Pod with a controller is left to its workload, and a mirror Pod to its node.
+    description: A container is privileged or has the capability ALL, or sees the node's processes with SYS_ADMIN or SYS_PTRACE, or mounts the node's system files, its kubelet's, a container runtime's socket, or, to write, the node's programs. /etc and /proc mounted only to read are left out. A finished Pod and the open node shell of this plugin are left out. So is a Pod with any controller, which means that one of a Job, a bare ReplicaSet or an operator's own kind is not judged; nor is a mirror Pod, or a Windows host process.
     category: security
     class: security.pod.controls-node
     severity: info
