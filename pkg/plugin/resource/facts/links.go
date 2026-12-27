@@ -60,7 +60,7 @@ func (x *Extractor) claimLinks(object, metadata map[string]any, derived *resourc
 	if len(templates) == 0 || name == "" || namespace == "" || !known || !target.Namespaced {
 		return
 	}
-	replicas, first := int64(DefaultReplicas), int64(0)
+	replicas, first := int64(defaultReplicas), int64(0)
 	if value, present := spec["replicas"]; present {
 		count, whole := integer(value)
 		if !whole || count < 0 {
