@@ -108,6 +108,8 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 	targetOf := make(map[string]string, len(config.Clusters))
 	left := 0
 	signInsLeft := 0
+	// Read once for a user, whose files are the same for each context that names it.
+	unprompted := make(map[string]string, len(config.AuthInfos))
 
 	for _, cluster := range config.Clusters {
 		if cluster != nil {
@@ -135,6 +137,11 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 		}
 		signIns, signInsLeftOut := signInsOf(config.AuthInfos[context.AuthInfo])
 		signInsLeft += signInsLeftOut
+		quiet, known := unprompted[context.AuthInfo]
+		if !known {
+			quiet = unpromptedSignInOf(config.AuthInfos[context.AuthInfo])
+			unprompted[context.AuthInfo] = quiet
+		}
 
 		connections = append(connections, types.Connection{
 			ID:          connid.ID(connid.KindFile, locator, contextName),
@@ -153,6 +160,8 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 			SignIn:    signIns,
 			FormerIDs: formerIDs(contextName),
 			Target:    targetOf[context.Cluster],
+
+			UnpromptedSignIn: quiet,
 		})
 	}
 	logKeysLeftOut(left)

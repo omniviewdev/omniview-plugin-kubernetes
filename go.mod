@@ -210,3 +210,5 @@ replace google.golang.org/grpc => github.com/omniviewdev/grpc-go v1.85.2-0.20261
 
 // The CEL library the host evaluates checks with, which the checks of this plugin are tested with (checktest requires this line).
 replace cel.dev/cel-go => github.com/omniviewdev/cel-go v0.33.2-0.20261028172556-d7bb038d8c7b
+
+replace github.com/omniviewdev/plugin-sdk => ../sdk-sign-in
