@@ -54,7 +54,8 @@ export function useWizard({ noun, params, setParams, choice, lacks, holds, draft
   // The review is always about the text as it is, whichever way a person came to it. A text that cannot be sent has none.
   const waits = !sure && chosen !== undefined && known === 'reading', doubts = !sure && !waits && (lacks !== undefined || known !== 'ready');
   // Once it is, a later reading of the sources moves nobody away from what they type. The plan says what changed.
-  if (!sure && chosen !== undefined && !waits && !doubts) settle(true);
+  // The first choice may lack what was still being read, as the chart of the release does: it is taken anew when it is settled.
+  if (!sure && chosen !== undefined && !waits && !doubts) { settle(true); setChosen(choice); }
   // A chart that is in doubt is let go, so that only the press on Values goes on, with what stands there then.
   if (doubts && chosen !== undefined) setChosen(undefined);
   const step: Step = !chosen || doubts ? 'chart' : wanted === 'review' && (blocked || !begun) ? 'values' : wanted;
