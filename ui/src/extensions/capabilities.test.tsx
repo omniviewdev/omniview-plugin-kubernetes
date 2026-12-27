@@ -1,5 +1,5 @@
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { cleanup, renderHook } from '@testing-library/react';
+import { cleanup } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MetadataRead } from '../overview/facts';

@@ -4,7 +4,6 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { podFacts } from '../extensions/pod';
 import { startForward } from '../forward/forward.testing';
 import { detailTarget } from '../kinds';
 import { listDefinition } from '../kinds/list';
