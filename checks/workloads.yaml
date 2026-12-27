@@ -435,7 +435,9 @@ checks:
     bind:
       refusals: { events: { reasons: [FailedCreate], severities: [warning, error], window: 1h } }
       made: { events: { reasons: [SuccessfulCreate], window: 1h } }
-    when: has(self.facts.shortOfPods) && refusals.exists(r, !made.exists(m, m.at > r.at))
+    when: >-
+      has(self.facts.shortOfPods) && refusals.exists(r, !made.exists(m, m.at > r.at && ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].exists(d,
+        r.message.contains(d + ' in StatefulSet') && m.message.contains(d + ' in StatefulSet'))))
     evidence:
       by: >-
         refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'

@@ -119,8 +119,8 @@ subjects:
   address: {id: sts-after, scope: {namespace: shop}}
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
-    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: exceeded quota: shop', count: 4}]}
-    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-1 in StatefulSet web failed error: exceeded quota: shop', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'create Pod web-1 in StatefulSet web successful', count: 4}]}
 - id: ds-after
   type: "k8s:apps/daemonsets"
   provider: kubernetes
