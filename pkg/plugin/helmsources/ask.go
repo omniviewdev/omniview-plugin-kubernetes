@@ -526,8 +526,8 @@ func encrypts(ctx context.Context, host string) bool {
 }
 
 // chartsOf counts the charts below a path of a registry. Many registries do not tell what they have, and what they tell
-// can be images, so the number is missing unless every candidate was looked at. itself says that the path is that of the one
-// chart that is there.
+// can be images, so the number is missing unless every candidate was looked at. itself says that the path is that of a
+// chart. There can be others below it.
 func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *int, itself bool) {
 	ctx, cancel := context.WithTimeout(ctx, countTime)
 	defer cancel()
@@ -573,7 +573,7 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *in
 	if !whole || !listed && total == 0 {
 		return nil, false
 	}
-	return &total, itself && total == 1
+	return &total, itself
 }
 
 // isChart looks at one version of what a registry has under a name.
