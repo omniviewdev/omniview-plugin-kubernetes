@@ -369,7 +369,7 @@ func TestASourceThatIsAChart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			chart := strings.TrimPrefix(address, "/")
-			var listed atomic.Bool
+			var listed, image atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
 				switch path := strings.Replace(strings.TrimPrefix(r.URL.Path, "/v2/"), chart+"/sub/", chart+"/", 1); path {
@@ -384,7 +384,11 @@ func TestASourceThatIsAChart(t *testing.T) {
 					_, _ = w.Write([]byte(`{"name":"x","tags":["sha256-0a.sig","1.0.0"]}`))
 				case chart + "/manifests/1.0.0":
 					w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
-					_, _ = fmt.Fprintf(w, `{"schemaVersion":2,"config":{"mediaType":"application/vnd.cncf.helm.config.v1+json","digest":"sha256:%064d","size":2},"layers":[]}`, 0)
+					kind := "application/vnd.cncf.helm.config.v1+json"
+					if image.Load() {
+						kind = "application/vnd.oci.image.config.v1+json"
+					}
+					_, _ = fmt.Fprintf(w, `{"schemaVersion":2,"config":{"mediaType":"%s","digest":"sha256:%064d","size":2},"layers":[]}`, kind, 0)
 				default:
 					http.NotFound(w, r)
 				}
@@ -409,9 +413,9 @@ func TestASourceThatIsAChart(t *testing.T) {
 			// One that was added before anybody could read it is known when it is read, and stays known when it is away.
 			w.do("", addAction, map[string]any{"address": typed, "name": "lab", "untested": true})
 			require.Empty(t, itself())
-			require.True(t, w.m.KnowChart(id))
-			require.Equal(t, []any{"web", "never"}, []any{itself(), w.sources()[id]["state"]}, "that is no answer of the source")
-			require.False(t, w.m.KnowChart("oci:elsewhere.test/web"))
+			require.False(t, w.m.KnowChart(t.Context(), "oci:elsewhere.test/web"))
+			require.True(t, w.m.KnowChart(t.Context(), id))
+			require.Equal(t, "web", itself())
 			require.NoError(t, w.m.store.change(func(held *stored) error { clear(held.Checks); return nil }))
 			w.do("", refreshAction, map[string]any{"sources": []any{id}})
 			require.Equal(t, "web", itself())
@@ -419,6 +423,13 @@ func TestASourceThatIsAChart(t *testing.T) {
 			w.do("", refreshAction, map[string]any{"sources": []any{id}})
 			require.Equal(t, "web", itself(), "a chart below it does not change what it is")
 			require.EqualValues(t, 2, w.sources()[id]["charts"])
+			// An image has versions too.
+			listed.Store(false)
+			image.Store(true)
+			require.False(t, w.m.KnowChart(t.Context(), id))
+			require.Empty(t, itself(), "it was looked at, and is no chart any more")
+			image.Store(false)
+			require.True(t, w.m.KnowChart(t.Context(), id))
 			server.Close()
 			_, err := w.try("", refreshAction, map[string]any{"sources": []any{id}})
 			require.Error(t, err)
@@ -730,6 +741,19 @@ func TestAddresses(t *testing.T) {
 	for address, name := range map[string]string{"https://charts.jetstack.io": "jetstack", "https://grafana.github.io/helm-charts": "grafana", "oci://ghcr.io/team/charts": "team", "https://127.0.0.1:80/x/shop": "shop"} {
 		place, _ := readAddress(address)
 		require.Equal(t, name, proposedName(place), address)
+	}
+}
+
+// The address of what Artifact Hub named can be that of its chart. A login goes there as little as below it.
+func TestAStrangersSourceThatIsAChartGetsNoLogin(t *testing.T) {
+	w := newWorld(t)
+	require.NoError(t, w.m.store.change(func(held *stored) error {
+		held.ofHub.Kept = append(held.ofHub.Kept, ownSource{Name: "app", Address: "oci://r.example/org/app", Hub: true, Charts: []string{"app"}})
+		return nil
+	}))
+	for _, at := range []string{"oci://r.example/org/app/app", "oci://r.example/org/app"} {
+		access := w.m.Access(at)
+		require.Equal(t, []bool{false, true}, []bool{access.Login, access.Stranger}, at)
 	}
 }
 

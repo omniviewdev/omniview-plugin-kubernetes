@@ -152,8 +152,8 @@ type answer struct {
 	used, open bool
 	// unsure says that the registry gave nothing without a login, as those do that have public charts too.
 	unsure bool
-	// itself says that the address of a registry is that of one chart in it.
-	itself bool
+	// itself says whether the address of a registry is that of one chart in it. Nil: nobody could look.
+	itself *bool
 	// from is where the answer came from, after every redirect.
 	from *neturl.URL
 	// place puts the index that was fetched where Helm has it.
@@ -526,9 +526,9 @@ func encrypts(ctx context.Context, host string) bool {
 }
 
 // chartsOf counts the charts below a path of a registry. Many registries do not tell what they have, and what they tell
-// can be images, so the number is missing unless every candidate was looked at. itself says that the path is that of a
-// chart. There can be others below it.
-func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *int, itself bool) {
+// can be images, so the number is missing unless every candidate was looked at. itself says whether the path is that of a
+// chart, where that is known. There can be others below it.
+func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *int, itself *bool) {
 	ctx, cancel := context.WithTimeout(ctx, countTime)
 	defer cancel()
 	var names []string
@@ -548,7 +548,7 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *in
 	total, listed := 0, err == nil && len(names) != 0
 	if !listed {
 		if errors.Is(err, stop) || place == "" {
-			return nil, false
+			return nil, nil
 		}
 		names = []string{place} // The address can be that of one chart.
 	}
@@ -563,15 +563,17 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *in
 			mu.Lock()
 			defer mu.Unlock()
 			whole = whole && known
+			if known && name == place {
+				itself = &is
+			}
 			if is {
 				total++
-				itself = itself || name == place
 			}
 		})
 	}
 	group.Wait()
 	if !whole || !listed && total == 0 {
-		return nil, false
+		return nil, itself
 	}
 	return &total, itself
 }

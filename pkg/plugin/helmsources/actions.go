@@ -247,7 +247,7 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 		}
 	}
 	chart := ""
-	if came.itself {
+	if came.itself != nil && *came.itself {
 		chart = path.Base(found.path())
 	}
 	out := map[string]any{

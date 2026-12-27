@@ -271,21 +271,15 @@ func chartOf(source configured, last check) string {
 	return path.Base(source.path())
 }
 
-// KnowChart remembers that the address of a registry source is that of one chart, for who found it out. It says whether
-// there is such a source.
-func (m *Manager) KnowChart(id string) bool {
-	source, held, err := m.find(id)
+// KnowChart asks a registry source whether its address is that of one chart, as a refresh does.
+func (m *Manager) KnowChart(ctx context.Context, id string) bool {
+	source, _, err := m.find(id)
 	if err != nil || source.kind != registryKind {
 		return false
 	}
-	last := held.Checks[id]
-	if last.Address != source.address() {
-		last = check{Address: source.address()}
-	}
-	last.Itself = true
-	m.store.remember(id, last)
-	m.tell()
-	return true
+	m.refresh(ctx, source)
+	held, _ := m.store.read()
+	return chartOf(source, held.Checks[id]) != ""
 }
 
 // Registries are those of both lists that could be read. whole says that these are all.
@@ -365,7 +359,11 @@ func (m *Manager) Access(reference string) Access {
 	longest := -1
 	for _, source := range list {
 		place := source.place()
-		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest || !source.speaksFor(strings.TrimPrefix(wanted.place(), place+"/")) {
+		chart := strings.TrimPrefix(wanted.place(), place+"/")
+		if chart == place { // The source can be itself the chart.
+			chart = path.Base(place)
+		}
+		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest || !source.speaksFor(chart) {
 			continue
 		}
 		found := source.entry
@@ -539,8 +537,10 @@ func (m *Manager) keep(source configured, came *answer) {
 	}
 	held, _ := m.store.read()
 	last := held.Checks[source.id]
-	// An answer that says nothing of the charts leaves what was known.
-	itself := came.itself || came.charts == nil && last.Itself && last.Address == source.address()
+	itself := last.Itself && last.Address == source.address()
+	if came.itself != nil { // Without a look at the address the last one counts.
+		itself = *came.itself
+	}
 	m.store.remember(source.id, check{Address: source.address(), At: time.Now(), Cause: came.cause, Charts: came.charts, Without: !came.used, Itself: itself})
 	m.tell()
 }
