@@ -33,6 +33,20 @@ function Idle({ input }: ViewProps<Offers['idle']>) {
   );
 }
 
+// On a StatefulSet, a Job or an Argo CD Application: kinds the plugin places nothing on.
+function Elsewhere({ input }: ViewProps<Offers['elsewhere']>) {
+  return (
+    <Stack gap={8}>
+      <Text as="h2" variant="heading">
+        Fixture elsewhere
+      </Text>
+      <Text as="p" data-k2b1-fixture="elsewhere">
+        {input.name ?? 'This object'} is a {input.type ?? 'resource'}
+      </Text>
+    </Stack>
+  );
+}
+
 function Neighbours({ input }: ViewProps<Offers['neighbours']>) {
   return (
     <Stack gap={8}>
@@ -44,4 +58,4 @@ function Neighbours({ input }: ViewProps<Offers['neighbours']>) {
   );
 }
 
-export { Deployment as deployment, Idle as idle, Neighbours as neighbours };
+export { Deployment as deployment, Elsewhere as elsewhere, Idle as idle, Neighbours as neighbours };

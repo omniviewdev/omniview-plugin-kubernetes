@@ -4,15 +4,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MetadataRead } from '../overview/facts';
 
-import {
-  CAPABILITIES_KEY,
-  capabilitiesFrom,
-  capabilitiesOf,
-  useRowCapabilities,
-} from './capabilities';
+import { CAPABILITIES_KEY, capabilitiesFrom } from './capabilities';
 
 // The connection's capabilities have the host's three states and no more: a list when they are known, `[]` when the cluster serves none of the notable groups, and nothing when they are not known. Not known is
-// never `[]`, because a Pod point that said "this cluster serves none" for what it had not read would be saying a thing it does not know.
+// never `[]`, because a point that said "this cluster serves none" for what it had not read would be saying a thing it does not know.
 
 const reads = vi.hoisted(() => ({ read: vi.fn<(options: unknown) => unknown>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
@@ -96,68 +91,5 @@ describe('capabilitiesFrom', () => {
     expect(capabilitiesFrom(read(current(names(64))))).toHaveLength(64);
     expect(capabilitiesFrom(read(current(names(65))))).toBeUndefined();
     expect(capabilitiesFrom(read(current('x'.repeat(257))))).toBeUndefined();
-  });
-});
-
-describe('what a row\'s menu reads', () => {
-  const page = (connection: string | undefined, value: Entries, over: Partial<MetadataRead> = {}) => {
-    reads.read.mockReturnValue({ ...read(value, over), refresh: vi.fn() });
-    return renderHook(
-      (props: { readonly connection: string | undefined }) =>
-        useRowCapabilities({ plugin: 'kubernetes', connection: props.connection, ready: true }),
-      { initialProps: { connection } },
-    );
-  };
-
-  it('is what a mounted page says of the connection it reads, and nothing for a connection no page reads', () => {
-    expect(capabilitiesOf('west')).toBeUndefined();
-    const west = page('west', current('argo'));
-    expect(capabilitiesOf('west')).toEqual(['argo']);
-    expect(capabilitiesOf('east')).toBeUndefined();
-    west.unmount();
-    expect(capabilitiesOf('west')).toBeUndefined();
-  });
-
-  it('keeps what another page of the same connection says when one page goes: two tabs of a connection, one closed', () => {
-    const first = page('west', current('argo'));
-    const second = page('west', current('argo'));
-    first.unmount();
-    expect(capabilitiesOf('west')).toEqual(['argo']);
-    second.unmount();
-    expect(capabilitiesOf('west')).toBeUndefined();
-  });
-
-  it('prefers what one page of the connection knows to what another does not know yet', () => {
-    const unknown = page('west', {} as Entries, { snapshot: undefined });
-    const known = page('west', current('argo'));
-    expect(capabilitiesOf('west')).toEqual(['argo']);
-    known.unmount();
-    expect(capabilitiesOf('west')).toBeUndefined();
-    unknown.unmount();
-  });
-
-  it('follows the page: not known after it is known says nothing, and another connection moves it', () => {
-    const mounted = page('west', current('argo'));
-    expect(capabilitiesOf('west')).toEqual(['argo']);
-    reads.read.mockReturnValue({ ...read({}, { snapshot: undefined }), refresh: vi.fn() });
-    mounted.rerender({ connection: 'west' });
-    expect(capabilitiesOf('west')).toBeUndefined();
-    reads.read.mockReturnValue({ ...read(current('istio')), refresh: vi.fn() });
-    mounted.rerender({ connection: 'east' });
-    expect(capabilitiesOf('west')).toBeUndefined();
-    expect(capabilitiesOf('east')).toEqual(['istio']);
-  });
-
-  it('reads nothing until the list is connected, and for a page with no connection', () => {
-    page(undefined, current('argo'));
-    expect(reads.read).toHaveBeenLastCalledWith(
-      expect.objectContaining({ connectionID: undefined }),
-    );
-    expect(capabilitiesOf('west')).toBeUndefined();
-    reads.read.mockReturnValue({ ...read(current('argo')), refresh: vi.fn() });
-    renderHook(() =>
-      useRowCapabilities({ plugin: 'kubernetes', connection: 'west', ready: false }),
-    );
-    expect(reads.read).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
   });
 });

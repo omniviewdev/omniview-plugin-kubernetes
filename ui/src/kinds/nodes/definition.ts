@@ -1,7 +1,5 @@
 import type { Cell } from '@omniviewdev/kit';
-import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { nodePlacement } from '../../extensions/details';
 import { nodeReferences } from '../../metrics/bounds';
 import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
@@ -156,7 +154,5 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     readOnly: () => 'The kubelet and the control plane write a Node, so its YAML is read-only.',
     useSessions: useNodeShell,
     useSections: useNodeUsage,
-    placeExtensions: nodePlacement,
-    tabPoints: [nodeTabs.id],
   },
 };
