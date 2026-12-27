@@ -5,9 +5,9 @@ import { fieldColumn, ImageName, isImage, sideColumn, word, type Side } from './
 import type { ObjectId, ReleaseAct, ReleaseFacts, Shown } from './facts';
 import { titleIn, type Refusal } from './operations';
 import { CopyRequest } from './parts';
-import { isRunning } from './standing';
+import { busyWord } from './standing';
 import styles from './views.module.css';
-import { accessRequest, age, clock, rev, runningWord, writerWord } from './words';
+import { accessRequest, age, clock, rev, writerWord } from './words';
 
 /** One place that is not as it was stored. `by`: the program that wrote it last, as the cluster keeps it. */
 export type LivePlace = {
@@ -67,7 +67,7 @@ function side(id: string, header: string, read: (row: Row) => Side): DataTableCo
 
 /** Where the cluster is not as the deployed revision states it, who changed that, and the way to the review of a rollback that puts it back. */
 export function LiveCard({ live: { revision, diff: read, making, refused, again, first }, facts, act }: { readonly live: LiveReading; readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { now, head, connection, release, members } = facts, { rollback } = act;
+  const { now, connection, release, members } = facts, { rollback } = act;
   const diff = useMemo(() => read && first ? { ...read, objects: read.objects.toSorted((a, b) => Number(b.id === first) - Number(a.id === first)) } : read, [read, first]);
   const { openObject } = act;
   const openerOf = useCallback((id: ObjectId) => { const member = members.find(item => item.id === id); return member && openObject ? () => { openObject(member); } : undefined; }, [members, openObject]);
@@ -82,7 +82,7 @@ export function LiveCard({ live: { revision, diff: read, making, refused, again,
   const { differs = 0, missing = 0, taken = 0, unknown = 0, unsure = 0, untried = 0 } = diff?.counts ?? {};
   const said = [differs && `${differs} changed`, missing && `${missing} missing`, taken && `${taken} taken`, unknown && `${unknown} unknown`, unsure && `${unsure} with unknown additions`, untried && `${untried} not tried`].filter(Boolean).join(' · ');
   const needs = [...new Set(diff?.objects.flatMap(object => object.needs ?? []) ?? [])];
-  const running = isRunning(facts) ? runningWord(head.status) : undefined;
+  const running = busyWord(facts);
   // It was a comparison with what was deployed then. After another change, putting it back would take that change back.
   const past = facts.deployed?.number !== revision;
   const stuck = diff?.held.length ? `Owned by ${[...new Set(diff.held.map(writerWord))].join(', ')}` : diff?.objects.some(({ dry }) => dry === 'refused' || dry === 'owned') ? 'Dry run refused' : undefined;

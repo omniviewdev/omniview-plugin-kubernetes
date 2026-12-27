@@ -483,6 +483,32 @@ describe('an operation of another client', () => {
     expect(isOff('Review r8…')).toBe(true);
   });
 
+  it('has stopped at once where the run of Omniview ended and left no result', async () => {
+    await open(upgrading('2026-12-23T19:09:30Z'));
+    expect(said()).toContain('Upgrading to r9');
+    const run = upgrades.run('failed', { result: 9, ended: '2026-12-23T19:10:09Z', record: { revision: 9, status: 'pending-upgrade', settled: false }, recovery: { possible: true },
+      outcome: { code: 'recordDenied', text: 'This login may not update secrets in shop: the result was not stored.', applied: 2, notApplied: 0, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
+    await tell(RUN, run);
+    expect(said()).toContain('r9 has no result');
+    expect(said()).not.toMatch(/Upgrading|Upgrade running/);
+    expect(buttons('Review recovery…')).toHaveLength(1);
+    // A newer revision is not of that run.
+    const next = answers.detail([10, 'pending-upgrade'], [9, 'failed'], [8, 'deployed']), updated = '2026-12-23T19:10:00Z';
+    await tell(DETAIL, { ...next, updated, history: next.history.map((row, index) => index ? row : { ...row, updated }) });
+    expect(said()).not.toContain('has no result');
+  });
+
+  it('is not said to run where only its record speaks for it', async () => {
+    fake.rows[RUN] = [record('helm:runs', answers.stored('pending-upgrade', { record: { revision: 9, status: 'pending-upgrade' } }))];
+    fake.rows[DETAIL] = [record('helm:releases', upgrading('2026-12-23T19:09:30Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started: '2026-12-23T19:09:40Z' }] }))];
+    await show('helm-release');
+    expect(said()).toContain('Pending upgrade');
+    expect(said()).toContain('No result yet');
+    expect(said()).not.toMatch(/Upgrading|Running/);
+    expect(document.body.innerHTML).not.toContain('Upgrade running');
+    expect(buttons('Review recovery…')).toHaveLength(0);
+  });
+
   it.each([
     ['a young hook', upgrading('2026-12-23T18:40:00Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started: '2026-12-23T19:05:00Z' }] }), undefined, true],
     ['Pods that move', upgrading('2026-12-23T18:40:00Z'), moving('pending-upgrade'), true],
@@ -1607,6 +1633,23 @@ describe('the run', () => {
     expect(document.querySelector('[aria-label="Evidence"] [aria-checked="true"]')!.textContent).toMatch(/^Events/);
   });
 
+  it.each([['create', 0], ['change', 1]])('leads to an object that could not be applied only when it was there, planned as %s', async (planned, open_) => {
+    const step = { id: 'apply:apps/Deployment//checkout', phase: 'apply', kind: 'object', object: 'apps/Deployment//checkout', name: 'Deployment/checkout', planned, state: 'failed', result: 'failed', text: 'This login may not create deployments.apps in shop.', started: '2026-12-23T19:10:01Z', ended: '2026-12-23T19:10:02Z' };
+    await open(upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [step], record: { revision: 8, status: 'failed', settled: true }, outcome: { code: 'denied', text: 'This login may not create deployments.apps in shop: Deployment/checkout.', applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } }));
+    expect(buttons('Open Deployment')).toHaveLength(open_);
+  });
+
+  it('tells apart what is left and what nobody could look for', async () => {
+    const left = (more: object) => ({ metadata: answers.release, source: 'live', run: 'RUN-ONE', plan: 'PLAN', operation: 'uninstall', state: 'stopped', phase: 'result', text: '', from: 8, result: 8, options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' }, started: '2026-12-23T19:10:00Z', ended: '2026-12-23T19:10:09Z', steps: [], waiting: null, stop: { possible: false }, record: null, rollout: null,
+      outcome: { code: 'takenOver', text: 'Another client changed the release, so Omniview stopped.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], lostData: [], left: [], unread: [], ...more } });
+    await open(left({}));
+    expect(said()).not.toMatch(/left in cluster|Left in cluster|not read/i);
+    await tell(RUN, left({ left: ['ConfigMap/a'], unread: ['Secret/token'] }));
+    expect(said()).toContain('1 left in cluster');
+    expect(said()).toContain('1 not read');
+    expect(said()).toMatch(/ConfigMap a.*Secret token.*Not read/);
+  });
+
   it('has a place for the rollback after a failure from the start, and goes there by no step', async () => {
     const parts = () => [...document.querySelectorAll('[aria-label="Part of the run"] [role="radio"]')].map(item => `${item.getAttribute('aria-checked') === 'true' ? '*' : ''}${item.textContent.replace(/:.*|Only after a failure/, '')}`);
     await open(upgrades.run('running', { options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback' } }), pending);
@@ -1848,7 +1891,8 @@ describe('the run', () => {
     expect(document.querySelector('header')?.textContent).toContain('Unknown');
     expect(said()).toContain('Was running');
     expect(status()).toContain('Was at Readiness');
-    expect(buttons('Stop rollback…')).toHaveLength(0);
+    // The plugin has the run all the same.
+    expect(buttons('Stop rollback…')).toHaveLength(1);
     await tell(RUN, runs.stoppedInWait);
     expect(said()).not.toContain('Was running');
     expect(status()).toContain('4/4');

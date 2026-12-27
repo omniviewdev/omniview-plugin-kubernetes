@@ -305,7 +305,9 @@ export type ReleaseFacts = {
   /** The newest revision has no result yet. Helm accepts no other write until it has one. */
   readonly pending?: {
     readonly run?: { readonly label: string; readonly seen: boolean } | undefined;
-    /** Nothing was heard of it for so long that its client may be gone. Only then is a recovery offered. */
+    /** Only its record speaks for it: no run of this plugin is known, so nobody can say that it goes on. */
+    readonly alone?: boolean | undefined;
+    /** The run of Omniview is over, or nothing was heard of it for so long that its client may be gone. Only then is a recovery offered. */
     readonly stuck: boolean; readonly since?: string | undefined;
     /** When that is so, if nothing more is heard of it. */
     readonly quietAt?: string | undefined;
@@ -404,7 +406,9 @@ export type ReleaseRow = ReleaseName & Origins & {
   readonly unread?: string | undefined; readonly awaited?: boolean | undefined;
   /** Since when its source follows nothing. One row says it for the whole answer. */
   readonly quiet?: string | undefined;
-  /** Its operation has no result, and nothing was heard of it for long. */
+  /** The run of Omniview that began its operation ended, and stored no result. */
+  readonly over?: boolean | undefined;
+  /** Its operation has no result, and that run is over or nothing was heard of it for long. */
   readonly stuck?: boolean | undefined;
   /** It was here a moment ago, and storage no longer has it. */
   readonly removed?: boolean | undefined;

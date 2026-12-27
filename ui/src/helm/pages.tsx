@@ -35,7 +35,7 @@ import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
 import { lookAt, type Looked } from './views/looked';
 import { loggedKind, type LoggedKind } from './views/objects';
-import { isActive } from './views/operations';
+import { heardOf, isActive } from './views/operations';
 import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
@@ -121,7 +121,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const { newerOf, sourceOf } = useNewer(plugin, id, installed), newer = useMemo(() => installed[0] && newerOf(installed[0]), [newerOf, installed]);
   const { holdLine } = useOwnHolds(plugin, id, reading.state === 'live' && installed[0]?.status === 'Deployed' ? installed : undefined), held = installed[0] && holdLine(installed[0]);
   const usage = useUsage(plugin, subject, read, !given.tab || given.tab === 'overview');
-  const facts = useMemo(() => read && { ...read, newer, held, usage, ...(read.pending && working ? { pending: { ...read.pending, stuck: false, run: { label: 'Omniview', seen: true } } } : {}) }, [read, working, newer, held, usage]);
+  const facts = useMemo(() => read && heardOf({ ...read, newer, held, usage }, run), [read, run, newer, held, usage]);
   // A copy begins with the chart that this revision came from. Without that one it takes the source that an upgrade would. Without one the person chooses it, and the page says which chart it was.
   const [copying, setCopying] = useState(false), source = origin && chart && version ? { source: origin.id, mark: origin.mark, name: chart, version } : installed[0] && sourceOf(installed[0]);
   const [opened, setOpened] = useState<Readonly<Record<string, boolean>>>({});

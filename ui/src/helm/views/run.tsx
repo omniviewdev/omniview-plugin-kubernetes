@@ -99,23 +99,29 @@ function Applied({ run }: { readonly run: LiveRun }) {
   const { applied, total } = appliedIn(run);
   return <><span className={styles.bar}><ProgressBar label={run.operation === 'uninstall' ? 'Objects deleted' : 'Objects applied'} value={total ? applied / total * 100 : 0} valueText={`${applied} of ${total}`} /></span><span className={styles.time}>{`${applied}/${total}`}</span></>;
 }
-function Working({ run, facts: { sent, now }, act, connection, release }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct } & Pick<ChangeFacts, 'connection' | 'release'>) {
+/** The stop of a run. It is there too while nobody follows the run: the plugin has it all the same. */
+function StopRun({ run, sent, now, act, connection, release }: { readonly run: LiveRun; readonly act: RunAct } & Pick<RunFacts, 'sent' | 'now'> & Pick<ChangeFacts, 'connection' | 'release'>) {
   const [asking, ask] = useState(false), leaves = leftByStop(run);
   const end = useBegun(asking ? run.id : undefined, () => { ask(false); act.stop(); });
+  const { stop, operation } = run, rest = restOf(sent, now), asked = stopFace(run, sent), ended = sent?.state === 'over' && sent.outcome.status === 'ok';
+  return <>
+    {asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger"
+      disabledReason={sent?.state === 'asked' ? 'Already requested' : stop.requested || ended ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (leaves) ask(true); else act.stop(); }}>{leaves ? `Stop ${operation}…` : `Stop ${operation}`}</Button>
+    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
+      onCancel={() => { ask(false); }} onConfirm={end} />}
+  </>;
+}
+function Working({ run, facts: { sent, now }, act, connection, release }: { readonly run: LiveRun; readonly facts: RunFacts; readonly act: RunAct } & Pick<ChangeFacts, 'connection' | 'release'>) {
   // After a failure the work goes on in the rollback. There is one stop for both.
   const at = run.rollback ?? run, active = at.steps.find(({ state }) => state === 'active');
   const tries = active?.kind === 'hook' ? triesIn(at.rollout, active.object) : undefined;
   // A step that a person stopped is no problem.
   const problems = [run, ...(run.rollback ? [run.rollback] : [])].flatMap(part => part.steps.map(step => ({ step, part, face: stepFace(step, part, false) }))).filter(({ face }) => ['error', 'attention'].includes(face.role)), [problem] = problems;
-  const { stop, operation } = run, rest = restOf(sent, now), asked = stopFace(run, sent), ended = sent?.state === 'over' && sent.outcome.status === 'ok';
   return <>
-    <Line actions={<>{asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger"
-      disabledReason={sent?.state === 'asked' ? 'Already requested' : stop.requested || ended ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (leaves) ask(true); else act.stop(); }}>{leaves ? `Stop ${operation}…` : `Stop ${operation}`}</Button></>}>
+    <Line actions={<StopRun run={run} sent={sent} now={now} act={act} connection={connection} release={release} />}>
       <State face={runFace(at)}>{`${run.rollback ? `${nounOf(run.rollback)}: ` : ''}${active ? nameOfStep(active, at) : runFace(at).label}`}</State>
       {active?.started && !at.waiting && <span className={styles.time}>{spent(active.started, now)}</span>}{tries && <Status role="attention">{tries}</Status>}<Waits run={at} now={now} /></Line>
     <Line live><Applied run={at} />{problem && <><Why face={problem.face} text={`${nameOfStep(problem.step, problem.part)}: ${brief(problem.step.text ?? problem.face.label)}`} />{problems.length > 1 && <Text tone="muted">{`+${problems.length - 1} more`}</Text>}</>}</Line>
-    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
-      onCancel={() => { ask(false); }} onConfirm={end} />}
   </>;
 }
 
@@ -128,12 +134,12 @@ function causeOf({ code, text }: Outcome, failed: RunStep | undefined): string {
 /** What an install that did not succeed made, or what another change did not delete, and what is still there. Each leads to its page, where the plugin has one. */
 function leftOver({ outcome, steps }: LiveRun): readonly { readonly name: string; readonly meta?: string }[] {
   const spared = steps.filter(({ kind, result }) => kind === 'object' && (result === 'kept' || result === 'notOurs')).map(step => ({ name: step.name ?? step.id, meta: step.result === 'kept' ? 'Kept' : 'Not ours' }));
-  return outcome ? [...outcome.left.map(name => ({ name })), ...spared] : [];
+  return outcome ? [...outcome.left.map(name => ({ name })), ...outcome.unread.map(name => ({ name, meta: 'Not read' })), ...spared] : [];
 }
 function LeftOver({ run, act }: { readonly run: LiveRun; readonly act: RunAct }) {
   const left = leftOver(run), ids = new Map(run.steps.map(({ name, object }) => [name, object]));
   if (!left.length) return null;
-  return <SectionCard title="Left in cluster" count={left.length}><div className={styles.left}><ListRows label="Left in cluster" rows={left.map(({ name, meta }) => {
+  return <SectionCard title="Left in cluster" count={left.filter(({ meta }) => meta !== 'Not read').length}><div className={styles.left}><ListRows label="Left in cluster" rows={left.map(({ name, meta }) => {
     const id = ids.get(name), openIt = id === undefined ? undefined : act.openObject(id), row = { id: name, title: name.replace('/', ' '), meta };
     return openIt ? { ...row, onActivate: openIt } : row;
   })} /></div></SectionCard>;
@@ -169,7 +175,7 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
   const { outcome, record, to, result, rollback, state } = run;
   if (!outcome) return null;
   const failed = run.steps.find(step => stepFace(step, run, false).role === 'error');
-  const suspect = outcome.stillRunning[0] ?? (failed?.object && state === 'failed' ? failed.object : outcome.notReady[0]);
+  const suspect = outcome.stillRunning[0] ?? (failed?.object && state === 'failed' && !(failed.planned === 'create' && failed.result === 'failed') ? failed.object : outcome.notReady[0]);
   // What was taken away again has no page any more.
   const away = run.operation === 'uninstall', gone = outcome.uninstalled === 'succeeded' || (away && state === 'succeeded'), openIt = suspect === undefined || gone ? undefined : act.openObject(suspect), previous = record?.previous;
   const { head } = facts, undone = undoneFace(run), noted = state === 'succeeded' && !away && head?.number === result && facts.record && valueOf(facts.record.notes) !== undefined, lostData = [...new Set([...outcome.lostData, ...(rollback?.outcome?.lostData ?? [])])];
@@ -178,7 +184,7 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
   // Of an install and an uninstall it stands apart what they left.
   const untouched = state === 'failed' && (run.operation === 'upgrade' || run.operation === 'rollback') && !hasChanged(run);
   const unclear = run.steps.filter(({ kind, state }) => kind === 'object' && state === 'unknown').map(step => nameOfStep(step, run)), doubt = state === 'unknown' || outcome.code === 'internal';
-  const left = leftOver(run).length;
+  const unread = outcome.unread.length, left = leftOver(run).length - unread;
   const shown = (items: readonly (ReactNode | false | null | undefined)[]) => items.filter(item => item !== false && item !== null && item !== undefined);
   const undo = undone && <State key="undo" face={undone}>{undone.label}</State>, undoFailed = [outcome.rolledBack, outcome.uninstalled].some(how => how !== undefined && how !== 'no' && how !== 'succeeded');
   const weighty = shown([
@@ -186,6 +192,7 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
     lostData.length > 0 && <Told key="lost" role="error" label="Deleted">{`Data deleted: ${some(lostData, 2)}`}</Told>,
     outcome.stillRunning.length > 0 && <Told key="running" role="attention" label="Warning">{`May still run: ${some(outcome.stillRunning.map(titleIn), 2)}`}</Told>,
     left > 0 && <Told key="left" role="attention" label="Warning">{`${left} left in cluster`}</Told>,
+    unread > 0 && <Told key="unread" role="attention" label="Warning">{`${unread} not read`}</Told>,
   ]);
   const others = shown([
     untouched && didNothing(run) ? <Text key="done">Nothing changed</Text> : <span key="done" className={styles.facts}><Applied run={run} /></span>,
@@ -262,7 +269,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
       {!run && !seen ? denied ? <Needs needs={`list secrets in ${release.namespace}`} copy={act.copy} text={accessRequest(connection.label, `list secrets in ${release.namespace}`, 'It shows the run of a Helm release.')} />
         : lost ? <Notice tone="warning" title={lost.reason} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
         : <section className={styles.status} aria-label="Run status">
-          {lost && shown && !isOver(shown) ? <Line live><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
+          {lost && shown && !isOver(shown) ? <Line live actions={run?.source === 'live' && shown.stop.possible && <StopRun run={shown} sent={read.sent} now={now} act={act} connection={connection} release={release} />}><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
             : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} now={now} act={act} /> : <><OnlyStored run={run} facts={facts} now={now} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
             : isActive(shown) ? <Working run={shown} facts={read} act={act} connection={connection} release={release} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}

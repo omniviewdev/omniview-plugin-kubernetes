@@ -10,7 +10,7 @@ import { givingWay, useWidth } from './collection';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
-import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished } from './standing';
+import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished, hooksOf } from './standing';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
 import { VolumesCard } from './volumes';
@@ -126,7 +126,7 @@ function ChangeCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act
   const settled = head === deployed && valueOf(health)?.word === 'Ready';
   const chart = act.link.chart;
   const rows = [...(head.comment ? [{ label: 'Note', value: head.comment }] : []), ...(change ? changeRows(change, chart) : head.change.state === 'absent' && chartLine(head) ? [{ label: 'Chart', value: chart && head.version ? <Link to={chart(head.version)}>{chartLine(head)}</Link> : chartLine(head) }] : []),
-    ...(head.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
+    ...hooksOf(facts, head).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
     ...(settled && newer && chart ? [{ label: 'Newer chart', value: <Link to={chart(newer.version)} label={`Chart ${newer.version}`}>{newer.version}</Link> }] : [])];
   return <FactsCard title={change || head.change.state !== 'absent' ? `Changed in ${rev(head.number)}` : `Installed as ${rev(head.number)}`} meta={head.at && when(head.at, now)}>
     {rows.length > 0 && <KeyValue rows={rows} />}
