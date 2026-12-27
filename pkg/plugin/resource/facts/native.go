@@ -166,6 +166,12 @@ func Fields(group, resourceName string) []resource.FactField {
 	if nodeKinds[key] {
 		fields = append(fields, controlsNodeField)
 	}
+	if standardKinds[key] {
+		fields = append(fields, podSecurityField)
+	}
+	if limitKinds[key] {
+		fields = append(fields, noMemoryLimitField)
+	}
 	fields = append(fields, statusKinds[key].fields...)
 	fields = append(fields, problemKinds[key].fields...)
 	return append(fields, linkKinds[key].fields...)
@@ -199,6 +205,10 @@ type Native struct {
 	secret      bool
 	// exposed says that the kind is judged by whether it can take over its node.
 	exposed bool
+	// limited says that the kind's template is read for memory limits, and standards keeps what the Pod Security Standards said of the templates of one
+	// connection; nil for a kind they do not judge.
+	limited   bool
+	standards *standardsCache
 	// revisions says that the kind keeps the tag and digest of its images.
 	revisions bool
 	// readiness says that a check reads the Ready condition of the group's objects, and ready how this kind tells it.
@@ -227,13 +237,23 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	if native.secret {
 		native.summaries = newSummaryCache()
 	}
+	native.limited = limitKinds[key]
+	if standardKinds[key] {
+		native.standards = newStandardsCache()
+	}
 	return native
 }
 
 // Retire drops what the kind remembered of its objects, and it remembers nothing after: the connection whose catalog built it has stopped. An extractor of the kind that is still deriving derives as before, and keeps nothing.
 func (n *Native) Retire() {
-	if n != nil && n.summaries != nil {
+	if n == nil {
+		return
+	}
+	if n.summaries != nil {
 		n.summaries.retire()
+	}
+	if n.standards != nil {
+		n.standards.retire()
 	}
 }
 
@@ -278,6 +298,12 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	if n.exposed {
 		size-- // Few can take over their node.
 	}
+	if n.standards != nil {
+		size--
+	}
+	if n.limited {
+		size--
+	}
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
@@ -319,6 +345,12 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 		spec, _ := template["spec"].(map[string]any)
 		if n.exposed && runsOnNode(object.Object, metadata, n.template == nil) {
 			controlsNode(spec, facts)
+		}
+		if n.standards != nil {
+			podSecurity(n.standards.of(metadata, template), facts)
+		}
+		if n.limited {
+			memoryLimits(spec, facts)
 		}
 		templateMetadata, _ := template["metadata"].(map[string]any)
 		annotations, _ := templateMetadata["annotations"].(map[string]any)

@@ -48,6 +48,13 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `statefulset.controls-node` | no time: a state |
 | `cronjob.controls-node` | no time: a state |
 | `pod.controls-node` | no time: a state |
+| `deployment.pod-security` | no time: a state |
+| `statefulset.pod-security` | no time: a state |
+| `daemonset.pod-security` | no time: a state |
+| `cronjob.pod-security` | no time: a state |
+| `deployment.no-memory-limit` | no time: a state |
+| `statefulset.no-memory-limit` | no time: a state |
+| `daemonset.no-memory-limit` | no time: a state |
 | `quota.full` | no time: a state |
 | `budget.blocks-drain` | `DisruptionAllowed` turned `False` |
 | `autoscaler.at-limit` | the later of `ScalingLimited` turning `True` and `status.lastScaleTime` |

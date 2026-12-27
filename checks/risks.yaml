@@ -114,3 +114,63 @@ checks:
       fires: [fixtures/risks.fires.yaml]
       clears: [fixtures/risks.clears.yaml]
       unknown: [fixtures/risks.unknown.yaml]
+  - id: kubernetes/deployment.no-memory-limit
+    version: 1.0.0
+    title: A container has no memory limit
+    description: A regular container of the Deployment's Pod template sets no memory limit, so it may use all the memory of its node. A LimitRange of the Namespace may set one on the Pods, which the template does not show.
+    category: reliability
+    class: workloads.deployment.no-memory-limit
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:apps/deployments"
+    when: >-
+      has(self.facts.noMemoryLimit) && self.facts.noMemoryLimit.containers != ''
+    evidence:
+      containers: self.facts.noMemoryLimit.containers
+    message: 'No memory limit: {evidence.containers}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]
+  - id: kubernetes/statefulset.no-memory-limit
+    version: 1.0.0
+    title: A container has no memory limit
+    description: A regular container of the StatefulSet's Pod template sets no memory limit, so it may use all the memory of its node. A LimitRange of the Namespace may set one on the Pods, which the template does not show.
+    category: reliability
+    class: workloads.statefulset.no-memory-limit
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:apps/statefulsets"
+    when: >-
+      has(self.facts.noMemoryLimit) && self.facts.noMemoryLimit.containers != ''
+    evidence:
+      containers: self.facts.noMemoryLimit.containers
+    message: 'No memory limit: {evidence.containers}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]
+  - id: kubernetes/daemonset.no-memory-limit
+    version: 1.0.0
+    title: A container has no memory limit
+    description: A regular container of the DaemonSet's Pod template sets no memory limit, so it may use all the memory of its node. A LimitRange of the Namespace may set one on the Pods, which the template does not show.
+    category: reliability
+    class: workloads.daemonset.no-memory-limit
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:apps/daemonsets"
+    when: >-
+      has(self.facts.noMemoryLimit) && self.facts.noMemoryLimit.containers != ''
+    evidence:
+      containers: self.facts.noMemoryLimit.containers
+    message: 'No memory limit: {evidence.containers}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]
