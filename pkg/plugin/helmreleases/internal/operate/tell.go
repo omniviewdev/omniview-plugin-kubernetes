@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 // told is what may be said of an error. The text of a server, a webhook and a template can hold a value, so nothing
@@ -47,6 +48,8 @@ func explain(err error, what string) told {
 		return told{text: "The cluster does not serve this kind."}
 	case errors.As(err, &status):
 		text = status.Status().Message // Around it, the error can be one that was made safe to print.
+	case cluster.LoginRefused(err):
+		return told{text: "The login ended.", denied: true}
 	case errors.Is(err, context.DeadlineExceeded):
 		return told{text: "The cluster did not answer in time.", away: true, untried: true}
 	case unreached(err):
