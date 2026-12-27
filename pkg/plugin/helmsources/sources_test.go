@@ -67,7 +67,8 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) helperProgram(name string) {
-	script := "#!/bin/sh\nread -r line || true\ncase \"$1\" in\n" +
+	script := "#!/bin/sh\necho \"$1\" >> \"" + w.home + "/asked\"\n[ \"$1\" = list ] || read -r line || true\ncase \"$1\" in\n" +
+		"list) sep=; printf '{'; for f in \"" + w.helper + "\"/*; do [ -f \"$f\" ] || continue; printf '%s' \"$sep\"; /usr/bin/sed 's/.*\"ServerURL\":\"\\([^\"]*\\)\".*\"Username\":\"\\([^\"]*\\)\".*/\"https:\\/\\/\\1\":\"\\2\"/' \"$f\"; sep=,; done; printf '}';;\n" +
 		"get) f=\"" + w.helper + "/$(echo \"$line\" | /usr/bin/tr '/:' '__')\"; if [ -f \"$f\" ]; then /bin/cat \"$f\"; else echo 'credentials not found in native keychain'; exit 1; fi;;\n" +
 		"store) h=$(echo \"$line\" | /usr/bin/sed 's/.*\"ServerURL\":\"\\([^\"]*\\)\".*/\\1/' | /usr/bin/tr '/:' '__'); printf '%s' \"$line\" > \"" + w.helper + "/$h\";;\n" +
 		"erase) /bin/rm -f \"" + w.helper + "/$(echo \"$line\" | /usr/bin/tr '/:' '__')\";;\nesac\n"
