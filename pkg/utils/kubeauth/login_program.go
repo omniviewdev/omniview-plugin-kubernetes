@@ -73,6 +73,19 @@ func MakesLogin(kubeconfigPath, kubeContext string) bool {
 	return gate != nil && gate.program != nil && gate.program.launched != nil && gate.program.launched.Runs()
 }
 
+// LooksForCluster says whether requests for a connection to the context wait until it is seen whether the cluster answers, as after a login that failed.
+func LooksForCluster(kubeconfigPath, kubeContext string) bool {
+	loginGates.mu.Lock()
+	gate := loginGates.m[[2]string{kubeconfigPath, kubeContext}].gate
+	loginGates.mu.Unlock()
+	if gate == nil {
+		return false
+	}
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	return gate.looks
+}
+
 // programOf is the login program of one connection, for all of its clients. Two connections that name the same program run one each, so that none ends that of
 // the other.
 type programOf struct {
