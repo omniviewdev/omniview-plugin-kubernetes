@@ -176,6 +176,13 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 			},
 		},
 
+		// ── k8s:gateway.networking.k8s.io/gateways ──────────────────────────
+		// The class that serves a Gateway. The Secrets its listeners name, each in a namespace of its own, are derived links of its facts (package facts), which the
+		// host records only for a type that holds a declaration: this one.
+		"k8s:gateway.networking.k8s.io/gateways": {
+			usesCluster("k8s:gateway.networking.k8s.io/gatewayclasses", "uses", "spec.gatewayClassName"),
+		},
+
 		// ── k8s:/persistentvolumeclaims ────────────────────────
 		"k8s:/persistentvolumeclaims": {
 			{

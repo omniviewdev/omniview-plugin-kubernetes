@@ -5,7 +5,7 @@ import { useMemo } from 'react';
 import type { PageGraph } from '../history/pageGraph';
 import { followedOf } from '../history/recording';
 import { useNamed } from '../history/useNamed';
-import { useRecording } from '../history/useRecording';
+import { hasHistory, useRecording } from '../history/useRecording';
 import type { Resolve } from '../kinds/definition';
 import { notesFirst } from '../kinds/detail/overview';
 import { refCell } from '../kinds/display';
@@ -108,7 +108,7 @@ export function useIngresses(graph: PageGraph | undefined, renewed: ResourceRefe
   const reference = useNamed(renewed);
   const ready = recording.kind === 'ready';
   // A connection the host records nothing of has no history to tell the card with: it is not drawn. One whose history is there and cannot be read says that it cannot tell.
-  const recorded = ready && (recording.info.recording !== undefined || recording.info.reason === 'file');
+  const recorded = ready && hasHistory(recording.info);
   const followed = ready ? followedOf(recording.info, INGRESS_TYPE) : undefined;
   const clearing = followed?.state === 'clearing';
   const { read, retry } = useUsedBy({ graph, reference, enabled: followed !== undefined && !clearing, relationships: POINTING, up: 1 });

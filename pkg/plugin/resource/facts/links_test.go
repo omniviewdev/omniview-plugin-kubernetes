@@ -75,6 +75,35 @@ func TestABindingGrantsEachServiceAccountItNamesAndNoOtherSubject(t *testing.T) 
 	}
 }
 
+// A Gateway holds a link to each Secret its listeners and its connections to backends name for a certificate, once: in the namespace the reference says, else the
+// Gateway's own. A reference to a kind that is not a Secret, or with no name, is no link.
+func TestAGatewayUsesEachSecretItNamesForACertificate(t *testing.T) {
+	refs := func(list ...any) map[string]any {
+		return map[string]any{"tls": map[string]any{"certificateRefs": list}}
+	}
+	gateway := object(t, map[string]any{
+		"apiVersion": "gateway.networking.k8s.io/v1", "kind": "Gateway", "metadata": map[string]any{"name": "edge", "namespace": "shop"},
+		"spec": map[string]any{
+			"gatewayClassName": "lb",
+			"listeners": []any{
+				refs(map[string]any{"name": "web-tls"}, map[string]any{"name": "shared", "namespace": "certs", "kind": "Secret", "group": ""}),
+				refs(map[string]any{"name": "web-tls", "namespace": "shop"}, map[string]any{"name": "store", "kind": "Vault", "group": "example.io"}, map[string]any{}),
+				map[string]any{"name": "http"},
+			},
+			"tls":        map[string]any{"backend": map[string]any{"clientCertificateRef": map[string]any{"name": "client"}}},
+			"backendTLS": map[string]any{"clientCertificateRef": map[string]any{"name": "older"}},
+		},
+	})
+	got := derive(t, "gateway.networking.k8s.io", "gateways", "Gateway", gateway).Links
+	secret := func(namespace, name string) resource.DerivedLink {
+		return linkTo("uses", "k8s:/secrets", namespace, name)
+	}
+	want := []resource.DerivedLink{secret("shop", "web-tls"), secret("certs", "shared"), secret("shop", "client"), secret("shop", "older")}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("a Gateway links %+v, want %+v", got, want)
+	}
+}
+
 func TestBindingSubjectsDoNotDependOnLinks(t *testing.T) {
 	for _, tc := range []struct {
 		kind, resource, namespace, account string

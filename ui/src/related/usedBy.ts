@@ -13,6 +13,12 @@ export const OWNS = 'owns';
 /** The type of a Pod in the connection's catalog. */
 export const POD_TYPE = 'k8s:/pods';
 
+export const INGRESS_TYPE = 'k8s:networking.k8s.io/ingresses';
+export const GATEWAY_TYPE = 'k8s:gateway.networking.k8s.io/gateways';
+
+/** What is named as itself whoever made it: an Ingress an operator owns is still the Ingress that names the object, where a Pod is read as the workload that makes it. */
+const OWN_NAME: readonly string[] = [INGRESS_TYPE, GATEWAY_TYPE];
+
 /** How many steps up from the object the read follows: Pod, the ReplicaSet or Job that makes it, and the Deployment or CronJob that makes that. */
 export const UP = 3;
 
@@ -103,7 +109,7 @@ export function usedByOf(read: GraphNeighbourhood): UsedBy {
       continue;
     }
 
-    const group = top(source);
+    const group = OWN_NAME.includes(user.resource.reference.address.type) ? source : top(source);
     const found = groups.get(group) ?? { pods: 0, own: false, ways: new Set<string>() };
     if (label !== '' && label !== GENERIC) {
       found.ways.add(label);
