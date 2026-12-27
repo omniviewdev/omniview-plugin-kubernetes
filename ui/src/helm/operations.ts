@@ -2,7 +2,7 @@ import { jsonToValue, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2
 
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
-import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
+import { masked, text as shown, type ObjectRef, type ReleaseListFacts, type ReleaseName } from './views/facts';
 import type { LiveDiff, LiveObject, LivePlace } from './views/live';
 import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type Room, type RoomOf, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
@@ -268,6 +268,20 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
 }
 
 /** What is not in the cluster as this revision states it. It changes nothing, so there is nothing to start. */
+export const LIST_GAPS = 'helm.releases.gaps';
+/** The storages that a list lacks: the right that each of the refused ones needs, and those that gave no answer. */
+export function gapsOf(answer: Value): Startable<NonNullable<ReleaseListFacts['namespaces']['gaps']>> | undefined {
+  const fields = members(valueToJSON(answer));
+  if (!fields || !Array.isArray(fields.gaps)) return undefined;
+  const refused = new Map<string, string[]>(), silent: string[] = [];
+  for (const gap of each(fields.gaps, gap => gap)) {
+    const resource = textOf(gap.resource), place = textOf(gap.namespace) || 'every namespace';
+    if (!resource) return undefined;
+    if (gap.refused === true) refused.set(resource, [...refused.get(resource) ?? [], place]);
+    else silent.push(`${resource === 'configmaps' ? 'ConfigMaps' : 'Secrets'} in ${place}`);
+  }
+  return { plan: { needs: [...refused].map(([resource, places]) => `list ${resource} in ${places.join(', ')}`), silent }, execute: undefined };
+}
 export function liveDiffOf(answer: Value, revision: number): Startable<LiveDiff> | undefined {
   const fields = members(valueToJSON(answer)), counts = members(fields?.counts), at = instant(fields?.at);
   if (!fields || !counts || !at || fields.revision !== revision) return undefined;

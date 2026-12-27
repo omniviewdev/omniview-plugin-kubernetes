@@ -24,10 +24,9 @@ export function missingOf({ state, complete }: Snapshot, needs: string): Unanswe
 export const isLoginGone = ({ state }: Pick<Snapshot, 'state'>) => state.kind === 'failed' && state.login === true;
 
 /** Which namespaces the list answers for. `narrow` is the one that was read because all of them are refused. */
-export function namespacesOf({ rows, partial }: Pick<Snapshot, 'rows' | 'partial'>, { chosen, narrow, needs }: { readonly chosen: readonly string[]; readonly narrow: string | undefined; readonly needs: string }): ReleaseListFacts['namespaces'] {
+export function namespacesOf({ partial }: Pick<Snapshot, 'partial'>, { chosen, narrow, needs, gaps }: { readonly chosen: readonly string[]; readonly narrow: string | undefined; readonly needs: string; readonly gaps: ReleaseListFacts['namespaces']['gaps'] }): ReleaseListFacts['namespaces'] {
   const listed = narrow ? [narrow] : chosen.length ? chosen : undefined;
-  const silent = chosen.filter(name => !rows.some(row => row.namespace === name));
-  return { listed, limited: [], narrowed: narrow ? { to: narrow, needs } : undefined, gaps: partial ? { silent, needs: `list secrets in ${silent.join(', ')}` } : undefined };
+  return { listed, limited: [], narrowed: narrow ? { to: narrow, needs } : undefined, gaps: partial ? gaps ?? { silent: [], needs: [] } : undefined };
 }
 
 type Moments = {
