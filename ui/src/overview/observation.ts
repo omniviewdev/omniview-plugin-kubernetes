@@ -18,6 +18,9 @@ export type Problem = {
   readonly retry: (() => Promise<void>) | undefined;
 };
 
+/** A row that fails by its kind's rule, and what the rule says of it. */
+export type FailingRow = Verdict & { readonly row: KindRow };
+
 /** What one kind's read says, as the overview reads it. */
 export type Observation = {
   readonly kind: KindWords;
@@ -32,15 +35,18 @@ export type Observation = {
   /** Nothing of it was read before its server stopped answering: nothing is said of it but that. */
   readonly unread?: boolean;
   /** The objects that fail, in the order of the rows. */
-  readonly failing: readonly Verdict[];
+  readonly failing: readonly FailingRow[];
 };
 
 /**
  * The objects of `rows` that fail by `rule`, in the order of the rows. It is the one part of reading a kind that costs by the number of its objects (a cluster has thousands of Pods), so the page keeps it between
  * renders and does it again only when the rows change.
  */
-export function failingOf<TRow extends KindRow>(rows: readonly TRow[], rule: Rule<TRow> | undefined): readonly Verdict[] {
-  return rule === undefined ? [] : rows.flatMap((row) => rule(row) ?? []);
+export function failingOf<TRow extends KindRow>(rows: readonly TRow[], rule: Rule<TRow> | undefined): readonly FailingRow[] {
+  return rule === undefined ? [] : rows.flatMap((row) => {
+    const verdict = rule(row);
+    return verdict === undefined ? [] : [{ word: verdict.word, role: verdict.role, row }];
+  });
 }
 
 /**
@@ -48,7 +54,7 @@ export function failingOf<TRow extends KindRow>(rows: readonly TRow[], rule: Rul
  * `rule`. The words of a failure are the lists' (`kindListSource`), so that the overview and the list of the same kind say one thing; a refusal is the overview's own sentence, which names no namespace,
  * whatever the person chose. `failing` is `failingOf(view.rows, rule)`, which a caller that has it already gives.
  */
-export function observe<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, failing: readonly Verdict[] = failingOf(view.rows, rule)): Observation {
+export function observe<TRow extends KindRow>(kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, failing: readonly FailingRow[] = failingOf(view.rows, rule)): Observation {
   const served = view.state.kind !== 'unsupported';
   const plural = kind.nouns.other;
   const listed = kindListSource(view, plural).state;

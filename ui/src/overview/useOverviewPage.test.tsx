@@ -1129,7 +1129,7 @@ describe('Needs attention is what the checks found', () => {
   });
 
   it('lists three Pods of one Deployment as one row that says 3, linked to one of them', () => {
-    const { result } = open(host(() => checked({ findings: [finding('api', { members: 3 })] })).host, TROUBLE);
+    const { result } = open(host(() => checked({ findings: [finding('api', { members: 3 })] })).host);
 
     expect(lines(result.current)).toEqual([['A container keeps stopping', 'api · shop · 3 Pods']]);
     expect(attention(result.current)?.rows[0]).not.toHaveProperty('meta');
@@ -1151,16 +1151,18 @@ describe('Needs attention is what the checks found', () => {
     expect(lines(page.result.current)).toEqual([['A Node is not ready', 'node-2'], ['A container keeps stopping', 'api · shop'], ['Nodes partly checked', 'Some objects could not be decided']]);
   });
 
-  // No check looks at a StatefulSet that got no Pod: the page's own table counts it, so the card does not say that nothing is wrong.
-  it('never says there are no findings and leaves it there while the table beside it counts something failing', () => {
+  // No check looks at a StatefulSet that got no Pod: the page's own table counts it, so the card names it, also beside what was found.
+  it('lists what the table beside it counts as failing and no finding speaks of, with a link to it', () => {
     const stuck = { metadata: { name: 'db', namespace: 'shop' }, spec: { replicas: 1 }, status: {} };
-    const { result } = open(host(() => checked()).host, { [statefulSetDefinition.type]: records(statefulSetDefinition.type, [stuck]) });
+    const { result } = open(host(() => checked({ findings: [finding('api', { severity: 'warning' })] })).host, { [statefulSetDefinition.type]: records(statefulSetDefinition.type, [stuck]) });
 
-    expect(lines(result.current)).toEqual([['Failing: StatefulSets', 'No findings']]);
+    expect(lines(result.current)).toEqual([['Unavailable', 'db · shop · StatefulSet'], ['A container keeps stopping', 'api · shop']]);
+    expect(attention(result.current)?.rows[0]?.to).toMatchObject({ resource: { plugin: 'kubernetes', connection: 'kind-a', reference: { address: { type: 'k8s:apps/statefulsets' } } } });
+    expect(attention(result.current)?.count).toBe(2);
   });
 
   it('says that checks are turned off', () => {
-    const { result } = open(host(() => unchecked('off')).host, TROUBLE);
+    const { result } = open(host(() => unchecked('off')).host);
 
     expect(lines(result.current)).toEqual([['Not checked', 'Checks are off']]);
   });
@@ -1184,7 +1186,7 @@ describe('Needs attention is what the checks found', () => {
   });
 
   it('says Not checked, never that nothing is wrong, on a host that cannot answer', () => {
-    const { result } = open(undefined, TROUBLE);
+    const { result } = open(undefined);
 
     expect(lines(result.current)).toEqual([['Not checked', 'This Omniview does not show findings']]);
   });

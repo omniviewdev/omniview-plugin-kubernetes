@@ -1,6 +1,7 @@
 import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole } from '@omniviewdev/kit';
 
-import { attentionOf, firstNames, type Attention, type AttentionRead, type AttentionRow, type Unread, type Words } from '../attention/model';
+import { kindsSaid } from '../attention/kinds';
+import { attentionOf, firstNames, type Attention, type AttentionRead, type AttentionRow, type Words } from '../attention/model';
 import { versionText } from '../kinds/fields';
 
 import { distributionWords, groupsOf, platformWords, type Fact, type Facts } from './facts';
@@ -129,13 +130,9 @@ function groupsFactRow(fact: Fact): AttentionRow | undefined {
   return { id: 'api-groups', mark: 'attention', title: `${grouped(groups.count)} API ${groups.count === 1 ? 'group is' : 'groups are'} unavailable`, detail };
 }
 
-/** What needs attention: what the checks found, what the page itself could not read, which the findings cannot say in its words, and what the table beside counts as failing where no finding speaks. */
+/** What needs attention: what the checks found, what fails by the lists and no finding speaks of, and what the page itself could not read, which the findings cannot say in its words. */
 function needsAttention(read: AttentionRead, ranked: readonly Observation[], groups: Fact): Attention {
   const served = ranked.filter((observation) => observation.served);
-  const unreadable = served.flatMap(({ kind, problem }): readonly Unread[] =>
-    problem === undefined
-      ? []
-      : [{ type: kind.type, denied: problem.denied, row: { id: `${kind.page}:unreadable`, mark: 'attention', title: `${kind.nouns.other} can't be listed`, detail: { text: problem.cause } } }]);
   const also: AttentionRow[] = [];
   const unread = served.filter((observation) => observation.unread === true).map((observation) => observation.kind.nouns.other);
   if (unread.length > 0) {
@@ -147,8 +144,7 @@ function needsAttention(read: AttentionRead, ranked: readonly Observation[], gro
     also.push(unavailable);
   }
 
-  const failing = served.flatMap(({ kind, failing }) => (failing.length === 0 ? [] : [{ noun: kind.nouns.other, to: narrowed(kind.page, 'problem', [...new Set(failing.map((item) => item.word))]) }]));
-  return attentionOf(read, { namespaces: true, unreadable, also, failing, retry: retryOf(served) });
+  return attentionOf(read, { namespaces: true, ...kindsSaid(served), also, retry: retryOf(served) });
 }
 
 /** Asks again every read of `observations` that failed and can be asked again; nothing when none can. */

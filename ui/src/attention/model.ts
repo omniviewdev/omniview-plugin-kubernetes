@@ -1,11 +1,12 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionFindingsV1, ConnectionFindingV1, FindingsV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
 
+import { uncovered, type Failing, type Uncovered } from './failing';
 import { CLUSTER_WIDE, countedNoun, nounOf, typeWords, wholeWords } from './words';
 
-// What needs attention, on the cluster Overview and on a Namespace's page: what the plugin's checks found, as the host answers it (`ctx.findings.connection`). No page judges an object of its own here. A pure function of the answer
-// and of what the page itself could not read, so every state is a value to look at. An empty list says `No findings`, and only where the host says that all was checked and the page
-// itself counts nothing failing: it is what the checks say, never that all is well.
+// What needs attention, on the cluster Overview and on a Namespace's page: what the plugin's checks found, as the host answers it (`ctx.findings.connection`), and beside it what the page's own lists say is failing and no finding
+// speaks of (`failing.ts`). A pure function of the answer and of what the page itself could not read, so every state is a value to look at. An empty list says `No findings`, and only where the host says that all was checked and
+// nothing fails: it is what the checks and the lists say, never that all is well.
 
 /** What a row says of itself: a text, and for a fact that is not current, when it was last read (the view keeps that current). */
 export type Words = { readonly text: string; readonly stale?: { readonly at: number | undefined } };
@@ -23,7 +24,7 @@ export type AttentionRow = {
 };
 
 export type Attention = {
-  /** What the checks found, errors first. */
+  /** What the checks found, and what fails beside it, errors first. */
   readonly found: readonly AttentionRow[];
   /** What stands beside it and stays in sight: what was not checked, what could not be read, or that nothing needs attention. */
   readonly said: readonly AttentionRow[];
@@ -39,10 +40,9 @@ export type AttentionRead = {
   readonly supported: boolean;
   readonly findings: ConnectionFindingsV1;
   readonly cluster?: ConnectionFindingsV1 | undefined;
+  /** The plugin and connection that were read, for a link to an object that the lists name. */
+  readonly at?: { readonly pluginID: string; readonly connection: string } | undefined;
 };
-
-/** A kind of which the page itself counts failing objects (the Overview's Workloads table), with the list of them. */
-export type Failing = { readonly noun: string; readonly to: LinkTarget };
 
 /** A kind the page could not read: its own row, which says more than the checks' word for the type. */
 export type Unread = { readonly type: string; readonly denied: boolean; readonly row: AttentionRow };
@@ -53,8 +53,10 @@ export type AttentionOptions = {
   readonly unreadable?: readonly Unread[];
   /** What else the page says beside the findings. */
   readonly also?: readonly AttentionRow[];
-  /** What the page counts as failing beside this card: named where the card would say that there is nothing. */
+  /** What fails by the lists' own rules (`kinds.ts`): each that no finding speaks of is a row. */
   readonly failing?: readonly Failing[];
+  /** A list is still being read, so that nothing fails is not known. */
+  readonly reading?: boolean;
   /** The object the page is of, and what was found on it: it is in no namespace, so no read of the namespaces holds it. Its findings come first. */
   readonly own?: { readonly name: string; readonly findings: FindingsV1 } | undefined;
   readonly retry?: (() => void) | undefined;
@@ -79,6 +81,17 @@ function foundRow({ id, severity, title, sentence, name, target, members, stale 
     // A row that stands for several says how many, and of what.
     detail: { text: [name, namespace, members > 1 ? `${grouped(members)} ${countedNoun(target?.reference.address.type)}` : undefined, stale ? 'not confirmed' : undefined].filter(Boolean).join(' \u00b7 ') },
     to: target === undefined ? undefined : linkTo(target),
+  };
+}
+
+/** A failing object that no finding speaks of, in the words its list says of it. */
+function failingRow({ type, noun, name, namespace, word, role, members, address }: Uncovered, namespaces: boolean, at: AttentionRead['at']): AttentionRow {
+  return {
+    id: `failing:${type}:${namespace}/${name}:${word}`,
+    mark: role,
+    title: word,
+    detail: { text: [name, namespaces ? namespace : undefined, members > 1 ? `${grouped(members)} ${countedNoun(type)}` : noun].filter(Boolean).join(' \u00b7 ') },
+    to: at === undefined || address === undefined ? undefined : { resource: { plugin: at.pluginID, connection: at.connection, reference: { address: { provider: address.provider, type: address.type, scope: address.scope, id: address.id } } } },
   };
 }
 
@@ -109,6 +122,9 @@ const membersOf = (findings: readonly ConnectionFindingV1[]): number => findings
 
 const inNoNamespace = ({ target }: ConnectionFindingV1): boolean => target?.reference.address.scope.length === 0;
 
+/** Worst first, and among those as bad what is in no namespace (a Node) before what is in one: much may fail because of it. */
+const placeOf = (finding: ConnectionFindingV1): number => (finding.severity === 'warning' ? 2 : 0) + (inNoNamespace(finding) ? 0 : 1);
+
 /** The rows that say what of an answer was not checked: why of the whole connection, and the types, those of one why in one row. A type of which the page has a row of its own is not said twice. */
 function gapRows(answer: ConnectionFindingsV1, unreadable: ReadonlySet<string>, only: ((type: string) => boolean) | undefined): readonly AttentionRow[] {
   if (answer.state !== 'ready' || answer.checked) {
@@ -133,13 +149,13 @@ function gapRows(answer: ConnectionFindingsV1, unreadable: ReadonlySet<string>, 
 /** Whether an answer counts all there is: everything was checked, or what was not is what the person may not read, which holds nothing to count. */
 const counted = (answer: ConnectionFindingsV1): boolean => answer.state === 'ready' && (answer.checked || (answer.why === undefined && answer.notChecked.every(({ why }) => why === 'denied')));
 
-export function attentionOf({ supported, findings, cluster }: AttentionRead, { namespaces = false, unreadable = [], also = [], failing = [], own, retry }: AttentionOptions = {}): Attention {
+export function attentionOf({ supported, findings, cluster, at }: AttentionRead, { namespaces = false, unreadable = [], also = [], failing = [], reading = false, own, retry }: AttentionOptions = {}): Attention {
   const reads = cluster === undefined ? [findings] : [findings, cluster];
   const answers: readonly { readonly state: string }[] = own === undefined ? reads : [...reads, own.findings];
   const listed = findings.state === 'ready' ? findings.findings : [];
   const wide = cluster?.state === 'ready' ? cluster.findings.filter(inNoNamespace) : [];
-  // Errors first; the sort is stable, so the host's order holds beside it.
-  const all = wide.length === 0 ? listed : [...listed, ...wide].sort((a, b) => Number(a.severity === 'warning') - Number(b.severity === 'warning'));
+  // The sort is stable, so the host's order holds beside it.
+  const all = [...wide, ...listed].sort((a, b) => placeOf(a) - placeOf(b));
   const first = own === undefined ? [] : ownRows(own);
   const said: AttentionRow[] = [];
   if (answers.some((answer) => answer.state === 'unavailable')) {
@@ -163,7 +179,11 @@ export function attentionOf({ supported, findings, cluster }: AttentionRead, { n
     said.push({ id: 'own-gap', mark, title: `${nounOf('k8s:/namespaces')} ${word}`, detail: { text: detail } });
   }
 
-  if (answers.some((answer) => answer.state === 'loading')) {
+  const loading = answers.some((answer) => answer.state === 'loading');
+  const total = (findings.state === 'ready' ? findings.total : 0) + membersOf(wide);
+  // Which failing objects a finding speaks of is known once the findings are in and all of them are listed: before that a row would come and go, and past the host's bound the row of what is not listed stands for them.
+  const bare = loading || total > membersOf(all) ? [] : uncovered(failing, all);
+  if (loading || reading) {
     said.push({ id: 'loading', mark: 'checking', title: 'Looking for problems' });
   }
 
@@ -176,24 +196,23 @@ export function attentionOf({ supported, findings, cluster }: AttentionRead, { n
   }
 
   said.push(...unreadable.map(({ row }) => row), ...also);
-  // Where there is nothing to say, the card says so, unless the page itself counts something failing: then it says that.
-  if (none && said.length === 0) {
-    said.push(failing.length === 0
-      ? { id: 'clear', mark: 'clear', title: 'No findings' }
-      : { id: 'failing', mark: 'attention', title: `Failing: ${firstNames(failing.map(({ noun }) => noun))}`, detail: { text: 'No findings' }, to: failing.length === 1 ? failing[0].to : undefined });
+  if (none && said.length === 0 && failing.length === 0) {
+    said.push({ id: 'clear', mark: 'clear', title: 'No findings' });
   }
 
   // What is not listed is said in a row that is among those the host draws.
+  const rows = [...all.map((finding) => ({ row: foundRow(finding, namespaces), members: finding.members, listed: true })), ...bare.map((one) => ({ row: failingRow(one, namespaces, at), members: 1, listed: false }))]
+    .sort((a, b) => Number(a.row.mark === 'attention') - Number(b.row.mark === 'attention'));
   const room = LIST_ROWS - first.length - said.length;
-  const total = (findings.state === 'ready' ? findings.total : 0) + membersOf(wide);
-  const shown = all.length > room || total > membersOf(all) ? all.slice(0, room - 1) : all;
-  const found = [...first, ...shown.map((finding) => foundRow(finding, namespaces))];
-  const more = total - membersOf(shown);
+  const shown = rows.length > room || total > membersOf(all) ? rows.slice(0, room - 1) : rows;
+  const found = [...first, ...shown.map(({ row }) => row)];
+  const unlisted = rows.length - shown.length - rows.slice(shown.length).filter((one) => one.listed).length;
+  const more = total - shown.reduce((sum, one) => sum + (one.listed ? one.members : 0), 0) + unlisted;
   const judged = own === undefined || (own.findings.state === 'ready' && ownGap(own) === undefined);
-  const whole = more <= 0 && judged && reads.every(counted) && unreadable.every(({ denied }) => denied) && !said.some(({ id }) => id === 'cluster-more');
+  const whole = more <= 0 && !reading && judged && reads.every(counted) && unreadable.every(({ denied }) => denied) && !said.some(({ id }) => id === 'cluster-more');
   const count = whole && found.length > 0 ? found.length : undefined;
   if (more > 0) {
-    found.push({ id: 'more', mark: 'attention', title: `${grouped(more)} more ${more === 1 ? 'finding' : 'findings'}` });
+    found.push({ id: 'more', mark: 'attention', title: unlisted > 0 ? `${grouped(more)} more` : `${grouped(more)} more ${more === 1 ? 'finding' : 'findings'}` });
   }
 
   return { found, said, count, retry };

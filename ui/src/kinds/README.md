@@ -73,7 +73,7 @@ A read that fails under an open page leaves the rows of its last good read (the 
 | File | What |
 |---|---|
 | `observation.ts` | `observe`: one kind's read as the overview says it (served, how many are here and whether that is all, what failed and why in the lists' words, which objects fail by the kind's rule in `../kinds/verdicts.ts`), which is what the Workloads table says. |
-| `../attention/` | **Needs attention** of the overview and of a Namespace's page: the findings of the plugin's checks (`ctx.findings.connection`), the words for what was not checked, and the section. Neither page judges an object of its own. |
+| `../attention/` | **Needs attention** of the overview and of a Namespace's page: the findings of the plugin's checks (`ctx.findings.connection`), the words for what was not checked, and the section. Beside them a row for each object that fails by the Workloads table's rules (`verdicts.ts`) and that no finding speaks of. |
 | `facts.ts` | The connection's facts through `useConnectionMetadata` (`kubernetes.server.version`, `kubernetes.server`, `kubernetes.platform`, `kubernetes.distribution`, `kubernetes.unavailable_api_groups`; the keys are listed in `pkg/plugin/resource/connection_metadata.go`): each is current, stale, unavailable, absent or on its way, and a fact that is not current is never drawn as current. |
 | `model.ts` | The overview as plain data, a pure function of the observations and the facts: the sections, the summary, the header. Every state of the page is a case of `model.test.ts`. |
 | `podStates.ts` | **Pods by state**: how many Pods show each status word of the Pods list, the most first, from the Pods the page already reads. |

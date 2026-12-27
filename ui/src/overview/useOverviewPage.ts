@@ -322,7 +322,7 @@ export function useOverviewPage({ plugin, route, scope: selection, findings }: C
   };
   const nodesReady = nodesSaid.extra;
   // What needs attention is what the checks found in the namespaces chosen, and on the objects that are in none, which a choice does not narrow.
-  const attention = useAttentionRead(findings, connected ? connectionID : undefined, namespacesOf(narrowed ?? ALL_NAMESPACES), true);
+  const attention = useAttentionRead(findings, plugin, connected ? connectionID : undefined, namespacesOf(narrowed ?? ALL_NAMESPACES), true);
   const usage = useLastUsage(useClusterUsage(plugin, nodes), nodes, of);
   // A read that holds rows of a silent server says when it last answered.
   const heard = views.filter(silent).map((view) => Date.parse(view.asOf ?? '')).filter((at) => !Number.isNaN(at));

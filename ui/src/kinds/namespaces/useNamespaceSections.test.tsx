@@ -1,7 +1,8 @@
 import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { KindsSaid } from '../../attention/kinds';
 import { checked, finding, findingsHost, ofObject, unchecked } from '../../attention/testing';
 import { valueText } from '../detail/testing';
 import { hostRecord } from '../testing';
@@ -12,6 +13,11 @@ import { useNamespaceSections } from './useNamespaceSections';
 
 vi.mock('./useNamespaceSummary', () => ({ useNamespaceSummary: () => ({ read: { kind: 'loading' }, retry: () => undefined }), namespaceReadAt: () => undefined }));
 
+const lists = vi.hoisted(() => ({ said: undefined as unknown }));
+const NOTHING_FAILS: KindsSaid = { failing: [], unreadable: [], reading: false };
+vi.mock('./useNamespaceFailing', () => ({ useNamespaceFailing: () => lists.said }));
+
+beforeEach(() => { lists.said = NOTHING_FAILS; });
 afterEach(cleanup);
 
 const SHOP = hostRecord({ metadata: { name: 'shop' }, status: { phase: 'Active' } }, 'shop', 'k8s:/namespaces');
@@ -47,6 +53,24 @@ describe('Needs attention on a Namespace page', () => {
     const { result } = mount(findingsHost(() => checked(), { state: 'ready', checked: false, why: 'not-yet', findings: [] }).host);
 
     expect(lines(attention(result.current.sections))).toEqual([['Namespaces still being checked', 'Results are not in yet']]);
+  });
+
+  // No check looks at a StatefulSet that never got a Pod: the list of StatefulSets says it fails, so the card names it and does not say that there are no findings, also beside other findings.
+  it('lists an object that its list says fails and that no finding speaks of', () => {
+    lists.said = { ...NOTHING_FAILS, failing: [{ type: 'k8s:apps/statefulsets', noun: 'StatefulSet', name: 'ledger', namespace: NAME, word: 'Unavailable', role: 'error' }] } satisfies KindsSaid;
+    const alone = mount(findingsHost().host);
+    const beside = mount(findingsHost(() => checked({ findings: [finding('api', { severity: 'warning' })] })).host);
+
+    expect(lines(attention(alone.result.current.sections))).toEqual([['Unavailable', 'ledger \u00b7 StatefulSet']]);
+    expect(lines(attention(beside.result.current.sections))).toEqual([['Unavailable', 'ledger \u00b7 StatefulSet'], ['A container keeps stopping', 'api']]);
+    expect(attention(beside.result.current.sections)?.count).toBe(2);
+  });
+
+  it('does not say there are no findings while the lists are still being read', () => {
+    lists.said = { ...NOTHING_FAILS, reading: true } satisfies KindsSaid;
+    const { result } = mount(findingsHost().host);
+
+    expect(lines(attention(result.current.sections))).toEqual([['Looking for problems', '']]);
   });
 
   it('says that checks are off, and never that nothing is wrong', () => {

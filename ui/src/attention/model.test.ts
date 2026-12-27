@@ -123,4 +123,18 @@ describe('the count, and nothing wrong', () => {
     expect(cut.count).toBeUndefined();
     expect(lines(cut)).toEqual([['A Node is not ready', 'n1'], ['Partly listed', 'Cluster-wide findings are not all listed']]);
   });
+
+  it('puts a Node before the Pods that fail as badly, and a warning after both', () => {
+    const read = attentionOf(of({ findings: checked({ findings: [finding('a'), onNode('n1'), finding('w', { severity: 'warning' })] }) }));
+
+    expect(read.found.map((row) => row.title + ' ' + row.id)).toEqual(['A Node is not ready finding:n1', 'A container keeps stopping finding:a', 'A container keeps stopping finding:w']);
+  });
+
+  // A row for a failing object that a finding may yet speak of would come and go.
+  it('lists no failing object of its own while the findings are on their way, or where not all of them are listed', () => {
+    const failing = [{ type: 'k8s:/pods', noun: 'Pod', name: 'api', namespace: 'shop', word: 'Error', role: 'error' as const }];
+
+    expect(attentionOf(of({ findings: { state: 'loading' } }), { failing }).found).toEqual([]);
+    expect(attentionOf(of({ findings: checked({ findings: [finding('a')], total: 300 }) }), { failing }).found.map((row) => row.title)).toEqual(['A container keeps stopping', '299 more findings']);
+  });
 });

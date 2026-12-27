@@ -24,7 +24,8 @@ import { podStatesOf } from './podStates';
 /** A kind's read that is whole and holds three objects, none failing. Each case says what differs. */
 const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, problem: undefined, failing: [], ...over });
 
-const failingOf = (word: string, role: Severity) => ({ word, role });
+let made = 0;
+const failingOf = (word: string, role: Severity, name = `made-${String(made += 1)}`, controller?: { readonly kind: string; readonly name: string }) => ({ word, role, row: { key: name, name, namespace: 'shop', nameTail: 0, ...(controller === undefined ? {} : { controller }) } });
 
 const problem = (cause: string, over: Partial<Problem> = {}): Problem => ({ denied: false, cause, retry: vi.fn(async () => undefined), ...over });
 const denied = (kind: KindWords): Problem => ({ denied: true, cause: `You don't have permission to list ${kind.nouns.other}.`, retry: undefined });
@@ -96,12 +97,12 @@ describe('the header: the state of the connection, and who it is', () => {
 });
 
 describe('Needs attention: what the checks found, and no judgement of the page\'s own', () => {
-  it('lists what the checks found and judges no object itself; with nothing found, what its own lists count as failing is named', () => {
+  it('lists what the checks found, and beside it what its own lists say fails and no finding speaks of', () => {
     const pods = observation(podDefinition, { failing: [failingOf('CrashLoopBackOff', 'error')] });
     const claims = observation(persistentVolumeClaimDefinition, { failing: [failingOf('Lost', 'error')] });
 
-    expect(titles({ pods, claims })).toEqual(['Failing: Pods, PersistentVolumeClaims']);
-    expect(titles({ pods, findings: found('api-1') })).toEqual(['A container keeps stopping']);
+    expect(titles({ pods, claims })).toEqual(['Lost', 'CrashLoopBackOff']);
+    expect(titles({ pods, findings: found('api-1') })).toEqual(['A container keeps stopping', 'CrashLoopBackOff']);
   });
 });
 

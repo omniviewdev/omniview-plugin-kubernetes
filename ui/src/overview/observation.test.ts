@@ -228,9 +228,9 @@ describe('observe: what one kind\'s read says', () => {
     ];
     const { failing } = observePods(view(rows));
 
-    expect(failing).toEqual([
-      { word: 'CrashLoopBackOff', role: 'error' },
-      { word: 'Not ready', role: 'attention' },
+    expect(failing).toMatchObject([
+      { word: 'CrashLoopBackOff', role: 'error', row: { name: 'api-1', namespace: 'shop' } },
+      { word: 'Not ready', role: 'attention', row: { name: 'web-1', namespace: 'edge' } },
     ]);
   });
 
