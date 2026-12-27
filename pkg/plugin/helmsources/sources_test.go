@@ -371,6 +371,8 @@ func TestTheAddressOfAChartIsThatOfItsRegistry(t *testing.T) {
 				w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
 				switch path := strings.TrimPrefix(r.URL.Path, "/v2/"); path {
 				case "":
+				case "_catalog": // As quay.io tells somebody without a login.
+					_, _ = w.Write([]byte(`{"repositories":[]}`))
 				case chart + "/tags/list":
 					_, _ = w.Write([]byte(`{"name":"x","tags":["sha256-0a.sig","1.0.0"]}`))
 				case chart + "/manifests/1.0.0":
