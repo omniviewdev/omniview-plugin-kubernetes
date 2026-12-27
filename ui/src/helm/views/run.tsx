@@ -258,7 +258,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
       // The time in the record of an uninstall is that of the change before it.
       : past ? [{ text: revStep(past.from, past.revision) }, ...(past.operation === 'uninstall' ? [] : [{ text: when(past.at, now), icon: 'clock' as const }])] : []} />}>
     <div className={styles.run}>
-      {replaced && <Notice tone="warning" title="A newer run is shown" />}
+      {replaced && <Notice tone="warning" title="Newer run shown" />}
       {!run && !seen ? denied ? <Needs needs={`list secrets in ${release.namespace}`} copy={act.copy} text={accessRequest(connection.label, `list secrets in ${release.namespace}`, 'It shows the run of a Helm release.')} />
         : lost ? <Notice tone="warning" title={lost.reason} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
         : <section className={styles.status} aria-label="Run status">

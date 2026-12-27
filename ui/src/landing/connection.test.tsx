@@ -68,7 +68,7 @@ function holds(stored: Record<string, unknown> = {}): Record<string, Disk> {
 const facts = () => Object.fromEntries([...document.querySelectorAll('dt')].map((term) => [term.textContent, term.nextElementSibling?.textContent]));
 const button = (name: string) => screen.getByRole('button', { name });
 const title = () => screen.getByRole('heading', { level: 1 });
-const GONE = 'This connection is no longer available';
+const GONE = 'Connection removed';
 
 describe('the settings of one connection', () => {
   it('is drawn for the connection its route names, with the host\'s name and word for it, what the kubeconfig states of it (what it does not state is left out) and what the cluster says; says the platform and the region the row says (the labels the rules read) where the cluster says others; follows a name the host gives it; asks no contributor anything and logs nothing of any of it', () => {

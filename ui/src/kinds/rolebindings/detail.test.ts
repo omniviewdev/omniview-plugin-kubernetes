@@ -32,7 +32,7 @@ describe('the page of a RoleBinding', () => {
   it('links a ClusterRole by its name alone, and says that its rules apply in the namespace of the binding only', () => {
     const overview = roleBinding({ ...binding, roleRef: { apiGroup: rbac, kind: 'ClusterRole', name: 'view' } });
     expect(overview.details[0]?.cell).toEqual({ kind: 'ref', text: 'ClusterRole view' });
-    expect(overview.details[1]).toMatchObject({ label: 'Grants in', cell: { tip: expect.stringContaining('only in this namespace') } });
+    expect(overview.details[1]).toMatchObject({ label: 'Grants in', cell: { tip: expect.stringContaining('This namespace only') } });
   });
 
   it('does not link a role of another API group or a kind it has no page for: it says its words', () => {

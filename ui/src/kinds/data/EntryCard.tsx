@@ -161,7 +161,7 @@ function Marks({ row, standing, detection }: { readonly row: Row; readonly stand
   const { item } = row;
   return (
     <>
-      {detection.blocks.some((block) => block.private) ? <Chip size="small" tone="warning" icon="key-round" tip="Holds a private key">Private key</Chip> : null}
+      {detection.blocks.some((block) => block.private) ? <Chip size="small" tone="warning" icon="key-round">Private key</Chip> : null}
       {item === undefined ? null : item.removed ? <Chip size="small" tone="error">Removed</Chip> : item.origin === undefined ? <Chip size="small" tone="info">New</Chip> : isChanged(item) ? <Chip size="small" tone="info">{item.key === item.origin ? 'Edited' : 'Renamed'}</Chip> : null}
       {standing === 'clean' ? null : <Chip size="small" tone="warning" icon="triangle-alert">{STANDING_WORDS[standing]}</Chip>}
       {item?.conflict === true && standing === 'clean' ? <Chip size="small" tone="warning" icon="triangle-alert">Changed in the cluster</Chip> : null}

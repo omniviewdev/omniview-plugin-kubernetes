@@ -29,8 +29,8 @@ const namespaceStates = {
 } as const;
 const namespaceOrder = new Intl.Collator(undefined, { numeric: true });
 const modes = [
-  { value: 'declared', label: 'Declared', tip: 'Rule targets granted to the service account, including wildcard patterns.' },
-  { value: 'all', label: 'Discovered', tip: 'API resources and subresources in scope, including those without a known grant.' },
+  { value: 'declared', label: 'Declared' },
+  { value: 'all', label: 'Discovered' },
 ] as const;
 
 type Subject = 'pod' | 'template' | 'serviceaccount';
@@ -261,7 +261,7 @@ export function WorkloadPermissions({ pluginID, target, record, subject = 'templ
   if (typeof ScopePicker !== 'function' || typeof useScopePicker !== 'function'
     || Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true
     || Matrix.supportsStructuredCellDetails !== true || Matrix.notApplicable !== 'not-applicable') {
-    return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
+    return <EmptyState compact icon="shield" title="Update Omniview" />;
   }
   const { sourceRevision: version, reference } = record.record;
   const ownNamespace = reference.address.scope.find(part => part.dimension === 'namespace')?.value;

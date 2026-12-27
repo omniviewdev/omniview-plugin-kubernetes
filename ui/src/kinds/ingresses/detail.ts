@@ -130,7 +130,7 @@ function classFact(meta: DetailMeta, name: string | undefined, resolve: Resolve 
     return refFact('class', 'Class', { kind: 'IngressClass', name }, { text: name, resolve });
   }
 
-  return textFact('class', 'Class', meta.annotations[LEGACY_CLASS], { tip: 'Named by the annotation kubernetes.io/ingress.class, which the API deprecated for spec.ingressClassName.' });
+  return textFact('class', 'Class', meta.annotations[LEGACY_CLASS], { tip: 'Deprecated annotation' });
 }
 
 export const ingressOverview = overviewModel((host, resolve): KindOverview => {
@@ -144,7 +144,7 @@ export const ingressOverview = overviewModel((host, resolve): KindOverview => {
     createdAt: row.createdAt,
     details: facts(
       classFact(meta, row.className, resolve),
-      textFact('address', 'Address', addresses.length === 0 ? 'Not assigned yet' : addresses.join(', '), addresses.length === 0 ? { tip: 'No controller has given the Ingress an address.' } : { mono: true }),
+      textFact('address', 'Address', addresses.length === 0 ? 'Not assigned yet' : addresses.join(', '), addresses.length === 0 ? {} : { mono: true }),
       managedByFact(meta),
       helmReleaseFact(meta),
       ownerFact(meta, resolve),

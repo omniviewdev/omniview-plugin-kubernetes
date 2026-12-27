@@ -50,7 +50,6 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
         id: 'automount-token',
         label: 'Automount token',
         visual: { icon: 'key-round', tone: 'purple' },
-        description: 'Match the explicit ServiceAccount setting. Pods can override it.',
         kind: 'choice',
         options: [
           { value: 'enabled', label: 'Enabled' },

@@ -26,7 +26,7 @@ const step = (from: string | undefined, to: string) => from === undefined || fro
 const chartStep = ({ name, version, from }: PlannedChart) => from && from.name !== name ? `${from.name} ${from.version} → ${name} ${version}` : `${name} ${step(from?.version, version)}`;
 export function ChartLine({ plan, copy }: { readonly plan: ChartedPlan; readonly copy: ReviewAct['copy'] }) {
   const { chart, values, warnings } = plan;
-  if (!chart) return <SectionCard title="Chart" actions={<Unknown word why="The package could not be opened" />} />;
+  if (!chart) return <SectionCard title="Chart" actions={<Unknown word why="Package not opened" />} />;
   const { from, dependencies } = chart;
   return <SectionCard title="Chart" pad><Stack gap={8}><div className={styles.facts}>
     <Text>{chartStep(chart)}</Text>

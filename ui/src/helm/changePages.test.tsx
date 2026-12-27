@@ -1982,7 +1982,7 @@ describe('the run', () => {
 
   it('says when another run took the place of the one that the page was opened for', async () => {
     await open(runs.waiting, pending, { plan: 'PLAN-GONE' });
-    expect(said()).toContain('A newer run is shown');
+    expect(said()).toContain('Newer run shown');
   });
 
   it('understands no state that it does not know, and no end without an outcome', () => {

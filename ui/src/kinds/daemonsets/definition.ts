@@ -60,7 +60,6 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
         label: 'Rollout strategy',
         aliases: ['Strategy', 'Update strategy'],
         visual: { icon: 'repeat', tone: 'blue' },
-        description: 'Match how the DaemonSet replaces its Pods.',
         kind: 'choice',
         options: [
           { value: 'RollingUpdate', label: 'Rolling update' },

@@ -21,7 +21,6 @@ const filters = resourceFilters(storageClassRecord, [
     id: 'provisioner',
     label: 'Provisioner',
     visual: { icon: 'hard-drive', tone: 'blue' },
-    description: 'Match the exact provisioner name.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/provisioner'],
@@ -31,7 +30,6 @@ const filters = resourceFilters(storageClassRecord, [
     id: 'reclaimPolicy',
     label: 'Reclaim policy',
     visual: { icon: 'rotate-ccw', tone: 'orange' },
-    description: 'Match what happens to provisioned volumes when their claims are deleted.',
     kind: 'choice',
     options: [
       { value: 'Delete', label: 'Delete' },
@@ -44,7 +42,6 @@ const filters = resourceFilters(storageClassRecord, [
     id: 'binding',
     label: 'Binding mode',
     visual: { icon: 'clock', tone: 'purple' },
-    description: 'Match when volumes bind to claims.',
     kind: 'choice',
     options: [
       { value: 'Immediate', label: 'Immediate' },
@@ -57,7 +54,6 @@ const filters = resourceFilters(storageClassRecord, [
     id: 'expansion',
     label: 'Expansion',
     visual: { icon: 'arrow-up', tone: 'teal' },
-    description: 'Match whether claims can expand their volumes.',
     kind: 'choice',
     options: [
       { value: 'true', label: 'Yes' },

@@ -608,7 +608,7 @@ describe('useKindDetailPage: an object that is read and not followed', () => {
 
   // The header draws the text alone, cut to its room: it starts with the fact. The reason is the slot's name.
   it('says in the header that the object is not followed and what reads it again, and why in the name of the slot', () => {
-    expect(said({})).toEqual({ title: 'Not followed: you may not list Deployments in namespace checkout', state: 'paused', text: 'Not followed. Refresh to read again.' });
+    expect(said({})).toEqual({ title: 'Not followed: Deployments in checkout', state: 'paused', text: 'Not followed. Refresh to read again.' });
   });
 
   it('says it once, and on no tab of its own', () => {

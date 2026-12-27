@@ -39,7 +39,6 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
         id: 'class',
         label: 'Class',
         visual: { icon: 'globe', tone: 'blue' },
-        description: 'Match the class named in the Ingress spec.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/ingressClassName'],

@@ -59,7 +59,7 @@ export function ImportOffer({ importing, onReview, tell }: { readonly importing:
         </>
       }
     >
-      Import from the previous version
+      Import previous version
     </Notice>
   );
 }
@@ -92,7 +92,7 @@ function Preview({ importing, plan, onClose }: { readonly importing: Importing; 
 
   return (
     <Sheet
-      title="Import from the previous version"
+      title="Import previous version"
       icon="arrow-down-to-line"
       onClose={onClose}
       footer={<FormActions lead={failure === undefined ? (added === undefined ? undefined : <Notice tone="success" live="status">{added}</Notice>) : <Notice tone="error" live="alert">{failure}</Notice>} cancel={{ label: importable ? 'Cancel' : 'Close', onSelect: onClose }} primary={importable ? { label: record.done ? 'Import again' : 'Import', busy, onSelect: () => void go() } : undefined} />}
@@ -114,7 +114,7 @@ export function ImportSheet({ importing, onClose }: { readonly importing: Import
   }
 
   return blocked.length === 0 ? null : (
-    <Sheet title="Import from the previous version" icon="arrow-down-to-line" onClose={onClose} footer={<FormActions cancel={{ label: 'Close', onSelect: onClose }} />}>
+    <Sheet title="Import previous version" icon="arrow-down-to-line" onClose={onClose} footer={<FormActions cancel={{ label: 'Close', onSelect: onClose }} />}>
       <Stack gap={12}>
         {blocked.map((sentence) => <Notice key={sentence} tone="warning">{sentence}</Notice>)}
       </Stack>

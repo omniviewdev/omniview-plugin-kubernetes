@@ -19,10 +19,10 @@ import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
 
 const stateOptions = [
-  { value: 'running', label: 'Running', visual: { role: 'running' }, description: 'Pods with Running status.' },
-  { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true }, description: 'Pods waiting to start or in transition.' },
-  { value: 'failed', label: 'Failed', visual: { role: 'error' }, description: 'Pods whose status reports a failure.' },
-  { value: 'completed', label: 'Completed', visual: { role: 'healthy' }, description: 'Pods with Completed or Succeeded status.' },
+  { value: 'running', label: 'Running', visual: { role: 'running' } },
+  { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true } },
+  { value: 'failed', label: 'Failed', visual: { role: 'error' } },
+  { value: 'completed', label: 'Completed', visual: { role: 'healthy' } },
 ] as const;
 
 // The JSON pointers needed to compute the displayed State. `*` matches a list index.
@@ -57,7 +57,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State', 'Phase'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the status shown for the Pod, including waiting and failure reasons.',
       kind: 'choice',
       options: stateOptions,
       paths: statePaths,
@@ -74,7 +73,6 @@ const filters = resourceFilters(
       label: 'Node',
       aliases: ['Host', 'Scheduled on'],
       visual: { icon: 'server', tone: 'blue' },
-      description: 'Match the exact name of the node the Pod is scheduled to.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/spec/nodeName'],
@@ -85,7 +83,6 @@ const filters = resourceFilters(
       label: 'Controlled by',
       aliases: ['Owner', 'ReplicaSet', 'Job', 'DaemonSet', 'StatefulSet'],
       visual: { icon: 'layers', tone: 'orange' },
-      description: 'Match the controller that owns the Pod, written as Kind/name.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/metadata/ownerReferences'],
@@ -96,7 +93,6 @@ const filters = resourceFilters(
       label: 'QoS class',
       aliases: ['QoS', 'Quality of service'],
       visual: { icon: 'gauge', tone: 'teal' },
-      description: 'Match the quality-of-service class Kubernetes assigned to the Pod.',
       kind: 'choice',
       options: [
         { value: 'Guaranteed', label: 'Guaranteed' },
@@ -111,7 +107,6 @@ const filters = resourceFilters(
       label: 'Pod IP',
       aliases: ['IP', 'Address'],
       visual: { icon: 'network', tone: 'blue' },
-      description: 'Match the exact IP address of the Pod.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/status/podIP', '/status/podIPs'],
@@ -119,7 +114,7 @@ const filters = resourceFilters(
     },
     problemFilter<PodRow>(podRule, statePaths),
     // The word the Pods by state of the overview counts a Pod under.
-    { id: 'reason', label: 'Status reason', aliases: ['Reason'], visual: { icon: 'activity', tone: 'purple' }, description: 'Match the exact status word of the Pod.', kind: 'string', suggest: 'observed', paths: statePaths, read: ({ status }) => status?.word ?? 'Unknown' },
+    { id: 'reason', label: 'Status reason', aliases: ['Reason'], visual: { icon: 'activity', tone: 'purple' }, kind: 'string', suggest: 'observed', paths: statePaths, read: ({ status }) => status?.word ?? 'Unknown' },
   ],
   {
     primary: 'state',

@@ -69,7 +69,6 @@ export function problemFilter<TRow extends KindRow>(rule: Rule<TRow>, paths: rea
     label: 'Problem',
     aliases: ['Failing'],
     visual: { icon: 'triangle-alert', tone: 'orange' },
-    description: 'Match what the overview counts as wrong.',
     kind: 'string',
     suggest: 'observed',
     paths,

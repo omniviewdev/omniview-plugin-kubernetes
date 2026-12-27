@@ -33,7 +33,6 @@ export const wildcardResourceFilter = {
   id: 'wildcard-resources',
   label: 'Wildcard resources',
   visual: { icon: 'shield', tone: 'purple' },
-  description: 'Match rules with a wildcard resource or subresource. Verb and URL wildcards do not count.',
   kind: 'choice',
   options: [
     { value: 'present', label: 'Present' },

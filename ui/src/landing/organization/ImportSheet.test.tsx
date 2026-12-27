@@ -114,7 +114,7 @@ function Page({ tell = () => undefined }: { readonly tell?: Parameters<typeof Im
   );
 }
 
-const sheet = () => screen.getByRole('dialog', { name: 'Import from the previous version' });
+const sheet = () => screen.getByRole('dialog', { name: 'Import previous version' });
 const list = (name: string) => within(within(sheet()).getByRole('list', { name })).getAllByRole('listitem').map((entry) => entry.textContent);
 const review = () => screen.queryByRole('button', { name: 'Review…' });
 const item = () => screen.queryByRole('button', { name: 'Open' });
@@ -223,7 +223,7 @@ describe('the offer', () => {
 
   it('says counts and no name, with two actions, previews what will be added, kept and left out of each kind and why, and writes nothing until Import: the pins, the identities and the recent connections each in one write, then the record, never a previous key; a second sheet has nothing to import', async () => {
     const disks = await mount({ legacy: OLD, overrides: OVERRIDES, opened: OPENED, identities: HELD });
-    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
+    expect(screen.getByText('Import previous version')).toBeInTheDocument();
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Review…', 'Do not ask again', 'Open']);
     expect(document.body.textContent).not.toContain('prod-use1');
     await press('Review…');
@@ -324,7 +324,7 @@ describe('the offer', () => {
   it('says which previous key could not be read, imports the rest and leaves the record undated so that the offer returns once it can be read, and lists as left out what a full log of recent connections has no place for', async () => {
     const full = { legacy: OLD, overrides: OVERRIDES, opened: OPENED, recent: FULL };
     const disks = await mount({ ...full, broken: OVERRIDES_OLD });
-    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
+    expect(screen.getByText('Import previous version')).toBeInTheDocument();
     await press('Review…');
     expect([within(sheet()).queryByRole('list', { name: 'Tags' }), list('Not imported')]).toEqual([null, ['prod-use1Recent · Log is full', 'kind-devRecent · Log is full', 'gone-clusterNot found', 'prod-dupPins · In two kubeconfigs', 'Tags, notes and coloursCould not be read']]);
     await press('Import', sheet());
@@ -332,7 +332,7 @@ describe('the offer', () => {
     expect([world.swaps, disks[RECORD].stored()]).toEqual([[ORGANIZATION, RECORD], { version: 1, imported: { connections: { 'prod-use1': ['pin'], 'prod-apse2': ['pin'], 'kind-dev': ['pin'] } } }]);
     cleanup();
     await mount({ ...full, record: disks[RECORD].stored(), organization: disks[ORGANIZATION].stored() });
-    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
+    expect(screen.getByText('Import previous version')).toBeInTheDocument();
   });
 
   it('says what was written and not what the plan said: pins that another window wrote just before Import are not counted', async () => {
@@ -358,7 +358,7 @@ describe('the offer', () => {
 
   it('previews each folder in the old order with its connections and rules, keeps a folder named like one here and leaves out, unrecorded, the ones whose members are not all found now, says why a folder has no rules, and writes the folders after the recent connections and before the record', async () => {
     const disks = await mount({ groups: GROUPS, sections: SECTIONS, folders: MINE });
-    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
+    expect(screen.getByText('Import previous version')).toBeInTheDocument();
     await press('Review…');
     expect([list('Folders'), list('Not imported')]).toEqual([
       ['EKS0 connections', 'Production2 connections, 2 rules'],

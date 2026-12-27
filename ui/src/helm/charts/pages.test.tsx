@@ -711,7 +711,7 @@ describe('what changes from one version to another', () => {
   it('does not call the same what nobody knows', async () => {
     const unknown = { ...quiet, data: { places: ['unknown'] }, strange: ['Application'] };
     await open(outline(unknown), outline({ ...unknown, change: change({ same: without('Data', 'Reach') }) }));
-    expect(row('Data')).toEqual(Array(2).fill('Nobody can say where this app keeps dataUnknown'));
+    expect(row('Data')).toEqual(Array(2).fill('Data place unknownUnknown'));
     expect(row('Reach')).toHaveLength(2);
     expect(said()).toContain('Same: App, Kubernetes, Objects, Requests, Images');
     cleanup();

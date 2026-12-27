@@ -84,7 +84,7 @@ export function unfollowedOperation({ unfollowed, refreshing, unread, failure }:
     return undefined;
   }
 
-  const title = `Not followed: you may not list ${plural}${namespace === undefined ? '' : ` in namespace ${namespace}`}`;
+  const title = `Not followed: ${plural}${namespace === undefined ? '' : ` in ${namespace}`}`;
   if (refreshing) {
     return { title, state: 'running', text: 'Refreshing…', progress: 'indeterminate' };
   }

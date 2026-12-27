@@ -24,7 +24,7 @@ describe('readFact: the state of one fact', () => {
   });
 
   it('is stale, with the instant it was last read, when the backend says so', () => {
-    const entry: ConnectionMetadataEntry = { state: 'stale', value: 'v1.35.0', observedAt: OBSERVED, error: { code: 'OBSERVATION_FAILED', message: 'Connection metadata could not be refreshed.' } };
+    const entry: ConnectionMetadataEntry = { state: 'stale', value: 'v1.35.0', observedAt: OBSERVED, error: { code: 'OBSERVATION_FAILED', message: 'Connection metadata not refreshed.' } };
 
     expect(readFact(read({ [KEYS.version]: entry }), KEYS.version)).toEqual({ state: 'stale', value: 'v1.35.0', observedAt: Date.parse(OBSERVED) });
   });

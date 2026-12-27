@@ -86,7 +86,6 @@ export const workloadStateFilter = {
   label: 'Status',
   aliases: ['State', 'Rollout'],
   visual: { icon: 'activity', tone: 'purple' },
-  description: 'Match the replica state shown in the table.',
   kind: 'choice',
   options: [...([...LEGACY_STATE_WORDS, 'Scaled to zero'] as const).map(stateOption), deletingOption],
   read: ({ status }: { readonly status: KindStatus | undefined }) =>

@@ -35,7 +35,6 @@ export const componentStatusDefinition: KindDefinition<ComponentStatusRow> = {
         label: 'Status',
         aliases: ['State'],
         visual: { icon: 'activity', tone: 'purple' },
-        description: 'Match the health the API server reports.',
         kind: 'choice',
         options: [
           { value: 'healthy', label: 'Healthy', visual: { role: 'healthy' } },

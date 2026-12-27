@@ -200,7 +200,7 @@ describe('the card in the Overview of a connected cluster', () => {
     expect(clusterOverviewFacts({}, read({ 'kubernetes.server.version': fact('stale', 'v1.35.0') }, false), 0)).toStrictEqual({ nodeCount: 0 });
   });
 
-  it('counts the Nodes only when the read of them is answered, whole and not failed, and a whole number up to 100,000: a first page, an estimate, a refusal, a count that could not be refreshed and a larger count are not the count', () => {
+  it('counts the Nodes only when the read of them is answered, whole and not failed, and a whole number up to 100,000: a first page, an estimate, a refusal, a count that not refreshed and a larger count are not the count', () => {
     const nodes = { served: true, complete: true, problem: undefined, loaded: 3 };
     const problem = { denied: false, cause: 'The Nodes could not be read.', retry: undefined };
 

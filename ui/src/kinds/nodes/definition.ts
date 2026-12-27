@@ -29,7 +29,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State', 'Condition'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the displayed node state. NotReady takes precedence over a cordon.',
       kind: 'choice',
       options: [
         { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
@@ -57,7 +56,6 @@ const filters = resourceFilters(
       id: 'version',
       label: 'Kubelet version',
       visual: { icon: 'server', tone: 'blue' },
-      description: 'Match the full kubelet version, including any build suffix.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/status/nodeInfo/kubeletVersion'],

@@ -58,7 +58,6 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
         id: 'controller',
         label: 'Controller',
         visual: { icon: 'waypoints', tone: 'blue' },
-        description: 'Match the exact name of the owner controlling the ReplicaSet.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/metadata/ownerReferences/*/controller', '/metadata/ownerReferences/*/kind', '/metadata/ownerReferences/*/name'],

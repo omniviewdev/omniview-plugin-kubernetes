@@ -27,7 +27,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the displayed volume state.',
       kind: 'choice',
       options: [
         { value: 'available', label: 'Available', visual: { role: 'healthy' } },
@@ -55,7 +54,6 @@ const filters = resourceFilters(
       id: 'storageClass',
       label: 'Storage class',
       visual: { icon: 'archive', tone: 'blue' },
-      description: 'Match the exact storage class name of the volume.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/spec/storageClassName'],

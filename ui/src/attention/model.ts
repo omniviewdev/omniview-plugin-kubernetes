@@ -207,7 +207,7 @@ export function attentionOf({ supported, findings, cluster, at }: AttentionRead,
     said.push({ id: 'muted', mark: 'muted', title: `${grouped(muted)} muted ${muted === 1 ? 'finding' : 'findings'}`, detail: { text: 'Snoozed or suppressed' } });
   } else if (cluster?.state === 'ready' && cluster.muted > countOf(wideTargets)) {
     // Which of them are in no namespace is not told, so no number is said.
-    said.push({ id: 'muted', mark: 'muted', title: 'Muted findings in this cluster', detail: { text: 'Snoozed or suppressed' } });
+    said.push({ id: 'muted', mark: 'muted', title: 'Muted findings', detail: { text: 'Snoozed or suppressed' } });
   }
 
   said.push(...unreadable.map(({ row }) => row), ...also);

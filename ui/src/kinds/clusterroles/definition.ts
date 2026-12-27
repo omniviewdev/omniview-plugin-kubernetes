@@ -47,7 +47,6 @@ export const clusterRoleDefinition: KindDefinition<ClusterRoleRow> = {
         id: 'aggregation',
         label: 'Aggregation',
         visual: { icon: 'layers', tone: 'blue' },
-        description: 'Match ClusterRoles configured to get rules from other ClusterRoles.',
         kind: 'choice',
         options: [{ value: 'aggregated', label: 'Aggregated' }],
         paths: ['/aggregationRule'],

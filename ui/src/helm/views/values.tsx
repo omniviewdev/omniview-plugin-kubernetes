@@ -79,7 +79,7 @@ export function ValuesStep({ release, base, beside, help, standing: { plan, maki
         {(base || (known && values.fields.length > 0)) && <SectionCard title={base ? 'Value changes' : 'Values set'} count={known ? values.fields.length + values.moreFields : undefined} actions={<>
           {known && values.partial && <Badge icon="circle-help" label="Subchart defaults unknown" />}
           {plan && !current && <Badge icon="history" label="For the last checked values" />}
-          {!known && (plan || refused) && <Unknown word why="No comparison was made" />}</>}>
+          {!known && (plan || refused) && <Unknown word why="Not compared" />}</>}>
           {!plan ? !refused && <LoadingBody label="Values" columns={3} />
             : known && <>{values.fields.length ? <DataTable label={base ? 'Value changes' : 'Values set'} rows={values.fields} columns={columns} getRowKey={row => row.path} maxHeight={360} /> : <Stack pad={12}><EmptyState compact icon="circle-check" title="No value changes" /></Stack>}
               {values.moreFields > 0 && <div className={styles.inset}><Text tone="muted" variant="caption">{`+${values.moreFields} more`}</Text></div>}</>}

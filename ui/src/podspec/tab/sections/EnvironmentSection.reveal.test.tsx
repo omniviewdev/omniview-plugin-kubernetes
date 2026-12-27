@@ -309,7 +309,7 @@ describe('a value that may have moved after its container started', () => {
   const STARTED = Date.parse('2026-12-09T10:00:00Z');
   const after = Date.parse('2026-12-09T11:00:00Z');
   const before = Date.parse('2026-12-09T09:00:00Z');
-  const MAY = 'May have changed after the container started';
+  const MAY = 'May have changed';
 
   const model = (written: number) => {
     const known: ObjectFacts = { ...facts('app-config'), written: { all: written, keys: new Map() } };

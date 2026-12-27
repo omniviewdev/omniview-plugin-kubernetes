@@ -22,7 +22,6 @@ const filters = resourceFilters(podDisruptionBudgetRecord, [
     id: 'disruption-availability',
     label: 'Disruption availability',
     visual: { icon: 'umbrella', tone: 'blue' },
-    description: 'Match the number of disruptions the budget reports as allowed.',
     kind: 'choice',
     options: [
       { value: 'allowed', label: 'At least one allowed' },

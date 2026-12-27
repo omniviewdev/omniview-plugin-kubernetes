@@ -65,14 +65,14 @@ function keyFact(inspection: Inspection, source: Source, leaf: Block): DetailKvR
 
       const { privateKey } = block;
       if (privateKey.matches.some((match) => (match.key ?? where.key) === source.key && match.block === leaf.index)) {
-        return cellFact('key', 'Private key', stateCell({ word: 'Matches', role: 'healthy', tip: `${where.key} holds the private key of this certificate.` }, 'Private key'));
+        return cellFact('key', 'Private key', stateCell({ word: 'Matches', role: 'healthy', tip: where.key }, 'Private key'));
       }
 
       if (privateKey.sha256 === undefined) {
-        return cellFact('key', 'Private key', stateCell({ word: 'Not checked', role: 'attention', tip: `${where.key} is protected by a passphrase: whose key it is cannot be told.` }, 'Private key'));
+        return cellFact('key', 'Private key', stateCell({ word: 'Not checked', role: 'attention', tip: 'Passphrase protected' }, 'Private key'));
       }
 
-      return cellFact('key', 'Private key', stateCell({ word: 'Does not match', role: 'error', tip: `${where.key} is not the private key of this certificate.` }, 'Private key'));
+      return cellFact('key', 'Private key', stateCell({ word: 'Does not match', role: 'error', tip: where.key }, 'Private key'));
     }
   }
 
@@ -123,10 +123,10 @@ const TLS_CERTIFICATE = 'tls.crt';
 const TLS_PRIVATE_KEY = 'tls.key';
 
 const KEY_WORDS = {
-  matches: { word: 'Matches', role: 'healthy', tip: `${TLS_PRIVATE_KEY} holds the private key of this certificate.` },
-  differs: { word: 'Does not match', role: 'error', tip: `${TLS_PRIVATE_KEY} is not the private key of this certificate.` },
+  matches: { word: 'Matches', role: 'healthy', tip: TLS_PRIVATE_KEY },
+  differs: { word: 'Does not match', role: 'error', tip: TLS_PRIVATE_KEY },
   // The plugin says nothing of why it could not tell (no key, a passphrase, a key it could not read), and neither does the card.
-  unchecked: { word: 'Not checked', role: 'attention', tip: 'Whether the private key belongs to this certificate could not be checked.' },
+  unchecked: { word: 'Not checked', role: 'attention', tip: TLS_PRIVATE_KEY },
 } as const;
 
 /**
@@ -215,7 +215,7 @@ export function tokenSection(token: TokenClaims, now: number): DetailKvSection |
 
   const since = token.notBefore ?? token.issuedAt ?? Number.NEGATIVE_INFINITY;
   const validity = token.expiresAt === undefined ? undefined : validityOf(since, token.expiresAt, now);
-  const ends = token.expiresAt === undefined || validity === undefined ? textFact('expires', 'Expires', 'Does not expire', { tip: 'The token states no end.' }) : stateFact('expires', 'Expires', validity.state, `${validityLine(validity, since, now)} (${instantWords(token.expiresAt)})`);
+  const ends = token.expiresAt === undefined || validity === undefined ? textFact('expires', 'Expires', 'Does not expire') : stateFact('expires', 'Expires', validity.state, `${validityLine(validity, since, now)} (${instantWords(token.expiresAt)})`);
   return card(
     'token',
     'Token',

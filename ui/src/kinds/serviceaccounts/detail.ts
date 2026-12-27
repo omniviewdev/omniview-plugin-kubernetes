@@ -34,7 +34,7 @@ export const serviceAccountOverview = overviewModel((host, resolve): KindOvervie
     createdAt: row.createdAt,
     // The account's own setting, and the platform's when it states none (an object that is no account says nothing): a Pod can say otherwise (`spec.automountServiceAccountToken`), and its page says so.
     details: facts(
-      textFact('automount', 'Automount token', !stated ? undefined : automount === false ? 'No' : 'Yes', stated && automount === undefined ? { tip: 'The account does not say: the token is mounted unless a Pod says otherwise.' } : {}),
+      textFact('automount', 'Automount token', !stated ? undefined : automount === false ? 'No' : 'Yes', stated && automount === undefined ? { tip: 'Not stated' } : {}),
       managedByFact(meta),
       helmReleaseFact(meta),
       ownerFact(meta, resolve),

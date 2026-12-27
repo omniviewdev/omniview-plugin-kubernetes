@@ -46,7 +46,7 @@ export function aggregationCard(body: unknown, labels: Readonly<Record<string, s
     'aggregation',
     'Aggregation',
     [
-      rule === undefined ? undefined : textFact('managed', 'Rules', 'Filled in by the control plane', { tip: 'The rules of every ClusterRole one of the selectors matches are copied into this role. A rule written here by hand is overwritten.' }),
+      rule === undefined ? undefined : textFact('managed', 'Rules', 'Filled in by the control plane'),
       ...selectors.map((tags, index) => tagsFact(`selector-${index}`, selectors.length === 1 ? 'Aggregates roles with' : `Aggregates roles with (${index + 1})`, tags, { wide: true })),
       tagsFact('feeds', 'Offers its rules to', aggregateToTags(labels), { wide: true }),
     ],

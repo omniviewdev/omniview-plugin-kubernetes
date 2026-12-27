@@ -54,7 +54,6 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         id: 'strategy',
         label: 'Rollout strategy',
         visual: { icon: 'repeat', tone: 'blue' },
-        description: 'Match how the StatefulSet replaces its Pods.',
         kind: 'choice',
         options: [
           { value: 'RollingUpdate', label: 'Rolling update' },
@@ -67,7 +66,6 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         id: 'service',
         label: 'Governing Service',
         visual: { icon: 'network', tone: 'blue' },
-        description: 'Match the exact name of the Service governing the StatefulSet.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/serviceName'],
