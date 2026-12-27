@@ -145,12 +145,13 @@ func TestWorkloadsThatPodsDoNotExplain(t *testing.T) {
 			"its last runs did not succeed":  {cronjob(halfHourly, run(time.Hour, 119*time.Minute)), check.OutcomeFire},
 			"no run ever succeeded":          {cronjob(halfHourly, run(time.Hour, never)), check.OutcomeFire},
 			"succeeded":                      {cronjob(halfHourly, run(time.Hour, 59*time.Minute)), check.OutcomeClear},
-			"one failed run":                 {cronjob(halfHourly, run(time.Hour, 80*time.Minute)), check.OutcomeClear},
+			"one failed run":                 {cronjob(halfHourly, run(time.Hour, 80*time.Minute)), check.OutcomeFire},
 			"failing for under five minutes": {cronjob("@every 1m", run(30*time.Second, 150*time.Second)), check.OutcomeClear},
 			"suspended":                      {suspended(cronjob(halfHourly, run(time.Hour, 25*time.Hour))), check.OutcomeClear},
 			"never ran":                      {cronjob(halfHourly, map[string]any{}), check.OutcomeClear},
 			"run no one knows when":          {cronjob(halfHourly, map[string]any{"lastScheduleTime": "soon"}), check.OutcomeUnknown},
-			"a schedule no one can read":     {cronjob("whenever", run(time.Hour, 119*time.Minute)), check.OutcomeUnknown},
+			// Its run is over, which needs no schedule.
+			"a schedule no one can read": {cronjob("whenever", run(time.Hour, 119*time.Minute)), check.OutcomeFire},
 		}},
 	} {
 		for name, tc := range kind.cases {

@@ -10,11 +10,14 @@ import (
 	cron "github.com/robfig/cron/v3"
 )
 
-// cronJobProblems puts a CronJob that does not succeed: a run that was due after its last success, and before the latest one, is over. The object holds the time
-// of its latest run only, so the schedule says which runs were due before it, and status.active which of them still go. It is worked out from the object alone.
+// lateStartPeriod is the shortest time between runs at which a run that the controller started late is waited for. Below it the object cannot tell that run from
+// one of a CronJob whose failing runs outlast the time between them, and such a finding would come and go.
+const lateStartPeriod = 30 * time.Minute
+
+// cronJobProblems puts a CronJob that does not succeed. It is worked out from the object alone.
 //
-// One failed run is not told until the next one is due, a run that still goes is waited for, and so is one that the controller held back for it. A CronJob that
-// never succeeded counts from the first run that was due after it was made.
+// The latest run is over and nothing has succeeded since it was due: it did not succeed. While it still goes, the object holds no more of the runs before it than
+// their times: the schedule says which were due since the last success, and status.active which of those still go. One that is over did not succeed either.
 func cronJobProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	spec, _ := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
@@ -41,13 +44,22 @@ func cronJobProblems(object, metadata map[string]any, facts map[string]resource.
 	if succeeded != "" && !after.Before(latest) {
 		return
 	}
-	schedule, ok := cronSchedule(spec)
-	if !ok {
-		unknown()
+	// The fault began with the first run that was due after the last success, where the schedule says an earlier one than the latest.
+	schedule, readable := cronSchedule(spec)
+	first := latest
+	if readable {
+		if run := runAfter(schedule, after, latest); !run.IsZero() && run.Before(latest) {
+			first = run
+		}
+	}
+	put := func() { putProblem(facts, LastRun, map[string]string{"since": first.UTC().Format(time.RFC3339)}) }
+	going := activeRuns(status, text(metadata, "name"))
+	if !going[latest.Unix()/60] {
+		put()
 		return
 	}
-	first := runAfter(schedule, after, latest)
-	if first.IsZero() || !first.Before(latest) {
+	if !readable {
+		unknown()
 		return
 	}
 	// A resumed CronJob, or one whose schedule changed, has no earlier run to miss: the controller starts the latest one at once. What was due before the field
@@ -60,14 +72,29 @@ func cronJobProblems(object, metadata map[string]any, facts map[string]resource.
 		}
 	}
 	// Each step passes one run that still goes, so there are no more steps than active runs.
-	going := activeRuns(status, text(metadata, "name"))
 	for !run.IsZero() && run.Before(latest) && going[run.Unix()/60] {
 		run = schedule.Next(run)
 	}
 	if run.IsZero() || !run.Before(latest) {
 		return
 	}
-	putProblem(facts, LastRun, map[string]string{"since": first.UTC().Format(time.RFC3339)})
+	_, every := schedule.(cron.ConstantDelaySchedule)
+	switch {
+	case !every && !schedule.Next(latest.Add(-time.Second)).Equal(latest):
+		// The latest run is at no time of the schedule as it is read: the controller reads it in a zone of its own.
+		unknown()
+	case len(going) == 1 && startedLate(metadata, latest) && schedule.Next(latest).Sub(latest) >= lateStartPeriod:
+		// The controller was not there when the runs before were due, and never made them.
+	default:
+		put()
+	}
+}
+
+// startedLate says whether the controller wrote lastScheduleTime well after the run was due. managedFields give the time of its last write of the status, which
+// is that write while no run has ended since.
+func startedLate(metadata map[string]any, due time.Time) bool {
+	written, err := time.Parse(time.RFC3339, fieldSince(metadata, "status", "lastScheduleTime"))
+	return err == nil && written.Sub(due) > time.Minute
 }
 
 // cronSchedule reads spec.schedule in spec.timeZone as the CronJob controller does, with its library. With no zone the controller reads it in its own, which is
