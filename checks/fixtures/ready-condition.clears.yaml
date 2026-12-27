@@ -1,0 +1,170 @@
+# Ready, still working on it, failing for a moment, or not judged.
+types:
+- type: "k8s:cert-manager.io/certificates"
+  displayName: Certificate
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:external-secrets.io/externalsecrets"
+  displayName: ExternalSecret
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  displayName: HelmRelease
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  displayName: Kustomization
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  displayName: GitRepository
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: cert-manager-ready
+  type: "k8s:cert-manager.io/certificates"
+  provider: kubernetes
+  address: {id: cert-manager-ready, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "True"}}
+- id: cert-manager-working
+  type: "k8s:cert-manager.io/certificates"
+  provider: kubernetes
+  address: {id: cert-manager-working, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "Unknown"}}
+- id: cert-manager-just-failed
+  type: "k8s:cert-manager.io/certificates"
+  provider: kubernetes
+  address: {id: cert-manager-just-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:58:00Z", "reason": "DoesNotExist"}}
+- id: cert-manager-suspended
+  type: "k8s:cert-manager.io/certificates"
+  provider: kubernetes
+  address: {id: cert-manager-suspended, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "none"}}
+- id: external-secrets-ready
+  type: "k8s:external-secrets.io/externalsecrets"
+  provider: kubernetes
+  address: {id: external-secrets-ready, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "True"}}
+- id: external-secrets-working
+  type: "k8s:external-secrets.io/externalsecrets"
+  provider: kubernetes
+  address: {id: external-secrets-working, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "Unknown"}}
+- id: external-secrets-just-failed
+  type: "k8s:external-secrets.io/externalsecrets"
+  provider: kubernetes
+  address: {id: external-secrets-just-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:58:00Z", "reason": "DoesNotExist"}}
+- id: external-secrets-suspended
+  type: "k8s:external-secrets.io/externalsecrets"
+  provider: kubernetes
+  address: {id: external-secrets-suspended, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "none"}}
+- id: flux-helm-ready
+  type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  provider: kubernetes
+  address: {id: flux-helm-ready, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "True"}}
+- id: flux-helm-working
+  type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  provider: kubernetes
+  address: {id: flux-helm-working, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "Unknown"}}
+- id: flux-helm-just-failed
+  type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  provider: kubernetes
+  address: {id: flux-helm-just-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:58:00Z", "reason": "DoesNotExist"}}
+- id: flux-helm-suspended
+  type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  provider: kubernetes
+  address: {id: flux-helm-suspended, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "none"}}
+- id: flux-kustomize-ready
+  type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  provider: kubernetes
+  address: {id: flux-kustomize-ready, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "True"}}
+- id: flux-kustomize-working
+  type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  provider: kubernetes
+  address: {id: flux-kustomize-working, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "Unknown"}}
+- id: flux-kustomize-just-failed
+  type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  provider: kubernetes
+  address: {id: flux-kustomize-just-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:58:00Z", "reason": "DoesNotExist"}}
+- id: flux-kustomize-suspended
+  type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  provider: kubernetes
+  address: {id: flux-kustomize-suspended, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "none"}}
+- id: flux-source-ready
+  type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  provider: kubernetes
+  address: {id: flux-source-ready, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "True"}}
+- id: flux-source-working
+  type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  provider: kubernetes
+  address: {id: flux-source-working, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "Unknown"}}
+- id: flux-source-just-failed
+  type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  provider: kubernetes
+  address: {id: flux-source-just-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:58:00Z", "reason": "DoesNotExist"}}
+- id: flux-source-suspended
+  type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  provider: kubernetes
+  address: {id: flux-source-suspended, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "none"}}
+expect:
+- {subject: cert-manager-ready, check: kubernetes/cert-manager.not-ready, outcome: clear}
+- {subject: cert-manager-working, check: kubernetes/cert-manager.not-ready, outcome: clear}
+- {subject: cert-manager-just-failed, check: kubernetes/cert-manager.not-ready, outcome: clear}
+- {subject: cert-manager-suspended, check: kubernetes/cert-manager.not-ready, outcome: clear}
+- {subject: external-secrets-ready, check: kubernetes/external-secrets.not-ready, outcome: clear}
+- {subject: external-secrets-working, check: kubernetes/external-secrets.not-ready, outcome: clear}
+- {subject: external-secrets-just-failed, check: kubernetes/external-secrets.not-ready, outcome: clear}
+- {subject: external-secrets-suspended, check: kubernetes/external-secrets.not-ready, outcome: clear}
+- {subject: flux-helm-ready, check: kubernetes/flux-helm.not-ready, outcome: clear}
+- {subject: flux-helm-working, check: kubernetes/flux-helm.not-ready, outcome: clear}
+- {subject: flux-helm-just-failed, check: kubernetes/flux-helm.not-ready, outcome: clear}
+- {subject: flux-helm-suspended, check: kubernetes/flux-helm.not-ready, outcome: clear}
+- {subject: flux-kustomize-ready, check: kubernetes/flux-kustomize.not-ready, outcome: clear}
+- {subject: flux-kustomize-working, check: kubernetes/flux-kustomize.not-ready, outcome: clear}
+- {subject: flux-kustomize-just-failed, check: kubernetes/flux-kustomize.not-ready, outcome: clear}
+- {subject: flux-kustomize-suspended, check: kubernetes/flux-kustomize.not-ready, outcome: clear}
+- {subject: flux-source-ready, check: kubernetes/flux-source.not-ready, outcome: clear}
+- {subject: flux-source-working, check: kubernetes/flux-source.not-ready, outcome: clear}
+- {subject: flux-source-just-failed, check: kubernetes/flux-source.not-ready, outcome: clear}
+- {subject: flux-source-suspended, check: kubernetes/flux-source.not-ready, outcome: clear}
