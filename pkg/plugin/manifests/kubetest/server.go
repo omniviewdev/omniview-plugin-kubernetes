@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,8 +54,9 @@ type event struct {
 }
 
 type watcher struct {
-	events chan event
-	gone   chan struct{}
+	resource string // What is watched: the last part of the path, such as "secrets".
+	events   chan event
+	gone     chan struct{}
 }
 
 // InMemory needs no port of the machine, so every test that does not give the address to something else uses it.
@@ -265,6 +267,19 @@ func (s *Server) Compact() {
 	defer s.mu.Unlock()
 	s.version++
 	s.oldest = s.version
+}
+
+// WatchesOf is how many watches of one resource are open. Watches counts every one, also those a connection keeps for itself and opens when it gets to it.
+func (s *Server) WatchesOf(resource string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	open := 0
+	for w := range s.watchers {
+		if w.resource == resource {
+			open++
+		}
+	}
+	return open
 }
 
 func (s *Server) Watches() int {
@@ -507,7 +522,7 @@ func (s *Server) follow(w http.ResponseWriter, r *http.Request, project func(eve
 		return
 	}
 	since, _ := strconv.Atoi(r.URL.Query().Get("resourceVersion"))
-	self := &watcher{events: make(chan event, 4096), gone: make(chan struct{})}
+	self := &watcher{resource: path.Base(r.URL.Path), events: make(chan event, 4096), gone: make(chan struct{})}
 	s.mu.Lock()
 	if since < s.oldest {
 		s.mu.Unlock()
