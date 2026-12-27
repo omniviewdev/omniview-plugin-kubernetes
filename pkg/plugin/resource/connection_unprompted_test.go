@@ -100,12 +100,29 @@ func TestASignInIsStatedOnlyWhereNoStartCanAsk(t *testing.T) {
 
 // A profile that is changed to run a program while the app is open is listed anew, without its old word.
 func TestAChangedAWSProfileIsReadAgain(t *testing.T) {
+	// The name in the variable, and the file that is then written.
+	for name, files := range map[string]func(t *testing.T, awsDir string) (named, written string){
+		"a path that is not in its clean form": func(_ *testing.T, awsDir string) (string, string) {
+			return awsDir + string(filepath.Separator) + string(filepath.Separator) + "config", filepath.Join(awsDir, "config")
+		},
+		"a link to another file of its folder": func(t *testing.T, awsDir string) (string, string) {
+			named, written := filepath.Join(awsDir, "config"), filepath.Join(awsDir, "config.work")
+			require.NoError(t, os.WriteFile(written, nil, 0o600))
+			require.NoError(t, os.Symlink(written, named))
+			return named, written
+		},
+	} {
+		t.Run(name, func(t *testing.T) { changedProfileIsReadAgain(t, files) })
+	}
+}
+
+func changedProfileIsReadAgain(t *testing.T, files func(t *testing.T, awsDir string) (named, written string)) {
 	dir := t.TempDir()
 	awsDir := filepath.Join(dir, "aws")
 	require.NoError(t, os.MkdirAll(awsDir, 0o700))
-	profiles := filepath.Join(awsDir, "config")
+	named, profiles := files(t, awsDir)
 	require.NoError(t, os.WriteFile(profiles, []byte(unpromptedProfiles), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", profiles)
+	t.Setenv("AWS_CONFIG_FILE", named)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(awsDir, "credentials"))
 	kubeconfig := filepath.Join(dir, "kube", "config")
 	require.NoError(t, clientcmd.WriteToFile(clientcmdapi.Config{
@@ -133,4 +150,87 @@ func TestAChangedAWSProfileIsReadAgain(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(profiles, []byte("[profile work]\ncredential_process = aws-vault exec work --json\n"), 0o600))
 	require.Empty(t, said())
+}
+
+// No ~/.aws when the app starts: the profiles that are made there later are read without a restart.
+func TestAWSProfilesMadeLaterAreRead(t *testing.T) {
+	dir := t.TempDir()
+	profiles := filepath.Join(dir, "aws", "config")
+	t.Setenv("AWS_CONFIG_FILE", profiles)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "aws", "credentials"))
+	kubeconfig := filepath.Join(dir, "kube", "config")
+	require.NoError(t, clientcmd.WriteToFile(clientcmdapi.Config{
+		Clusters:  map[string]*clientcmdapi.Cluster{"c": {Server: "https://127.0.0.1:1"}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"u": eksUser("work")},
+		Contexts:  map[string]*clientcmdapi.Context{"x": {Cluster: "c", AuthInfo: "u"}},
+	}, kubeconfig))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	provider := &kubeConnectionProvider{logger: zap.S(), profileLook: 20 * time.Millisecond}
+	updates, err := provider.WatchConnections(connectionTestSession(ctx, kubeconfig))
+	require.NoError(t, err)
+	said := func() string {
+		select {
+		case connections := <-updates:
+			require.Len(t, connections, 1)
+			return connections[0].UnpromptedSignIn
+		case <-ctx.Done():
+			t.Fatal("the connections were not listed again")
+			return ""
+		}
+	}
+	require.Empty(t, said())
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(profiles), 0o700))
+	require.NoError(t, os.WriteFile(profiles, []byte(unpromptedProfiles), 0o600))
+	// A list may be of the directory alone, before the profile stands in it.
+	for said() == "" {
+	}
+}
+
+// A profile file may stand in a folder that others write all the time: that holds back no list of a changed kubeconfig.
+func TestABusyFolderOfTheAWSProfilesHoldsNothingBack(t *testing.T) {
+	dir := t.TempDir()
+	busy := filepath.Join(dir, "busy")
+	require.NoError(t, os.MkdirAll(busy, 0o700))
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(busy, "config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(busy, "credentials"))
+	kubeconfig := filepath.Join(dir, "kube", "config")
+	config := clientcmdapi.Config{
+		Clusters:  map[string]*clientcmdapi.Cluster{"c": {Server: "https://127.0.0.1:1"}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"u": eksUser("work")},
+		Contexts:  map[string]*clientcmdapi.Context{"x": {Cluster: "c", AuthInfo: "u"}},
+	}
+	require.NoError(t, clientcmd.WriteToFile(config, kubeconfig))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	provider := &kubeConnectionProvider{logger: zap.S()}
+	updates, err := provider.WatchConnections(connectionTestSession(ctx, kubeconfig))
+	require.NoError(t, err)
+	<-updates
+
+	written := make(chan struct{})
+	defer func() { <-written }()
+	defer cancel()
+	go func() {
+		defer close(written)
+		for ctx.Err() == nil {
+			assert.NoError(t, os.WriteFile(filepath.Join(busy, "other"), []byte(time.Now().String()), 0o600))
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	config.Contexts["y"] = &clientcmdapi.Context{Cluster: "c", AuthInfo: "u"}
+	require.NoError(t, clientcmd.WriteToFile(config, kubeconfig))
+	for {
+		select {
+		case connections := <-updates:
+			if len(connections) == 2 {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("the changed kubeconfig was not listed")
+		}
+	}
 }

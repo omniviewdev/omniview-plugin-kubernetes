@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
+	"path/filepath"
 
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -101,7 +102,8 @@ func awsProfileFiles() []string {
 		cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), "~/.aws/credentials"),
 	} {
 		if expanded, err := utils.ExpandTilde(path); err == nil {
-			files = append(files, expanded)
+			// As the watcher reports it.
+			files = append(files, filepath.Clean(expanded))
 		}
 	}
 	return files

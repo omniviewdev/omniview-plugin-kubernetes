@@ -15,7 +15,7 @@ import runs from './answers/runs.json';
 import * as upgrades from './answers/upgrade';
 import real from './answers/upgrades.json';
 import { pressChart } from './charts/pressed';
-import { keepDraft } from './drafts';
+import { dropDraft, keepDraft } from './drafts';
 import { helmPages } from './contribution';
 import { send } from './operate';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
@@ -3189,6 +3189,33 @@ describe('an upgrade and an install', () => {
       expect(editor().value).toBe('tag: two');
       expect(asked()).toMatchObject({ version: '2.9.0' });
       expect(asked()).not.toHaveProperty('digest');
+    });
+
+    it('keeps a planned-again run\'s chart when the values are emptied after a new load of the plugin', async () => {
+      const address = { again: 'checkout', namespace: 'shop' }, release = { namespace: 'shop', name: 'checkout' };
+      const open = async () => { serve(fresh(installs.plan())); await show('helm-install', address); await rest(); };
+      keepDraft('work', release, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', reference: '', tag: '', digest: '' } });
+      await open();
+      await press('Values');
+      await rest();
+      await type('tag: two');
+      // A new load of the plugin has the host's draft and none of its own memory.
+      dropDraft('work', release);
+      cleanup();
+      // With the run gone from the plugin's memory the page opens at the values.
+      await open();
+      await type('');
+      await goTo('Chart');
+      expect(document.querySelector('ul[aria-label="Versions of checkout"]')).not.toBeNull();
+    });
+
+    it('opens a planned-again run at its chart where what was chosen over it is not whole', async () => {
+      const address = { again: 'checkout', namespace: 'shop', step: 'values' };
+      keepDraft('work', { namespace: 'shop', name: 'checkout' }, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '', reference: '', tag: '', digest: '' } });
+      serve(fresh(installs.plan()));
+      await show('helm-install', address);
+      await rest();
+      expect(document.querySelector('textarea[aria-label="Your values"]')).toBeNull();
     });
 
     it('keeps the values until a run has taken them: a refused start leaves them', async () => {
