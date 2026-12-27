@@ -38,23 +38,36 @@ func startOn(t *testing.T, p *kubernetesProvider, id string, client *clients.Cli
 	return time.Since(began), err
 }
 
-// One extension group whose read hangs: the start proceeds, names it (reason timeout), serves everything else and reads it again. The bound here is the real one, half of what is
-// left of the acquisition deadline. Scale the fixture deadline, not the production calculation.
+// One extension group whose read hangs: the start proceeds, names it (reason timeout), serves everything else and reads it again. The bound here is the real one, and what it
+// answered is measured, not how long the start took on a loaded machine: a start that waited for the acquisition deadline instead would have failed at it.
 func TestNativeStartNamesAnExtensionGroupThatDoesNotAnswerWithinTheBoundAndProceeds(t *testing.T) {
 	recordRetries(t, 3)
 	heals := recordHeals(t)
 	f, client := newRefreshHTTPFixture(t)
 	f.setSlow("/apis/refresh.example/v2", 0)
 	p := refreshTestProvider()
-	const deadline = 300 * time.Millisecond
+	// Long enough that the reads which do answer, and the rest of the start, have seconds to spare.
+	const deadline = 4 * time.Second
+	var asked []time.Duration
+	real := nativeGroupReadBound
+	nativeGroupReadBound = func(ctx context.Context) time.Duration {
+		bound := real(ctx)
+		asked = append(asked, bound)
+		return bound
+	}
+	t.Cleanup(func() { nativeGroupReadBound = real })
+
 	took, err := startOn(t, p, "hung", client, deadline)
-	require.NoError(t, err, "only this extension group hangs; the cluster is readable")
+
+	require.NoError(t, err, "only this extension group hangs; the cluster is readable, and the start did not wait for the deadline")
+	require.Len(t, asked, 1, "one bound for the extension group versions of one discovery")
+	require.LessOrEqual(t, asked[0], deadline/2, "half of what is left of the acquisition deadline")
+	require.Positive(t, asked[0])
+	require.GreaterOrEqual(t, took, asked[0], "the group had its bound")
 	require.Equal(t, []nativeUnavailable{{GroupVersion: "refresh.example/v2", Reason: "timeout"}}, unavailableWithReasons(p, "hung"))
 	require.Contains(t, p.catalogs["hung"].bindings, "k8s:/pods")
 	require.Contains(t, p.catalogs["hung"].bindings, "k8s:refresh.example/widgets", "the version of the group that answers is served")
 	require.Equal(t, 1, heals.armed(), "the group is read again")
-	require.GreaterOrEqual(t, took, 4*deadline/10, "the group had its bound, half of the acquisition deadline")
-	require.Less(t, took, 9*deadline/10, "and the start did not wait for the deadline")
 }
 
 // The index and a built-in group version have no bound of their own: a read of them that does not answer is the cluster not answering, and fails the start at the acquisition
