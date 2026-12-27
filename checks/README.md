@@ -68,3 +68,12 @@ Known limits:
 - `autoscaler.at-limit` of an autoscaler whose minimum is its maximum never scales, so it can be told as soon as it wants more, not fifteen minutes later.
 - `budget.blocks-drain` also tells a budget that its owner made to let nothing go, such as an operator's budget of 1 for its one Pod. The note stays while the budget does. A budget that has allowed nothing for five minutes because Pods were down is told as soon as they are healthy again, and can flash when its workload is then deleted or scaled to zero.
 - `<kind>.controls-node` does not judge DaemonSets, a Pod that has a controller other than these kinds (a Job of no CronJob, a bare ReplicaSet, an operator's own kind) or a Windows `hostProcess` container. A read-only mount of `/etc` or `/proc` is not told, though what is in `/etc` can be read; nor is a path below `/etc/kubernetes` or `/var/lib/kubelet`. A Pod that carries the labels of this plugin's node shell is left out, whoever made it and for as long as it stays.
+
+## What causes what
+
+A host draws one cause with its problems under it (host `docs/plugins/checks.md`).
+
+- `node.not-ready` explains `pod.not-ready`, `pod.stuck-creating` and `pod.stuck-terminating` of the Pods that run on the Node: what a lost Node does to a Pod. It never explains by a wildcard, and never `pod.restarts`, a crash loop or an image: those were there before, or are not of the Node.
+- These four give the evidence `since`. A host puts nothing under a Node whose fault began more than a minute after its own, and compares only where the Node says when.
+- `causeType`, `causeName`, `causeState` name a thing that is not there: a Secret or ConfigMap a container takes (`pod.container-config`, in the kubelet's fixed words), a claim of a volume (`pod.unschedulable`), a ServiceAccount of a template (`deployment.cannot-create-pods`). Only a name the object itself names.
+- A Secret or ConfigMap that only a volume takes is not named: the Pod says it in events alone.

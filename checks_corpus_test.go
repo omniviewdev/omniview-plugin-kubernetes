@@ -99,9 +99,9 @@ func overCorpus(t *testing.T, level string, taken func(check.Check) bool) (notes
 		matches func(objectType string) bool
 	}
 	var checks []compiled
+	library, issues := eval.Compile(pluginid.ID, packsOfManifest(t)...)
+	require.Empty(t, issues)
 	for _, pack := range packsOfManifest(t) {
-		library, issues := eval.Compile(pluginid.ID, pack)
-		require.Empty(t, issues)
 		for _, declared := range pack.Checks {
 			if !taken(declared) {
 				continue

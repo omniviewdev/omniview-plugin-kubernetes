@@ -1,7 +1,7 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/node.not-ready
-    version: 1.0.0
+    version: 1.1.0
     title: A Node is not ready
     description: The Node has said it is not ready, or has not answered, for a minute, or for fifteen where it is cordoned. A Node that was made less than ten minutes ago, is being deleted, or is being removed or shut down on purpose is left alone.
     category: availability
@@ -18,7 +18,18 @@ checks:
     evidence:
       status: self.facts.nodeNotReady.status
       reason: "has(self.facts.nodeNotReady.reason) ? self.facts.nodeNotReady.reason : 'no reason given'"
+      since: self.facts.nodeNotReady.since
     message: 'The Node is not ready ({evidence.reason}).'
+    # What a lost Node does to a Pod, and no more: a crash loop, an image or a count of restarts was there before or is not of the Node.
+    bind:
+      pods:
+        related:
+          follow:
+            - {rel: runs_on, dir: in, type: "k8s:/pods"}
+    explains:
+      - {class: workloads.pod.not-ready, via: pods, reason: the Pod runs on it}
+      - {class: workloads.pod.stuck-creating, via: pods, reason: the Pod runs on it}
+      - {class: workloads.pod.stuck-terminating, via: pods, reason: the Pod runs on it}
     tests:
       fires: [fixtures/cluster.fires.yaml]
       clears: [fixtures/cluster.clears.yaml]

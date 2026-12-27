@@ -50,13 +50,9 @@ func said(t *testing.T, id string, o object, now string) string {
 	native := facts.NewNative(group, servedAs[kind], kind, facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster")
 	derived := resource.Derive[*unstructured.Unstructured](native, &unstructured.Unstructured{Object: o})
 	require.NotNil(t, derived)
-	for _, pack := range []check.Pack{workloadPack(t), clusterPack(t)} {
-		library, issues := eval.Compile(pluginid.ID, pack)
-		require.Empty(t, issues)
-		compiled, ok := library.Check(pluginid.ID + "/" + id)
-		if !ok {
-			continue
-		}
+	library, issues := eval.Compile(pluginid.ID, packsOfManifest(t)...)
+	require.Empty(t, issues)
+	if compiled, ok := library.Check(pluginid.ID + "/" + id); ok {
 		require.True(t, compiled.Matches(pluginid.ResourceProvider, "k8s:"+group+"/"+servedAs[kind]), "the check reads the kind")
 		program, problems := compiled.Program(eval.Env{})
 		require.Empty(t, problems)

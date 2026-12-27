@@ -97,7 +97,7 @@ subjects:
   address: {id: service-waits, scope: {namespace: shop}}
   facts: {"serviceNoAddress": {"since": "2026-11-30T23:00:00Z"}}
 expect:
-- {subject: node-silent, check: kubernetes/node.not-ready, outcome: fire, message: "The Node is not ready (NodeStatusUnknown).", evidence: {"status": "Unknown", "reason": "NodeStatusUnknown"}}
+- {subject: node-silent, check: kubernetes/node.not-ready, outcome: fire, message: "The Node is not ready (NodeStatusUnknown).", evidence: {"status": "Unknown", "reason": "NodeStatusUnknown", "since": "2026-11-30T23:00:00Z"}}
 - {subject: node-full, check: kubernetes/node.pressure, outcome: fire, message: "The Node is short of disk.", evidence: {"detail": "The Node is short of disk."}}
 - {subject: claim-lost, check: kubernetes/claim.lost, outcome: fire, message: "The volume of the claim no longer exists."}
 - {subject: claim-waits, check: kubernetes/claim.no-volume, outcome: fire, message: "No volume has been made for the claim."}

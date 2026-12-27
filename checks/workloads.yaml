@@ -48,7 +48,7 @@ checks:
       clears: [fixtures/pod-problems.clears.yaml]
       unknown: [fixtures/pod-problems.unknown.yaml]
   - id: kubernetes/pod.container-config
-    version: 1.0.0
+    version: 1.1.0
     title: A container cannot be created
     description: Something a container needs to be created is missing or wrong, such as a Secret, a ConfigMap, a key of one or the command.
     category: availability
@@ -64,6 +64,9 @@ checks:
     evidence:
       container: self.facts.containerConfig.container
       detail: self.facts.containerConfig.detail
+      causeType: "has(self.facts.containerConfig.causeType) ? self.facts.containerConfig.causeType : ''"
+      causeName: "has(self.facts.containerConfig.causeName) ? self.facts.containerConfig.causeName : ''"
+      causeState: "has(self.facts.containerConfig.causeState) ? self.facts.containerConfig.causeState : ''"
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'Container {evidence.container} cannot be started: {evidence.detail}'
@@ -118,7 +121,7 @@ checks:
       clears: [fixtures/pod-problems.clears.yaml]
       unknown: [fixtures/pod-problems.unknown.yaml]
   - id: kubernetes/pod.unschedulable
-    version: 1.0.0
+    version: 1.1.0
     title: No node can take the Pod
     description: The scheduler has found no node for the Pod for five minutes or longer, so none of its containers runs.
     category: availability
@@ -133,6 +136,9 @@ checks:
       has(self.facts.unschedulable) && now - timestamp(self.facts.unschedulable.since) > duration('5m')
     evidence:
       detail: self.facts.unschedulable.detail
+      causeType: "has(self.facts.unschedulable.causeType) ? self.facts.unschedulable.causeType : ''"
+      causeName: "has(self.facts.unschedulable.causeName) ? self.facts.unschedulable.causeName : ''"
+      causeState: "has(self.facts.unschedulable.causeState) ? self.facts.unschedulable.causeState : ''"
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'No node can take the Pod: {evidence.detail}'
@@ -141,7 +147,7 @@ checks:
       clears: [fixtures/pod-problems.clears.yaml]
       unknown: [fixtures/pod-problems.unknown.yaml]
   - id: kubernetes/pod.not-ready
-    version: 1.0.0
+    version: 1.1.0
     title: A Pod stays not ready
     description: The Pod has been running and not ready for five minutes or longer, and nothing says why by a cause of its own. It takes no traffic of a Service. Its readiness probe, its log and its events say why.
     category: availability
@@ -158,6 +164,7 @@ checks:
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
     evidence:
       detail: self.facts.notReady.detail
+      since: self.facts.notReady.since
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: '{evidence.detail}'
@@ -315,7 +322,7 @@ checks:
       clears: [fixtures/ready-condition.clears.yaml]
       unknown: [fixtures/ready-condition.unknown.yaml]
   - id: kubernetes/pod.stuck-creating
-    version: 1.0.0
+    version: 1.1.0
     title: A Pod's containers are not made
     description: The Pod has had a node, with its init containers done, for ten minutes and its containers are still to be made, most often for a volume or its network, or an image that is still being pulled. Its events say why.
     category: availability
@@ -330,6 +337,7 @@ checks:
       has(self.facts.stuckCreating) && now - timestamp(self.facts.stuckCreating.since) > duration('10m')
     evidence:
       container: self.facts.stuckCreating.container
+      since: self.facts.stuckCreating.since
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'Its containers are still being made.'
@@ -338,7 +346,7 @@ checks:
       clears: [fixtures/workload-problems.clears.yaml]
       unknown: [fixtures/workload-problems.unknown.yaml]
   - id: kubernetes/pod.stuck-terminating
-    version: 1.0.0
+    version: 1.1.0
     title: A deleted Pod does not go away
     description: The Pod was deleted and its grace time ended five minutes ago or longer. Its node may be lost, or a finalizer holds it.
     category: reliability
@@ -353,6 +361,7 @@ checks:
       has(self.facts.stuckTerminating) && now - timestamp(self.facts.stuckTerminating.since) > duration('5m')
     evidence:
       finalizers: self.facts.stuckTerminating.finalizers
+      since: self.facts.stuckTerminating.since
       ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
       ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
     message: 'It is still there (finalizers: {evidence.finalizers}).'
@@ -388,7 +397,7 @@ checks:
       clears: [fixtures/workload-problems.clears.yaml]
       unknown: [fixtures/workload-problems.unknown.yaml]
   - id: kubernetes/deployment.cannot-create-pods
-    version: 1.0.0
+    version: 1.1.0
     title: A Deployment cannot make its Pods
     description: The cluster has refused to make the Pods of the Deployment for a minute, for a quota or an admission rule.
     category: availability
@@ -403,6 +412,9 @@ checks:
       has(self.facts.rollout) && self.facts.rollout.cannotCreate == 'true' && now - timestamp(self.facts.rollout.cannotCreateSince) > duration('1m')
     evidence:
       refusal: self.facts.rollout.refusal
+      causeType: "has(self.facts.rollout.causeType) ? self.facts.rollout.causeType : ''"
+      causeName: "has(self.facts.rollout.causeName) ? self.facts.rollout.causeName : ''"
+      causeState: "has(self.facts.rollout.causeState) ? self.facts.rollout.causeState : ''"
     message: 'New Pods are refused: {evidence.refusal}'
     tests:
       fires: [fixtures/workload-problems.fires.yaml]

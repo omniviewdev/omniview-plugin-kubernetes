@@ -152,11 +152,9 @@ func timeSources() []timeSource {
 // Every check counts from when its fault began, never from when the object was made: an old object with a fault of a moment ago is not told, and the same fault
 // that has lasted is. Each check says in checks/README.md what its time is.
 func TestEveryCheckCountsFromWhenTheFaultBegan(t *testing.T) {
-	packs := map[string]check.Pack{}
 	var every []string
 	for _, pack := range packsOfManifest(t) {
 		for _, c := range pack.Checks {
-			packs[c.ID] = pack
 			every = append(every, strings.TrimPrefix(c.ID, pluginid.ID+"/"))
 		}
 	}
@@ -172,7 +170,7 @@ func TestEveryCheckCountsFromWhenTheFaultBegan(t *testing.T) {
 				id := pluginid.ID + "/" + source.check
 				native := facts.NewNative(source.group, source.resource, source.kind, facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster")
 				derived := resource.Derive[*unstructured.Unstructured](native, &unstructured.Unstructured{Object: source.faultAt(began)})
-				library, issues := eval.Compile(pluginid.ID, packs[id])
+				library, issues := eval.Compile(pluginid.ID, packsOfManifest(t)...)
 				require.Empty(t, issues)
 				compiled, ok := library.Check(id)
 				require.True(t, ok, id)
