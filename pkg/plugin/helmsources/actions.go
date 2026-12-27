@@ -67,6 +67,19 @@ func (a *attempts) place(word string) string {
 	return ""
 }
 
+// last takes the login that was tried last for an address, as it is shown. The older ones of that address are no use then.
+func (a *attempts) last(shown string) *attempt {
+	a.mu.Lock()
+	word, until := "", time.Time{}
+	for one, held := range a.held {
+		if held.given != auth.EmptyCredential && PublicAddress(held.tried.address) == shown && held.until.After(until) {
+			word, until = one, held.until
+		}
+	}
+	a.mu.Unlock()
+	return a.take(word)
+}
+
 func (a *attempts) take(word string) *attempt {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -141,6 +154,14 @@ func (c *configured) settle(ctx context.Context, options certificates) {
 	}
 }
 
+// above is the registry that a chart lies in, for an address that is that of the chart, and the name of the chart.
+func (c configured) above() (_ configured, chart string) {
+	place, chart := path.Split(c.path())
+	c.entry.URL = strings.TrimSuffix("oci://"+c.host()+"/"+place, "/")
+	c.id = idOfRegistry(c.place())
+	return c, chart
+}
+
 // fromTarget is a source at an address. An address that is not said to be a registry is one of a repository.
 func fromTarget(place target, name string) configured {
 	if place.kind != registryKind {
@@ -188,7 +209,8 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 	if err != nil {
 		return nil, err
 	}
-	if name = strings.TrimSpace(name); name == "" {
+	own := strings.TrimSpace(name) == "" // Nobody typed one.
+	if name = strings.TrimSpace(name); own {
 		name = proposedName(place)
 	}
 	first := place
@@ -227,8 +249,14 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 			break
 		}
 	}
+	chart := ""
+	if came.itself {
+		if found, chart = found.above(); own {
+			name = proposedName(target{address: found.address(), host: found.host(), path: found.path()})
+		}
+	}
 	out := map[string]any{
-		"kind": found.kind, "address": found.shown(), "id": found.id, "name": name, "cause": came.cause, "imitates": imitated(name, found.address()),
+		"chart": chart, "kind": found.kind, "address": found.shown(), "id": found.id, "name": name, "cause": came.cause, "imitates": imitated(name, found.address()),
 		"plainHttp": found.plainHTTP || strings.HasPrefix(found.entry.URL, "http://"), "exists": "", "open": came.open, "unsure": came.unsure, "at": came.at(),
 	}
 	for _, source := range list {
@@ -364,6 +392,12 @@ func (m *Manager) add(ctx context.Context, text, word, name string, options cert
 		defer came.end()
 		if came.cause != "" {
 			return "", failure(ctx, came.cause)
+		}
+		if came.itself {
+			next, _ = next.above()
+			if err := free(); err != nil {
+				return "", err
+			}
 		}
 	}
 	if next.kind == registryKind {
@@ -654,18 +688,26 @@ func (m *Manager) checkLogin(ctx context.Context, id, username, password string)
 	return out, nil
 }
 
-// login stores a login that was tried, where the person was told that it goes.
-func (m *Manager) login(ctx context.Context, id, word, address, words string) (string, error) {
-	held := m.tried.take(word)
-	if held == nil || held.given == auth.EmptyCredential {
-		return "", refuse("check", "Enter the login again.")
+// login stores the login that was tried last for an address, where the person was told that it goes. The question lists
+// what an action gets, so it gets no word that stands for the login and no id.
+func (m *Manager) login(ctx context.Context, address, words string) (string, error) {
+	held := m.tried.last(address)
+	if held == nil {
+		return "", refuse("address", "Enter the login again.")
 	}
-	source, _, err := m.find(id)
+	list, _, err := m.all()
 	if err != nil {
 		return "", err
 	}
+	at := slices.IndexFunc(list, func(one configured) bool {
+		return one.id == held.id || held.id == "" && one.connection() == held.tried
+	})
+	if at < 0 {
+		return "", resource.NewError("CONFLICT", "Another program changed this source. Enter the login again.")
+	}
+	source, id := list[at], list[at].id
 	helper, now := placeFor(source, openLogins())
-	if held.id != "" && held.id != source.id || source.connection() != held.tried || address != source.shown() || words != now || source.inTheClear() {
+	if source.connection() != held.tried || address != source.shown() || words != now || source.inTheClear() {
 		return "", resource.NewError("CONFLICT", "Another program changed this source. Enter the login again.")
 	}
 	if source.kind == repositoryKind || source.hasLogin() {

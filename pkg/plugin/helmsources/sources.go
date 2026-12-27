@@ -520,11 +520,32 @@ func (m *Manager) Refresh(ctx context.Context, id string) (string, error) {
 	return m.refresh(ctx, source), nil
 }
 
+// raise moves a source whose address is that of a chart to the registry that has it, unless there is one already.
+func (m *Manager) raise(source configured) configured {
+	next, _ := source.above()
+	list, _, err := m.all()
+	if err != nil || freeAddress(list, next, source.id) != nil {
+		return source
+	}
+	if m.store.change(func(held *stored) error {
+		one := ownOf(next)
+		held.replace(source.id, &one)
+		delete(held.Checks, source.id)
+		return nil
+	}) != nil {
+		return source
+	}
+	return next
+}
+
 func (m *Manager) refresh(ctx context.Context, source configured) string {
 	came := m.ask(ctx, source, noCredential)
 	defer came.end()
 	if came.place != nil && came.place() != nil {
 		came.cause = causeFiles
+	}
+	if came.itself && source.own && !source.helm && !source.stranger {
+		source = m.raise(source)
 	}
 	m.keep(source, came)
 	// One that wants a login for its first address can still say the versions of a public chart.

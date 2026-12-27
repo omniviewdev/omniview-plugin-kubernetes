@@ -76,7 +76,7 @@ const LoginFields = ({ user, setUser, typed, fault, store, plain }: LoginProps) 
 const Result = ({ found }: { readonly found: Found }) => {
   const shown = found.cause ? causeFace(found.cause) : face('healthy', 'Found');
   return <SectionCard title={kindWord(found.kind)} level={3} pad><Stack gap={8}>
-    <Stack direction="row" gap={12} align="center"><Status {...statusProps(shown)}>{shown.label}</Status>{found.charts !== undefined && <Text>{plural(found.charts, 'chart')}</Text>}</Stack>
+    <Stack direction="row" gap={12} align="center"><Status {...statusProps(shown)}>{shown.label}</Status>{found.charts !== undefined && <Text>{[plural(found.charts, 'chart'), found.chart].filter(Boolean).join(': ')}</Text>}</Stack>
     <span className={styles.code}>{found.clear}</span>
     {found.at && <span className={styles.code}>{found.at}</span>}
     <div className={styles.group}>

@@ -80,6 +80,8 @@ func actions() []sdkaction.Descriptor {
 		more["source"] = text("The id of the source.")
 		if slices.Contains(required, "name") {
 			more["name"] = text("The name of the source, for the question.")
+			more["source"] = text("The id of the source, where two have the name.")
+			return params(required, more)
 		}
 		return params(append(required, "source"), more)
 	}
@@ -161,7 +163,7 @@ func actions() []sdkaction.Descriptor {
 		{
 			ID: loginAction, Group: "helm", Order: 50, Label: "Log in", Description: "Store a login that was checked, where the Helm client keeps it.",
 			Scope: sdkaction.ScopePlugin, Effect: sdkaction.EffectWrite, OpenWorld: true, Hidden: true, DeadlineSeconds: 300, Presentation: page,
-			ParamsSchema: about(map[string]sdkaction.SchemaProperty{"check": text("What the check answered. It is not the login."), "address": text("The address of the source."), "store": text("Where the login goes.")}, "check", "address", "store"),
+			ParamsSchema: params([]string{"address", "store"}, map[string]sdkaction.SchemaProperty{"address": text("The address of the source."), "store": text("Where the login goes.")}),
 			Confirmation: &sdkaction.Confirmation{Title: "Store login for {params.address}: {params.store}?", Label: "Store"},
 		},
 		{
@@ -311,14 +313,15 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 	}
 	in := given(request.Input.Map)
 	id := in.text("source")
-	if id == hubID && request.Action != removeAction {
-		return none, resource.NewError("UNSUPPORTED", "Artifact Hub has nothing to change.")
-	}
 	switch request.Action {
 	case removeAction, allowAction, logoutAction:
-		if err := m.isNamed(id, in.text("name")); err != nil {
+		var err error
+		if id, err = m.named(id, in.text("name")); err != nil {
 			return none, err
 		}
+	}
+	if id == hubID && request.Action != removeAction {
+		return none, resource.NewError("UNSUPPORTED", "Artifact Hub has nothing to change.")
 	}
 	answer := func(body map[string]any, err error) (resource.Value, error) {
 		if err != nil {
@@ -401,7 +404,7 @@ func (m *Manager) act(ctx context.Context, request resource.ActionRequest) (reso
 	case checkAction:
 		return answer(m.checkLogin(ctx, id, in.text("username"), in.text("password")))
 	case loginAction:
-		cause, err := m.login(ctx, id, in.text("check"), in.text("address"), in.text("store"))
+		cause, err := m.login(ctx, in.text("address"), in.text("store"))
 		return answer(map[string]any{"cause": cause}, err)
 	}
 	return answer(map[string]any{}, m.logout(ctx, id))
@@ -419,13 +422,23 @@ func (m *Manager) list() (map[string]any, error) {
 	return map[string]any{"sources": out}, nil
 }
 
-// isNamed says whether the question named the source that is changed.
-func (m *Manager) isNamed(id, name string) error {
-	source, _, err := m.find(id)
-	if err == nil && source.title() != name {
-		err = resource.NewError("CONFLICT", "Another program changed this source. Open it again.")
+// named is the id of the source with a name. The id comes along only where two have it: the question lists what an action
+// gets, and a person knows a source by its name.
+func (m *Manager) named(id, name string) (string, error) {
+	list, _, err := m.listed()
+	if err != nil {
+		return "", err
 	}
-	return err
+	var found []string
+	for _, source := range list {
+		if source.title() == name && (id == "" || source.id == id) {
+			found = append(found, source.id)
+		}
+	}
+	if len(found) != 1 {
+		return "", resource.NewError("CONFLICT", "Another program changed this source. Open it again.")
+	}
+	return found[0], nil
 }
 
 // standing says how far each source of the last refresh is. Those that wait are only counted.
