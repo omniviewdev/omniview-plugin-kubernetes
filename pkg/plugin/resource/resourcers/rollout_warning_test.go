@@ -88,11 +88,12 @@ func TestAResumeSaysWhatItRollsOut(t *testing.T) {
 		"one change is longer than a warning": {template: podTemplate("web", "two/"+strings.Repeat("b", 200)+":1"), sets: []set{{"1", 2, podTemplate("web", "one/"+strings.Repeat("a", 200)+":1")}}, want: []string{"Starts a rollout"}},
 		"more changes than fit": {template: four("b"), sets: []set{{"1", 2, four("a")}},
 			want: []string{"Starts a rollout: image c0 " + strings.Repeat("a", 40) + " → " + strings.Repeat("b", 40) + ", image c1 " + strings.Repeat("a", 40) + " → " + strings.Repeat("b", 40) + " and 2 more"}},
-		"an init container":          {template: withInit("tool:2"), sets: []set{{"1", 2, withInit("tool:1")}}, want: []string{"Starts a rollout: image setup 1 → 2"}},
-		"a registry port and no tag": {template: podTemplate("web", "reg.example:5000/web:2"), sets: []set{{"1", 2, podTemplate("web", "reg.example:5000/web")}}, want: []string{"Starts a rollout: image web latest → 2"}},
-		"no set runs a Pod":          {template: podTemplate("web", "nginx:1.4"), sets: []set{{"1", 0, old}, {"2", 0, podTemplate("web", "nginx:1.3")}}, want: []string{"Starts a rollout: image web 1.3 → 1.4"}},
-		"two older sets run":         {template: podTemplate("web", "nginx:1.3"), sets: []set{{"9", 1, podTemplate("web", "nginx:1.1")}, {"10", 1, old}}, want: []string{"Starts a rollout: image web 1.2 → 1.3"}},
-		"the sets may not be read":   {template: old, sets: []set{{"1", 2, old}}, unread: true, want: []string{"May start a rollout"}},
+		"an init container":            {template: withInit("tool:2"), sets: []set{{"1", 2, withInit("tool:1")}}, want: []string{"Starts a rollout: image setup 1 → 2"}},
+		"two spellings of one version": {template: podTemplate("web", "busybox:latest"), sets: []set{{"1", 2, podTemplate("web", "busybox")}}, want: []string{"Starts a rollout"}},
+		"a registry port and no tag":   {template: podTemplate("web", "reg.example:5000/web:2"), sets: []set{{"1", 2, podTemplate("web", "reg.example:5000/web")}}, want: []string{"Starts a rollout: image web latest → 2"}},
+		"no set runs a Pod":            {template: podTemplate("web", "nginx:1.4"), sets: []set{{"1", 0, old}, {"2", 0, podTemplate("web", "nginx:1.3")}}, want: []string{"Starts a rollout: image web 1.3 → 1.4"}},
+		"two older sets run":           {template: podTemplate("web", "nginx:1.3"), sets: []set{{"9", 1, podTemplate("web", "nginx:1.1")}, {"10", 1, old}}, want: []string{"Starts a rollout: image web 1.2 → 1.3"}},
+		"the sets may not be read":     {template: old, sets: []set{{"1", 2, old}}, unread: true, want: []string{"May start a rollout"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			deployment := testDeployment("web", "default", 2)

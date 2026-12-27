@@ -130,6 +130,10 @@ func withImages(verb string, from, to *corev1.PodTemplateSpec) string {
 				return verb
 			}
 			was, is := shortImages(image, container.Image)
+			// Two spellings of one version (`app` and `app:latest`) read as no change.
+			if was == is {
+				return verb
+			}
 			changed = append(changed, fmt.Sprintf("image %s %s → %s", container.Name, was, is))
 		}
 	}
