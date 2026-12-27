@@ -23,6 +23,9 @@ func TestControlsNode(t *testing.T) {
 	mounting := func(readOnly bool) map[string]any {
 		return map[string]any{"name": "m", "image": "i", "volumeMounts": []any{map[string]any{"name": "v", "mountPath": "/host", "readOnly": readOnly}}}
 	}
+	part := func(subPath string, readOnly bool) map[string]any {
+		return map[string]any{"name": "p", "image": "i", "volumeMounts": []any{map[string]any{"name": "v", "mountPath": "/host", "subPath": subPath, "readOnly": readOnly}}}
+	}
 	volume := func(path string) map[string]any {
 		return map[string]any{"volumes": []any{map[string]any{"name": "v", "hostPath": map[string]any{"path": path}}}}
 	}
@@ -54,6 +57,10 @@ func TestControlsNode(t *testing.T) {
 		{"the node's network alone", spec(map[string]any{"hostNetwork": true}, plain), ""},
 		{"privileged is said before a path", spec(volume("/"), mounting(false), privileged), "privileged"},
 		{"a path that no container mounts", spec(volume("/"), plain), ""},
+		{"a harmless part of the root", spec(volume("/"), part("var/log", false)), ""},
+		{"the configuration as a part of the root", spec(volume("/"), part("etc", false)), "hostPath /etc"},
+		{"the configuration as a part of the root, to read", spec(volume("/"), part("etc", true)), ""},
+		{"a harmless part, then the whole", spec(volume("/"), part("var/log", false), mounting(true)), "hostPath /"},
 		{"a path that an init container mounts", spec(map[string]any{"volumes": volume("/")["volumes"], "initContainers": []any{mounting(false)}}, plain), "hostPath /"},
 		{"the node's root, to read", reads("/"), "hostPath /"},
 		{"the configuration, to read", reads("/etc"), ""},

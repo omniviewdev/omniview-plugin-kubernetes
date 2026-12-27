@@ -81,36 +81,43 @@ func controlsNode(spec map[string]any, facts map[string]resource.FactValue) {
 	for _, value := range volumes {
 		volume, _ := value.(map[string]any)
 		host, _ := volume["hostPath"].(map[string]any)
-		held := text(host, "path")
-		if held == "" {
-			continue
-		}
-		mounted, writable := mounts(spec, text(volume, "name"))
-		clean := path.Clean(held)
-		// What is only read of the node's configuration and processes may tell secrets, which is another thing than owning the node.
-		readingOnly := !writable && (clean == "/etc" || clean == "/proc")
-		if mounted && !readingOnly && (holdsOne(clean, nodeFiles) || writable && holdsOne(clean, programFiles)) {
-			putProblem(facts, ControlsNode, map[string]string{"why": "hostPath " + held})
-			return
+		if held := text(host, "path"); held != "" {
+			if reached := reachesNode(spec, text(volume, "name"), held); reached != "" {
+				putProblem(facts, ControlsNode, map[string]string{"why": "hostPath " + reached})
+				return
+			}
 		}
 	}
 }
 
-// mounts says whether some container of a Pod spec mounts a volume, and whether one of them may write it.
-func mounts(spec map[string]any, volume string) (mounted, writable bool) {
+// reachesNode is the directory of the node that gives it away, as some container of a Pod spec mounts it from a volume of the hostPath held, or empty. A mount
+// with a subPath holds that part of the directory only.
+func reachesNode(spec map[string]any, volume, held string) string {
 	for _, category := range podCategories {
 		containers, _ := spec[category.field].([]any)
 		for _, value := range containers {
 			container, _ := value.(map[string]any)
 			declared, _ := container["volumeMounts"].([]any)
 			for _, value := range declared {
-				if mount, _ := value.(map[string]any); mount["name"] == volume {
-					mounted, writable = true, writable || mount["readOnly"] != true
+				mount, _ := value.(map[string]any)
+				if mount["name"] != volume {
+					continue
 				}
+				part := text(mount, "subPath")
+				reached, writable := path.Join(held, part), mount["readOnly"] != true
+				// What is only read of the node's configuration and processes may tell secrets, which is another thing than owning the node.
+				readingOnly := !writable && (reached == "/etc" || reached == "/proc")
+				if readingOnly || !holdsOne(reached, nodeFiles) && !(writable && holdsOne(reached, programFiles)) {
+					continue
+				}
+				if part == "" {
+					return held
+				}
+				return reached
 			}
 		}
 	}
-	return mounted, writable
+	return ""
 }
 
 // nodeFiles are what gives the node away to whoever sees it: its system's files, its kubelet's and the sockets of its container runtimes. programFiles give it to
@@ -134,8 +141,8 @@ func holdsOne(held string, files []string) bool {
 	})
 }
 
-// The roles that clusters bind to anybody themselves: what they give is what every client needs to find its way. The last is OpenShift's, on a cluster made with
-// 4.16 or later; the further bindings that an upgraded one keeps are told.
+// The roles that clusters bind to anybody themselves: what they give is what every client needs to find its way. Those of OpenShift are of 4.16 and, the ones
+// below, of the versions before, whose bindings an upgraded cluster keeps.
 var shippedForAnybody = []string{
 	"system:public-info-viewer", "system:discovery", "system:basic-user", "system:service-account-issuer-discovery",
 	"system:openshift:public-info-viewer",
