@@ -68,14 +68,15 @@ type execution struct {
 	reads  *lane
 	store  ledger
 	// records is Helm's driver without the run between.
-	records driver.Driver
-	made    bool
-	last    *release.Release
-	open    map[int]*release.Release // records that Helm could not write
-	denied  error                    // why the last write of a record was refused
-	failure outcome
-	applied bool
-	seen    *revisions
+	records   driver.Driver
+	made      bool
+	last      *release.Release
+	open      map[int]*release.Release // records that Helm could not write
+	hooksMade []built                  // the objects of the hooks of an uninstall
+	denied    error                    // why the last write of a record was refused
+	failure   outcome
+	applied   bool
+	seen      *revisions
 	// built is what an install made and what is still there, in that order.
 	built []built
 	// toDelete is what an uninstall deletes, was what the record said before, and hooked that a hook was started.
@@ -662,7 +663,7 @@ func (x *execution) settle(err error) {
 		text := x.notStored()
 		x.end(atResult, failed, "", text)
 		if done {
-			x.finish(failed, "recordDenied", text)
+			x.finish(failed, "recordDenied", text+" Every step passed.")
 			return
 		}
 	case done:
@@ -718,17 +719,21 @@ func (x *execution) notStored() string {
 func (x *execution) write() {
 	until := time.Now().Add(settleFor)
 	for pause := 250 * time.Millisecond; ; pause = min(2*pause, 5*time.Second) {
+		x.denied = nil
+		refused := 0
 		for _, r := range x.open {
 			err := x.put(r) // What failed stays open.
 			if x.taken {
 				return
 			}
-			if x.denied = nil; apierrors.IsForbidden(err) && decided(err) {
-				x.denied = err
-				return
+			if apierrors.IsForbidden(err) && decided(err) {
+				refused++
+				if x.denied == nil || r == x.last {
+					x.denied = err
+				}
 			}
 		}
-		if len(x.open) == 0 || time.Now().Add(pause).After(until) || !sleep(x.reads.ends, pause) {
+		if len(x.open) == refused || time.Now().Add(pause).After(until) || !sleep(x.reads.ends, pause) {
 			return
 		}
 	}
@@ -879,6 +884,9 @@ func (c *client) Create(list kube.ResourceList, options ...kube.ClientCreateOpti
 	}
 	if attempt.done && x.plan.op == installs {
 		x.keeps(list[0])
+	}
+	if attempt.done && x.plan.op == uninstalls {
+		x.hooksMade = append(x.hooksMade, built{Info: list[0], uid: x.who[placeOf(list[0])].uid})
 	}
 	switch {
 	case err == nil:

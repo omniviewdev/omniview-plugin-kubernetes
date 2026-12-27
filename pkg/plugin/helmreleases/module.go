@@ -255,7 +255,7 @@ var unfollowed = map[string]any{"state": "unknown", "reason": "This read does no
 
 // leftOpen says that a run of this plugin ended without a result in the newest record.
 func (c *Client) leftOpen(row releases.Row) bool {
-	return c.operations != nil && c.operations.LeftOpen(releases.Key{Namespace: row.Namespace, Name: row.Name}, row.Revision)
+	return c.operations != nil && c.operations.LeftOpen(releases.Key{Namespace: row.Namespace, Name: row.Name}, row.Revision, row.Status, row.Updated)
 }
 
 // row answers a release in a format of a list.
