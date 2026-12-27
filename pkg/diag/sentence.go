@@ -76,7 +76,8 @@ const maxRuleWords = 200
 // RuleWords is what a rule of a CustomResourceDefinition over an object or a list says of the cause it refuses, which often is all that names the field: such a
 // cause's place is the object the rule stands on. The server quotes only the type of that value, and what follows is the sentence of the rule's author, or the rule.
 // A rule can compose its sentence from the object (messageExpression), so it is kept to one line of maxRuleWords, and it is not read for a kind of the core group
-// (a Secret, a ConfigMap), for a kind or a place named for a secret, or for a value that the server quotes. A host scrubs what looks like a credential besides.
+// (a Secret, a ConfigMap), for a kind, a place or words that name a secret, or for a value that the server quotes. A host scrubs what looks like a credential
+// besides, and refuses the whole sentence, place and all.
 func RuleWords(details *metav1.StatusDetails, cause metav1.StatusCause) (string, bool) {
 	if details == nil || details.Group == "" || secretMember.MatchString(details.Kind) || cause.Type != metav1.CauseTypeFieldValueInvalid ||
 		slices.ContainsFunc(CausePath(cause.Field), secretMember.MatchString) {
@@ -87,6 +88,10 @@ func RuleWords(details *metav1.StatusDetails, cause metav1.StatusCause) (string,
 		words, ok = strings.CutPrefix(cause.Message, `Invalid value: "array": `)
 	}
 	words = strings.TrimRight(safetext.Printable(strings.Join(strings.Fields(words), " ")), ".")
+	// Judged whole, before it is cut: what was cut off says what the words are about as much as what is left.
+	if secretMember.MatchString(words) {
+		return "", false
+	}
 	if len(words) > maxRuleWords {
 		words = safetext.Limit(words, maxRuleWords-len("…")) + "…"
 	}

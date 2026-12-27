@@ -119,6 +119,9 @@ func TestARefusalOfARuleSaysTheRulesWords(t *testing.T) {
 	// Neither is anything said of a kind or a place named for a secret.
 	require.Equal(t, rejected+"spec: not valid.", of("probe.io", "ApiToken", rule("spec", `Invalid value: "object": hunter2`)))
 	require.Equal(t, rejected+"spec.credentials: not valid.", thing(rule("spec.credentials", `Invalid value: "object": hunter2`)))
+	// Or of words that name one, wherever in them the name stands: a rule that is composed of the object can quote its value.
+	require.Equal(t, rejected+"spec: not valid.", thing(rule("spec", `Invalid value: "object": failed rule: self.password == self.confirm`)))
+	require.Equal(t, rejected+"spec: not valid.", thing(rule("spec", `Invalid value: "object": `+strings.Repeat("a ", 200)+"token hunter2")))
 
 	// A rule composes what it likes: one line, bounded, without what turns text about.
 	long := thing(rule("spec", "Invalid value: \"object\": first\n\u202esecond "+strings.Repeat("a", 500)))
