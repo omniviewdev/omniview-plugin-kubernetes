@@ -82,7 +82,7 @@ type searched struct {
 }
 
 func (s searched) answer() map[string]any {
-	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "host": hostOf(s.address), "mark": s.mark, "state": s.state, "charts": int64(0)}
+	out := map[string]any{"id": s.id, "kind": s.kind(), "label": s.label, "host": hostOf(s.address), "mark": s.mark, "chart": s.chart, "state": s.state, "charts": int64(0)}
 	if s.index != nil {
 		out["charts"], out["fetched"] = int64(len(s.index.charts)), s.index.at.Format(time.RFC3339)
 	}
@@ -392,7 +392,7 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 		}
 		told = append(told, one)
 	}
-	return map[string]any{"hub": ofHub, "address": s.address, "mark": s.mark, "label": s.label, "icon": icon, "sources": manifests.List(sources), "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+	return map[string]any{"hub": ofHub, "address": s.address, "mark": s.mark, "label": s.label, "chart": s.chart, "source": s.id, "icon": icon, "sources": manifests.List(sources), "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.

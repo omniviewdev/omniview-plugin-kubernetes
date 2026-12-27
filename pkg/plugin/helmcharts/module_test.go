@@ -297,6 +297,26 @@ func TestARegistryTellsTheVersionsOfOneChartOrWhyNot(t *testing.T) {
 	require.Equal(t, "unreachable", l.must(versionsAction, in("away"))["state"])
 }
 
+// A person can write down the address of one chart as a source. Its name is not put behind it again.
+func TestASourceThatIsItselfAChart(t *testing.T) {
+	var asked []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Path)
+		_ = json.NewEncoder(w).Encode(map[string]any{"name": "x", "tags": []string{"1.0.0"}})
+	}))
+	defer server.Close()
+	at := strings.TrimPrefix(server.URL, "http://")
+	l := newLab(t)
+	l.file = repo.NewFile()
+	l.source("unused", "https://unused.invalid")
+	l.more = []Registry{{ID: "oci:" + at + "/charts/web", Name: "mine", Address: "oci://" + at + "/charts/web", Chart: "web"}}
+	found := l.must(versionsAction, map[string]any{"source": l.more[0].ID, "name": "web"})
+	require.Equal(t, []any{"ready", "web"}, []any{found["state"], found["chart"]})
+	l.must(versionsAction, map[string]any{"source": l.more[0].ID, "name": "other"})
+	require.Equal(t, []string{"/v2/charts/web/tags/list", "/v2/charts/web/other/tags/list"}, asked)
+	require.Equal(t, l.more[0].ID, l.module.Home(host.ChartRef{Reference: l.more[0].Address, Version: "1.0.0"}, "").ID)
+}
+
 func TestAChartIsReadOnceForAllItsTabs(t *testing.T) {
 	const values = `# How many Pods answer.
 replicas: 1

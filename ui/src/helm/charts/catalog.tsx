@@ -85,8 +85,8 @@ function HubState({ hub: { state, until, stop }, retry }: { readonly hub: Hub; r
 }
 
 /** A registry does not say which charts it has. One that a person knows can be opened. */
-function OpenByName({ source, label, open }: { readonly source: string; readonly label: string; readonly open: ViewProps['open'] }) {
-  const [typed, type] = useState(''), name = typed.trim(), wrong = name !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name);
+function OpenByName({ source, label, chart, open }: { readonly source: string; readonly label: string; /** The one that the source is. */ readonly chart?: string | undefined; readonly open: ViewProps['open'] }) {
+  const [typed, type] = useState(chart ?? ''), name = typed.trim(), wrong = name !== '' && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name);
   const go = () => { if (name && !wrong) open({ source, name }); };
   return <Stack gap={12}>
     <Field label={`Chart in ${label}`} layout="stacked" message={wrong ? { kind: 'error', text: 'Letters, digits, -, _ and .' } : undefined}><TextInput width="normal" mono value={typed} invalid={wrong} onValueChange={type} onCommit={go} /></Field>
@@ -130,7 +130,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
     : unsent ? <Stack gap={12} align="center"><EmptyState icon={source === HUB ? 'globe' : 'search-x'} title={source === HUB ? HUB_NAME : here === 'known' ? 'No matching charts' : 'Incomplete answer'} />{entry}</Stack>
     : source === HUB && !term ? <EmptyState icon="globe" title={HUB_NAME} action={{ label: 'Browse Artifact Hub', onSelect: () => { browse(EVERYTHING); } }} />
     : listed && term && !found && hub.state !== 'none' ? <HubState hub={hub} retry={retry} />
-    : isRegistry(source) ? <OpenByName key={source} source={source} label={chosen?.label ?? sourceLabel(source)} open={open} />
+    : isRegistry(source) ? <OpenByName key={`${source} ${chosen?.chart ?? ''}`} source={source} label={chosen?.label ?? sourceLabel(source)} chart={chosen?.chart} open={open} />
     : unheld && (show === 'installed' || show === 'updates') ? <EmptyState icon="circle-help" title={unheld} action={{ label: 'Open releases', onSelect: openReleases }} />
     : chosen && isFault(chosen.state) ? <EmptyState icon="triangle-alert" title={wordsOf(chosen.state)} action={{ label: 'Open source', onSelect: () => { openSources(chosen.id); } }} />
     : here !== 'known' ? <EmptyState icon="circle-help" title={faults.length === sources.length ? 'Sources not read' : 'Incomplete answer'} action={{ label: 'Open sources', onSelect: () => { openSources(); } }} />

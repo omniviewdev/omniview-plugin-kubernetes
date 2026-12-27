@@ -1,5 +1,6 @@
 import type { LinkedAddress, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 
+import { registryOf } from '../charts/model';
 import { PROVIDER } from '../host';
 import { COPY_PAGE, INSTALL_PAGE, RELEASE_TYPE, UPGRADE_PAGE } from '../releases';
 import type { Choice } from '../views/choice';
@@ -20,7 +21,7 @@ const at = (plugin: string, connection: string, type: string, name: string, scop
 export const releaseIn = (plugin: string, connection: string, { namespace, name }: ReleaseName) => at(plugin, connection, RELEASE_TYPE, name, { namespace });
 /** The review of an upgrade of a release in its own cluster, with the chart filled in. */
 export const reviewIn = (plugin: string, connection: string, { namespace, name }: ReleaseName, chart: ChartRef) =>
-  at(plugin, connection, REVIEW, name, { namespace, source: chart.source, chart: chart.name, version: chart.version, ...(chart.mark ? { mark: chart.mark } : {}), ...(chart.digest ? { digest: chart.digest } : {}) });
+  at(plugin, connection, REVIEW, name, { namespace, source: registryOf(chart), chart: chart.name, version: chart.version, ...(chart.mark ? { mark: chart.mark } : {}), ...(chart.digest ? { digest: chart.digest } : {}) });
 
 /** An install in the cluster that is named, with the chart filled in (`installTarget`). */
 export const installIn = (plugin: string, connection: string, name: string, params: Readonly<Record<string, string>>) => at(plugin, connection, INSTALL, name, params);

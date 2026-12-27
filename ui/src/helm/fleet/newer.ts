@@ -1,6 +1,6 @@
 import { each, instant, members, textOf } from '../fields';
 
-import { isRegistry, markOf, sourceLabel } from '../charts/model';
+import { isRegistry, markOf, sourceLabel, learnAlone } from '../charts/model';
 
 import { nobody, type HoldOf } from './holds';
 import type { ChartRef } from './links';
@@ -44,6 +44,7 @@ export function sourcesIn(body: unknown, asked: readonly Pair[]): readonly Sourc
   const found = each(all, (item): Source | undefined => {
     const id = textOf(item.id), state = statesOf[textOf(item.state) ?? ''];
     if (!id || !state || !Array.isArray(item.installed)) return undefined;
+    learnAlone(id, item.chart);
     // What is asked for and not named is not there. Of a source that is not read, or of a registry, nobody can say that.
     const address = textOf(item.address) ?? '', mark = textOf(item.mark) ?? '', label = textOf(item.label) ?? sourceLabel(id), offers = new Map<string, Offer | undefined>(state === 'ready' ? asked.map(pair => [pairKey(pair), undefined]) : []);
     for (const one of item.installed) {
