@@ -137,6 +137,7 @@ func timeSources() []timeSource {
 		{"deployment.no-memory-limit", "apps", "deployments", "Deployment", state, nil},
 		{"statefulset.no-memory-limit", "apps", "statefulsets", "StatefulSet", state, nil},
 		{"daemonset.no-memory-limit", "apps", "daemonsets", "DaemonSet", state, nil},
+		{"definition.old-version-stored", "apiextensions.k8s.io", "customresourcedefinitions", "CustomResourceDefinition", state, nil},
 		{"quota.full", "", "resourcequotas", "ResourceQuota", state, nil},
 		{"budget.blocks-drain", "policy", "poddisruptionbudgets", "PodDisruptionBudget", lasting, func(began time.Duration) map[string]any {
 			return object(nil, map[string]any{"minAvailable": int64(1)}, map[string]any{"disruptionsAllowed": int64(0), "currentHealthy": int64(1), "expectedPods": int64(1),
