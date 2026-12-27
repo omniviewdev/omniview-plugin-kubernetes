@@ -544,7 +544,8 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *in
 		}
 		return nil
 	})
-	total, listed := 0, err == nil
+	// Some tell a stranger an empty list, and that says nothing of what is there.
+	total, listed := 0, err == nil && len(names) != 0
 	if !listed {
 		if errors.Is(err, stop) || place == "" {
 			return nil, false
