@@ -353,7 +353,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 
 		// ── karpenter ──────────────────────────────────────────
 		// Karpenter's owner references have no `controller: true`, so the general owner link does not follow them: what owns a Node and
-		// a NodeClaim is read by its kind. All four types are cluster-scoped.
+		// a NodeClaim is read by its kind. All of these types are cluster-scoped. The node classes are declared from what a cluster serves (node_classes.go).
 		"k8s:/nodes": {
 			{
 				Type: resource.RelOwns, TargetType: "k8s:karpenter.sh/nodeclaims",
@@ -362,7 +362,7 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="NodeClaim").name`,
 				},
 			},
-			// The pool of a Node is two owners away and a link has one hop, so it is read from the label Karpenter writes. No node class by label: its key changes with the cloud.
+			// The pool of a Node is two owners away and a link has one hop, so it is read from the label Karpenter writes. Its node class is read from another label, which the classes of the cluster name ([NodeClassRelationships]).
 			{
 				Type: resource.RelMemberOf, TargetType: "k8s:karpenter.sh/nodepools",
 				Label: "member of", TargetScope: []resource.ScopeEntry{},
@@ -377,22 +377,6 @@ func RelationshipTable() map[string][]resource.RelationshipDescriptor {
 				Label: "owned by", Direction: resource.EdgeIncoming, TargetScope: []resource.ScopeEntry{},
 				Extractor: &resource.RelationshipExtractor{
 					Method: resource.MethodFieldPath, FieldPath: `metadata.ownerReferences.#(kind=="NodePool").name`,
-				},
-			},
-			{
-				Type: resource.RelUses, TargetType: "k8s:karpenter.k8s.aws/ec2nodeclasses",
-				Label: "uses", TargetScope: []resource.ScopeEntry{},
-				Extractor: &resource.RelationshipExtractor{
-					Method: resource.MethodFieldPath, FieldPath: whenKind("spec.nodeClassRef", "EC2NodeClass"),
-				},
-			},
-		},
-		"k8s:karpenter.sh/nodepools": {
-			{
-				Type: resource.RelUses, TargetType: "k8s:karpenter.k8s.aws/ec2nodeclasses",
-				Label: "uses", TargetScope: []resource.ScopeEntry{},
-				Extractor: &resource.RelationshipExtractor{
-					Method: resource.MethodFieldPath, FieldPath: whenKind("spec.template.spec.nodeClassRef", "EC2NodeClass"),
 				},
 			},
 		},

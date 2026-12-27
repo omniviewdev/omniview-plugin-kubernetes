@@ -61,6 +61,11 @@ exports:
             - "k8s:/nodes"
             - "k8s:karpenter.sh/nodeclaims"
             - "k8s:karpenter.sh/nodepools"
+            # The node class of each cloud.
+            - "k8s:karpenter.k8s.aws/ec2nodeclasses"
+            - "k8s:eks.amazonaws.com/nodeclasses"
+            - "k8s:karpenter.azure.com/aksnodeclasses"
+            - "k8s:karpenter.k8s.gcp/gcenodeclasses"
             # The Flux toolkit.
             - "k8s:kustomize.toolkit.fluxcd.io/*"
             - "k8s:helm.toolkit.fluxcd.io/*"
