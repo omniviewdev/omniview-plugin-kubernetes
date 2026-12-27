@@ -37,10 +37,6 @@ const filters = resourceFilters(
     },
   ],
   {
-    legacy: {
-      active: { field: 'state', value: 'active' },
-      terminating: { field: 'state', value: 'terminating' },
-    },
   },
 );
 

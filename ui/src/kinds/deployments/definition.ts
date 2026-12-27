@@ -11,7 +11,7 @@ import { resourceFilters } from '../resourceFilters';
 import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
-import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
+import { pausedStateOption, workloadStateFilter } from '../workload';
 
 import { deploymentFaults, deploymentOverview, deploymentPodCounts } from './detail';
 import { workloadSections } from '../detail/useWorkloadSections';
@@ -79,7 +79,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         read: (_, body) => text(member(member(body.spec, 'strategy'), 'type')),
       },
       problemFilter<DeploymentRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
-    ], { legacy: workloadStateLegacy }),
+    ]),
   },
   fields: [
     {

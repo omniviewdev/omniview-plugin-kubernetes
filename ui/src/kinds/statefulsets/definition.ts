@@ -9,7 +9,7 @@ import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
-import { workloadStateFilter, workloadStateLegacy } from '../workload';
+import { workloadStateFilter } from '../workload';
 
 import { statefulSetOverview, statefulSetPodCounts } from './detail';
 import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
@@ -72,7 +72,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         read: (row) => row.service,
       },
       problemFilter<StatefulSetRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
-    ], { legacy: workloadStateLegacy }),
+    ]),
   },
   fields: [
     {

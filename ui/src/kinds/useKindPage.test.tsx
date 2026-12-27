@@ -481,7 +481,7 @@ describe('the same page for another kind: the definition is the only thing that 
     });
   });
 
-  it('contributes its own state choices, legacy presets and default columns', () => {
+  it('contributes its own state choices and default columns', () => {
     const { definition } = deploymentsPage;
     expect(deploymentsPage.kind).toBe('filter-list');
     expect(definition.title).toBe('Deployments');
@@ -524,15 +524,6 @@ describe('resource filters on a cluster kind and a formerly unfiltered workload'
       expect.objectContaining({ id: 'labels', kind: 'keyed' }),
       expect.objectContaining({ id: 'annotations', kind: 'keyed' }),
     ]));
-  });
-
-  it('preserves each existing Node state preset', () => {
-    const { filters } = nodesPage.definition;
-    const state = filters.fields.find((field) => field.id === 'state');
-    if (state?.kind !== 'choice') throw new Error('Missing Node state choices');
-    for (const [id, label] of [['ready', 'Ready'], ['notready', 'NotReady'], ['cordoned', 'Scheduling disabled']] as const) {
-      expect(state.options.find((option) => option.value === filters.legacy?.[id]?.value)?.label).toBe(label);
-    }
   });
 
   it('reads a Node through the connection the route names, as it reads every kind: the kind and the connection, and no namespace', () => {

@@ -106,12 +106,6 @@ describe('the list rules', () => {
         { value: 'completed', label: 'Completed' },
       ],
     });
-    expect(list.filters.legacy).toEqual({
-      running: { field: 'state', value: 'running' },
-      pending: { field: 'state', value: 'pending' },
-      failed: { field: 'state', value: 'failed' },
-      completed: { field: 'state', value: 'completed' },
-    });
   });
 
   describe('State: Running is the word, Pending and Failed are roles, Completed is two words', () => {

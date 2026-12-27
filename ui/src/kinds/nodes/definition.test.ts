@@ -88,12 +88,7 @@ describe('the filter catalog', () => {
     throw new Error('Expected Node State and Kubelet version filters');
   }
 
-  it('preserves the state presets with their displayed glyphs', () => {
-    expect(filters.legacy).toEqual({
-      ready: { field: 'state', value: 'ready' },
-      notready: { field: 'state', value: 'notready' },
-      cordoned: { field: 'state', value: 'cordoned' },
-    });
+  it('offers its states with their displayed glyphs', () => {
     expect(state.options).toMatchObject([
       { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
       { value: 'notready', label: 'NotReady', visual: { role: 'error' } },

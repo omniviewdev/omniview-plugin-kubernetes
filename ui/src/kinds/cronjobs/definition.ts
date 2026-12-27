@@ -65,10 +65,6 @@ const filters = resourceFilters(cronJobRecord, [
     },
   },
 ], {
-  legacy: {
-    active: { field: 'state', value: 'active' },
-    suspended: { field: 'state', value: 'suspended' },
-  },
 });
 
 export const cronJobDefinition: KindDefinition<CronJobRow> = {

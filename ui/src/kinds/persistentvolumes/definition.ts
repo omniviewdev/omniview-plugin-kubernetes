@@ -59,12 +59,6 @@ const filters = resourceFilters(
     },
   ],
   {
-    legacy: {
-      available: { field: 'state', value: 'available' },
-      bound: { field: 'state', value: 'bound' },
-      released: { field: 'state', value: 'released' },
-      failed: { field: 'state', value: 'failed' },
-    },
   },
 );
 

@@ -108,13 +108,7 @@ describe('the filter catalog', () => {
     throw new Error('Expected volume State and Storage class filters');
   }
 
-  it('preserves the state presets with their displayed glyphs', () => {
-    expect(filters.legacy).toEqual({
-      available: { field: 'state', value: 'available' },
-      bound: { field: 'state', value: 'bound' },
-      released: { field: 'state', value: 'released' },
-      failed: { field: 'state', value: 'failed' },
-    });
+  it('offers its states with their displayed glyphs', () => {
     expect(state.options).toMatchObject([
       { value: 'available', label: 'Available', visual: { role: 'healthy' } },
       { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },

@@ -80,12 +80,6 @@ const filters = resourceFilters(jobRecord, [
   },
   problemFilter<JobRow>(jobRule, ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status']),
 ], {
-  legacy: {
-    running: { field: 'state', value: 'running' },
-    complete: { field: 'state', value: 'complete' },
-    failed: { field: 'state', value: 'failed' },
-    suspended: { field: 'state', value: 'suspended' },
-  },
 });
 
 /**
