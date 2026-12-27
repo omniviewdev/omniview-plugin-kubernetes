@@ -197,7 +197,7 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
     unread > 0 && <Told key="unread" role="attention" label="Warning">{`${unread} not read`}</Told>,
   ]);
   const others = shown([
-    untouched && didNothing(run) ? <Text key="done">Nothing changed</Text> : <span key="done" className={styles.facts}><Applied run={run} /></span>,
+    untouched && didNothing(run) ? <Text key="done">Nothing changed</Text> : away && !gone && !doubt && outcome.notApplied > 0 && outcome.applied === 0 && outcome.unknown === 0 ? <Text key="done">Nothing deleted</Text> : <span key="done" className={styles.facts}><Applied run={run} /></span>,
     record ? <Stored key="record" {...record} sure={record.settled || state !== 'unknown'} /> : doubt ? <Stored key="record" revision={result} status="Unknown state" /> : !gone && !away && <Text key="record" tone="muted">{`${rev(result)} not stored`}</Text>,
     rollback?.record && <Stored key="undone" {...rollback.record} sure={rollback.record.settled || rollback.state !== 'unknown'} />,
     !undoFailed && undo,

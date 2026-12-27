@@ -166,6 +166,7 @@ func newAPI(t *testing.T) *api {
 	}
 	client.Transport = seen{client.Transport}
 	a.access = host.Access{Config: config, Client: client}
+	a.objects["/api/v1/namespaces/shop"] = map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "shop", "uid": "home", "resourceVersion": "1"}}
 	return a
 }
 

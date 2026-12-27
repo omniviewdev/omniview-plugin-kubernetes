@@ -689,11 +689,14 @@ func (x *execution) settle(err error) {
 	x.conclude(state, x.grounds(how))
 }
 
-// grounds says of a change that did not succeed that its namespace is being deleted, where it is: whatever failed follows from that.
+// grounds says of a change that did not succeed that its namespace goes or went, where it does: whatever failed follows from that.
 func (x *execution) grounds(how *outcome) *outcome {
 	ctx, cancel := context.WithTimeout(context.Background(), readFor)
 	defer cancel()
-	if phase, err := x.store.home(ctx); err == nil && phase == "Terminating" {
+	switch phase, err := x.store.home(ctx); {
+	case apierrors.IsNotFound(err):
+		how.code, how.text = "namespaceGoes", "The namespace was deleted. "+how.text
+	case err == nil && phase == "Terminating":
 		how.code, how.text = "namespaceGoes", "The namespace is being deleted. "+how.text
 	}
 	return how
@@ -792,7 +795,7 @@ func (x *execution) nothing(err, why error) {
 	case x.last == nil: // Helm did not come as far as storing it.
 		x.finish(refused, "denied", because(explain(err, "the objects of the release"), "the "+x.plan.op.name+" could not start"))
 	default:
-		x.finish(refused, "denied", because(explain(err, x.store.resource()+" in "+x.Key.Namespace), "the new record was not stored"))
+		x.conclude(refused, x.grounds(&outcome{code: "denied", text: because(explain(err, x.store.resource()+" in "+x.Key.Namespace), "the new record was not stored")}))
 	}
 }
 
@@ -1315,7 +1318,7 @@ func (w waiter) WatchUntilReady(list kube.ResourceList, limit time.Duration) (er
 func (x *execution) orphans(namespace, uid string) {
 	ctx, cancel := context.WithTimeout(x.until, readFor)
 	defer cancel()
-	found, err := x.store.core.Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + uid, Limit: maxNamed})
+	found, err := x.store.core.Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "controller-uid=" + uid, Limit: maxNamed})
 	if err != nil {
 		return
 	}

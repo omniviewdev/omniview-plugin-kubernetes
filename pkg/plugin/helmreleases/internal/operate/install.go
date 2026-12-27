@@ -98,8 +98,8 @@ func (w *work) openNew() error {
 		} else {
 			w.other, err = besidesOf(s, stored, err)
 		}
-		if apierrors.IsForbidden(err) { // The class for a missing right would show the words of the host alone.
-			return refusal("INVALID_REQUEST", "storage", "This login may not list "+s.resource()+" in "+w.key.Namespace+".")
+		if apierrors.IsForbidden(err) {
+			return unlisted{err, "This login may not list " + s.resource() + " in " + w.key.Namespace + "."}
 		}
 		if err != nil {
 			return err

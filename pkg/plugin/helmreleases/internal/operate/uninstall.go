@@ -869,8 +869,8 @@ func (x *execution) settleAway(err error) {
 	if why != nil {
 		state, _, _ = toldStop(why)
 	}
-	if !x.touched() {
-		text = because(told{text: text}, "nothing was deleted")
+	if !x.touched() && code != "objectTaken" { // That one says it.
+		text += " Nothing of the release was deleted."
 	}
 	x.conclude(state, x.grounds(&outcome{code: code, text: text, notReady: x.failure.notReady}))
 }
