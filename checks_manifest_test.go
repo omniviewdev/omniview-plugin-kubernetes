@@ -105,7 +105,7 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	pack, err := check.DecodePack(data)
 	require.NoError(t, err)
 	require.Empty(t, check.Validate(meta.ID, pack))
-	require.Len(t, pack.Checks, 13)
+	require.Len(t, pack.Checks, 20)
 
 	rule := checkNamed(t, pack, meta.ID+"/pod.restarts")
 	require.Equal(t, meta.ID+"/pod.restarts", rule.ID)

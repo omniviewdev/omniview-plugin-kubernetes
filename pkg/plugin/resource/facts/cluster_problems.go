@@ -28,7 +28,17 @@ type problemKind struct {
 	derive func(object, metadata map[string]any, facts map[string]resource.FactValue)
 }
 
-var clusterKinds = map[groupResource]problemKind{
+// problemKinds are the kinds, besides the Pods, that the checks read a fault of.
+var problemKinds = map[groupResource]problemKind{
+	{"apps", "deployments"}: {[]resource.FactField{
+		problemField(Rollout, "While the Deployment cannot make its Pods or its rollout is past its deadline: cannotCreate and stuck (true or false), since when the Pods are refused and the cluster's words of why."),
+	}, deploymentProblems},
+	{"batch", "jobs"}: {[]resource.FactField{
+		problemField(Outcome, "While a Job that no CronJob made has given up: reason and since when."),
+	}, jobProblems},
+	{"batch", "cronjobs"}: {[]resource.FactField{
+		problemField(LastRun, "While the last run of a CronJob has not succeeded and nothing runs: when it was scheduled."),
+	}, cronJobProblems},
 	{"", "nodes"}: {[]resource.FactField{
 		problemField(NodeNotReady, "While the Node is not ready: status (False, or Unknown when it does not answer), reason, since when, and when the Node was made."),
 		problemField(NodePressure, "While the Node is short of something: the condition that has been True longest, since when, and when the Node was made."),

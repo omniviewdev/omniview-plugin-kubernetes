@@ -27,6 +27,9 @@ var problemFields = func() []resource.FactField {
 		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
 		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
 		{Name: NotReady, Description: "A running Pod that is not ready while none of its containers is stopped or still starting: detail and, as since, since when."},
+		{Name: StuckCreating, Description: "A scheduled Pod whose containers are still to be made, with no cause of its own: container and, as since, since it was scheduled."},
+		{Name: StuckTerminating, Description: "A Pod that is being deleted: its finalizers and, as since, when its grace time ends."},
+		{Name: FailedPod, Description: "A Pod that failed and that nothing starts again, or that was evicted: reason and, as since, when it ended."},
 		{Name: OwnerKind, Description: "Kind of what a Pod with a problem is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
 		{Name: OwnerName, Description: "Name of what a Pod with a problem is of."},
 	}
@@ -39,10 +42,19 @@ var problemFields = func() []resource.FactField {
 	return fields
 }()
 
-// podProblems puts the facts of what stops a Pod. A Pod that is being deleted or has run to its end is stopped by nothing.
+// podProblems puts the facts of what stops a Pod. One that is being deleted can only fail to go away, one that failed can only be left over, and one that
+// succeeded is stopped by nothing.
 func podProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	status, _ := object["status"].(map[string]any)
-	if phase, _ := status["phase"].(string); metadata["deletionTimestamp"] != nil || phase == "Succeeded" || phase == "Failed" {
+	phase, _ := status["phase"].(string)
+	switch {
+	case metadata["deletionTimestamp"] != nil:
+		stuckTerminating(metadata, facts)
+		return
+	case phase == "Failed":
+		failedPod(status, metadata, facts)
+		return
+	case phase == "Succeeded":
 		return
 	}
 	found := false
@@ -124,7 +136,16 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 		}
 		break
 	}
-	if status["phase"] == "Running" {
+	if phase == "Pending" && !found {
+		if container, since, ok := stuckCreating(object, status); ok {
+			values := map[string]string{"container": container}
+			if since != "" {
+				values["since"] = since
+			}
+			put(StuckCreating, values)
+		}
+	}
+	if phase == "Running" {
 		spec, _ := object["spec"].(map[string]any)
 		if detail, since := notReady(status, text(spec, "nodeName")); since != "" {
 			put(NotReady, map[string]string{"detail": detail, "since": since})
