@@ -88,6 +88,7 @@ subjects:
   facts: {}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: pods "a" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
 - id: ds-full
   type: "k8s:apps/daemonsets"
   provider: kubernetes
@@ -95,6 +96,7 @@ subjects:
   facts: {}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: pods "a" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
 - id: sts-waiting
   type: "k8s:apps/statefulsets"
   provider: kubernetes
@@ -102,6 +104,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: []}
+    made: {events: []}
 - id: ds-waiting
   type: "k8s:apps/daemonsets"
   provider: kubernetes
@@ -109,6 +112,23 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: []}
+    made: {events: []}
+- id: sts-after
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts-after, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: exceeded quota: shop', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
+- id: ds-after
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds-after, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: exceeded quota: shop', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
 expect:
 - {subject: pod, check: kubernetes/pod.stuck-creating, outcome: clear}
 - {subject: pod, check: kubernetes/pod.stuck-terminating, outcome: clear}
@@ -124,3 +144,5 @@ expect:
 - {subject: ds-full, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
 - {subject: sts-waiting, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
 - {subject: ds-waiting, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
+- {subject: sts-after, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
+- {subject: ds-after, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}

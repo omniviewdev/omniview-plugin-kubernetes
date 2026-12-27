@@ -423,7 +423,7 @@ checks:
   - id: kubernetes/statefulset.cannot-create-pods
     version: 1.0.0
     title: A StatefulSet cannot make its Pods
-    description: The StatefulSet has fewer Pods than it wants and the cluster refused one in the last hour, for a quota, an admission rule, a ServiceAccount or a claim.
+    description: The StatefulSet has fewer Pods than it wants and the cluster refused one in the last hour and has made none since, for a quota, an admission rule, a ServiceAccount or a claim.
     category: availability
     class: workloads.statefulset.cannot-create-pods
     severity: error
@@ -434,12 +434,14 @@ checks:
     clock: 1m
     bind:
       refusals: { events: { reasons: [FailedCreate], severities: [warning, error], window: 1h } }
-    when: has(self.facts.shortOfPods) && size(refusals) > 0
+      made: { events: { reasons: [SuccessfulCreate], window: 1h } }
+    when: has(self.facts.shortOfPods) && refusals.exists(r, !made.exists(m, m.at > r.at))
     evidence:
       by: >-
         refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'
         : refusals.exists(e, e.message.contains('error looking up service account')) ? ' for a ServiceAccount'
         : refusals.exists(e, e.message.contains('exceeded quota') || e.message.contains('failed quota')) ? ' by a quota'
+        : refusals.exists(e, e.message.contains('failed calling webhook')) ? ' by a webhook that does not answer'
         : refusals.exists(e, e.message.contains('admission webhook') || e.message.contains('violates PodSecurity')) ? ' by admission'
         : ''
       refusal: refusals[0].message
@@ -451,7 +453,7 @@ checks:
   - id: kubernetes/daemonset.cannot-create-pods
     version: 1.0.0
     title: A DaemonSet cannot make its Pods
-    description: Fewer nodes run a Pod of the DaemonSet than it wants and the cluster refused one in the last hour, for a quota, an admission rule or a ServiceAccount.
+    description: Fewer nodes run a Pod of the DaemonSet than it wants and the cluster refused one in the last hour and has made none since, for a quota, an admission rule or a ServiceAccount.
     category: availability
     class: workloads.daemonset.cannot-create-pods
     severity: error
@@ -462,12 +464,14 @@ checks:
     clock: 1m
     bind:
       refusals: { events: { reasons: [FailedCreate], severities: [warning, error], window: 1h } }
-    when: has(self.facts.shortOfPods) && size(refusals) > 0
+      made: { events: { reasons: [SuccessfulCreate], window: 1h } }
+    when: has(self.facts.shortOfPods) && refusals.exists(r, !made.exists(m, m.at > r.at))
     evidence:
       by: >-
         refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'
         : refusals.exists(e, e.message.contains('error looking up service account')) ? ' for a ServiceAccount'
         : refusals.exists(e, e.message.contains('exceeded quota') || e.message.contains('failed quota')) ? ' by a quota'
+        : refusals.exists(e, e.message.contains('failed calling webhook')) ? ' by a webhook that does not answer'
         : refusals.exists(e, e.message.contains('admission webhook') || e.message.contains('violates PodSecurity')) ? ' by admission'
         : ''
       refusal: refusals[0].message

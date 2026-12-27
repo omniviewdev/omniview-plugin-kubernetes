@@ -98,6 +98,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-1 in StatefulSet web failed error: pods "web-1" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
 - id: claim
   type: "k8s:apps/statefulsets"
   provider: kubernetes
@@ -105,6 +106,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Claim data-web-1 Pod web-1 in StatefulSet web failed error: exceeded quota: shop', count: 4}]}
+    made: {events: []}
 - id: account
   type: "k8s:apps/daemonsets"
   provider: kubernetes
@@ -112,6 +114,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: pods "log-x2k" is forbidden: error looking up service account shop/log: serviceaccount "log" not found', count: 4}]}
+    made: {events: []}
 - id: admission
   type: "k8s:apps/daemonsets"
   provider: kubernetes
@@ -119,6 +122,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: admission webhook "a.example" denied the request', count: 4}]}
+    made: {events: []}
 - id: other
   type: "k8s:apps/daemonsets"
   provider: kubernetes
@@ -126,6 +130,23 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: something else', count: 4}]}
+    made: {events: []}
+- id: webhook
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: webhook, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: Internal error occurred: failed calling webhook "a.example": no endpoints', count: 4}]}
+    made: {events: []}
+- id: again
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: again, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:40:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: something else', count: 4}, {at: "2026-11-30T23:20:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: something else', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:30:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
 expect:
 - {subject: unmade, check: kubernetes/pod.stuck-creating, outcome: fire, message: "Its containers are still being made.", evidence: {"since": "2026-11-30T23:00:00Z", "container": "app", "ownerKind": "Deployment", "ownerName": "web"}}
 - {subject: unmade, check: kubernetes/pod.stuck-terminating, outcome: clear}
@@ -147,3 +168,5 @@ expect:
 - {subject: account, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused for a ServiceAccount", evidence: {"by": " for a ServiceAccount", "refusal": "Error creating: pods \"log-x2k\" is forbidden: error looking up service account shop/log: serviceaccount \"log\" not found"}}
 - {subject: admission, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused by admission", evidence: {"by": " by admission", "refusal": "Error creating: admission webhook \"a.example\" denied the request"}}
 - {subject: other, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused", evidence: {"by": "", "refusal": "Error creating: something else"}}
+- {subject: webhook, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a webhook that does not answer", evidence: {"by": " by a webhook that does not answer", "refusal": "Error creating: Internal error occurred: failed calling webhook \"a.example\": no endpoints"}}
+- {subject: again, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused", evidence: {"by": "", "refusal": "Error creating: something else"}}

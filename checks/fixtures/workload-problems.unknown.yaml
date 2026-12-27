@@ -83,6 +83,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {status: unavailable}
+    made: {events: []}
 - id: ds
   type: "k8s:apps/daemonsets"
   provider: kubernetes
@@ -90,6 +91,7 @@ subjects:
   facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
   bindings:
     refusals: {status: unavailable}
+    made: {events: []}
 expect:
 - {subject: pod, check: kubernetes/pod.stuck-creating, outcome: unknown}
 - {subject: pod, check: kubernetes/pod.stuck-terminating, outcome: unknown}
