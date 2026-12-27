@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/health"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -63,6 +64,15 @@ var (
 // second is no answer of the cluster, and only its text tells it from a cluster that is away.
 func LoginRefused(err error) bool {
 	return apierrors.IsUnauthorized(err) || err != nil && (strings.Contains(err.Error(), "getting credentials") || strings.Contains(err.Error(), "failed to generate EKS token"))
+}
+
+// LoggingInMessage is how the connection words that a login failed and is made once more in a while. Nothing is sent until then.
+const LoggingInMessage = "Logging in"
+
+// LoggingIn says that an error is that.
+func LoggingIn(err error) bool {
+	told := new(resource.ResourceOperationError)
+	return errors.As(err, &told) && told.Code == "UNAVAILABLE" && told.Message == LoggingInMessage
 }
 
 // PathRefusedMessage is how the connection words a path that was refused although the cluster takes the login, as by a proxy.
