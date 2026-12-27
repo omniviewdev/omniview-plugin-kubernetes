@@ -40,6 +40,9 @@ var (
 	cannotChange = []string{"field is immutable", "are forbidden", "may not change once set", "is immutable", "cannot be changed"}
 )
 
+// loginEnded begins what is told of a request whose login ended.
+const loginEnded = "The login ended"
+
 func explain(err error, what string) told {
 	var status apierrors.APIStatus
 	var text string
@@ -49,7 +52,7 @@ func explain(err error, what string) told {
 	case errors.As(err, &status):
 		text = status.Status().Message // Around it, the error can be one that was made safe to print.
 	case cluster.LoginRefused(err):
-		return told{text: "The login ended.", denied: true}
+		return told{text: loginEnded + ".", away: true, untried: true}
 	case errors.Is(err, context.DeadlineExceeded):
 		return told{text: "The cluster did not answer in time.", away: true, untried: true}
 	case unreached(err):

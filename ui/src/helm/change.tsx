@@ -34,7 +34,7 @@ export function useChangeOf({ context, objectVisual }: ReleaseProps, counting = 
     openRun: (plan?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...release, plan }) }); }, review: (to: number) => { openPage?.({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
     upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },
     // What storage says of an operation of another client is no reason yet: it can be at work.
-    recover: (facts?.pending?.stuck || (run?.source === 'live' && run.recoverable)) && !isActive(run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
+    recover: (facts?.pending ? facts.pending.stuck : run?.source === 'live' && run.recoverable) && !isActive(run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
     setParams: (next: Params) => { setParams(written({ ...params, ...next })); },
     readAgain: () => { refresh?.(); readAgain(); followed.refresh(); },
   };

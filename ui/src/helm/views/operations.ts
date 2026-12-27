@@ -244,6 +244,8 @@ export type Outcome = {
   readonly left: readonly string[];
   /** What nobody could look for at the end, so it may be left. */
   readonly unread: readonly string[];
+  /** It ended because the login did. */
+  readonly login: boolean;
 };
 export type Undone = 'no' | 'succeeded' | 'failed' | 'stopped' | 'refused' | 'unknown';
 /** A Pod as a run saw it last. */
@@ -555,9 +557,12 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
 export function heardOf<T extends Pick<ReleaseFacts, 'head' | 'pending'>>(facts: T, run: Run | undefined): T {
   const { pending, head } = facts;
   if (!pending || !run) return facts;
-  if (run.source === 'storage') return run.state === 'unknown' ? { ...facts, pending: { ...pending, alone: true } } : facts;
+  const alone = { ...facts, pending: { ...pending, alone: true } };
+  if (run.source === 'storage') return run.state === 'unknown' ? alone : facts;
   if (!isOver(run)) return { ...facts, pending: { ...pending, stuck: false, run: { label: 'Omniview', seen: true } } };
-  return run.recoverable && (run.rollback ?? run).result === head.number ? { ...facts, pending: { ...pending, stuck: true } } : facts;
+  // An uninstall of another client works on the same revision, with a status of its own.
+  const last = run.rollback ?? run, own = last.operation === 'uninstall' ? 'Uninstalling' : `Pending ${last.operation}`;
+  return last.result !== head.number || own !== head.status ? alone : run.recoverable ? { ...facts, pending: { ...pending, stuck: true } } : facts;
 }
 
 // ---- The steps of a run ----
