@@ -15,7 +15,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 - **Chart sources.** One list of the chart repositories of your Helm client and of OCI registries. Add one by its address, test, refresh, edit or remove it, log in and log out.
 - **Artifact Hub.** Browse and search public charts beside your own sources, and install them from their publisher. Nothing is sent to Artifact Hub until you search there, choose a category or open a chart. Remove it like any other source.
 - **Metrics.** CPU and memory now, from metrics-server. History needs Prometheus or Grafana.
-- **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools, claims and node classes, and Flux objects.
+- **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools and claims, and Flux objects, and can read node classes, whose scripts and instance metadata are never shown to it.
 
 ## What it needs
 

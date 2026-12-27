@@ -26,6 +26,12 @@ const nodeClassSchemas = `{"openapi":"3.0.0","components":{"schemas":{
    "spec":{"type":"object","properties":{"pools":{"type":"array","items":{"type":"object","properties":{"boot":{"type":"object","properties":{"Custom_Data":{"type":"string"},"startup-script":{"type":"string"},"script":{"type":"string"},"size":{"type":"integer"}}}}}},
      "extra":{"type":"object"}}}}},
  "open.OpenNodeClass":{"type":"object","x-kubernetes-preserve-unknown-fields":true,"x-kubernetes-group-version-kind":[{"group":"open.example","kind":"OpenNodeClass","version":"v1"}]},
+ "acme.LaterNodeClass":{"type":"object","x-kubernetes-group-version-kind":[{"group":"karpenter.acme.example","kind":"LaterNodeClass","version":"v1"}],"properties":{
+   "metadata":{"allOf":[{"$ref":"#/components/schemas/ObjectMeta"}]},
+   "spec":{"type":"object","properties":{"userDataBase64":{"type":"string"},"bootstrapArgs":{"type":"string"},"cloudInit":{"type":"string"},"ignitionConfig":{"type":"string"},"preInstallScripts":{"type":"array","items":{"type":"string"}},"AzureCustomData":{"type":"string"},
+     "description":{"type":"string"},"subscriptionID":{"type":"string"}}}}},
+ "azure.AKSNodeClass":{"type":"object","x-kubernetes-group-version-kind":[{"group":"karpenter.azure.com","kind":"AKSNodeClass","version":"v1"}],"properties":{
+   "metadata":{"allOf":[{"$ref":"#/components/schemas/ObjectMeta"}]},"spec":{"type":"object","properties":{"imageFamily":{"type":"string"}}}}},
  "acme.Widget":{"type":"object","x-kubernetes-group-version-kind":[{"group":"karpenter.acme.example","kind":"Widget","version":"v1"}],"properties":{"spec":{"type":"object","properties":{"userData":{"type":"string"}}}}},
  "ObjectMeta":{"type":"object","properties":{"name":{"type":"string"},"annotations":{"type":"object","additionalProperties":{"type":"string"}}}}
 }}}`
@@ -55,6 +61,13 @@ func TestWhatANodeClassCanHoldOfACredentialIsMarkedSensitive(t *testing.T) {
 		assert.True(t, sensitive(append(boot, field)...), field)
 	}
 	assert.False(t, sensitive(append(boot, "size")...))
+	// A later release of any of them may name a script otherwise.
+	later := []string{"acme.LaterNodeClass", "properties", "spec", "properties"}
+	for _, field := range []string{"userDataBase64", "bootstrapArgs", "cloudInit", "ignitionConfig", "preInstallScripts", "AzureCustomData"} {
+		assert.True(t, sensitive(append(later, field)...), field)
+	}
+	assert.False(t, sensitive(append(later, "description")...), "a description is no script")
+	assert.False(t, sensitive(append(later, "subscriptionID")...), "a subscription is no script")
 	// What keeps members nobody declared may hold any of them: it is covered whole, and is no longer open to the host.
 	for _, path := range [][]string{{"aws.EC2NodeClass", "properties", "spec", "properties", "kubelet"}, {"acme.AcmeNodeClass", "properties", "spec", "properties", "extra"}} {
 		assert.True(t, sensitive(path...), path)
@@ -117,4 +130,19 @@ func TestTheSchemaTheHostIsHandedForANodeClassIsMarked(t *testing.T) {
 	var served map[string]any
 	require.NoError(t, json.Unmarshal(document.Document, &served))
 	assert.Equal(t, true, at(t, served, "aws.EC2NodeClass", "properties", "spec", "properties", "userData")["x-sensitive"])
+}
+
+// A class that declares no script still marks a place: the host cleans the copy `kubectl apply` keeps of the object, which may hold what the server dropped, only where something is marked.
+func TestEveryNodeClassMarksTheCopyKubectlApplyKeeps(t *testing.T) {
+	covered, err := coverNativeNodeClasses([]byte(nodeClassSchemas))
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(covered, &doc))
+
+	for _, class := range []string{"azure.AKSNodeClass", "aws.EC2NodeClass", "acme.LaterNodeClass"} {
+		applied := at(t, doc, class, "properties", "metadata", "properties", "annotations", "properties", "kubectl.kubernetes.io/last-applied-configuration")
+		assert.Equal(t, true, applied["x-sensitive"], class)
+		// What every object says of itself is still what the class says.
+		assert.Contains(t, at(t, doc, class, "properties", "metadata"), "allOf", class)
+	}
 }

@@ -5,21 +5,28 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	corev1 "k8s.io/api/core/v1"
 )
 
-// A node class says how a cloud makes a Node: its startup script and instance metadata can hold credentials. Those places are marked sensitive (`x-sensitive`) in the schema the host reads, so that what it lends
-// another plugin, previews, keeps or shows an agent holds a mark there and not the value. The person still reads and edits their own.
+// A node class says how a cloud makes a Node: its startup script and instance metadata can hold credentials. Those places are marked sensitive (`x-sensitive`) in the schema the host reads, so that what it lends another
+// plugin holds a mark there and not the value. The person still reads and edits their own.
 
 // nodeClassKind reports a kind that a Karpenter nodeClassRef can name.
 func nodeClassKind(group, kind string) bool {
 	return group != "" && strings.HasSuffix(kind, "NodeClass")
 }
 
-// nodeClassSecretNames are the members that hold a script or metadata of any cloud, written without case or separators.
-var nodeClassSecretNames = []string{"userdata", "metadata", "customdata", "startupscript", "script"}
+// nodeClassSecretWords are what the name of a member holding a script or a credential contains, in any cloud, written without case or separators. The words that hold one of them by chance are taken out first.
+var (
+	nodeClassSecretWords = []string{"userdata", "customdata", "script", "bootstrap", "cloudinit", "ignition"}
+	nodeClassNameFolding = strings.NewReplacer("-", "", "_", "", "description", "", "subscription", "")
+)
 
+// nodeClassSecretName reports a name that says a script, or one that is metadata: the instance metadata a class sets.
 func nodeClassSecretName(name string) bool {
-	return slices.Contains(nodeClassSecretNames, strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(name)))
+	folded := nodeClassNameFolding.Replace(strings.ToLower(name))
+	return folded == "metadata" || slices.ContainsFunc(nodeClassSecretWords, func(word string) bool { return strings.Contains(folded, word) })
 }
 
 // coverNativeNodeClasses marks the node classes of an OpenAPI document. A document with none is returned as it came.
@@ -47,6 +54,7 @@ func coverNativeNodeClasses(data []byte) ([]byte, error) {
 			return nodeClassKind(group, kind)
 		}) {
 			cover.object(schema)
+			markAppliedCopy(schema)
 			marked = true
 		}
 	}
@@ -54,6 +62,23 @@ func coverNativeNodeClasses(data []byte) ([]byte, error) {
 		return data, nil
 	}
 	return json.Marshal(document)
+}
+
+// markAppliedCopy marks the copy `kubectl apply` keeps of a class in its annotations. The server drops what a class does not declare and the copy keeps it, and the host looks for copies of an object only in a
+// type that has a mark.
+func markAppliedCopy(schema map[string]any) {
+	member := func(parent map[string]any, name string) map[string]any {
+		child, ok := parent[name].(map[string]any)
+		if !ok {
+			child = map[string]any{}
+			parent[name] = child
+		}
+		return child
+	}
+	annotations := member(member(member(member(schema, "properties"), "metadata"), "properties"), "annotations")
+	annotations["type"] = "object"
+	annotations["additionalProperties"] = map[string]any{"type": "string"}
+	member(annotations, "properties")[corev1.LastAppliedConfigAnnotation] = map[string]any{"type": "string", "x-sensitive": true}
 }
 
 // nodeClassCover walks the schema of a node class. components and seen follow the references of a document; a definition's schema has none.
