@@ -44,7 +44,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const { id, label, home, reach, missing } = useCarried(context), clock = useNow();
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
   // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
-  const typed = useTyped('install', draft), { picked, pick } = typed, choice = draft ? withPicked(draft.choice, picked) : choiceIn(params, picked);
+  const typed = useTyped('install', draft), { picked, pick } = typed, started = draft ?? typed.run, choice = started ? withPicked(started.choice, picked) : choiceIn(params, picked);
   const sources = useSources(plugin, choice.source === 'hub' ? undefined : id, choice), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.

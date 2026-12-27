@@ -11,10 +11,14 @@ export type Typed = {
   readonly text?: string | undefined;
   readonly name?: string | undefined;
   readonly namespace?: string | undefined;
-  /** These two go with what is typed, and are no draft of their own: those that were chosen here, and for a run that is planned again those of the run, which a new load of the plugin no longer has. */
+  /** These three go with what is typed, and are no draft of their own: the chart and the strategy that were chosen on the page, */
   readonly picked?: Partial<Choice> | undefined;
   readonly strategy?: Strategy | undefined;
+  /** and, apart from them, those of a run that is planned again: they are the base that a choice on the page is made over, and a new load of the plugin no longer has them. */
+  readonly run?: Run | undefined;
 };
+
+type Run = Pick<Draft, 'choice' | 'strategy'>;
 
 const NOTHING: Typed = {};
 
@@ -23,24 +27,38 @@ const textIn = (from: object, key: string): string | undefined => {
   return typeof value === 'string' ? value : undefined;
 };
 
+const strategyIn = (from: object): Strategy | undefined => strategies.find((one) => one === textIn(from, 'strategy'));
+
+const CHOICE = ['source', 'repository', 'mark', 'chart', 'version', 'reference', 'tag', 'digest'] as const;
+
+/** The run of an earlier load's draft, where its chart is whole. */
+function runIn(kept: unknown): Run | undefined {
+  if (typeof kept !== 'object' || kept === null) return undefined;
+  const choice: unknown = Reflect.get(kept, 'choice');
+  if (typeof choice !== 'object' || choice === null || !CHOICE.every((key) => textIn(choice, key) !== undefined)) return undefined;
+  return { choice: choice as Choice, strategy: strategyIn(kept) };
+}
+
 /** A draft of an earlier load of the plugin, as far as this one can use it. */
 function typedIn(kept: unknown): Typed | undefined {
   if (typeof kept !== 'object' || kept === null) return undefined;
-  const picked: unknown = Reflect.get(kept, 'picked'), strategy = strategies.find((one) => one === textIn(kept, 'strategy'));
+  const picked: unknown = Reflect.get(kept, 'picked'), strategy = strategyIn(kept);
   return Object.fromEntries(Object.entries({
     text: textIn(kept, 'text'),
     name: textIn(kept, 'name'),
     namespace: textIn(kept, 'namespace'),
     picked: typeof picked === 'object' && picked !== null ? Object.fromEntries(Object.entries(picked).filter(([, value]) => typeof value === 'string')) : undefined,
     strategy,
+    run: runIn(Reflect.get(kept, 'run')),
   }).filter(([, value]) => value !== undefined));
 }
 
-/** The draft with `change` in it: nothing once nothing typed is left. `picked` and `strategy` are those the page shows. */
-function withTyped(last: Typed, change: Typed, picked: Partial<Choice>, strategy: Strategy | undefined): Typed {
+/** The draft with `change` in it: nothing once nothing typed is left. `picked` and `strategy` are those chosen on the page, `run` the run it plans again. */
+function withTyped(last: Typed, change: Typed, picked: Partial<Choice>, strategy: Strategy | undefined, run: Run | undefined): Typed {
   const typed = Object.fromEntries(Object.entries({ text: last.text, name: last.name, namespace: last.namespace, ...change }).filter(([, value]) => value !== undefined));
   if (Object.keys(typed).length === 0) return NOTHING;
-  return { ...typed, ...(Object.keys(picked).length === 0 ? {} : { picked }), ...(strategy === undefined ? {} : { strategy }) };
+  const base = run === undefined ? last.run : { choice: run.choice, strategy: run.strategy };
+  return { ...typed, ...(Object.keys(picked).length === 0 ? {} : { picked }), ...(strategy === undefined ? {} : { strategy }), ...(base === undefined ? {} : { run: base }) };
 }
 
 export type TypedDraft = {
@@ -55,6 +73,8 @@ export type TypedDraft = {
   readonly picked: Partial<Choice>;
   readonly pick: (change: (last: Partial<Choice>) => Partial<Choice>) => void;
   readonly strategy: Strategy | undefined;
+  /** The run that the draft was typed for, as the draft holds it. */
+  readonly run: Run | undefined;
   readonly chooseStrategy: (next: Strategy) => void;
   /** Whether anything typed is held. */
   readonly some: boolean;
@@ -69,11 +89,10 @@ export function useTyped(noun: 'upgrade' | 'install', run?: Draft): TypedDraft {
   const [picked, setPicked] = useState<Partial<Choice>>(() => held.picked ?? {});
   const [strategy, setStrategy] = useState(() => held.strategy);
   const [opening, setOpening] = useState(run?.text ?? '');
-  const beside = (next: Partial<Choice>, chosen: Strategy | undefined) => [{ ...run?.choice, ...next }, chosen ?? run?.strategy] as const;
-  const keep = (change: Typed) => { hold((last) => withTyped(last, change, ...beside(picked, strategy))); };
+  const keep = (change: Typed) => { hold((last) => withTyped(last, change, picked, strategy, run)); };
   // A choice changes the draft only where something typed goes with it.
   const choose = (next: Partial<Choice>, chosen: Strategy | undefined) => {
-    hold((last) => (Object.keys(last).length === 0 ? last : withTyped(last, {}, ...beside(next, chosen))));
+    hold((last) => (Object.keys(last).length === 0 ? last : withTyped(last, {}, next, chosen, run)));
   };
 
   return {
@@ -94,6 +113,7 @@ export function useTyped(noun: 'upgrade' | 'install', run?: Draft): TypedDraft {
       choose(next, strategy);
     },
     strategy,
+    run: held.run,
     chooseStrategy: (next: Strategy) => {
       setStrategy(next);
       choose(picked, next);

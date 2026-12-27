@@ -15,6 +15,7 @@ import runs from './answers/runs.json';
 import * as upgrades from './answers/upgrade';
 import real from './answers/upgrades.json';
 import { pressChart } from './charts/pressed';
+import { keepDraft } from './drafts';
 import { helmPages } from './contribution';
 import { send } from './operate';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
@@ -3165,6 +3166,29 @@ describe('an upgrade and an install', () => {
       await press('Discard');
       expect(editor().value).toBe('');
       expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('keeps of a planned-again run what was chosen over it: another version of its chart is asked for without the run\'s digest', async () => {
+      const digest = `sha256:${'a'.repeat(64)}`, address = { again: 'checkout', namespace: 'shop' };
+      const asked = () => call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'helm.release.install.plan').map(({ input }) => valueToJSON(input!) as Record<string, unknown>).at(-1);
+      const open = async () => { serve(fresh(installs.plan())); await show('helm-install', address); await rest(); };
+      // What `Plan again` of a failed install leads back to: the run's chart, with the digest that its chart page gave.
+      keepDraft('work', { namespace: 'shop', name: 'checkout' }, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', reference: '', tag: '', digest } });
+      await open();
+      await press('Values');
+      await rest();
+      expect(asked()).toMatchObject({ version: '2.10.0', digest });
+      await type('tag: two');
+      await goTo('Chart');
+      await row('Versions of checkout', '2.9.0');
+      cleanup();
+      // The page is drawn again, as after another tab: the version that was chosen is the one it has, and the run's digest is none of it.
+      await open();
+      await press('Values');
+      await rest();
+      expect(editor().value).toBe('tag: two');
+      expect(asked()).toMatchObject({ version: '2.9.0' });
+      expect(asked()).not.toHaveProperty('digest');
     });
 
     it('keeps the values until a run has taken them: a refused start leaves them', async () => {

@@ -48,7 +48,7 @@ type Wizard = {
   readonly known?: Known | undefined;
 };
 export function useWizard({ noun, params, setParams, choice, lacks, holds, draft, typed: { text, write, discard: drop }, given = false, known = 'ready' }: Wizard) {
-  const [first] = useState<Step>(given && !draft ? 'values' : 'chart'), [chosen, setChosen] = useState(draft?.choice ?? (first === 'values' ? choice : undefined)), [begun, begin] = useState(draft !== undefined), [sure, settle] = useState(begun), [checked, setChecked] = useState(text);
+  const [first] = useState<Step>(given && !draft ? 'values' : 'chart'), [chosen, setChosen] = useState(draft !== undefined || first === 'values' ? choice : undefined), [begun, begin] = useState(draft !== undefined), [sure, settle] = useState(begun), [checked, setChecked] = useState(text);
   // A tab that comes back at a later step has no text any more, so it begins again: at the values where the address has the chart, and else at the chart.
   const wanted = steps.find(({ id }) => id === params.step)?.id ?? first, blocked = hiddenIn(text) ? 'Remove <hidden> first' : holds;
   // The review is always about the text as it is, whichever way a person came to it. A text that cannot be sent has none.

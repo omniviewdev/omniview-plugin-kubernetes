@@ -36,9 +36,10 @@ export function Upgrade(props: ReleaseProps) {
   const { connection: where } = props.context.route, anew = !params.again;
   const [draft] = useState(() => anew ? undefined : draftOf(where, release));
   useEffect(() => { if (anew) dropDraft(where, release); }, [anew, where, release]);
-  const typed = useTyped('upgrade', draft), { picked, pick } = typed, strategy = typed.strategy ?? draft?.strategy ?? 'resetThenReuse';
+  // The run that is planned again, also after a new load of the plugin, which no longer has it: what the page chooses is chosen over it.
+  const typed = useTyped('upgrade', draft), { picked, pick } = typed, started = draft ?? typed.run, strategy = typed.strategy ?? started?.strategy ?? 'resetThenReuse';
   const base = facts && baseOf(facts), never = facts && cannotUpgrade(facts.head);
-  const choice = withPicked(draft?.choice ?? { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params) }, picked);
+  const choice = withPicked(started?.choice ?? { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params) }, picked);
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
   const lacks = never ?? lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => mayAsk(choice));
