@@ -1,0 +1,68 @@
+# Each check that a person turns on, on the facts the plugin derives for it.
+types:
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: podSecurity, kind: stringMap, track: none}, {name: noMemoryLimit, kind: stringMap, track: none}]
+- type: "k8s:apps/statefulsets"
+  displayName: StatefulSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: podSecurity, kind: stringMap, track: none}, {name: noMemoryLimit, kind: stringMap, track: none}]
+- type: "k8s:apps/daemonsets"
+  displayName: DaemonSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: podSecurity, kind: stringMap, track: none}, {name: noMemoryLimit, kind: stringMap, track: none}]
+- type: "k8s:batch/cronjobs"
+  displayName: CronJob
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: podSecurity, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: deployment
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: deployment, scope: {namespace: shop}}
+  facts: {"podSecurity": {"baseline": "privileged", "restricted": "privileged, runAsNonRoot != true"}, "noMemoryLimit": {"containers": "app"}}
+- id: statefulset
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: statefulset, scope: {namespace: shop}}
+  facts: {"podSecurity": {"baseline": "privileged", "restricted": "privileged, runAsNonRoot != true"}, "noMemoryLimit": {"containers": "app"}}
+- id: daemonset
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: daemonset, scope: {namespace: shop}}
+  facts: {"podSecurity": {"baseline": "privileged", "restricted": "privileged, runAsNonRoot != true"}, "noMemoryLimit": {"containers": "app"}}
+- id: cronjob
+  type: "k8s:batch/cronjobs"
+  provider: kubernetes
+  address: {id: cronjob, scope: {namespace: shop}}
+  facts: {"podSecurity": {"baseline": "privileged", "restricted": "privileged, runAsNonRoot != true"}}
+expect:
+- {subject: deployment, check: kubernetes/deployment.pod-security, outcome: fire, message: "It fails the baseline standard: privileged.", evidence: {"level": "baseline", "checks": "privileged"}}
+- {subject: deployment, check: kubernetes/deployment.no-memory-limit, outcome: fire, message: "No memory limit: app.", evidence: {"containers": "app"}}
+- {subject: statefulset, check: kubernetes/statefulset.pod-security, outcome: fire, message: "It fails the baseline standard: privileged.", evidence: {"level": "baseline", "checks": "privileged"}}
+- {subject: statefulset, check: kubernetes/statefulset.no-memory-limit, outcome: fire, message: "No memory limit: app.", evidence: {"containers": "app"}}
+- {subject: daemonset, check: kubernetes/daemonset.pod-security, outcome: fire, message: "It fails the baseline standard: privileged.", evidence: {"level": "baseline", "checks": "privileged"}}
+- {subject: daemonset, check: kubernetes/daemonset.no-memory-limit, outcome: fire, message: "No memory limit: app.", evidence: {"containers": "app"}}
+- {subject: cronjob, check: kubernetes/cronjob.pod-security, outcome: fire, message: "It fails the baseline standard: privileged.", evidence: {"level": "baseline", "checks": "privileged"}}
