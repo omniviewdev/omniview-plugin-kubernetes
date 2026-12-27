@@ -295,6 +295,20 @@ func TestNativePresentationCostCoversTheStatusWords(t *testing.T) {
 	}
 }
 
+// The host draws what the plugin has no page for, a built-in kind too: it is told where such a type says that it is leaving. A kind with a page of the plugin's own says it there.
+func TestABuiltInKindWithoutAPageSaysWhenItWasAskedToGo(t *testing.T) {
+	leaving := func(group, resource string) resourcev2.FieldPath {
+		return nativeTypePresentation(nativeType{GVR: schema.GroupVersionResource{Group: group, Version: "v1", Resource: resource}}).LeavingField
+	}
+	want := resourcev2.FieldPath{"metadata", "deletionTimestamp"}
+	for _, unpaged := range [][2]string{{"", "podtemplates"}, {"apps", "controllerrevisions"}, {"resource.k8s.io", "resourceclaims"}, {"apiextensions.k8s.io", "customresourcedefinitions"}} {
+		require.Equal(t, want, leaving(unpaged[0], unpaged[1]), unpaged[1])
+	}
+	for _, paged := range [][2]string{{"", "pods"}, {"apps", "deployments"}, {"", "configmaps"}} {
+		require.Empty(t, leaving(paged[0], paged[1]), paged[1])
+	}
+}
+
 // A definition cannot speak for a type of a built-in group: those read the plugin's own table.
 func TestNativeBuiltinPresentationIgnoresDefinitions(t *testing.T) {
 	binding := nativeType{
