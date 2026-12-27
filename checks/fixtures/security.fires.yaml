@@ -1,0 +1,88 @@
+# Each fault of the security pack, on the facts the plugin derives for it.
+types:
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: controlsNode, kind: stringMap, track: none}]
+- type: "k8s:apps/statefulsets"
+  displayName: StatefulSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: controlsNode, kind: stringMap, track: none}]
+- type: "k8s:batch/cronjobs"
+  displayName: CronJob
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: controlsNode, kind: stringMap, track: none}]
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: controlsNode, kind: stringMap, track: none}]
+- type: "k8s:rbac.authorization.k8s.io/clusterrolebindings"
+  displayName: ClusterRoleBinding
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: openToAnybody, kind: stringMap, track: none}, {name: adminAccount, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: deployment
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: deployment, scope: {namespace: shop}}
+  facts: {"controlsNode": {"why": "privileged"}}
+- id: statefulset
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: statefulset, scope: {namespace: shop}}
+  facts: {"controlsNode": {"why": "privileged"}}
+- id: cronjob
+  type: "k8s:batch/cronjobs"
+  provider: kubernetes
+  address: {id: cronjob, scope: {namespace: shop}}
+  facts: {"controlsNode": {"why": "privileged"}}
+- id: pod
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: pod, scope: {namespace: shop}}
+  facts: {"controlsNode": {"why": "privileged"}}
+- id: anybody
+  type: "k8s:rbac.authorization.k8s.io/clusterrolebindings"
+  provider: kubernetes
+  address: {id: anybody, scope: {}}
+  facts: {"openToAnybody": {"who": "system:anonymous", "role": "view"}}
+- id: admin
+  type: "k8s:rbac.authorization.k8s.io/clusterrolebindings"
+  provider: kubernetes
+  address: {id: admin, scope: {}}
+  facts: {"adminAccount": {"account": "velero/server"}}
+expect:
+- {subject: deployment, check: kubernetes/deployment.controls-node, outcome: fire, message: "Whoever breaks into it owns the node (privileged).", evidence: {"reason": "privileged"}}
+- {subject: statefulset, check: kubernetes/statefulset.controls-node, outcome: fire, message: "Whoever breaks into it owns the node (privileged).", evidence: {"reason": "privileged"}}
+- {subject: cronjob, check: kubernetes/cronjob.controls-node, outcome: fire, message: "Whoever breaks into it owns the node (privileged).", evidence: {"reason": "privileged"}}
+- {subject: pod, check: kubernetes/pod.controls-node, outcome: fire, message: "Whoever breaks into it owns the node (privileged).", evidence: {"reason": "privileged"}}
+- {subject: anybody, check: kubernetes/access.anybody, outcome: fire, message: "system:anonymous has the rights of the ClusterRole view.", evidence: {"who": "system:anonymous", "role": "view"}}
+- {subject: anybody, check: kubernetes/access.account-is-admin, outcome: clear}
+- {subject: admin, check: kubernetes/access.anybody, outcome: clear}
+- {subject: admin, check: kubernetes/access.account-is-admin, outcome: fire, message: "The ServiceAccount velero/server is a cluster administrator.", evidence: {"account": "velero/server"}}

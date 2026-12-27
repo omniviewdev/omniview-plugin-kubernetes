@@ -42,6 +42,12 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `namespace.stuck` | `deletionTimestamp` |
 | `apiservice.unavailable` | `Available` turned `False` |
 | `service.no-address` | `spec.type` was last written (`managedFields`) |
+| `access.anybody` | no time: a state |
+| `access.account-is-admin` | no time: a state |
+| `deployment.controls-node` | no time: a state |
+| `statefulset.controls-node` | no time: a state |
+| `cronjob.controls-node` | no time: a state |
+| `pod.controls-node` | no time: a state |
 
 Known limits:
 

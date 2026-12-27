@@ -33,6 +33,10 @@ var problemKinds = map[groupResource]problemKind{
 	{"apps", "deployments"}: {[]resource.FactField{
 		problemField(Rollout, "While the Deployment cannot make its Pods or its rollout is past its deadline: cannotCreate and stuck (true or false), since when the Pods are refused and the cluster's words of why."),
 	}, deploymentProblems},
+	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {[]resource.FactField{
+		problemField(OpenToAnybody, "While the binding gives its role to anybody: who it names for that, and the role."),
+		problemField(AdminAccount, "While the binding makes a ServiceAccount outside kube-system a cluster administrator: the first of them."),
+	}, bindingExposure},
 	{"batch", "jobs"}: {[]resource.FactField{
 		problemField(Outcome, "While a Job that no CronJob made has given up: reason and since when."),
 	}, jobProblems},
