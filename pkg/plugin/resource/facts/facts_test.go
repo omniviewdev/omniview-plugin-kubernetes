@@ -33,6 +33,7 @@ func testKinds() *Kinds {
 	kinds.Add("", "Node", "k8s:/nodes", false)
 	kinds.Add("", "ServiceAccount", "k8s:/serviceaccounts", true)
 	kinds.Add("", "PersistentVolumeClaim", "k8s:/persistentvolumeclaims", true)
+	kinds.Add("", "Secret", "k8s:/secrets", true)
 	return kinds
 }
 

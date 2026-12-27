@@ -8,6 +8,18 @@ export type Recording = { readonly kind: 'reading' } | { readonly kind: 'failed'
 
 const READING = { kind: 'reading' } as const satisfies Recording;
 
+/** Whether an answer says that the connection has a history: one that is recorded, or a file that cannot be read. */
+export const hasHistory = (info: GraphPageInfo): boolean => info.recording !== undefined || info.reason === 'file';
+
+// What the host last said of it in this session, for what stands from a page's first frame and is told only after it: by connection, and of every connection where it said that it has none at all (this build, or history turned off).
+const answers = new Map<string, boolean>();
+let noneAnywhere = false;
+
+const keyOf = ({ pluginID, route }: PageGraph): string => JSON.stringify([pluginID, route.connection]);
+
+/** What the host said last of the connection's history, and that it has one where it has said nothing. */
+export const hadHistory = (graph: PageGraph): boolean => answers.get(keyOf(graph)) ?? !noneAnywhere;
+
 /**
  * Reads what the host records of the connection when the graph is first held, and again when the followed `info` moves (the connection connected or stopped, recording went on or off, a kind began to record or was interrupted, the history was
  * cleared): a kind that was starting is recording the moment the host says so, with no reload of the page and no timer. Never two reads are in flight; the read, and what follows the connection, end when the page goes. Without a graph it reads nothing and
@@ -24,6 +36,8 @@ export function useRecording(graph: PageGraph | undefined): Recording {
       await graph.host.info({ pluginID: graph.pluginID, route: graph.route }, { signal }).then(
         (info) => {
           if (!signal.aborted) {
+            answers.set(keyOf(graph), hasHistory(info));
+            noneAnywhere = info.reason === 'off' || info.reason === 'notInBuild';
             setHeld({ graph, recording: { kind: 'ready', info } });
           }
         },

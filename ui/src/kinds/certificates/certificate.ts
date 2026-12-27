@@ -1,5 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
+import type { UsedByOf } from '../../related/plan';
 import { column, typeOf, GENERIC_TILE, type KindDefinition, type KindRow } from '../definition';
 import { conditionRows } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
@@ -81,6 +82,13 @@ const model = rowModel(
 
 const identity = { group: 'cert-manager.io', version: 'v1', resource: 'certificates' } as const;
 
+/** The Secret the certificate is issued into (`spec.secretName`): what uses a certificate is what names that Secret. */
+export function certificateSecretOf(host: HostRecord): UsedByOf | undefined {
+  const name = text(member(member(host.record.body, 'spec'), 'secretName'));
+  const namespace = host.record.reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value;
+  return name === undefined || name === '' || namespace === undefined ? undefined : { type: 'k8s:/secrets', name, namespace, subject: `Secret ${namespace}/${name}` };
+}
+
 const overview = overviewModel((host, resolve): KindOverview => {
   const row = model.row(host);
   const { body } = host.record;
@@ -159,6 +167,7 @@ export const certificateDefinition: KindDefinition<CertificateRow> = {
     identity: ['namespace', 'name'],
     overview,
     hostDelete: true,
+    usedBy: { of: certificateSecretOf, byKind: () => true },
     useSections: useCertificateIssuance,
   },
 };

@@ -1,29 +1,34 @@
 import type { PaneContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
-import { cleanup, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, cleanup, renderHook } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { helmPane, useHasPane } from './pane';
+import { forgetTold } from './sidebar';
 import { RELEASE_TYPE } from './releases';
 
-const host = vi.hoisted(() => ({ data: [] as unknown[], asked: [] as unknown[], state: {} as object, pending: false }));
+const host = vi.hoisted(() => ({ data: [] as unknown[], asked: [] as unknown[], state: {} as object, pending: false, list: { loaded: true, failed: false, connections: [] as unknown[] }, listeners: new Set<() => void>(), chosen: { id: 'work' } as object, cluster: 'one' }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (original) => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
   useBinding: (binding: unknown) => { if (binding !== undefined) host.asked.push(binding); return binding === undefined ? { data: undefined, generation: 0, state: { phase: 'idle' } } : { data: host.data, generation: 1, state: host.state }; },
 }));
-vi.mock('./host', async (original) => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => ({ chosen: host.pending ? undefined : { id: 'work' }, named: 'work', pending: host.pending }) }));
+vi.mock('./host', async (original) => ({ ...await original<typeof import('./host')>(), useClusterIdentity: () => ({ state: 'last', id: host.cluster }), useChosenConnection: () => ({ chosen: host.pending ? undefined : host.chosen, named: 'work', pending: host.pending }) }));
 
 const release = (name: string, status: string) => ({
   key: name, addressKey: name, targetId: 'one', route: { connection: 'work' },
   record: { reference: { address: { provider: 'kubernetes', authority: 'a', type: RELEASE_TYPE, id: name, scope: [{ dimension: 'namespace', value: 'shop' }] } }, coverage: { kind: 'complete', paths: [] }, representation: { id: 'helm.release.index', revision: '1' },
     ...tellBody(jsonToValue({ metadata: { namespace: 'shop', name }, revision: 1, status })) },
 });
-const context = (page: string, open: readonly string[]) => ({ plugin: 'kubernetes', route: { page, connection: ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates', 'helm-charts', 'helm-chart', 'helm-sources'].includes(page) ? undefined : 'work', params: {} }, open, pane: 'helm' }) as unknown as PaneContextV1;
+const connections = { subscribe: (listener: () => void) => { host.listeners.add(listener); return () => { host.listeners.delete(listener); }; }, getSnapshot: () => host.list };
+const tellList = () => { act(() => { for (const listener of host.listeners) listener(); }); };
+const all = [release('a', 'failed'), release('b', 'failed'), release('c', 'pending-upgrade'), release('d', 'deployed')];
+const context = (page: string, open: readonly string[]) => ({ plugin: 'kubernetes', route: { page, connection: ['landing', 'helm-all-releases', 'helm-versions', 'helm-updates', 'helm-charts', 'helm-chart', 'helm-sources'].includes(page) ? undefined : 'work', params: {} }, open, pane: 'helm', connections }) as unknown as PaneContextV1;
 const tree = (page: string, open: readonly string[]) => renderHook(() => helmPane.useTree!(context(page, open))).result.current;
 const nodes = (page: string, open: readonly string[]) => { const answer = tree(page, open); return answer.state === 'ready' ? answer.nodes : []; };
 const header = (open: readonly string[]) => renderHook(() => helmPane.useHeader!(context('pods', open))).result.current;
-beforeEach(() => { host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = [release('a', 'failed'), release('b', 'failed'), release('c', 'pending-upgrade'), release('d', 'deployed')]; });
+const stands = (state: string, word: string) => { host.list = { loaded: true, failed: false, connections: [{ key: 'work', state, word }] }; tellList(); };
+beforeEach(() => { forgetTold(); stands('connected', 'Connected'); host.asked = []; host.pending = false; host.state = { phase: 'ready', coverage: 'complete' }; host.data = all; host.chosen = { id: 'work' }; host.cluster = 'one'; });
 afterEach(cleanup);
 
 it('has the releases of the open cluster, and the pages of all clusters also where none is open', () => {
@@ -45,8 +50,14 @@ it('says why there is no tree, and never that there is nothing', () => {
   host.data = [];
   host.state = { phase: 'denied' };
   expect(opened()).toEqual({ state: 'unavailable', reason: 'no-access' });
-  host.state = { phase: 'failed' };
-  expect(opened()).toEqual({ state: 'unavailable', reason: 'failed' });
+  for (const [state, label] of [
+    [{ phase: 'unavailable', error: { code: 'UNAVAILABLE' } }, 'Not responding'], [{ phase: 'unavailable', error: { code: 'TIMEOUT' } }, 'Not responding'],
+    [{ phase: 'denied', error: { code: 'UNAUTHORIZED' } }, 'Login expired'], [{ phase: 'failed', error: { code: 'UNSUPPORTED' } }, 'Not supported'], [{ phase: 'failed' }, 'Read failed'],
+    [{ phase: 'unavailable', error: { code: 'OWNER_UNAVAILABLE' } }, 'Plugin not running'], [{ phase: 'unavailable', error: { code: 'CERTIFICATE_ERROR' } }, 'Certificate problem'],
+  ] as const) {
+    host.state = state;
+    expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null, status: { role: 'error', label } }] }, { label: 'Across clusters' }, { label: 'Charts' }] });
+  }
   host.state = { phase: 'loading' };
   expect(opened()).toMatchObject({ state: 'ready', nodes: [{ children: [{ label: 'Releases', count: null }] }, { label: 'Across clusters' }, { label: 'Charts' }] });
   host.pending = true;
@@ -54,9 +65,131 @@ it('says why there is no tree, and never that there is nothing', () => {
   expect(tree('landing', [])).toMatchObject({ state: 'ready', nodes: [{ label: 'Across clusters' }, { label: 'Charts' }] });
 });
 
-it('keeps the releases of a read that failed after it answered', () => {
-  host.state = { phase: 'failed' };
-  expect(nodes('pods', ['helm-cluster'])[0]?.children?.[0]).toMatchObject({ label: 'Releases' });
+it('keeps what it knew of a cluster that stopped answering, and says that it is old and why', () => {
+  const { result, rerender } = renderHook(() => helmPane.useTree!(context('pods', ['helm-cluster'])));
+  const drawn = () => { const answer = result.current; return answer.state === 'ready' ? answer.nodes[0]!.children!.map(({ label, count, status }) => [label, count, status?.label]) : answer; };
+  expect(drawn()).toEqual([['Releases', 4, undefined], ['Needs attention', 2, undefined], ['Running', 1, undefined]]);
+  const { data } = host;
+  // The host can hold the rows of a silent cluster, or let go of them.
+  for (const held of [data, undefined]) {
+    host.state = { phase: 'unavailable', freshness: 'stale', error: { code: 'UNAVAILABLE' } };
+    host.data = held as typeof data;
+    rerender();
+    expect(drawn()).toEqual([['Releases', { value: 4, approximate: true }, 'Not responding'], ['Needs attention', 2, undefined], ['Running', 1, undefined]]);
+  }
+  expect(header([])).toMatchObject({ status: { role: 'error', label: 'No answer' } });
+  host.state = { phase: 'ready', coverage: 'complete' };
+  host.data = data;
+  rerender();
+  expect(drawn()).toEqual([['Releases', 4, undefined], ['Needs attention', 2, undefined], ['Running', 1, undefined]]);
+});
+
+const known = [['Releases', { value: 4, approximate: true }], ['Needs attention', 2], ['Running', 1]] as const;
+const told = (page = 'pods') => { const [cluster] = nodes(page, ['helm-cluster']); cleanup(); return cluster!.children!.map(({ label, count, status }) => [label, count, status?.label]); };
+const head = () => { const { status } = header([]) ?? {}; cleanup(); return status && [status.role, status.label]; };
+const silent = () => { host.state = { phase: 'idle' }; host.data = undefined as unknown as unknown[]; };
+
+describe.each([
+  ['a cluster that does not answer', 'unreachable', 'Not responding', 'No answer'],
+  ['a certificate that is not trusted', 'certificate', 'Certificate problem', 'Certificate'],
+  ['a start that failed', 'failed', 'Connection failed', 'Offline'],
+])('during %s', (_, state, word, short) => {
+  const old = known.map(([label, count]) => [label, count, label === 'Releases' ? word : undefined]);
+  it('an open section keeps what it knew, with a sign that says why', () => {
+    const { result, rerender } = renderHook(() => helmPane.useTree!(context('pods', ['helm-cluster'])));
+    stands(state, word);
+    silent();
+    rerender();
+    const answer = result.current;
+    expect(answer.state === 'ready' && answer.nodes[0]!.children!.map(({ label, count, status }) => [label, count, status?.label])).toEqual(old);
+  });
+  it('a closed one says why in a word that fits', () => {
+    told();
+    stands(state, word);
+    silent();
+    expect(head()).toEqual(['error', short]);
+    expect(short.length).toBeLessThanOrEqual(12);
+  });
+  it('one that is closed and opened again keeps it too, each time', () => {
+    told();
+    stands(state, word);
+    silent();
+    for (let opened = 0; opened < 2; opened += 1) {
+      expect(told()).toEqual(old);
+      head();
+    }
+  });
+});
+
+it('has no word for a connection that is on its way or that nobody opened', () => {
+  host.state = { phase: 'idle' };
+  host.data = undefined as unknown as unknown[];
+  for (const state of ['connecting', 'disconnected']) {
+    stands(state, 'Later');
+    expect(nodes('pods', ['helm-cluster'])[0]!.children).toMatchObject([{ label: 'Releases', count: null }]);
+    expect(nodes('pods', ['helm-cluster'])[0]!.children![0]!.status).toBeUndefined();
+    expect(header([])?.status).toBeUndefined();
+  }
+});
+
+describe('what may no longer be known is forgotten, and does not come back when the cluster goes silent', () => {
+  const outage = () => { stands('unreachable', 'Not responding'); silent(); return told(); };
+  const nothing = [['Releases', null, 'Not responding']];
+  beforeEach(() => { told(); });
+
+  it.each([
+    ['the login ended', { phase: 'denied', error: { code: 'UNAUTHORIZED' } }], ['the right ended', { phase: 'denied', error: { code: 'FORBIDDEN' } }],
+    ['another cluster answers', { phase: 'replaced' }], ['there is none', { phase: 'not-found' }],
+  ])('the read says that %s', (_, state) => {
+    host.state = state;
+    host.data = undefined as unknown as unknown[];
+    const now = tree('pods', ['helm-cluster']);
+    cleanup();
+    expect(JSON.stringify(now)).not.toContain('Needs attention');
+    expect(outage()).toEqual(nothing);
+  });
+  it.each([
+    ['disconnected', 'Disconnected'], ['unauthorized', 'Needs sign-in'], ['forbidden', 'Access denied'],
+  ])('the connection is %s, seen while the section is open, closed or not there', (state, word) => {
+    const open = renderHook(() => helmPane.useTree!(context('pods', ['helm-cluster'])));
+    stands(state, word);
+    silent();
+    open.rerender();
+    expect(JSON.stringify(open.result.current)).not.toContain('Needs attention');
+    stands('unreachable', 'Not responding');
+    open.rerender();
+    expect(JSON.stringify(open.result.current)).not.toContain('Needs attention');
+    cleanup();
+    expect(outage()).toEqual(nothing);
+    stands('connected', 'Connected');
+    host.state = { phase: 'ready', coverage: 'complete' };
+    host.data = all;
+    told();
+    // Nobody draws the section now. The window's list says it all the same.
+    stands(state, word);
+    expect(outage()).toEqual(nothing);
+  });
+  it('the connection is not listed any more', () => {
+    host.list = { ...host.list, connections: [] };
+    tellList();
+    expect(outage()).toEqual(nothing);
+  });
+  it('the connection has another context, server or login', () => {
+    host.chosen = { id: 'work', data: { context: 'other' } };
+    expect(outage()).toEqual(nothing);
+    host.chosen = { id: 'work' };
+    expect(outage()).toEqual(nothing);
+  });
+  it('another cluster stands behind it', () => {
+    host.cluster = 'two';
+    expect(outage()).toEqual(nothing);
+  });
+  it('a closed section learns it from the names that it counts', () => {
+    host.state = { phase: 'denied', error: { code: 'UNAUTHORIZED' } };
+    host.data = undefined as unknown as unknown[];
+    head();
+    expect(outage()).toEqual(nothing);
+  });
 });
 
 it('gives each entry an id of its own in the tree', () => {

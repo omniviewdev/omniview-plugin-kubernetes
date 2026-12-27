@@ -57,9 +57,9 @@ export function useOpenRelease({ page, params: { namespace, name } }: SidebarCon
   return useMemo(() => releasePages.includes(page) && namespace && name ? { namespace, name } : undefined, [page, namespace, name]);
 }
 
-function useCluster({ plugin, route, scope }: SidebarContextV1) {
+function useCluster({ plugin, route, scope, connections }: SidebarContextV1) {
   const { chosen, pending } = useChosenConnection(plugin, route.connection), nowhere = isLandingPage(route.page) || isPluginPage(route.page);
-  return { plugin, pending: pending && !nowhere, connection: nowhere ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
+  return { plugin, connections, chosen: nowhere ? undefined : chosen, pending: pending && !nowhere, connection: nowhere ? undefined : chosen?.id, scope: useNamespaceScope(scope) ?? ALL_NAMESPACES, home: homeIn(chosen) };
 }
 
 /** The host mounts it while the tree is on screen, and draws the skeleton with its own words where there is no answer. */

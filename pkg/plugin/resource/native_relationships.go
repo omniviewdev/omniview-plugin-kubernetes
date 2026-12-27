@@ -43,15 +43,13 @@ func (p *kubernetesProvider) GetHealth(ctx context.Context, request resourcev2.G
 	if _, err := p.Get(ctx, request); err != nil {
 		return nil, err
 	}
-	helper, ok := p.helpers[request.Reference.Address.Type].(nativeHealthAssessor)
-	if !ok {
-		return nil, resourcev2.NewError("UNSUPPORTED", "Resource type does not assess native health")
+	snapshot, err := p.snapshot(request.Route)
+	if err != nil {
+		return nil, err
 	}
-	err = p.WithClient(ctx, request.Route, func(ctx context.Context, client *clients.ClientSet) error {
-		health, err = helper.AssessHealth(ctx, client, request, body)
-		return err
-	})
-	return health, err
+	// A type with no native binding (Helm, audit) has no state word either.
+	binding := snapshot.bindings[request.Reference.Address.Type]
+	return nativeHealth(binding.GVR.Group, binding.GVR.Resource, body)
 }
 
 func (p *kubernetesProvider) GetResourceEvents(ctx context.Context, request resourcev2.GetRequest, limit uint32) (events []resourcev2.ResourceEvent, err error) {
@@ -95,9 +93,6 @@ func (s *nativeCatalogSnapshot) nativeEventKind(token string) (string, error) {
 	return "", resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 }
 
-type nativeHealthAssessor interface {
-	AssessHealth(context.Context, *clients.ClientSet, resourcev2.GetRequest, resourcev2.Value) (*resourcev2.ResourceHealth, error)
-}
 type nativeEventRetriever interface {
 	GetEvents(context.Context, *clients.ClientSet, resourcev2.GetRequest, uint32) ([]resourcev2.ResourceEvent, error)
 }
