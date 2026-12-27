@@ -43,10 +43,10 @@ export function locateObject(
   return { record: current, uid: incarnation, kind: resourceKind, metadata };
 }
 
-/** The one label of an object that says which extension manages it. Only this key of the object's own labels (never a template's) participates: the Pod, Deployment, Service and terminal points publish its value as `managedBy` (`facts.ts`, `managerOf`). */
+/** The one label of an object that says which extension manages it. Only this key of the object's own labels (never a template's) participates: the terminal point publishes its value as `managedBy` (`facts.ts`, `managerOf`). */
 export const MANAGED_BY_LABEL = 'extensions.omniview.dev/managed-by';
 
-/** The object's own labels (`metadata.labels`), those whose value is text: what the facts of its labels are made from (`facts.ts`). */
+/** The object's own labels (`metadata.labels`), those whose value is text. */
 export function ownLabels(metadata: LocatedObject['metadata']): Readonly<Record<string, string>> {
   const { labels } = metadata;
   return Object.fromEntries(

@@ -1,3 +1,4 @@
+import type { StopRunResultV1, StopRunTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, parseAppError, runAction, type ActionOutcome, type HostRecord, type TypeActionTarget, type Value } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
@@ -84,6 +85,10 @@ function tell(about: string, state: Sent) {
   for (const [oldest] of [...sent].filter(([, { state: at }]) => at === 'over').slice(0, -MOST_OVER)) sent.delete(oldest);
   for (const listener of listeners) listener();
 }
+function forget(about: string) {
+  sent.delete(about);
+  for (const listener of listeners) listener();
+}
 /** What came of a call about this. */
 export const useSent = (about: string | undefined): Sent | undefined => useSyncExternalStore(subscribe, useCallback(() => about === undefined ? undefined : sent.get(about), [about]));
 
@@ -94,11 +99,14 @@ const neverBegan: Readonly<Record<string, Unsent>> = {
 };
 /** What the host says by the code alone: nothing was sent. */
 const neverSent: Readonly<Record<string, Unsent>> = { CONFIRMATION_UNAVAILABLE: 'window', ENDING: 'ending', UNSUPPORTED: 'host' };
-function whatCame(outcome: ActionOutcome): Extract<Sent, { state: 'over' }>['outcome'] {
+/** The host names a run by what it was started on, and one that was started on a type by its record alone. */
+const stopOf = (subject: Subject, activityId: string): StopRunTargetV1 | undefined => 'typeTarget' in subject ? { typeTarget: subject.typeTarget, activityId } : 'record' in subject ? { reference: subject.record.reference, activityId } : undefined;
+function whatCame(outcome: ActionOutcome, subject: Subject): Extract<Sent, { state: 'over' }>['outcome'] {
   // A refusal by a rule is no answer of a person. A host that is older does not tell the two apart.
   if (lacksPermission(outcome)) return { status: 'unsent', reason: 'forbidden' };
   // A no holds back the same request, and three of them the action. The host says how long where it asked nobody.
   if (outcome.status === 'denied') return { status: 'denied', wait: outcome.retryAfterSeconds ?? DECLINED_FOR };
+  if (outcome.status === 'ok') return { status: 'ok', run: outcome.activityId === undefined ? undefined : stopOf(subject, outcome.activityId) };
   if (outcome.status !== 'error') return { status: outcome.status };
   const { code, fields } = outcome, message = Object.values(fields ?? {})[0] ?? outcome.message;
   const reason = neverBegan[`${code} ${message}`] ?? (code === 'CONFLICT' && fields?.['/busy'] !== undefined ? 'runs' : neverSent[code]);
@@ -110,6 +118,16 @@ export function send(plugin: string, record: Subject, about: string, { action, i
   tell(about, { state: 'asked' });
   const call = { ...requestFor(plugin, record, action, input), reviewed: true };
   void runAction(call).then(outcome => {
-    tell(about, { state: 'over', at: new Date().toISOString(), outcome: whatCame(outcome) });
+    tell(about, { state: 'over', at: new Date().toISOString(), outcome: whatCame(outcome, record) });
+  });
+}
+/** Has the host stop a run. It asks the person itself, and reaches the plugin also while the cluster is away. Where it does not find the run, or no longer follows it, `none` is called: the run can go on all the same. */
+export function stopInHost(about: string, ask: () => Promise<StopRunResultV1>, none: () => void): void {
+  if (sent.get(about)?.state === 'asked') return;
+  tell(about, { state: 'asked', byHost: true });
+  void ask().then(stands => {
+    const lost = stands === 'none' || stands === 'ended';
+    if (stands === 'cancelled' || lost) forget(about); else tell(about, { state: 'over', at: new Date().toISOString(), outcome: { status: 'stop', stands } });
+    if (lost) none();
   });
 }

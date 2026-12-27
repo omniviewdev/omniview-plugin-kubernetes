@@ -42,7 +42,6 @@ export function detailPage(kind: DetailedKind, resolve: (ref: ObjectRef) => Link
         EDITOR_TAB,
       ],
       // The tab points the page places, stated ahead of its data, so that a row's menu is offered a tab of this page only for one of them.
-      ...(kind.detail.tabPoints === undefined ? {} : { tabPoints: kind.detail.tabPoints }),
     },
     usePage: (context) => useKindDetailPage(kind, context, resolve, useSource),
   };

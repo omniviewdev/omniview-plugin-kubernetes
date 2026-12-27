@@ -481,7 +481,7 @@ describe('the same page for another kind: the definition is the only thing that 
     });
   });
 
-  it('contributes its own state choices, legacy presets and default columns', () => {
+  it('contributes its own state choices and default columns', () => {
     const { definition } = deploymentsPage;
     expect(deploymentsPage.kind).toBe('filter-list');
     expect(definition.title).toBe('Deployments');
@@ -524,15 +524,6 @@ describe('resource filters on a cluster kind and a formerly unfiltered workload'
       expect.objectContaining({ id: 'labels', kind: 'keyed' }),
       expect.objectContaining({ id: 'annotations', kind: 'keyed' }),
     ]));
-  });
-
-  it('preserves each existing Node state preset', () => {
-    const { filters } = nodesPage.definition;
-    const state = filters.fields.find((field) => field.id === 'state');
-    if (state?.kind !== 'choice') throw new Error('Missing Node state choices');
-    for (const [id, label] of [['ready', 'Ready'], ['notready', 'NotReady'], ['cordoned', 'Scheduling disabled']] as const) {
-      expect(state.options.find((option) => option.value === filters.legacy?.[id]?.value)?.label).toBe(label);
-    }
   });
 
   it('reads a Node through the connection the route names, as it reads every kind: the kind and the connection, and no namespace', () => {
@@ -599,68 +590,14 @@ describe('usePodsPage: a list the user may not read', () => {
   });
 });
 
-describe('usePodsPage: what the rows\' menus need of the connection', () => {
+describe('what a list reads of its connection', () => {
   const metadata = vi.mocked(runtime.useConnectionMetadata);
 
-  it('has the kind\'s row facts hook read the connection the page reads, once the list is loaded and not before', () => {
-    know('kind-a');
-    usePods.mockReturnValue(view({ state: { kind: 'loading' } }));
-    const { rerender } = mount('kind-a');
-    expect(metadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: false });
-    usePods.mockReturnValue(view({ state: { kind: 'loaded' } }));
-    rerender(context('kind-a'));
-    expect(metadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
-  });
-
-  it('reads no connection fact for a kind that publishes none to its rows', () => {
+  it.each([['Pod', podDefinition], ['Deployment', deploymentDefinition], ['Service', serviceDefinition], ['ReplicaSet', replicaSetDefinition]] as const)('a %s list reads no fact of its connection: its rows publish nothing of it', (_, kind) => {
     know('kind-a');
     usePods.mockReturnValue(view());
-    renderHook((props: ContextV1) => listPage(replicaSetDefinition, detailTarget).usePage(props), { initialProps: context('kind-a') });
+    renderHook((props: ContextV1) => listPage(kind as KindDefinition<KindRow>, detailTarget).usePage(props), { initialProps: context('kind-a') });
     expect(metadata).not.toHaveBeenCalled();
-  });
-
-  // What a MOUNTED list says to the menu of its rows: the page of each kind that has a row menu reads what the connection serves and says it where the row's menu reads it (`list.useRowFacts`). Each list is mounted ALONE: what a page says is
-  // held by the connection and not by the kind, so a kind that does not wire the hook must not be given the capabilities by another's page.
-  const serves = () =>
-    metadata.mockReturnValue({
-      supported: true,
-      transportAvailable: true,
-      isLoading: false,
-      error: undefined,
-      snapshot: {
-        active: true,
-        refreshing: false,
-        entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } },
-      },
-      refresh: vi.fn(),
-    } as never);
-  /** The menu the list of `kind` makes for the row of an object of its own, once its page is mounted in the connection `kind-a`. */
-  function menuOfMountedList<TRow extends KindRow>(kind: KindDefinition<TRow>, apiVersion: string) {
-    know('kind-a');
-    serves();
-    const made = hostRecord(
-      { apiVersion, kind: kind.kind, metadata: { name: 'api', namespace: 'shop', uid: 'uid-1' } },
-      undefined,
-      kind.type,
-    );
-    made.route.connection = 'kind-a';
-    made.record.reference.incarnation = 'uid-1';
-    const row = kind.model.row(made);
-    usePods.mockReturnValue(view({ rows: [row] }) as never);
-    renderHook((props: ContextV1) => listPage(kind, detailTarget).usePage(props), { initialProps: context('kind-a') });
-    return listDefinition(kind, detailTarget).rowOutlet?.(row);
-  }
-
-  it('gives the menu of a Pods row what the connection serves, once the list is mounted', () => {
-    expect(menuOfMountedList(podDefinition, 'v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
-  });
-
-  it('gives the menu of a Deployments row what the connection serves, once the list is mounted', () => {
-    expect(menuOfMountedList(deploymentDefinition, 'apps/v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
-  });
-
-  it('gives the menu of a Services row what the connection serves, once the list is mounted', () => {
-    expect(menuOfMountedList(serviceDefinition, 'v1')?.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
   });
 });
 

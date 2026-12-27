@@ -1,7 +1,5 @@
 import type { Cell } from '@omniviewdev/kit';
-import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { nodePlacement } from '../../extensions/details';
 import { nodeReferences } from '../../metrics/bounds';
 import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
@@ -63,13 +61,6 @@ const filters = resourceFilters(
     },
     problemFilter<NodeRow>(nodeRule, ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status']),
   ],
-  {
-    legacy: {
-      ready: { field: 'state', value: 'ready' },
-      notready: { field: 'state', value: 'notready' },
-      cordoned: { field: 'state', value: 'cordoned' },
-    },
-  },
 );
 
 /** The kubelet version as the mock says it: three numbers (`v1.31.4`), with the whole version in the tip when it says more (`v1.31.4-eks-aeac579`). */
@@ -156,7 +147,5 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     readOnly: () => 'The kubelet and the control plane write a Node, so its YAML is read-only.',
     useSessions: useNodeShell,
     useSections: useNodeUsage,
-    placeExtensions: nodePlacement,
-    tabPoints: [nodeTabs.id],
   },
 };

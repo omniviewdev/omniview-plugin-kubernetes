@@ -64,7 +64,7 @@ describe('the definition', () => {
 });
 
 describe('the filters', () => {
-  const { fields, legacy } = jobDefinition.list.filters;
+  const { fields } = jobDefinition.list.filters;
   const state = fields.find(({ id }) => id === 'state');
   const mode = fields.find(({ id }) => id === 'completion-mode');
   const suspend = fields.find(({ id }) => id === 'suspend-request');
@@ -77,14 +77,13 @@ describe('the filters', () => {
     ['complete', 'Complete', complete],
     ['failed', 'Failed', failed],
     ['suspended', 'Suspended', suspended],
-  ] as const)('matches the %s legacy bucket with the displayed state and role', (id, label, target) => {
+  ] as const)('matches the %s state with the displayed state and role', (id, label, target) => {
     const value = state.read(target);
     expect(value).toBe(id);
-    expect(legacy?.[id]).toEqual({ field: 'state', value });
     expect(state.options.find((option) => option.value === value)).toMatchObject({ label, visual: { role: target.status?.role } });
   });
 
-  it('does not match unreported or transient Job states to a legacy choice', () => {
+  it('does not match unreported or transient Job states to a choice', () => {
     expect(state.read(row({ metadata: { name: 'x' } }))).toBeUndefined();
     expect(state.read(row({ status: {} }))).toBeUndefined();
     expect(state.read(job({}, condition('FailureTarget')))).toBeUndefined();

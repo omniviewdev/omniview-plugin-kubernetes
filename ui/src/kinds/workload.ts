@@ -62,7 +62,7 @@ export function replicaSetState({ desired, ready, available }: ReplicaSetCounts)
   return ready < desired ? 'Partially ready' : 'Ready';
 }
 
-const LEGACY_STATE_WORDS = ['Available', 'Progressing', 'Partially ready', 'Unavailable'] as const;
+const WORKLOAD_STATE_WORDS = ['Available', 'Progressing', 'Partially ready', 'Unavailable'] as const;
 const STATE_CHOICE_IDS = {
   Available: 'available',
   Progressing: 'progressing',
@@ -87,15 +87,10 @@ export const workloadStateFilter = {
   aliases: ['State', 'Rollout'],
   visual: { icon: 'activity', tone: 'purple' },
   kind: 'choice',
-  options: [...([...LEGACY_STATE_WORDS, 'Scaled to zero'] as const).map(stateOption), deletingOption],
+  options: [...([...WORKLOAD_STATE_WORDS, 'Scaled to zero'] as const).map(stateOption), deletingOption],
   read: ({ status }: { readonly status: KindStatus | undefined }) =>
     status === undefined ? undefined : stateChoiceIds.get(status.word),
 } as const;
 
 export const pausedStateOption = stateOption('Paused');
 export const replicaSetStateOptions = [...(['Ready', 'Partially ready', 'Unavailable', 'Scaled to zero'] as const).map(stateOption), deletingOption];
-
-export const workloadStateLegacy = Object.fromEntries(LEGACY_STATE_WORDS.map((word) => {
-  const value = STATE_CHOICE_IDS[word];
-  return [value, { field: workloadStateFilter.id, value }];
-}));

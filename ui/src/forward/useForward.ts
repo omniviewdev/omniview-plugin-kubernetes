@@ -1,3 +1,4 @@
+import { useDraft } from '@omniviewdev/runtime/ui/v2';
 import type { MenuItem, PageHeaderMenuItem, PageOperation } from '@omniviewdev/kit';
 import type { PanelHostV1, PortForwardRequestV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord, Value } from '@omniviewdev/runtime/ui/v2';
@@ -105,6 +106,10 @@ function entriesOf(declared: readonly ForwardPort[], grouped: boolean, disabled:
   return [{ id: 'forward-port', label: 'Forward port', items }];
 }
 
+const titleOf = ({ port }: Asked, name: string): string => `${labelOf(port)} of ${name}`;
+/** The port that a draft is for, among all of the page: two containers can declare one number. */
+const thingOf = (asked: Asked, name: string): string => (asked.port.container === undefined ? titleOf(asked, name) : `${titleOf(asked, name)} in ${asked.port.container}`);
+
 // What the host's answer makes of the forward that was asked for. Apart from the hook's `try`, which the React Compiler leaves uncompiled with a conditional in it.
 const started = (asked: Asked | undefined): Asked | undefined => asked && { ...asked, state: 'running' };
 
@@ -148,6 +153,8 @@ function whyBlocked(asked: Asked, record: HostRecord | undefined, declared: read
 export function useForward({ plugin, panel, record, name, resourceKey, declared, grouped = false, resourceData }: ForwardInputs): ForwardCommand {
   const [asked, setAsked] = useState<Asked>();
   const ports = panel?.ports;
+  // The local port typed for the port that is asked for, kept until the forward starts or the person cancels.
+  const [local, setLocal, forget] = useDraft('Port forward', '', { of: asked === undefined ? '' : thingOf(asked, name) });
 
   const ask = (port: ForwardPort) => {
     setAsked({ port, incarnation: record?.record.reference.incarnation, shown: true, refusals: 0 });
@@ -160,6 +167,7 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
       setAsked(started);
       await answer;
       // The host has started the forward and shows its Ports tool: what is left to say is nothing.
+      forget();
       setAsked(undefined);
     } catch (error: unknown) {
       setAsked(refusedWith(wordsOf(error)));
@@ -192,7 +200,9 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
   if (asked.shown) {
     const blocked = running ? undefined : whyBlocked(asked, record, declared, name);
     const dialog = createElement(ForwardSheet, {
-      title: `${labelOf(asked.port)} of ${name}`,
+      title: titleOf(asked, name),
+      local,
+      onLocal: setLocal,
       meta: grouped ? asked.port.container : undefined,
       check: async (localPort: number, signal: AbortSignal) => (record === undefined ? undefined : localPortState(plugin, record, localPort, signal)),
       running,
@@ -205,6 +215,7 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
         }
       },
       onClose: () => {
+        forget();
         // Read of the state as it is now: a person who closes a dialog whose forward is under way hears the rest in the header.
         setAsked((current) => (current?.state === 'running' ? { ...current, shown: false } : undefined));
       },

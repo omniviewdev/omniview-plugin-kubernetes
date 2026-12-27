@@ -11,7 +11,7 @@ type DeclaredScalarField<TRow> = {
   readonly paths: readonly string[];
   readonly read: (row: TRow, body: Json) => string | undefined | null;
 };
-type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned' | 'legacy'> & {
+type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned'> & {
   readonly hiddenAnnotationKeys?: readonly string[];
   /** Offer the top-level `data` keys as a presence-only keyed field (ConfigMap). Values are never read. */
   readonly dataKeys?: { readonly label: string; readonly description: string; readonly aliases?: readonly string[] };
@@ -207,7 +207,7 @@ export function resourceFilters<TRow>(
   fields: readonly DeclaredScalarField<TRow>[],
   options: FilterOptions = {},
 ): ListFilterCatalog<TRow> {
-  const { legacy, hiddenAnnotationKeys, dataKeys } = options;
+  const { hiddenAnnotationKeys, dataKeys } = options;
   const primary = options.primary ?? fields[0]?.id ?? 'labels';
   const catalog = fields.map<ListFilterField<TRow>>((field) => scalarField(recordOf, field));
   if (dataKeys !== undefined) {
@@ -229,6 +229,5 @@ export function resourceFilters<TRow>(
     fields: catalog,
     primary,
     pinned: options.pinned ?? (fields[0]?.id === STATUS_FIELD ? [STATUS_FIELD] : []),
-    ...(legacy === undefined ? {} : { legacy }),
   };
 }

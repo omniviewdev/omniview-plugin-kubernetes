@@ -70,11 +70,7 @@ describe('the filter catalog', () => {
   const state = filters.fields.find(({ id }) => id === 'state');
   if (state?.kind !== 'choice') throw new Error('Expected the Namespace State filter');
 
-  it('preserves the state presets with their displayed glyphs', () => {
-    expect(filters.legacy).toEqual({
-      active: { field: 'state', value: 'active' },
-      terminating: { field: 'state', value: 'terminating' },
-    });
+  it('offers its states with their displayed glyphs', () => {
     expect(state.options).toMatchObject([
       { value: 'active', label: 'Active', visual: { role: 'healthy' } },
       { value: 'terminating', label: 'Terminating', visual: { role: 'progress' } },

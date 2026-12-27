@@ -8,7 +8,7 @@ import type { PodReader } from './contribution';
 import { dropDraft, typedGone } from './drafts';
 import { feedOf } from './host';
 import { lookOf, useChartVisual } from './look';
-import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
+import { send, stopInHost, useKeptLogs, usePlan, useSent, type Subject } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
 import { COPY_PAGE, INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
@@ -73,12 +73,16 @@ function Kept({ plugin, record, question: { run, object, pod }, read, draw }: { 
 }
 
 export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly PodEvidence: PodReader }) {
-  const { objectTarget, context: { openPage, setParams, panel, route: { connection: where } } } = props;
-  const { plugin, params, release, act, missing, facts: read, connection, run, record, reading, now, id } = useChange(props, true, false);
+  const { objectTarget, context: { openPage, setParams, panel, stopRun, route: { connection: where } } } = props;
+  const { plugin, params, release, act, missing, facts: read, connection, run, record, subject, reading, now, id } = useChange(props, true, false);
   // What this page saw step by step stays when a later answer knows less.
-  const [seen, setSeen] = useState<LiveRun>();
-  if (run?.source === 'live' && run !== seen) setSeen(run);
-  const about = run?.source === 'live' ? `stop ${run.id}` : undefined, sent = useSent(about);
+  const [last, setLast] = useState<{ readonly run: LiveRun; readonly record: Subject | undefined }>(), seen = last?.run;
+  if (run?.source === 'live' && run !== seen) setLast({ run, record });
+  // While nothing is read, as after the end of the login, the run that was seen can go on, and is there to be stopped.
+  const going = run?.source === 'live' ? run : run ? undefined : seen;
+  const about = going && `stop ${going.id}`, sent = useSent(about), started = useSent(going?.plan);
+  // What it was started with names it best: after another connect the same release has another address in the host. The release alone names whichever run it has, so that is only for one that is being followed.
+  const target = started?.state === 'over' && started.outcome.status === 'ok' && started.outcome.run ? started.outcome.run : reading.state === 'live' && run?.source === 'live' && subject && { reference: subject.record.reference };
   const replaced = params.plan !== undefined && run?.source === 'live' && run.plan !== params.plan;
   // The plugin forgets its runs when it is started again. The address is what is left of this one then.
   const kept = pastIn(params), live = run?.source === 'live' && !replaced ? run : undefined, past = live && read ? pastOf(live, read.revisions.items) : undefined;
@@ -105,7 +109,8 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   return <><RunView facts={facts} run={{ run, past: kept, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced }} act={{
     ...act, again, uninstall: () => { ask(release); }, recover: act.recover ?? (quiet && run?.source === 'storage' ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined),
     compare: (from, to) => { openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history', to: rev(to), from: rev(from) } }); },
-    stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
+    stop: () => { if (last?.record && about && going) send(plugin, last.record, about, { action: STOP, input: jsonToValue({ run: going.id }) }); },
+    stopInHost: stopRun && target && about ? none => { stopInHost(about, () => stopRun(target), none); } : undefined,
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}
       draw={({ warnings, eventsDenied, ...rest }) => { const read: Evidence = { ...rest, events: warnings, denied: eventsDenied ? 'events' : undefined }; return !quiet && (went || read.state === 'gone') ? <Kept plugin={plugin} record={record} question={question} read={read} draw={draw} /> : draw(read); }} />; },
     openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },

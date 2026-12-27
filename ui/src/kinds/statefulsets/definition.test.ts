@@ -66,13 +66,7 @@ describe('StatefulSet filters', () => {
     throw new Error('Expected StatefulSet state, strategy and service filters');
   }
 
-  it('migrates the previous presets and also offers Scaled to zero', () => {
-    expect(filters.legacy).toEqual({
-      available: { field: 'state', value: 'available' },
-      progressing: { field: 'state', value: 'progressing' },
-      partial: { field: 'state', value: 'partial' },
-      unavailable: { field: 'state', value: 'unavailable' },
-    });
+  it('offers its states, Scaled to zero among them', () => {
     expect(state.options.map(({ value }) => value)).toEqual(['available', 'progressing', 'partial', 'unavailable', 'scaled-to-zero', 'deleting']);
   });
 

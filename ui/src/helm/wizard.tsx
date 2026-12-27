@@ -1,9 +1,10 @@
-import { Button, ConfirmDialog, Notice, WizardSteps } from '@omniviewdev/kit';
+import { Button, Notice, WizardSteps } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import type { Draft } from './drafts';
 import type { Planning } from './operate';
 import { loginRefused, type Known } from './sources';
+import type { TypedDraft } from './typed';
 import { written } from './useRelease';
 import type { Sources } from './views/chart';
 import type { Choice } from './views/choice';
@@ -13,7 +14,7 @@ import { hiddenIn } from './views/place';
 import styles from './views/views.module.css';
 
 // The way of an upgrade and of an install: a chart, the values that a person changes, and the review of the plan that is made of both.
-// What is typed is in the memory of the page and goes into the question for a plan. It never goes into an address, a store or a log. It ends with the page, or with the run that was started with it.
+// What is typed is a draft that the host keeps in memory, so that it is there again when the page is, and goes into the question for a plan. It never goes into an address, a disk or a log. It ends with the tab, or with the run that was started with it.
 
 const steps = [{ id: 'chart', label: 'Chart' }, { id: 'values', label: 'Values' }, { id: 'review', label: 'Review' }] as const;
 export type Step = (typeof steps)[number]['id'];
@@ -31,7 +32,7 @@ export const namingLogin = <T,>(planning: Planning<T>, choice: Choice | undefine
   ? { ...planning, refused: { ...planning.refused, message: loginRefused(choice.source === 'oci' ? 'registry' : 'repository') } } : planning;
 
 type Wizard = {
-  readonly noun: 'upgrade' | 'install'; readonly icon: 'arrow-up' | 'plus'; readonly params: Params; readonly setParams: (next: Record<string, string>, options?: { readonly history: 'push' }) => void;
+  readonly noun: 'upgrade' | 'install'; readonly params: Params; readonly setParams: (next: Record<string, string>, options?: { readonly history: 'push' }) => void;
   readonly choice: Choice;
   /** Why there can be no plan with this chart. */
   readonly lacks: string | undefined;
@@ -39,14 +40,15 @@ type Wizard = {
   readonly holds?: string | undefined;
   /** What was typed for the run that the page comes back from. */
   readonly draft?: Draft | undefined;
+  /** What a person has typed on the page. */
+  readonly typed: TypedDraft;
   /** The address names one version of a chart, and it may be asked for. Then the chart is no question any more. */
   readonly given?: boolean | undefined;
   /** What is known of the chart that the address names (`knownIn`). Until it is known to be there, nothing is asked with it. */
   readonly known?: Known | undefined;
 };
-export function useWizard({ noun, icon, params, setParams, choice, lacks, holds, draft, given = false, known = 'ready' }: Wizard) {
-  const [first] = useState<Step>(given && !draft ? 'values' : 'chart'), [chosen, setChosen] = useState(draft?.choice ?? (first === 'values' ? choice : undefined)), [begun, begin] = useState(draft !== undefined), [sure, settle] = useState(begun), [text, write] = useState(draft?.text ?? ''), [checked, setChecked] = useState(text);
-  const [leaving, leave] = useState<{ readonly go: () => void }>();
+export function useWizard({ noun, params, setParams, choice, lacks, holds, draft, typed: { text, write, discard: drop }, given = false, known = 'ready' }: Wizard) {
+  const [first] = useState<Step>(given && !draft ? 'values' : 'chart'), [chosen, setChosen] = useState(draft !== undefined || first === 'values' ? choice : undefined), [begun, begin] = useState(draft !== undefined), [sure, settle] = useState(begun), [checked, setChecked] = useState(text);
   // A tab that comes back at a later step has no text any more, so it begins again: at the values where the address has the chart, and else at the chart.
   const wanted = steps.find(({ id }) => id === params.step)?.id ?? first, blocked = hiddenIn(text) ? 'Remove <hidden> first' : holds;
   // The review is always about the text as it is, whichever way a person came to it. A text that cannot be sent has none.
@@ -67,13 +69,10 @@ export function useWizard({ noun, icon, params, setParams, choice, lacks, holds,
   };
   return {
     step, open, chosen: waits || doubts ? undefined : chosen, /** The chart of the address is not known to be the one that is meant yet. */ waits, text, write, checked, blocked,
-    discard: () => { write(''); setChecked(''); },
+    discard: () => { drop(); setChecked(''); },
     check: (again: () => void) => { if (checked === text) again(); else setChecked(text); },
-    /** Asks before it goes away from a text that was not sent. */
-    guard: (sent: boolean) => (go: () => void) => () => { if (text.trim() !== '' && !sent) leave({ go }); else go(); },
     line: <div className={styles.line}><WizardSteps label={`${noun === 'upgrade' ? 'Upgrade' : 'Install'} steps`} steps={steps} current={step} reach={step === 'chart' && lacks ? 'done' : 'all'} onSelect={next => { open(next as Step); }} /></div>,
     unkept: params.gone && !draft && text === '' && <Notice tone="warning" title="Values not kept" />,
-    question: leaving && <ConfirmDialog title="Discard your values" icon={icon} tone="danger" confirmLabel="Discard" message="Your values are not saved" onCancel={() => { leave(undefined); }} onConfirm={() => { leave(undefined); leaving.go(); }} />,
   };
 }
 

@@ -60,7 +60,7 @@ describe('the definition', () => {
 });
 
 describe('the filters', () => {
-  const { fields, legacy } = cronJobDefinition.list.filters;
+  const { fields } = cronJobDefinition.list.filters;
   const state = fields.find(({ id }) => id === 'state');
   const schedule = fields.find(({ id }) => id === 'schedule');
   const policy = fields.find(({ id }) => id === 'concurrency-policy');
@@ -71,10 +71,9 @@ describe('the filters', () => {
   it.each([
     ['active', 'Active', running],
     ['suspended', 'Suspended', suspended],
-  ] as const)('matches the %s legacy bucket with the displayed state and role', (id, label, target) => {
+  ] as const)('matches the %s state with the displayed state and role', (id, label, target) => {
     const value = state.read(target);
     expect(value).toBe(id);
-    expect(legacy?.[id]).toEqual({ field: 'state', value });
     expect(state.options.find((option) => option.value === value)).toMatchObject({ label, visual: { role: target.status?.role } });
   });
 

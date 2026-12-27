@@ -1,8 +1,4 @@
-import { deploymentTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { useRowCapabilities } from '../../extensions/capabilities';
-import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
-import { rowMenu } from '../../extensions/row';
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { DELETION_PATH } from '../leaving';
@@ -15,7 +11,7 @@ import { resourceFilters } from '../resourceFilters';
 import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
-import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
+import { pausedStateOption, workloadStateFilter } from '../workload';
 
 import { deploymentFaults, deploymentOverview, deploymentPodCounts } from './detail';
 import { workloadSections } from '../detail/useWorkloadSections';
@@ -83,10 +79,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         read: (_, body) => text(member(member(body.spec, 'strategy'), 'type')),
       },
       problemFilter<DeploymentRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
-    ], { legacy: workloadStateLegacy }),
-    // The menu of a Deployment's row: the `deployment-actions` point and the facts of the row's own Deployment, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Deployment).
-    rowOutlet: (row) => rowMenu(deploymentRecord(row), row, deploymentDefinition, deploymentMenu),
-    useRowFacts: useRowCapabilities,
+    ]),
   },
   fields: [
     {
@@ -116,7 +109,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         ageCell(createdAt, 'The Deployment has no creation time.'),
     },
   ],
-  // The page of one Deployment (`./detail.ts`), drawn by the generic detail page. It places the tabs of `deployment-tabs` and the menu of its header (`deployment-actions`), and says the tabs ahead of its data (`tabPoints`), which is also what lets a row's menu open one of them.
+  // The page of one Deployment (`./detail.ts`), drawn by the generic detail page.
   detail: {
     page: 'deployment',
     identity: ['namespace', 'name'],
@@ -134,7 +127,5 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
       faults: deploymentFaults,
     })),
     useSessions: workloadSessions({ kind: () => deploymentDefinition, podCounts: deploymentPodCounts, running: deploymentPodCounts, template: readTemplate }),
-    placeExtensions: deploymentPlacement,
-    tabPoints: [deploymentTabs.id],
   },
 };

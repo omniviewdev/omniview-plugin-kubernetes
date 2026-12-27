@@ -57,13 +57,6 @@ const filters = resourceFilters(
     },
     problemFilter<PersistentVolumeClaimRow>(claimRule, ['/metadata/deletionTimestamp', '/status/phase']),
   ],
-  {
-    legacy: {
-      bound: { field: 'state', value: 'bound' },
-      pending: { field: 'state', value: 'pending' },
-      lost: { field: 'state', value: 'lost' },
-    },
-  },
 );
 
 export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeClaimRow> = {

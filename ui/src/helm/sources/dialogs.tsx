@@ -1,3 +1,4 @@
+import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { Button, Checkbox, Chip, Disclosure, Field, FormActions, ListRows, Notice, SecretInput, SectionCard, Sheet, Stack, Status, Text, TextInput, type FormAction } from '@omniviewdev/kit';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
@@ -129,6 +130,8 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     if (turn.current === of) blame(wrong);
   }
   const exists = found?.exists, good = found?.cause === '', named = draft.name.trim() ? undefined : 'Enter a name';
+  // Nothing is lost with the address of a source that is there already.
+  useUnsaved('Add source', !exists && !busy && (address.trim() !== '' || user !== '' || typed.has));
   const again: FormAction = { label: 'Check', icon: 'search', busy: busy || asks, disabledReason: address.trim() ? undefined : 'Enter an address', onSelect: () => { void check(); } };
   const primary: FormAction = exists ? { label: 'Open source', onSelect: () => { open(exists); } } : good ? { label: 'Add source', icon: 'plus', busy, disabledReason: named, onSelect: () => { void store(); } } : again;
   return <Sheet data-ov-form="address" title="Add source" icon="plus" onClose={close} footer={<FormActions cancel={{ label: 'Cancel', onSelect: close }} primary={primary}
@@ -151,6 +154,7 @@ type EditProps = { readonly source: Source; readonly close: () => void; readonly
 export function EditSource({ source, close, save }: EditProps) {
   const [name, setName] = useState(source.name), [address, setAddress] = useState(seen(source)), [options, setOptions] = useState<Options>({}), [fault, blame] = useState<Fault>(), [busy, setBusy] = useState(false);
   const next = { ...(name === source.name ? {} : { name }), ...(address === seen(source) ? {} : { address }), ...options };
+  useUnsaved(`Edit ${source.name}`, !busy && Object.keys(next).length > 0);
   async function store() {
     if (busy || !Object.keys(next).length) return;
     setBusy(true);
@@ -172,6 +176,7 @@ type SignProps = { readonly source: Source; readonly close: () => void; /** Trie
 export function SignIn({ source, close, sign }: SignProps) {
   const [user, setUser] = useState(''), typed = useTyped(), [fault, blame] = useState<Fault>(), { ask, stop, asks, line } = useAsking();
   const { login } = source, lacks = user ? typed.has ? undefined : 'Enter a password' : 'Enter a user name', changed = () => { stop(); blame(undefined); };
+  useUnsaved(`Log in to ${source.name}`, !asks && (user !== '' || typed.has));
   async function send() {
     if (lacks) return;
     blame(undefined);

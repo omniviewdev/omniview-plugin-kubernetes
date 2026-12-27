@@ -1,11 +1,9 @@
 import { MenuHost, PageHeader } from '@omniviewdev/kit';
-import { podActions, podOverview, podTabs } from '@omniviewdev/kubernetes-extension-points';
 import type { ContextV1, DetailPageViewV1, PanelHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { podFacts } from '../extensions/pod';
 import { startForward } from '../forward/forward.testing';
 import { detailTarget } from '../kinds';
 import { listDefinition } from '../kinds/list';
@@ -728,7 +726,7 @@ describe('usePodPage: the commands that act on one of the Pod\'s containers', ()
   });
 });
 
-describe('usePodPage: the three Pod points', () => {
+describe('usePodPage: what other plugins add to a Pod', () => {
   const uid = 'uid-cart';
   const manifest = { ...object, apiVersion: 'v1', kind: 'Pod', metadata: { ...object.metadata, uid, labels: { 'app.kubernetes.io/instance': 'guestbook' } } };
   const active = { connection: idOf('kind-a') };
@@ -742,54 +740,25 @@ describe('usePodPage: the three Pod points', () => {
   const readOf = (record: runtime.HostRecord, over: Partial<read.PodView> = {}) => view({ record, pod: podDetail(record), currentRecord: record, ...over });
   const shownBy = (props: Parameters<typeof context>[0]) => mount(props).result.current.source.view;
 
-  it('places the tab strip, the header menu and an Overview card for the located Pod with its facts, and names its uid as the scope key: the key a row of the list names the Pod by', () => {
+  it('places no point of the plugin\'s own: the host places its points from the record the page gives, and the page\'s scope key stays the Pod\'s uid, which its shell sessions are opened with', () => {
     const record = located();
-    usePod.mockReturnValue(readOf(record));
-    const shown = shownBy(active);
-    const facts = podFacts(podDetail(record), undefined);
-    expect(facts).toBeDefined();
-    expect(shown).toMatchObject({
-      extensionScopeKey: uid,
-      tabOutlet: { point: podTabs.id, context: facts },
-      headerMenuOutlet: { point: podActions.id, context: facts },
-    });
-    // The Overview card is given the very facts of the tab and of the header menu: the same Pod, said the same.
-    expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: facts }] });
+    const displayedRecord = () => record;
+    usePod.mockReturnValue(readOf(record, { displayedRecord }));
+    const mounted = mount(active).result.current;
+    const shown = mounted.source.view;
+    expect(shown?.extensionScopeKey).toBe(uid);
+    for (const member of ['tabOutlet', 'headerMenuOutlet']) expect(shown, member).not.toHaveProperty(member);
+    expect(shown?.tabs.overview).not.toHaveProperty('outlets');
+    expect(mounted.record).toBe(displayedRecord);
     expect(listDefinition(podDefinition, detailTarget).rowDetail?.(podDefinition.model.row(record))?.key).toBe(shown?.extensionScopeKey);
   });
 
-  it('tells the contributors what the connection serves once that is known, and nothing before', () => {
-    const record = located();
-    usePod.mockReturnValue(readOf(record));
-    const facts = () => shownBy(active)?.tabOutlet?.context;
-    expect(facts()).not.toHaveProperty('clusterCapabilities');
-    // The connection's facts are read for a Pod that is on screen and read, and not while the page is still loading it.
-    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', connectionID: active.connection, enabled: true });
-    usePod.mockReturnValue(readOf(record, { state: { kind: 'loading' } }));
-    shownBy(active);
-    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
-    usePod.mockReturnValue(readOf(record));
-    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
-      supported: true,
-      transportAvailable: true,
-      isLoading: false,
-      error: undefined,
-      snapshot: { active: true, refreshing: false, entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } } },
-      refresh: vi.fn(),
-    } as never);
-    expect(facts()).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
-  });
-
-  it('places nothing while the page is refreshing, has failed, shows a retained Pod, or is not the located Pod of the plugin\'s own connection', () => {
+  it('names no scope key while the page is refreshing, has failed, shows a retained Pod, or is not the located Pod of the plugin\'s own connection', () => {
     const record = located();
     const none = (props: Parameters<typeof context>[0]) => {
       const shown = shownBy(props);
       expect(shown).toBeDefined();
-      for (const member of ['extensionScopeKey', 'tabOutlet', 'headerMenuOutlet']) {
-        expect(shown, member).not.toHaveProperty(member);
-      }
-
-      expect(shown?.tabs.overview).not.toHaveProperty('outlets');
+      expect(shown).not.toHaveProperty('extensionScopeKey');
     };
     for (const stale of [{ refreshing: true }, { failure: { kind: 'failed' as const, message: undefined } }, { currentRecord: undefined }]) {
       usePod.mockReturnValue(readOf(record, stale));
@@ -801,17 +770,6 @@ describe('usePodPage: the three Pod points', () => {
     for (const props of [{}, { ...active, plugin: 'kubernetes-qa' }, { ...active, params: { namespace: 'checkout', name: 'cart-api', connection: 'conflict' } }]) {
       none(props);
     }
-  });
-
-  it('places the three points for a Pod that has no phase yet too, the Overview card with the facts it has and none made up', () => {
-    const record = hostRecord({ ...manifest, status: {} });
-    record.route.connection = active.connection;
-    record.record.reference.incarnation = uid;
-    usePod.mockReturnValue(readOf(record));
-    const shown = shownBy(active);
-    expect(shown).toMatchObject({ extensionScopeKey: uid, tabOutlet: { point: podTabs.id }, headerMenuOutlet: { point: podActions.id } });
-    expect(shown?.tabs.overview).toMatchObject({ kind: 'overview', outlets: [{ point: podOverview.id, context: shown?.tabOutlet?.context }] });
-    expect(shown?.tabOutlet?.context).not.toHaveProperty('phase');
   });
 });
 
@@ -880,7 +838,6 @@ describe('podPage: what it contributes', () => {
       identity: { name: 'name', facets: ['namespace'] },
       list: { page: 'pods', label: 'Pods' },
       tabs: [{ id: 'overview', label: 'Overview' }, { id: 'containers', label: 'Containers' }, { id: 'permissions', label: 'Permissions' }, { id: 'events', label: 'Events' }, { id: 'editor', label: 'Editor', icon: 'code' }],
-      tabPoints: [podTabs.id],
     });
   });
 

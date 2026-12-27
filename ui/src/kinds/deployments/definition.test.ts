@@ -70,15 +70,6 @@ describe('Deployment filters', () => {
     throw new Error('Expected Deployment state, strategy and metadata filters');
   }
 
-  it('migrates the four previous presets to their exact state choices', () => {
-    expect(filters.legacy).toEqual({
-      available: { field: 'state', value: 'available' },
-      progressing: { field: 'state', value: 'progressing' },
-      partial: { field: 'state', value: 'partial' },
-      unavailable: { field: 'state', value: 'unavailable' },
-    });
-  });
-
   it.each([
     ['available', well],
     ['progressing', deployment({ replicas: 2 }, { readyReplicas: 2, availableReplicas: 2, updatedReplicas: 1 })],

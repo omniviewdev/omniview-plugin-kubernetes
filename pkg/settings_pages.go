@@ -55,27 +55,6 @@ func settingsPages() []settings.Category {
 		image,
 		namespace,
 		settings.Setting{
-			ID:          "layout",
-			Label:       "Resource layout",
-			Description: "How the cluster resource sidebar is organized.",
-			Type:        settings.Text,
-			Default:     "modern",
-			Group:       "views",
-			Display:     settings.DisplaySegmented,
-			Options: []settings.SettingOption{
-				{
-					Label:       "Modern",
-					Description: "Pregrouped layout for those familiar with Kubernetes Dashboard",
-					Value:       "modern",
-				},
-				{
-					Label:       "Full",
-					Description: "Every resource available in the cluster",
-					Value:       "full",
-				},
-			},
-		},
-		settings.Setting{
 			ID:          "prometheus_service_name",
 			Label:       "Service name",
 			Description: "Kubernetes service that exposes Prometheus. Detected automatically unless set.",
@@ -116,12 +95,11 @@ func settingsPages() []settings.Category {
 		},
 		klog,
 	)
-	page.Description = "Clusters, terminal, views and metrics for Kubernetes connections."
+	page.Description = "Clusters, terminal and metrics for Kubernetes connections."
 	page.Groups = []settings.Group{
 		{ID: "clusters", Label: "Clusters"},
 		{ID: "kustomize", Label: "Kustomize"},
 		{ID: "terminal", Label: "Terminal"},
-		{ID: "views", Label: "Views"},
 		{ID: "metrics", Label: "Metrics"},
 		{ID: "prometheus", Label: "Prometheus", Parent: "metrics"},
 		{ID: "diagnostics", Label: "Diagnostics", Collapsed: true},
