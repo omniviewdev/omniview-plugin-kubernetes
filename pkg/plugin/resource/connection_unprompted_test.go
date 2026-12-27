@@ -100,12 +100,29 @@ func TestASignInIsStatedOnlyWhereNoStartCanAsk(t *testing.T) {
 
 // A profile that is changed to run a program while the app is open is listed anew, without its old word.
 func TestAChangedAWSProfileIsReadAgain(t *testing.T) {
+	// The name in the variable, and the file that is then written.
+	for name, files := range map[string]func(t *testing.T, awsDir string) (named, written string){
+		"a path that is not in its clean form": func(_ *testing.T, awsDir string) (string, string) {
+			return awsDir + string(filepath.Separator) + string(filepath.Separator) + "config", filepath.Join(awsDir, "config")
+		},
+		"a link to another file of its folder": func(t *testing.T, awsDir string) (string, string) {
+			named, written := filepath.Join(awsDir, "config"), filepath.Join(awsDir, "config.work")
+			require.NoError(t, os.WriteFile(written, nil, 0o600))
+			require.NoError(t, os.Symlink(written, named))
+			return named, written
+		},
+	} {
+		t.Run(name, func(t *testing.T) { changedProfileIsReadAgain(t, files) })
+	}
+}
+
+func changedProfileIsReadAgain(t *testing.T, files func(t *testing.T, awsDir string) (named, written string)) {
 	dir := t.TempDir()
 	awsDir := filepath.Join(dir, "aws")
 	require.NoError(t, os.MkdirAll(awsDir, 0o700))
-	profiles := filepath.Join(awsDir, "config")
+	named, profiles := files(t, awsDir)
 	require.NoError(t, os.WriteFile(profiles, []byte(unpromptedProfiles), 0o600))
-	t.Setenv("AWS_CONFIG_FILE", profiles)
+	t.Setenv("AWS_CONFIG_FILE", named)
 	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(awsDir, "credentials"))
 	kubeconfig := filepath.Join(dir, "kube", "config")
 	require.NoError(t, clientcmd.WriteToFile(clientcmdapi.Config{
