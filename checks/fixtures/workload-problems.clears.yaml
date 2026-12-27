@@ -129,6 +129,22 @@ subjects:
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: exceeded quota: shop', count: 4}]}
     made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
+- id: sts-no-events
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts-no-events, scope: {namespace: shop}}
+  facts: {}
+  bindings:
+    refusals: {status: unavailable}
+    made: {status: unavailable}
+- id: ds-no-events
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds-no-events, scope: {namespace: shop}}
+  facts: {}
+  bindings:
+    refusals: {status: unavailable}
+    made: {status: unavailable}
 expect:
 - {subject: pod, check: kubernetes/pod.stuck-creating, outcome: clear}
 - {subject: pod, check: kubernetes/pod.stuck-terminating, outcome: clear}
@@ -146,3 +162,5 @@ expect:
 - {subject: ds-waiting, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
 - {subject: sts-after, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
 - {subject: ds-after, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
+- {subject: sts-no-events, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
+- {subject: ds-no-events, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
