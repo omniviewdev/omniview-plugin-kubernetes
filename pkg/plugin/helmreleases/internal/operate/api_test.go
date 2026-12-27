@@ -68,6 +68,8 @@ type api struct {
 	blind string
 	// mirror has it serve every object of the core group by a second group as well, as Kubernetes does with events.
 	mirror bool
+	// loggedOut has the program that makes a login fail for a request, which is not sent then.
+	loggedOut func(*http.Request) bool
 	// homes has it refuse an object whose namespace does not exist.
 	homes bool
 
@@ -141,9 +143,15 @@ func inNoNamespace(kind string) bool {
 }
 
 // seen counts what is sent for the run of an action, as the client of a connection does.
-type seen struct{ base http.RoundTripper }
+type seen struct {
+	base http.RoundTripper
+	from *api
+}
 
 func (s seen) RoundTrip(req *http.Request) (*http.Response, error) {
+	if out := s.from.loggedOut; out != nil && out(req) {
+		return nil, errors.New("getting credentials: exec: executable PRIVATE failed with exit code 1")
+	}
 	harmless, err := writeoutcome.Harmless(req)
 	if err == nil && !harmless {
 		_, err = writeoutcome.Sending(req.Context())
@@ -164,7 +172,7 @@ func newAPI(t *testing.T) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.Transport = seen{client.Transport}
+	client.Transport = seen{client.Transport, a}
 	a.access = host.Access{Config: config, Client: client}
 	a.objects["/api/v1/namespaces/shop"] = map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": "shop", "uid": "home", "resourceVersion": "1"}}
 	return a
