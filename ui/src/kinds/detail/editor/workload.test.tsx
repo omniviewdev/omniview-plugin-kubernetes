@@ -1762,6 +1762,37 @@ it('saves a draft that took the latest resourceVersion over in Review', async ()
   expect(printed('Changed underneath')).toHaveTextContent('/spec/containers');
 });
 
+// Over a newer object, what the draft holds of the cluster's own members is not carried onto it: it neither stops the save nor goes back to the cluster.
+it('saves the person’s change over a newer object with the cluster’s own members as the cluster has them', async () => {
+  const page = await mountEditor(<Page />);
+  present(statused('17', 'Pending'));
+  page.rerender(<Page />);
+  editImage('local:2');
+  fireEvent.change(source(), { target: { value: source().value.replace('resourceVersion: "17"', 'resourceVersion: "5"').replace('phase: Pending', 'phase: Mine') } });
+  present(statused('18', 'Running'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18' },
+      spec: { containers: [{ name: 'app', image: 'local:2' }] },
+      status: { phase: 'Running' },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('sends nothing over a newer object where the draft changes only what the cluster owns, and says whose it is', async () => {
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('resourceVersion: "17"', 'resourceVersion: "5"') } });
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()).toEqual([]);
+  expect(printed('Not saved')).toHaveTextContent('The cluster owns /metadata/resourceVersion.');
+});
+
 it('keeps a draft typed in Review where it is when the read is on its way again underneath', async () => {
   const page = await mountEditor(<Page />);
   editImage('local:2');
