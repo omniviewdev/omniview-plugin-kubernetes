@@ -371,10 +371,11 @@ func TestStatusOnlyPodUpdateDerivesEqualFactsWithinAllocationBound(t *testing.T)
 	}
 }
 
-// maxStatusUpdateAllocations: the DerivedFacts, its facts map, the images list
-// of a multi-image Pod, the parts list, the controller link and its scope, and
-// the restart count, which is above the small numbers that observations share.
-const maxStatusUpdateAllocations = 8
+// maxStatusUpdateAllocations: the DerivedFacts, its facts map (three for one of
+// more than eight facts), the images and the container names of a multi-container
+// Pod, the parts list, the controller link and its scope, and the restart count,
+// which is above the small numbers that observations share.
+const maxStatusUpdateAllocations = 11
 
 func BenchmarkStatusOnlyPodUpdateFacts(b *testing.B) {
 	extractor := NewNative("", "pods", "Pod", testKinds()).For("kubernetes", "cluster")
