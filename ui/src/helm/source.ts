@@ -192,11 +192,13 @@ export function useReach(plugin: string, connection: string | undefined, enabled
   if (!started && phase !== 'disconnected' && phase !== 'checking') setStarted(true);
   const starting = !started && phase === 'disconnected';
   useEffect(() => { if (starting) void connect(); }, [starting, connect]);
-  return { readiness, reach: starting ? 'there' as const : reachOf(phase) };
+  // A press alone begins a login again that was refused. A host before that has no word of its own for one.
+  const { retryByPress: press = connect } = readiness as typeof readiness & { readonly retryByPress?: () => Promise<void> };
+  return { readiness, press, reach: starting ? 'there' as const : reachOf(phase) };
 }
 /** Reads releases, and says how far to trust them. */
 export function useRows(plugin: string, { id: connection, label, pending, unchosen }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
-  const { readiness, reach } = useReach(plugin, connection, !!wide), { phase } = readiness;
+  const { readiness, press, reach } = useReach(plugin, connection, !!wide), { phase } = readiness;
   const configured: unknown = readiness.connection?.data.namespace;
   const home = typeof configured === 'string' ? configured : '';
   const others = useMemo(() => instead ?? (home ? [home] : []), [instead, home]);
@@ -208,7 +210,7 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   useEffect(() => { if (awake) void refreshView().catch(() => undefined); }, [awake, refreshView]);
 
   // A check of a connection that is not there starts nothing, and a person who asks again wants it there.
-  const { connect } = readiness, expired = phase === 'unauthorized' || isExpired(state), start = useCallback(async () => { await connect(); await refreshView(); }, [connect, refreshView]);
+  const expired = phase === 'unauthorized' || isExpired(state), start = useCallback(async () => { await press(); await refreshView(); }, [press, refreshView]);
   const { refresh, asking, failed } = useRefresh(expired || phase !== 'connected' ? start : refreshView);
   let problem: string | undefined;
   if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';

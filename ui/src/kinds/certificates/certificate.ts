@@ -37,10 +37,6 @@ export function issuerOf(spec: unknown): { readonly group: string; readonly kind
 
 /** Where a certificate stands by what it reports: its Ready condition, and that it is being issued while it is not ready. Nothing for one that reports no Ready condition. */
 export function certificateState(body: unknown): string | undefined {
-  if (text(member(member(body, 'metadata'), 'deletionTimestamp')) !== undefined) {
-    return 'Terminating';
-  }
-
   const conditions = objects(member(member(body, 'status'), 'conditions')) ?? [];
   const status = (type: string) => text(conditions.find((condition) => condition.type === type)?.status);
   switch (status('Ready')) {
@@ -69,7 +65,7 @@ const model = rowModel(
       ...identityOf(host, { metadata: metadataOf(member(body, 'metadata')) }, false),
       // Read when it is drawn: a certificate that has ended is not ready, whatever it last reported, and nothing changes the object when nothing is there to renew it.
       get status() {
-        return expiresAt !== undefined && expiresAt < Date.now() && reported?.word !== 'Terminating' ? statusOf('Expired') : reported;
+        return expiresAt !== undefined && expiresAt < Date.now() ? statusOf('Expired') : reported;
       },
       expiresAt,
       secretName: text(member(spec, 'secretName')),

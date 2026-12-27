@@ -84,7 +84,8 @@ export function statusCell(status: KindStatus | undefined, reason: string): Cell
     return none(reason);
   }
 
-  return status.role === undefined ? { kind: 'text', text: status.word } : stateCell({ word: status.word, role: status.role }, reason);
+  const tip = status.since === undefined ? undefined : `${status.word} since ${new Date(status.since).toLocaleString()}`;
+  return status.role === undefined ? { kind: 'text', text: status.word } : stateCell({ word: status.word, role: status.role, tip }, reason);
 }
 
 export const ageCell = (createdAt: number | undefined, reason: string): Cell => (createdAt === undefined ? none(reason) : { kind: 'age', at: createdAt });

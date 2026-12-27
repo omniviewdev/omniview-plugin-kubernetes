@@ -82,6 +82,7 @@ func TestNativeCatalogPresentationFollowsDefinitions(t *testing.T) {
 	start := current()
 	require.Equal(t, &resourcev2.TypePresentation{
 		CreatedField: resourcev2.FieldPath{"metadata", "creationTimestamp"}, ReadOnlyPaths: serverOwnedPaths, Group: "custom-resources",
+		LeavingField: resourcev2.FieldPath{"metadata", "deletionTimestamp"},
 	}, presentationOf(t, start.catalog, widgets))
 	builtin := presentationOf(t, start.catalog, pods)
 	require.Empty(t, builtin.Group)
@@ -268,6 +269,9 @@ func TestNativePresentationCostCoversTheStatusWords(t *testing.T) {
 	require.NoError(t, err)
 	presentation := presentationOf(t, snapshot.catalog, widgets)
 	require.NotEmpty(t, presentation.StatusConditions)
+	// The host draws a custom resource's pages: it is told where the time is at which one was asked to go.
+	require.Equal(t, resourcev2.FieldPath{"metadata", "deletionTimestamp"}, presentation.LeavingField)
+	require.Empty(t, nativeTypePresentation(nativeType{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}).LeavingField, "a built-in kind's pages are the plugin's own")
 	encoded, err := resourcev2.ToProtoCatalog(snapshot.catalog)
 	require.NoError(t, err)
 	var message *resourcepb.TypePresentation

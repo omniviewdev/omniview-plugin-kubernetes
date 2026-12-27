@@ -1,7 +1,7 @@
 import type { PodRow } from '../kinds/pods/row';
 
-import type { Observation } from './assess';
 import { narrowed, NOT_READ_YET, type ClusterRow } from './model';
+import type { Observation } from './observation';
 
 // How many Pods are in each state, by the word that the Pods list shows of each (kubectl's STATUS), the most first.
 

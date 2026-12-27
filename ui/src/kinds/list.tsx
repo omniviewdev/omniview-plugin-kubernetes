@@ -41,7 +41,8 @@ function tableColumn<TRow extends KindRow>(
     align: spec.align === 'right' ? 'end' : 'start',
     // The table keeps a hidden column out of its rows until the person chooses it; a required one is not theirs to hide.
     ...(spec.defaultHidden ? { defaultHidden: true as const } : {}),
-    ...(spec.required === true ? { required: true } : {}),
+    // A person cannot hide the status: it is where a list says that an object is being deleted.
+    ...(spec.required === true || spec.id === 'status' ? { required: true } : {}),
     ...tableSort(spec.sort, field.sortValue),
   } as const;
   if (spec.fit === 'id') {

@@ -89,7 +89,7 @@ describe('the fixture covers the states the list has to show', () => {
     if (state?.kind !== 'choice') throw new Error('Expected Job State filter');
     const counts = Object.fromEntries(state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]));
 
-    expect(counts).toEqual({ running: 1, complete: 3, failed: 2, suspended: 1 });
+    expect(counts).toEqual({ running: 1, complete: 3, failed: 2, suspended: 1, deleting: 0 });
     expect(rows).toHaveLength(7);
   });
 });

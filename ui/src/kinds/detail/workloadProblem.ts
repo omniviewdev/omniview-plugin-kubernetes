@@ -9,6 +9,7 @@ import { problemsNow, type PodProblems } from '../../pod/overview/problems';
 import { useDue } from '../../pod/overview/usePodProblems';
 import type { KindSections, KindSectionsInput, Resolve } from '../definition';
 import { count, member, objects, text } from '../object';
+import { reportOf } from '../leaving';
 import type { KindStatus } from '../status';
 import { podDefinition } from '../pods/definition';
 import { authorityIssue, useKindSource } from '../useKindRows';
@@ -30,7 +31,7 @@ export type WorkloadShape = {
   /** Whether some of them are not there or not right. */
   readonly broken: (spec: unknown, status: unknown) => boolean;
   /** The row its list shows of it: whether its state word is a fault is known before its Pods are read. */
-  readonly row: (host: HostRecord) => { readonly status: KindStatus | undefined };
+  readonly row: (host: HostRecord) => { readonly status: KindStatus | undefined; readonly reported?: KindStatus | undefined; readonly leaving?: number | undefined };
   /** The conditions of the object that may be faults. */
   readonly faults: (conditions: readonly ConditionInput[] | undefined) => readonly ConditionInput[] | undefined;
 };
@@ -328,7 +329,7 @@ export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadS
     const probes = useMemo(() => shownPods.filter((pod) => probed(pod.record, pod.found) !== undefined), [shownPods]);
     const [kubelet, readKubelet] = useReads<Problem | undefined>();
 
-    const places = unwell && !beingMade(metadata, now) ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
+    const places = unwell && !beingMade(metadata, now) ? rowsToCome(reportOf(row(shown))?.role, wanted(spec, status), status) : 0;
 
     // A Pod that was not made has no words of its own.
     const denied = unwell && answer === 'denied';

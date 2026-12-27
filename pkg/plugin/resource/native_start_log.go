@@ -19,7 +19,7 @@ import (
 func (p *kubernetesProvider) startNativeConnectionObserved(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
 	started := time.Now()
 	var err error
-	if p.loginPendingAt(ctx, client) {
+	if p.loginPendingAt(ctx, &connection, client) {
 		err = &resourcev2.ResourceOperationError{Code: "CONFLICT", Message: loginPending + "Sign in, then connect again."}
 	} else {
 		err = p.startNativeConnection(ctx, connection, client)
@@ -32,14 +32,14 @@ func (p *kubernetesProvider) startNativeConnectionObserved(ctx context.Context, 
 
 // loginPendingAt says that the login command of a connection that is starting has not ended in the time the start has. A start that waited it out would say that
 // connecting took too long.
-func (p *kubernetesProvider) loginPendingAt(ctx context.Context, client *clients.ClientSet) bool {
+func (p *kubernetesProvider) loginPendingAt(ctx context.Context, connection *types.Connection, client *clients.ClientSet) bool {
 	if !kubeauth.RunsLoginCommand(client.RESTConfig) || client.DiscoveryClient == nil {
 		return false
 	}
-	_, sent := p.connections.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
+	_, sent := p.connections.ask(ctx, connection, client.RESTConfig, func(ctx context.Context) rest.Result {
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/version").Do(ctx)
 	})
-	return !sent
+	return !sent && !looksForCluster(connection)
 }
 
 // logNativeStartFailure logs the closed class and the Go type of a failed start,

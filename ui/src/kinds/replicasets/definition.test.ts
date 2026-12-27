@@ -72,7 +72,7 @@ describe('ReplicaSet filters', () => {
   }
 
   it('offers its own readiness choices and does not equate ready counts with availability', () => {
-    expect(state.options.map(({ value }) => value)).toEqual(['ready', 'partial', 'unavailable', 'scaled-to-zero']);
+    expect(state.options.map(({ value }) => value)).toEqual(['ready', 'partial', 'unavailable', 'scaled-to-zero', 'deleting']);
     expect(state.read(well)).toBe('ready');
     expect(state.read(replicaSet({ replicas: 2 }, { readyReplicas: 1, availableReplicas: 1 }))).toBe('partial');
     expect(state.read(replicaSet({ replicas: 2 }, { readyReplicas: 2 }))).toBe('unavailable');

@@ -14,6 +14,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
 
 // signInAgain is what a fault of the login asks of the person, in the words of the pages; loginPending is the fault of a login command that does not end.
@@ -33,8 +34,9 @@ func beforeTheCallerStops(ctx context.Context) (context.Context, context.CancelF
 }
 
 // ask sends request and reports false where the time for an answer ran out while the request still waited for its login command: client-go runs the command
-// before it sends, and waits for it whatever becomes of the request, which is left to end with the command.
-func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, request func(context.Context) rest.Result) (rest.Result, bool) {
+// before it sends, and once more where the cluster refuses the login that it had. It waits for it whatever becomes of the request, which is left to end with
+// the command.
+func (p *kubeConnectionProvider) ask(ctx context.Context, conn *types.Connection, config *rest.Config, request func(context.Context) rest.Result) (rest.Result, bool) {
 	if !kubeauth.RunsLoginCommand(config) {
 		return request(ctx), true
 	}
@@ -46,17 +48,24 @@ func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, r
 	defer cancel()
 	var sent atomic.Bool
 	traced := httptrace.WithClientTrace(own, &httptrace.ClientTrace{GetConn: func(string) { sent.Store(true) }})
+	waits := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		path, name, ok := contextOf(conn)
+		return !sent.Load() || ok && kubeauth.MakesLogin(path, name)
+	}
 	done := make(chan rest.Result, 1)
 	go func() { done <- request(traced) }()
 	select {
 	case result := <-done:
-		if own.Err() != nil && !sent.Load() && ctx.Err() == nil {
+		if own.Err() != nil && waits() {
 			return rest.Result{}, false
 		}
 		return result, true
 	case <-own.Done():
 	}
-	if !sent.Load() && ctx.Err() == nil {
+	if waits() {
 		return rest.Result{}, false
 	}
 	return <-done, true

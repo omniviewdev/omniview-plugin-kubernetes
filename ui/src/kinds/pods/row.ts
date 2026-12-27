@@ -91,4 +91,6 @@ export const {
     row.qos,
   ],
   true,
+  // A Pod says `Terminating` of its own, as kubectl does.
+  true,
 );

@@ -103,9 +103,9 @@ describe('the fixture covers the states the list has to show', () => {
     });
 
     expect(counts).toEqual([
-      { ready: 1, notready: 0, cordoned: 0 },
-      { ready: 0, notready: 0, cordoned: 1 },
-      { ready: 0, notready: 1, cordoned: 0 },
+      { ready: 1, notready: 0, cordoned: 0, deleting: 0 },
+      { ready: 0, notready: 0, cordoned: 1, deleting: 0 },
+      { ready: 0, notready: 1, cordoned: 0, deleting: 0 },
     ]);
   });
 });
