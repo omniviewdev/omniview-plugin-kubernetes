@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -368,12 +369,17 @@ func TestASourceThatIsAChart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			chart := strings.TrimPrefix(address, "/")
+			var listed atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
-				switch path := strings.TrimPrefix(r.URL.Path, "/v2/"); path {
+				switch path := strings.Replace(strings.TrimPrefix(r.URL.Path, "/v2/"), chart+"/sub/", chart+"/", 1); path {
 				case "":
-				case "_catalog": // As quay.io tells somebody without a login.
-					_, _ = w.Write([]byte(`{"repositories":[]}`))
+				case "_catalog": // As quay.io tells somebody without a login, and then with one.
+					list := `{"repositories":[]}`
+					if listed.Load() {
+						list = `{"repositories":["` + chart + `","` + chart + `/sub"]}`
+					}
+					_, _ = w.Write([]byte(list))
 				case chart + "/tags/list":
 					_, _ = w.Write([]byte(`{"name":"x","tags":["sha256-0a.sig","1.0.0"]}`))
 				case chart + "/manifests/1.0.0":
@@ -405,6 +411,10 @@ func TestASourceThatIsAChart(t *testing.T) {
 			require.Empty(t, itself())
 			w.do("", refreshAction, map[string]any{"sources": []any{id}})
 			require.Equal(t, "web", itself())
+			listed.Store(true)
+			w.do("", refreshAction, map[string]any{"sources": []any{id}})
+			require.Equal(t, "web", itself(), "a chart below it does not change what it is")
+			require.EqualValues(t, 2, w.sources()[id]["charts"])
 			server.Close()
 			_, err := w.try("", refreshAction, map[string]any{"sources": []any{id}})
 			require.Error(t, err)

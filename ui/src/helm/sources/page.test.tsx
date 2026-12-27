@@ -152,6 +152,11 @@ it('names the chart that an address is, and adds that address without its versio
   await press('Check');
   expect(said()).toContain('1 chart: web');
   expect(said()).toContain('All versions');
+  answers['helm.source.probe'] = { ...answers['helm.source.probe'] as object, charts: 2 };
+  await type('Address', 'oci://ghcr.io/team/charts/web');
+  await press('Check');
+  expect(said()).toContain('2 charts');
+  expect(said()).not.toContain('2 charts: web');
   start.mockResolvedValue({ status: 'ok', value: jsonToValue({ id: 'oci:ghcr.io/team/charts/web' }) });
   await press('Add source');
   expect(sent(start)).toEqual([{ action: 'helm.source.add', input: { address: 'oci://ghcr.io/team/charts/web', name: 'web' } }]);
