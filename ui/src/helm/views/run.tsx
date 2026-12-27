@@ -213,7 +213,7 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
       {openIt && <Button size="compact" variant={act.signIn ? undefined : 'primary'} onClick={openIt}>{`Open ${refIn(suspect)?.kind ?? 'object'}`}</Button>}
       {outcome.code === 'recordUnknown' && run.recoverable && <Button size="compact" icon="refresh" onClick={act.readAgain}>Read again</Button>}
       {run.recoverable ? act.recover && <Button size="compact" onClick={act.recover}>Review recovery…</Button>
-        : state !== 'succeeded' && state !== 'unknown' && outcome.code !== 'takenOver' && <>{back !== undefined && <Button size="compact" icon="undo" onClick={() => { act.review(back); }}>{`Review rollback to ${rev(back)}…`}</Button>}
+        : state !== 'succeeded' && state !== 'unknown' && outcome.code !== 'takenOver' && outcome.code !== 'namespaceGoes' && <>{back !== undefined && <Button size="compact" icon="undo" onClick={() => { act.review(back); }}>{`Review rollback to ${rev(back)}…`}</Button>}
           <Again run={run} act={act} /></>}
     </>}><Why face={runFace(run)} text={causeOf(outcome, failed)} /></Line>
     <div className={styles.row}><Facts weighty={weighty} others={others} /></div>

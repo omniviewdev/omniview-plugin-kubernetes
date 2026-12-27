@@ -159,9 +159,9 @@ func TestALookThatFailsDoesNotEndTheWaitForAHook(t *testing.T) {
 	})
 }
 
-// whileHook does something once while the hook of a run is there. duringHook can come before it: Helm first waits until the last one is gone.
-func (l lab) whileHook(f func()) {
-	l.ends("Complete")
+// whileHook does something once while the hook of a run is there, which then ends as condition says. duringHook can come before it: Helm first waits until the last one is gone.
+func (l lab) whileHook(condition string, f func()) {
+	l.ends(condition)
 	next := l.on
 	var once sync.Once
 	l.on = func(w http.ResponseWriter, r *http.Request, c call) bool {
@@ -205,7 +205,7 @@ func TestWhatAnUninstallLeavesIsCountedAtItsEnd(t *testing.T) {
 			l := newAwayLab(t, removing(release.HookPreDelete))
 			plan := l.plansAway(awayOptions())
 			// What is asked during the hook comes one after the other.
-			l.whileHook(func() { c.during(l) })
+			l.whileHook("Complete", func() { c.during(l) })
 			out := outcomeOf(l.goesAway(plan))
 			expect(t, []any{out["code"], out["left"], out["unread"]}, []any{"takenOver", c.left, c.unread})
 		})
@@ -218,7 +218,7 @@ func TestTheObjectOfAHookThatStaysIsNamed(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				l := newAwayLab(t, removing(release.HookPreDelete))
 				plan := l.plansAway(awayOptions())
-				l.whileHook(func() {
+				l.whileHook("Complete", func() {
 					for _, name := range []string{"a", "b", "new"} {
 						l.erase(objectsAt + name)
 					}

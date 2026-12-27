@@ -1659,6 +1659,16 @@ describe('the run', () => {
     delete fake.state[DETAIL]; delete fake.state[RUN];
   });
 
+  it('offers no way back into a namespace that is being deleted', async () => {
+    const end = (code: string, text: string) => upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [], record: { revision: 8, status: 'failed', settled: true, previous: { revision: 6, status: 'deployed' } }, outcome: { code, text, applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
+    await open(end('hookFailed', 'The hook Job/hook failed.'));
+    expect(buttons('Review rollback to r6…')).toHaveLength(1);
+    await tell(RUN, end('namespaceGoes', 'The namespace is being deleted. The hook Job/hook failed.'));
+    expect(status()).toContain('The namespace is being deleted');
+    expect(buttons('Review rollback to r6…')).toHaveLength(0);
+    expect(buttons('Plan again…')).toHaveLength(0);
+  });
+
   it('tells apart what is left and what nobody could look for', async () => {
     const left = (more: object) => ({ metadata: answers.release, source: 'live', run: 'RUN-ONE', plan: 'PLAN', operation: 'uninstall', state: 'stopped', phase: 'result', text: '', from: 8, result: 8, options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' }, started: '2026-12-23T19:10:00Z', ended: '2026-12-23T19:10:09Z', steps: [], waiting: null, stop: { possible: false }, record: null, rollout: null,
       outcome: { code: 'takenOver', text: 'Another client changed the release, so Omniview stopped.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], lostData: [], left: [], unread: [], ...more } });
