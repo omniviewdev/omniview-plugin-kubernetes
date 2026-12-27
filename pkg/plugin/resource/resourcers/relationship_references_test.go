@@ -138,6 +138,17 @@ func TestPoolsClaimsAndNodesUseTheNodeClassOfAnyCloud(t *testing.T) {
 	assert.Empty(t, NodeClassRelationships("k8s:/pods", servedClasses))
 }
 
+// A v1beta1 reference names no group: it names the class where only one kind the cluster serves has its name.
+func TestAReferenceWithoutAGroupUsesTheOnlyClassOfItsKind(t *testing.T) {
+	claim := func(reference string) map[string][]string {
+		return found(t, NodeClassRelationships("k8s:karpenter.sh/nodeclaims", servedClasses), `{"spec":{"nodeClassRef":`+reference+`}}`)
+	}
+	assert.Equal(t, map[string][]string{"k8s:karpenter.k8s.aws/ec2nodeclasses": {"uses: old"}}, claim(`{"apiVersion":"karpenter.k8s.aws/v1beta1","kind":"EC2NodeClass","name":"old"}`))
+	// Two kinds are called NodeClass here: which one is not said. A group that is none of them names neither.
+	assert.Empty(t, claim(`{"kind":"NodeClass","name":"old"}`))
+	assert.Empty(t, claim(`{"group":"elsewhere.example","kind":"EC2NodeClass","name":"old"}`))
+}
+
 // A binding registers the Pods of a Service in a target group that the cloud holds. The Service is named by `spec.serviceRef.name`, in the namespace of the binding, and a binding that names none uses none.
 func TestATargetGroupBindingUsesTheServiceItsServiceRefNames(t *testing.T) {
 	rows := rowsTo(t, "k8s:elbv2.k8s.aws/targetgroupbindings", "k8s:/services", resource.RelUses)

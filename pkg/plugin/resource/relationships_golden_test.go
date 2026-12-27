@@ -298,7 +298,9 @@ func TestEveryNodeClassOfTheClusterIsLinkedToWhatUsesIt(t *testing.T) {
 				targets = append(targets, descriptor.TargetType)
 			}
 		}
-		return targets
+		// A pool or a claim declares a class twice where a reference without a group may name it.
+		slices.Sort(targets)
+		return slices.Compact(targets)
 	}
 	every := []string{"k8s:eks.amazonaws.com/nodeclasses", "k8s:karpenter.azure.com/aksnodeclasses", "k8s:karpenter.k8s.aws/ec2nodeclasses", "k8s:karpenter.k8s.gcp/gcenodeclasses", "k8s:karpenter.kwok.sh/kwoknodeclasses"}
 	for _, source := range []string{"k8s:/nodes", "k8s:karpenter.sh/nodeclaims", "k8s:karpenter.sh/nodepools"} {
