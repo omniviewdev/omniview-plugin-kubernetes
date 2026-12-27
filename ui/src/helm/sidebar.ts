@@ -169,8 +169,11 @@ export function useHelm({ open, ...asked }: Asking & { readonly open: boolean })
   const early = open ? names : undefined, wide = open ? list : undefined;
   const { data, state } = useBinding(early);
   const instead = useMemo(() => only ?? (home && !chosen.length ? [home] : []), [only, home, chosen]);
-  const { records, state: read, binding, narrow } = useAllowed(wide, instead, projection, kept ? 'there' : 'revoked');
+  const { records, state: read, binding, narrow, refresh } = useAllowed(wide, instead, projection, kept ? 'there' : 'revoked');
   const answered = read.phase === 'ready';
+  // An answer that came while the list still said that the connection is closed was withheld, and no other comes until something changes.
+  const withheld = kept && answered && !records;
+  useEffect(() => { if (withheld) void refresh().catch(() => undefined); }, [withheld, refresh]);
   useHolding(wide, answered ? binding : undefined);
   const rows = useMemo(() => kept ? rowsIn(binding, records, read) : undefined, [kept, binding, records, read]), now = useQuietClock(rows);
   const told = useMemo(() => {
