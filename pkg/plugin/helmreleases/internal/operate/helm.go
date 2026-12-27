@@ -624,7 +624,7 @@ func (x *execution) settle(err error) {
 		x.give()
 		x.learn()
 		x.end(atResult, failed, "", "The release is another client's now.")
-		x.finish(stopped, "takenOver", "The release was uninstalled, or another client changed it, so Omniview stopped.")
+		x.conclude(stopped, x.grounds(&outcome{code: "takenOver", text: "The release was uninstalled, or another client changed it, so Omniview stopped."}))
 		return
 	case why == errBySleep && first != "": // It had failed before. Only what follows a failure is left out.
 	case why != nil:
@@ -686,7 +686,17 @@ func (x *execution) settle(err error) {
 		how.uninstalled, how.reason = x.takeAway(settled)
 	}
 	how.text = first
-	x.conclude(state, how)
+	x.conclude(state, x.grounds(how))
+}
+
+// grounds says of a change that did not succeed that its namespace is being deleted, where it is: whatever failed follows from that.
+func (x *execution) grounds(how *outcome) *outcome {
+	ctx, cancel := context.WithTimeout(context.Background(), readFor)
+	defer cancel()
+	if phase, err := x.store.home(ctx); err == nil && phase == "Terminating" {
+		how.code, how.text = "namespaceGoes", "The namespace is being deleted. "+how.text
+	}
+	return how
 }
 
 // give marks the record of this run as failed when another client has the release, if that record is still as it was
@@ -1284,6 +1294,7 @@ func (w waiter) WatchUntilReady(list kube.ResourceList, limit time.Duration) (er
 	}
 	if context.Cause(ctx) == errHookGone || errors.Is(err, context.DeadlineExceeded) && x.stoppedBy() == nil && uid != "" && x.isGone(hook, uid) {
 		w.seen(id)
+		x.orphans(hook.Namespace, uid)
 		// It stays in what this run made: an uninstall after the failure begins with that.
 		x.change(func() { x.left = slices.DeleteFunc(x.left, func(it made_) bool { return it.id == placeOf(hook) }) })
 		w.c.hookFailed(id, unknown, "hookGone", " was deleted before its end was seen. Nobody knows whether it did its work.")
@@ -1298,6 +1309,23 @@ func (w waiter) WatchUntilReady(list kube.ResourceList, limit time.Duration) (er
 	}
 	w.c.hookFailed(id, failed, "hookFailed", " failed.")
 	return err
+}
+
+// orphans names the Pods that still run although the Job that made them was deleted. Without the right to list them they are not told.
+func (x *execution) orphans(namespace, uid string) {
+	ctx, cancel := context.WithTimeout(x.until, readFor)
+	defer cancel()
+	found, err := x.store.core.Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "batch.kubernetes.io/controller-uid=" + uid, Limit: maxNamed})
+	if err != nil {
+		return
+	}
+	for _, pod := range found.Items {
+		if pod.DeletionTimestamp == nil && pod.Status.Phase != v1.PodSucceeded && pod.Status.Phase != v1.PodFailed {
+			x.change(func() {
+				x.hooksOut = append(x.hooksOut, manifests.Object{APIVersion: "v1", Kind: "Pod", Namespace: pod.Namespace, Name: pod.Name}.ID())
+			})
+		}
+	}
 }
 
 // seen says that the end of a hook was seen, so that it does not run any more.

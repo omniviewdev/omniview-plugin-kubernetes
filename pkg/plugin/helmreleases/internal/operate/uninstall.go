@@ -869,7 +869,10 @@ func (x *execution) settleAway(err error) {
 	if why != nil {
 		state, _, _ = toldStop(why)
 	}
-	x.conclude(state, &outcome{code: code, text: text, notReady: x.failure.notReady})
+	if !x.touched() {
+		text = because(told{text: text}, "nothing was deleted")
+	}
+	x.conclude(state, x.grounds(&outcome{code: code, text: text, notReady: x.failure.notReady}))
 }
 
 // leavesClaims names the claims of the sets that are gone. They are read now, because a hook can have deleted some. When
@@ -939,7 +942,7 @@ func (x *execution) wasTaken() {
 	}
 	x.learn()
 	x.end(atResult, failed, "", "The release is another client's now.")
-	x.finish(stopped, "takenOver", "Another client changed the release, so Omniview stopped.")
+	x.conclude(stopped, x.grounds(&outcome{code: "takenOver", text: "Another client changed the release, so Omniview stopped."}))
 }
 
 // goneAll ends an uninstall whose objects are all gone. The record says so before the history goes: when that is
