@@ -37,10 +37,13 @@ func unpromptedSignInOf(user *clientcmdapi.AuthInfo) string {
 	return awsSSOSignInOf(kubeauth.Classify(user.Exec).Profile)
 }
 
-// gkeSignInOf is the sign-in of gcloud, which its plugin reads and never renews by asking. A block that names
+// gkeSignInOf is the sign-in of gcloud, which its plugin reads and, with no terminal, does not ask a person to renew. A block that names
 // anything else of its environment or its arguments could read another, and states nothing.
 func gkeSignInOf(exec *clientcmdapi.ExecConfig) string {
 	switch {
+	// A Google login may then run a program of its own.
+	case os.Getenv("GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES") != "":
+		return ""
 	case len(exec.Env) != 0:
 		return ""
 	case len(exec.Args) == 0:
@@ -71,20 +74,24 @@ func awsSSOSignInOf(profile string) string {
 	if err != nil {
 		return ""
 	}
-	for link := &shared; link != nil; link = link.Source {
+	// The SDK follows source_profile before it looks at what a profile says of single sign-on itself, so only the last
+	// profile of the chain says whose sign-in it is, and every profile of it may run a program.
+	link := &shared
+	for ; link.Source != nil; link = link.Source {
 		if link.CredentialProcess != "" || link.MFASerial != "" {
 			return ""
 		}
-		// Keys that are written stand before what the profile says of single sign-on: nobody signs in for them.
-		if link.Credentials.HasKeys() {
-			return ""
-		}
-		if link.SSOSessionName != "" {
-			return signInDigest("aws-sso-session\x00" + link.SSOSessionName)
-		}
-		if link.SSOStartURL != "" {
-			return signInDigest("aws-sso-url\x00" + link.SSOStartURL)
-		}
+	}
+	// What the SDK takes before single sign-on: nobody signs in for it, or it is not the sign-in the profile names.
+	if link.CredentialProcess != "" || link.MFASerial != "" || link.CredentialSource != "" || link.WebIdentityTokenFile != "" ||
+		link.Credentials.HasKeys() {
+		return ""
+	}
+	if link.SSOSessionName != "" {
+		return signInDigest("aws-sso-session\x00" + link.SSOSessionName)
+	}
+	if link.SSOStartURL != "" {
+		return signInDigest("aws-sso-url\x00" + link.SSOStartURL)
 	}
 	return ""
 }

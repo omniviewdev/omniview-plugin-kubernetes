@@ -30,6 +30,17 @@ credential_process = aws-vault exec work --json
 [profile overprogram]
 role_arn = arn:aws:iam::111122223333:role/ops
 source_profile = program
+[profile owningprogram]
+role_arn = arn:aws:iam::111122223333:role/ops
+source_profile = program
+sso_session = corp
+[profile owningother]
+role_arn = arn:aws:iam::111122223333:role/ops
+source_profile = work
+sso_session = elsewhere
+[sso-session elsewhere]
+sso_start_url = https://elsewhere.awsapps.com/start
+sso_region = us-east-1
 [profile coded]
 role_arn = arn:aws:iam::111122223333:role/ops
 source_profile = work
@@ -55,7 +66,8 @@ func TestASignInIsStatedOnlyWhereNoStartCanAsk(t *testing.T) {
 	assert.NotContains(t, work, "corp")
 	assert.Equal(t, work, unpromptedSignInOf(eksUser("other")), "one session is one sign-in")
 	assert.Equal(t, work, unpromptedSignInOf(eksUser("chained")))
-	for _, profile := range []string{"program", "overprogram", "coded", "keys", "missing"} {
+	assert.Equal(t, work, unpromptedSignInOf(eksUser("owningother")), "the source signs in, not the profile's own session")
+	for _, profile := range []string{"program", "overprogram", "owningprogram", "coded", "keys", "missing"} {
 		assert.Empty(t, unpromptedSignInOf(eksUser(profile)), profile)
 	}
 	assert.Empty(t, unpromptedSignInOf(eksUser("work", "--unknown", "x")), "the CLI itself would run")
@@ -68,6 +80,8 @@ func TestASignInIsStatedOnlyWhereNoStartCanAsk(t *testing.T) {
 	assert.Empty(t, gke("gke-gcloud-auth-plugin", "--something"))
 	assert.Empty(t, gke("/tmp/gke-gcloud-auth-plugin"))
 	assert.Empty(t, unpromptedSignInOf(&clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{Command: "kubelogin", InteractiveMode: clientcmdapi.NeverExecInteractiveMode}}))
+	t.Setenv("GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES", "1")
+	assert.Empty(t, gke("gke-gcloud-auth-plugin"))
 	assert.Empty(t, unpromptedSignInOf(&clientcmdapi.AuthInfo{Token: "static"}))
 	assert.Empty(t, unpromptedSignInOf(&clientcmdapi.AuthInfo{ClientCertificate: "/c"}))
 }
