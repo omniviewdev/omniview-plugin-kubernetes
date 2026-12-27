@@ -192,10 +192,12 @@ func TestACustomResourceThatStaysNotReady(t *testing.T) {
 		"a fetch that has only just failed":        repository(check.OutcomeClear, justFailed, conditionOf("FetchFailed", "True", "GitOperationFailed", fresh)),
 
 		"a release that stays False":                release(custom(old, nil, failing), check.OutcomeFire),
-		"a release retried, between two tries":      release(custom(old, nil, conditions(map[string]any{"failures": int64(1)}, conditionOf("Ready", "False", "RollbackSucceeded", fresh), released, retried)), check.OutcomeFire),
+		"a release retried, between two tries":      release(custom(old, nil, conditions(map[string]any{"failures": int64(2)}, conditionOf("Ready", "False", "RollbackSucceeded", fresh), released, retried)), check.OutcomeFire),
 		"a release retried, while it tries again":   release(custom(old, nil, conditions(map[string]any{"failures": int64(3)}, trying, released)), check.OutcomeFire),
 		"a release that waits for its chart":        release(custom(old, nil, conditions(nil, conditionOf("Ready", "False", "SourceNotReady", fresh))), check.OutcomeClear),
-		"a release that succeeded after its tries":  release(custom(old, nil, conditions(nil, conditionOf("Ready", "True", "UpgradeSucceeded", fresh))), check.OutcomeClear),
+		"a release that failed once, just now":      release(custom(old, nil, conditions(map[string]any{"failures": int64(1)}, trying, released)), check.OutcomeClear),
+		"a release whose one failure stands":        release(custom(old, nil, conditions(map[string]any{"failures": int64(1)}, trying, conditionOf("Released", "False", "InstallFailed", old))), check.OutcomeFire),
+		"a healthy release that still counts tries": release(custom(old, nil, conditions(map[string]any{"failures": int64(3)}, conditionOf("Ready", "True", "UpgradeSucceeded", fresh), released)), check.OutcomeClear),
 		"a release whose values changed, not tried": release(custom(old, nil, conditions(map[string]any{"failures": int64(3)}, earlier)), check.OutcomeClear),
 
 		"a kustomization that stays False":           kustomization(custom(old, nil, failing), check.OutcomeFire),

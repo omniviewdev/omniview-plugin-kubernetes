@@ -50,7 +50,7 @@ func TestDeploymentPausedCheck(t *testing.T) {
 // Every check of the pack against its fixtures. What keeps a Pod from running is listed by its cause, each cause a check of its own, so that a host can put
 // the rows of one cause and owner together; nothing is said of the first moments of a start.
 func TestWorkloadChecks(t *testing.T) {
-	checktest.Run(t, []check.Pack{workloadPack(t)}, "checks")
+	checktest.Run(t, []check.Pack{workloadPack(t), clusterPack(t)}, "checks")
 }
 
 // A host runs a fix only with a dry run of it, and binds its rollback from the pack: both actions are ones that this
@@ -84,7 +84,15 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	require.NoError(t, meta.Load(manifest))
 	require.Contains(t, meta.Capabilities, string(capability.Checks))
 	require.NotNil(t, meta.Checks)
-	require.Equal(t, []string{"checks/workloads.yaml"}, meta.Checks.Packs)
+	require.Equal(t, []string{"checks/workloads.yaml", "checks/cluster.yaml"}, meta.Checks.Packs)
+	for _, path := range meta.Checks.Packs {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		pack, err := check.DecodePack(data)
+		require.NoError(t, err)
+		require.Empty(t, check.Validate(meta.ID, pack), path)
+	}
+	require.Len(t, clusterPack(t).Checks, 8)
 
 	file, err := os.OpenInRoot(".", meta.Checks.Packs[0])
 	require.NoError(t, err)

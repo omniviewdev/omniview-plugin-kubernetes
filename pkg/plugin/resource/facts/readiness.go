@@ -90,7 +90,8 @@ func readiness(rule readyRule, object, metadata map[string]any, facts map[string
 		}
 	case byHelmRelease:
 		if failures, _ := integer(status["failures"]); said != "True" && !stale && failures > 0 {
-			retrying = true
+			// One failure may be a moment's: it is left the five minutes, counted from the time that stands through the next try.
+			retrying = failures > 1
 			if released["status"] == "False" {
 				cause = released
 			} else if said != "False" {

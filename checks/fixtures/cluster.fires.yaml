@@ -1,0 +1,111 @@
+# What each check of the cluster pack says.
+types:
+- type: "k8s:/nodes"
+  displayName: Node
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: nodeNotReady, kind: stringMap, track: none}, {name: nodePressure, kind: stringMap, track: none}]
+- type: "k8s:/persistentvolumeclaims"
+  displayName: PersistentVolumeClaim
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: claimAsked, kind: stringMap, track: none}, {name: status, kind: string, track: latest}]
+- type: "k8s:autoscaling/horizontalpodautoscalers"
+  displayName: HorizontalPodAutoscaler
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: autoscalerStuck, kind: stringMap, track: none}]
+- type: "k8s:/namespaces"
+  displayName: Namespace
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: namespaceDeleting, kind: stringMap, track: none}]
+- type: "k8s:apiregistration.k8s.io/apiservices"
+  displayName: APIService
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: apiserviceUnavailable, kind: stringMap, track: none}]
+- type: "k8s:/services"
+  displayName: Service
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: serviceNoAddress, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: node-silent
+  type: "k8s:/nodes"
+  provider: kubernetes
+  address: {id: node-silent, scope: {}}
+  facts: {"nodeNotReady": {"status": "Unknown", "reason": "NodeStatusUnknown", "since": "2026-11-30T23:00:00Z", "made": "2026-11-01T00:00:00Z"}}
+- id: node-full
+  type: "k8s:/nodes"
+  provider: kubernetes
+  address: {id: node-full, scope: {}}
+  facts: {"nodePressure": {"detail": "The Node is short of disk.", "since": "2026-11-30T23:00:00Z", "made": "2026-11-01T00:00:00Z"}}
+- id: claim-lost
+  type: "k8s:/persistentvolumeclaims"
+  provider: kubernetes
+  address: {id: claim-lost, scope: {namespace: shop}}
+  facts: {"status": "Lost"}
+- id: claim-waits
+  type: "k8s:/persistentvolumeclaims"
+  provider: kubernetes
+  address: {id: claim-waits, scope: {namespace: shop}}
+  facts: {"status": "Pending", "claimAsked": {"since": "2026-11-30T23:48:00Z"}}
+- id: autoscaler-blind
+  type: "k8s:autoscaling/horizontalpodautoscalers"
+  provider: kubernetes
+  address: {id: autoscaler-blind, scope: {namespace: shop}}
+  facts: {"autoscalerStuck": {"reason": "FailedGetResourceMetric", "since": "2026-11-30T23:00:00Z"}}
+- id: namespace-held
+  type: "k8s:/namespaces"
+  provider: kubernetes
+  address: {id: namespace-held, scope: {}}
+  facts: {"namespaceDeleting": {"since": "2026-11-30T23:00:00Z", "held": "objects remain in it"}}
+- id: api-silent
+  type: "k8s:apiregistration.k8s.io/apiservices"
+  provider: kubernetes
+  address: {id: api-silent, scope: {}}
+  facts: {"apiserviceUnavailable": {"reason": "MissingEndpoints", "since": "2026-11-30T23:00:00Z"}}
+- id: service-waits
+  type: "k8s:/services"
+  provider: kubernetes
+  address: {id: service-waits, scope: {namespace: shop}}
+  facts: {"serviceNoAddress": {"since": "2026-11-30T23:00:00Z"}}
+expect:
+- {subject: node-silent, check: kubernetes/node.not-ready, outcome: fire, message: "The Node is not ready (NodeStatusUnknown).", evidence: {"status": "Unknown", "reason": "NodeStatusUnknown"}}
+- {subject: node-full, check: kubernetes/node.pressure, outcome: fire, message: "The Node is short of disk.", evidence: {"detail": "The Node is short of disk."}}
+- {subject: claim-lost, check: kubernetes/claim.lost, outcome: fire, message: "The volume of the claim no longer exists."}
+- {subject: claim-waits, check: kubernetes/claim.no-volume, outcome: fire, message: "No volume has been made for the claim."}
+- {subject: autoscaler-blind, check: kubernetes/autoscaler.cannot-scale, outcome: fire, message: "It cannot scale (FailedGetResourceMetric).", evidence: {"reason": "FailedGetResourceMetric"}}
+- {subject: namespace-held, check: kubernetes/namespace.stuck, outcome: fire, message: "It is still being deleted: objects remain in it.", evidence: {"held": "objects remain in it"}}
+- {subject: api-silent, check: kubernetes/apiservice.unavailable, outcome: fire, message: "It is not available (MissingEndpoints).", evidence: {"reason": "MissingEndpoints"}}
+- {subject: service-waits, check: kubernetes/service.no-address, outcome: fire, message: "No load balancer has given it an address."}
+- {subject: claim-waits, check: kubernetes/claim.lost, outcome: clear}
+- {subject: claim-lost, check: kubernetes/claim.no-volume, outcome: clear}
+- {subject: node-full, check: kubernetes/node.not-ready, outcome: clear}
+- {subject: node-silent, check: kubernetes/node.pressure, outcome: clear}

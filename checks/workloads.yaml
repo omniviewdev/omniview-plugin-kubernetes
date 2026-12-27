@@ -235,7 +235,7 @@ checks:
   - id: kubernetes/flux-helm.not-ready
     version: 1.0.0
     title: A Flux Helm release is not ready
-    description: The Ready condition has been False for five minutes or longer, or Flux is retrying a release that failed. This reads HelmReleases; one that is suspended is left alone.
+    description: The Ready condition has been False for five minutes or longer, or two attempts at a release have failed. This reads HelmReleases; one that is suspended is left alone.
     category: availability
     severity: warning
     maturity: stable

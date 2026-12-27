@@ -21,8 +21,8 @@ const (
 
 var problemFields = func() []resource.FactField {
 	fields := []resource.FactField{
-		{Name: ImagePull, Description: "A container whose image cannot be pulled: container, image, reason and, as since, when the Pod was made."},
-		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when the Pod was made."},
+		{Name: ImagePull, Description: "A container whose image cannot be pulled: container, image, reason and, as since, when its containers stopped being ready."},
+		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when its containers stopped being ready."},
 		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container and, as since, its last end."},
 		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
 		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
@@ -48,6 +48,10 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	found := false
 	put := func(name string, values map[string]string) {
 		for key, value := range values {
+			if key == "since" && value == "" {
+				delete(values, key)
+				continue
+			}
 			values[key] = factText(value)
 		}
 		facts[name], found = resource.StringMapFact(values), true
@@ -70,7 +74,7 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 			// A command that cannot be run is one problem, whether the kubelet is trying it or waiting to: it is not a loop besides.
 			if state["running"] == nil && (reason == "RunContainerError" || text(ended, "reason") == "StartError" || text(stopped, "reason") == "StartError") {
 				if missing(ContainerConfig) {
-					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": "the runtime cannot run its command.", "since": text(metadata, "creationTimestamp")})
+					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": "the runtime cannot run its command.", "since": unreadySince(status)})
 				}
 				continue
 			}
@@ -81,7 +85,7 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 					reason = "ImagePullBackOff"
 				}
 				if missing(ImagePull) {
-					put(ImagePull, map[string]string{"container": text(container, "name"), "image": text(container, "image"), "reason": reason, "since": text(metadata, "creationTimestamp")})
+					put(ImagePull, map[string]string{"container": text(container, "name"), "image": text(container, "image"), "reason": reason, "since": unreadySince(status)})
 				}
 			case "CreateContainerConfigError", "CreateContainerError":
 				if missing(ContainerConfig) {
@@ -90,7 +94,7 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 					if reason != "CreateContainerConfigError" || detail == "" {
 						detail = "the runtime cannot create it."
 					}
-					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": detail, "since": text(metadata, "creationTimestamp")})
+					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": detail, "since": unreadySince(status)})
 				}
 			}
 			restarts, _ := count(container, "restartCount")
