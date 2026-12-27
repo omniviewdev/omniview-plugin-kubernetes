@@ -27,7 +27,7 @@ export type RunAct = Pick<ChangeAct, 'copy' | 'openReleases' | 'recover'> & {
   readonly openNotes: () => void;
   /** Opens what changed between two stored revisions. */
   readonly compare: (from: number, to: number) => void;
-  /** Begins the login again, where that ended. */
+  /** The sign-in that every page of a release has, while its connection needs one. */
   readonly signIn?: (() => void) | undefined;
   /** Reads the run and the release once more. */
   readonly readAgain: () => void;
