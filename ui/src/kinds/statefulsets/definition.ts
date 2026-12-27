@@ -1,6 +1,7 @@
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETION_PATH } from '../leaving';
 import { templateReader } from '../detail/template';
 import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
@@ -47,7 +48,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     filters: resourceFilters<StatefulSetRow>(statefulSetRecord, [
       {
         ...workloadStateFilter,
-        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas', DELETION_PATH],
       },
       {
         id: 'strategy',

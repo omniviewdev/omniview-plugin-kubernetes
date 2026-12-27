@@ -2,7 +2,8 @@ import { useMemo } from 'react';
 
 import { kindsSaid, type KindsSaid } from '../../attention/kinds';
 import { useMissingClass } from '../../attention/useMissingClass';
-import { failingOf, observe, type Observation } from '../../overview/observation';
+import { observe, type Observation } from '../../overview/observation';
+import { useFailingRows } from '../../overview/useFailingRows';
 import type { NamespaceScope } from '../../sidebar/scope';
 import { daemonSetDefinition } from '../daemonsets/definition';
 import type { KindDefinition, KindRow } from '../definition';
@@ -17,7 +18,7 @@ import { daemonSetRule, jobRule, podRule, workloadRule, type Rule } from '../ver
 // What fails in one Namespace by the rules of the Overview's Workloads table: the same lists, read in that namespace, so that the Namespace's page does not say that there are no findings over an object that its list shows as failing.
 
 function useFailing<TRow extends KindRow>(kind: KindDefinition<TRow>, rule: Rule<TRow>, view: KindView<TRow>): Observation {
-  const failing = useMemo(() => failingOf(view.rows, rule), [view.rows, rule]);
+  const failing = useFailingRows(view.rows, rule);
   const { served, loaded, complete, problem } = observe(kind, view, rule, failing);
   const denied = problem?.denied, cause = problem?.cause;
   return useMemo(() => ({ kind, served, loaded, complete, failing, problem: cause === undefined ? undefined : { denied: denied === true, cause, retry: undefined } }), [kind, served, loaded, complete, failing, denied, cause]);

@@ -15,6 +15,7 @@ import { valueText } from '../kinds/detail/testing';
 import { jobDefinition } from '../kinds/jobs/definition';
 import { listPage } from '../kinds/list';
 import { namespaceDefinition } from '../kinds/namespaces/definition';
+import { useNamespaceFailing } from '../kinds/namespaces/useNamespaceFailing';
 import { nodeDefinition } from '../kinds/nodes/definition';
 import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims/definition';
 import { podDefinition } from '../kinds/pods/definition';
@@ -428,6 +429,22 @@ describe('what the page says of a cluster', () => {
     expect(result.current.source.view?.state).toEqual({ role: 'healthy', label: 'Connected' });
     expect(result.current.source.view?.facts).toEqual([{ text: 'EKS' }, { text: 'v1.31.4' }]);
     expect(result.current.source.view?.commands).toBeUndefined();
+  });
+
+  // A deletion warns after five minutes, and nothing in the cluster changes when they pass.
+  it('says that an object fails once its deletion has taken five minutes, with nothing delivered, on both pages', () => {
+    const leaving = { ...deployment('old', 1, 1), metadata: { name: 'old', namespace: 'shop', deletionTimestamp: iso(4 * MINUTE) } };
+    const answers = { [deploymentDefinition.type]: records(deploymentDefinition.type, [leaving]) };
+    const { result } = mount();
+    const namespace = renderHook(() => useNamespaceFailing('kubernetes', 'kind-a', 'shop'));
+    facts();
+    answer(answers);
+    const failing = () => workloads(result.current)?.rows.find((row) => row.id === 'deployments')?.failing;
+    expect([say(failing()?.kind === 'missing' ? undefined : failing()?.text), titles(result.current)?.includes('Deleting'), namespace.result.current.failing.length]).toEqual(['None failing', false, 0]);
+
+    act(() => { vi.advanceTimersByTime(MINUTE + 1000); });
+
+    expect([say(failing()?.kind === 'missing' ? undefined : failing()?.text), titles(result.current)?.includes('Deleting'), namespace.result.current.failing.map((one) => one.word)]).toEqual(['1', true, ['Deleting']]);
   });
 
   it('says what runs in it: a row for each kind with its status, its total and what fails', () => {

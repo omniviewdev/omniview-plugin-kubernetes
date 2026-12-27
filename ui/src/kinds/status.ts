@@ -5,6 +5,8 @@ export type KindStatus = {
   readonly word: string;
   /** Undefined when the table has no role for the word: it is drawn as plain text. */
   readonly role: StatusRole | undefined;
+  /** For `Deleting` (`leaving.ts`): when the object was asked to go. */
+  readonly since?: number | undefined;
 };
 
 // The platform's own words, one role each: the words of the mock's table (MOCK k8s-resource-definitions.js STATES, K61.3) that the kinds of this plugin can say. The table is ONE for

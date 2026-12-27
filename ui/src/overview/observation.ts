@@ -42,9 +42,9 @@ export type Observation = {
  * The objects of `rows` that fail by `rule`, in the order of the rows. It is the one part of reading a kind that costs by the number of its objects (a cluster has thousands of Pods), so the page keeps it between
  * renders and does it again only when the rows change.
  */
-export function failingOf<TRow extends KindRow>(rows: readonly TRow[], rule: Rule<TRow> | undefined): readonly FailingRow[] {
+export function failingOf<TRow extends KindRow>(rows: readonly TRow[], rule: Rule<TRow> | undefined, now = Date.now()): readonly FailingRow[] {
   return rule === undefined ? [] : rows.flatMap((row) => {
-    const verdict = rule(row);
+    const verdict = rule(row, now);
     return verdict === undefined ? [] : [{ word: verdict.word, role: verdict.role, row }];
   });
 }

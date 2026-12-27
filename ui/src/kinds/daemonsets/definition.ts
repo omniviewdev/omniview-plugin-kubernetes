@@ -1,5 +1,6 @@
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
+import { DELETION_PATH } from '../leaving';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { workloadProblem } from '../detail/workloadProblem';
@@ -52,7 +53,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
     filters: resourceFilters<DaemonSetRow>(daemonSetRecord, [
       {
         ...workloadStateFilter,
-        paths: ['/status/desiredNumberScheduled', '/status/numberReady', '/status/numberAvailable', '/status/updatedNumberScheduled'],
+        paths: ['/status/desiredNumberScheduled', '/status/numberReady', '/status/numberAvailable', '/status/updatedNumberScheduled', DELETION_PATH],
       },
       {
         id: 'strategy',

@@ -1,4 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETION_PATH, DELETING_CHOICE, deletingOption } from '../leaving';
 import { ageCell, countCell, namesCell, statusCell, textCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
@@ -34,10 +35,12 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
       { value: 'scaling-active', label: 'Scaling active', visual: { role: 'healthy' } },
       { value: 'limited', label: 'Limited', visual: { role: 'attention' } },
       { value: 'unable-to-scale', label: 'Unable to scale', visual: { role: 'error' } },
+      deletingOption,
     ],
-    paths: ['/status/conditions/*/type', '/status/conditions/*/status'],
+    paths: ['/status/conditions/*/type', '/status/conditions/*/status', DELETION_PATH],
     read: ({ status }) => {
       switch (status?.word) {
+        case DELETING: return DELETING_CHOICE;
         case 'Scaling active': return 'scaling-active';
         case 'Limited': return 'limited';
         case 'Unable to scale': return 'unable-to-scale';

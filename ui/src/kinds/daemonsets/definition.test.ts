@@ -73,7 +73,7 @@ describe('DaemonSet filters', () => {
       partial: { field: 'state', value: 'partial' },
       unavailable: { field: 'state', value: 'unavailable' },
     });
-    expect(state.options.map(({ value }) => value)).toEqual(['available', 'progressing', 'partial', 'unavailable', 'scaled-to-zero']);
+    expect(state.options.map(({ value }) => value)).toEqual(['available', 'progressing', 'partial', 'unavailable', 'scaled-to-zero', 'deleting']);
   });
 
   it('uses the scheduled Pod counts and requires both Desired and Ready, even at zero', () => {

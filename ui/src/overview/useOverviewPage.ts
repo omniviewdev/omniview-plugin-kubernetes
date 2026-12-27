@@ -27,9 +27,10 @@ import { useNamespaceScope } from '../sidebar/useNamespaceScope';
 import { readFacts } from './facts';
 import { datedVersion, forget, keep, leave, loginOf, notAfter, recall, subscribe } from './held';
 import { NOT_READ_YET, overviewModel, type ClusterRow } from './model';
-import { failingOf, observe, type KindWords, type Observation } from './observation';
+import { observe, type KindWords, type Observation } from './observation';
 import { podStatesOf, stateCounts } from './podStates';
 import { pageState } from './state';
+import { useFailingRows } from './useFailingRows';
 import { useForgetWhenStopped } from './useForgetWhenStopped';
 import { overviewView } from './view';
 import { NO_WARNINGS, useRecentWarnings, type Warnings } from './warnings';
@@ -127,7 +128,7 @@ function useObservation<TRow extends KindRow, X>(
   kind: KindWords, view: KindView<TRow>, rule: Rule<TRow> | undefined, { connection, login, unanswered, deaf, waiting }: Of, scope: string, summary: (rows: readonly TRow[]) => X,
 ): Said<X> {
   const { rows } = view;
-  const failing = useMemo(() => failingOf(rows, rule), [rows, rule]);
+  const failing = useFailingRows(rows, rule);
   const extra = useMemo(() => summary(rows), [rows, summary]);
   const observed = observe(kind, view, rule, failing);
   const { loaded } = observed;

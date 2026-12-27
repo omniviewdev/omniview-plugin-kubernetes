@@ -25,4 +25,6 @@ export const {
   },
   (row) => [row.name, row.status?.word],
   true,
+  // It says `Terminating` of its own.
+  true,
 );

@@ -4,6 +4,7 @@ import type { DaemonSetRow } from './daemonsets/row';
 import type { KindRow } from './definition';
 import type { DeploymentRow } from './deployments/row';
 import type { JobRow } from './jobs/row';
+import { leavingStatus, reportOf } from './leaving';
 import type { NodeRow } from './nodes/row';
 import type { PersistentVolumeClaimRow } from './persistentvolumeclaims/row';
 import type { PodRow } from './pods/row';
@@ -21,20 +22,21 @@ export type Severity = Extract<StatusRole, 'error' | 'attention'>;
 /** What a rule says of a row that fails: the word and its role. */
 export type Verdict = { readonly word: string; readonly role: Severity };
 
-/** A kind's rule: whether the row fails. Nothing for a row that does not. */
-export type Rule<TRow extends KindRow> = (row: TRow) => Verdict | undefined;
+/** A kind's rule: whether the row fails, at the instant `now` (a deletion fails when it has taken long). Nothing for a row that does not. */
+export type Rule<TRow extends KindRow> = (row: TRow, now: number) => Verdict | undefined;
 
-/** The word of a row whose role is one of the two that fail. */
-function byRole({ status }: { readonly status: KindStatus | undefined }): Verdict | undefined {
-  return status?.role === 'error' || status?.role === 'attention' ? { word: status.word, role: status.role } : undefined;
+/** The word of a row whose role is one of the two that fail: of what the object reports, and else of a deletion that has taken long. */
+function byRole(row: { readonly status: KindStatus | undefined; readonly reported?: KindStatus | undefined; readonly leaving?: number | undefined }, now: number): Verdict | undefined {
+  const failing = [reportOf(row), row.leaving === undefined ? undefined : leavingStatus(row.leaving, now)].find((status) => status?.role === 'error' || status?.role === 'attention');
+  return failing === undefined ? undefined : { word: failing.word, role: failing.role as Severity };
 }
 
 /**
  * Pods: the status word's role (kubectl's STATUS: CrashLoopBackOff, Error, an image that cannot be pulled), and a Pod that is Running and has containers that are not ready, which the mock calls Not ready (k8s-cluster.js:197):
  * the Pod's `Ready` condition is False when a container is not ready, and the row holds the containers' count, not the condition.
  */
-export const podRule: Rule<PodRow> = (row) => {
-  const failed = byRole(row);
+export const podRule: Rule<PodRow> = (row, now) => {
+  const failed = byRole(row, now);
   if (failed !== undefined) {
     return failed;
   }
@@ -71,6 +73,6 @@ export function problemFilter<TRow extends KindRow>(rule: Rule<TRow>, paths: rea
     kind: 'string',
     suggest: 'observed',
     paths,
-    read: (row: TRow) => rule(row)?.word,
+    read: (row: TRow) => rule(row, Date.now())?.word,
   } as const;
 }

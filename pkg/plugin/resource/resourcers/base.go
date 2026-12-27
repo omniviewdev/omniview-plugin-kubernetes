@@ -353,6 +353,11 @@ func (a *initialAdds) take() map[string]*unstructured.Unstructured {
 	return objects
 }
 
+func leavingLong(u *unstructured.Unstructured) bool {
+	asked, _, _ := unstructured.NestedString(u.Object, "metadata", "deletionTimestamp")
+	return facts.LeavingLong(asked)
+}
+
 func makeSourceHandler(ctx context.Context, queue *sourceQueue) cache.ResourceEventHandlerFuncs {
 	enqueue := func(obj interface{}, kind string) {
 		// Events after cancellation are intentionally dropped: the session is ending.
@@ -391,7 +396,9 @@ func makeSourceHandler(ctx context.Context, queue *sourceQueue) cache.ResourceEv
 					u.GetName() == old.GetName() &&
 					u.GetNamespace() == old.GetNamespace() &&
 					u.GetAPIVersion() == old.GetAPIVersion() &&
-					u.GetKind() == old.GetKind() {
+					u.GetKind() == old.GetKind() &&
+					// Nothing in an object changes when its deletion has taken long: the resync has it read again, and its role turns into a warning.
+					!leavingLong(u) {
 					return
 				}
 			}

@@ -108,7 +108,7 @@ describe('the fixture covers the states the list has to show', () => {
     if (state?.kind !== 'choice') throw new Error('Expected CronJob State filter');
     const counts = Object.fromEntries(state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]));
 
-    expect(counts).toEqual({ active: 2, suspended: 2 });
+    expect(counts).toEqual({ active: 2, suspended: 2, deleting: 0 });
     expect(rows).toHaveLength(4);
   });
 });
