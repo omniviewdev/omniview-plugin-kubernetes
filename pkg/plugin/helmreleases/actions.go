@@ -20,11 +20,12 @@ const (
 	compareAction  = "helm.release.compare"
 	manifestAction = "helm.release.manifest"
 	healthAction   = "helm.releases.health"
+	gapsAction     = "helm.releases.gaps"
 )
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == liveAction || id == choicesAction || id == affectedAction || id == healthAction || id == outsideAction || id == lendAction || id == besideAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == liveAction || id == choicesAction || id == affectedAction || id == healthAction || id == gapsAction || id == outsideAction || id == lendAction || id == besideAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -65,6 +66,11 @@ func readActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
+	}, {
+		ID: gapsAction, Group: "inspection", Order: 220, Label: "Read what a list lacks", Description: "Say which storages of releases are refused or give no answer.",
+		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
 	}}...)
 }
 
@@ -95,6 +101,29 @@ func checkHealth(ctx context.Context, c *Client, target *resource.TypeActionTarg
 		}
 	}
 	return resource.ValueFromNative(map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "releases": items, "missed": denied, "silent": manifests.List(silent)})
+}
+
+// readGaps says what a list of the releases in a scope lacks: the coverage that a window hears of a list has no reason.
+func readGaps(ctx context.Context, c *Client, target *resource.TypeActionTarget) (resource.Value, error) {
+	if target == nil {
+		return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about all releases.")
+	}
+	if err := resource.ValidateScope(target.Scope); err != nil {
+		return resource.Value{}, err
+	}
+	scopes, err := scopesOf(target.Scope)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	gaps, err := c.reader.Gaps(ctx, scopes)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	items := make([]any, len(gaps))
+	for i, gap := range gaps {
+		items[i] = map[string]any{"namespace": gap.Namespace, "resource": gap.Resource, "refused": gap.Refused}
+	}
+	return resource.ValueFromNative(map[string]any{"gaps": items})
 }
 
 // namespaceOf answers the one namespace that a type action names.
@@ -156,6 +185,9 @@ func streamAction(ctx context.Context, c *Client, req resource.ActionRequest, ou
 func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (resource.Value, error) {
 	if req.Action == healthAction {
 		return checkHealth(ctx, c, req.TypeTarget)
+	}
+	if req.Action == gapsAction {
+		return readGaps(ctx, c, req.TypeTarget)
 	}
 	k, err := targetOf(req)
 	if err != nil {

@@ -18,7 +18,7 @@ import (
 const (
 	// A second storage that held nothing is not looked at again for this long. Pages that open together ask once.
 	emptyFor = time.Minute
-	// The first rows wait this long for the second storage and no longer.
+	// Rows that are there wait this long for the second storage and no longer.
 	lookFor = 3 * time.Second
 )
 
@@ -146,6 +146,39 @@ func (s *Stores) each(ctx context.Context, scope Scope, read func(*Reader, conte
 	return together(rows, more), "", nil
 }
 
+// Gap is a storage that does not answer in a namespace, or in all of them where that is empty.
+type Gap struct {
+	Namespace string
+	Resource  string // as Kubernetes names it in a rule
+	Refused   bool   // and not only silent
+}
+
+// Gaps reads the labels of both storages again, and answers what gave none.
+func (s *Stores) Gaps(ctx context.Context, scopes []Scope) ([]Gap, error) {
+	var gaps []Gap
+	for _, scope := range scopes {
+		_, err := s.Reader.Index(ctx, scope)
+		looking, cancel := context.WithTimeout(ctx, lookFor)
+		found, second := s.look(looking, scope)
+		cancel()
+		if found {
+			_, second = s.second.Index(ctx, scope)
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		for _, answer := range []struct {
+			of  *storage
+			err error
+		}{{s.store, err}, {s.second.store, second}} {
+			if answer.err != nil {
+				gaps = append(gaps, Gap{scope.Namespace, answer.of.resource.Resource, apierrors.IsForbidden(answer.err) || errors.Is(answer.err, ErrNotFollowed)})
+			}
+		}
+	}
+	return gaps, nil
+}
+
 // together answers the rows of both storages. One address is one row: that of the first storage, which Helm finds,
 // says what the second one holds under its name.
 func together(rows, more []Row) []Row {
@@ -241,40 +274,22 @@ type View struct {
 // Follow opens, or joins, the watches of some scopes. The caller must Close the View.
 func (s *Stores) Follow(ctx context.Context, scopes []Scope, payloads bool) (*View, error) {
 	v := &View{stores: s}
+	var failed error
 	var looking sync.WaitGroup
-	looking.Go(func() {
-		ctx, cancel := context.WithTimeout(ctx, lookFor)
-		defer cancel()
-		var there []Scope
-		var failed error
-		for _, scope := range scopes {
-			// What another reader of the plugin holds costs nothing to follow.
-			if s.second.shares(scope) {
-				there = append(there, scope)
-				continue
-			}
-			found, err := s.look(ctx, scope)
-			if err != nil {
-				failed = err
-			}
-			if found {
-				there = append(there, scope)
-			}
-		}
-		if len(there) != 0 {
-			var err error
-			if v.second, err = s.second.Follow(ctx, there, payloads); err != nil {
-				failed = err
-			} else if len(v.second.Denied) != 0 {
-				failed = ErrNotFollowed
-			}
-		}
-		if failed != nil {
-			v.missed = s.unseen(failed)
-		}
-	})
+	beside, cutOff := context.WithCancel(ctx)
+	defer cutOff()
+	looking.Go(func() { failed = v.beside(beside, scopes, payloads) })
 	first, err := s.Reader.Follow(ctx, scopes, payloads)
+	if err != nil {
+		cutOff()
+	} else {
+		// What holds the first storage, such as a login, holds the second one too. So its time begins now.
+		defer time.AfterFunc(lookFor, cutOff).Stop()
+	}
 	looking.Wait()
+	if failed != nil {
+		v.missed = s.unseen(failed)
+	}
 	if err != nil {
 		if v.second != nil {
 			v.second.Close()
@@ -283,6 +298,36 @@ func (s *Stores) Follow(ctx context.Context, scopes []Scope, payloads bool) (*Vi
 	}
 	v.first, v.Denied = first, first.Denied
 	return v, nil
+}
+
+// beside looks at the second storage, and follows it where something is stored there.
+func (v *View) beside(ctx context.Context, scopes []Scope, payloads bool) error {
+	s := v.stores
+	var there []Scope
+	var failed error
+	for _, scope := range scopes {
+		// What another reader of the plugin holds costs nothing to follow.
+		if s.second.shares(scope) {
+			there = append(there, scope)
+			continue
+		}
+		found, err := s.look(ctx, scope)
+		if err != nil {
+			failed = err
+		}
+		if found {
+			there = append(there, scope)
+		}
+	}
+	if len(there) != 0 {
+		var err error
+		if v.second, err = s.second.Follow(ctx, there, payloads); err != nil {
+			failed = err
+		} else if len(v.second.Denied) != 0 {
+			failed = ErrNotFollowed
+		}
+	}
+	return failed
 }
 
 func (v *View) Close() {

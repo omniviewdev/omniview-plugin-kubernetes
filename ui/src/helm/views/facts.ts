@@ -426,8 +426,8 @@ export type ReleaseListFacts = {
     readonly listed?: readonly string[] | undefined;
     /** The one namespace that was read instead of all of them, and the permission that all of them need. */
     readonly narrowed?: { readonly to: string; readonly needs: string } | undefined;
-    /** Not every namespace that was asked for has answered, and nobody said which. `silent` are the chosen ones that gave no release. */
-    readonly gaps?: { readonly silent: readonly string[]; readonly needs: string } | undefined;
+    /** Something that was asked for has not answered. What it was is not known at once: the rights that are missing, and what gave no answer. */
+    readonly gaps?: { readonly silent: readonly string[]; readonly needs: readonly string[] } | undefined;
     readonly limited: readonly { readonly name: string; readonly access: 'by-name' | 'denied'; readonly needs: string }[];
   };
 };

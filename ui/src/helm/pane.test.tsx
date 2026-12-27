@@ -192,6 +192,12 @@ describe('what may no longer be known is forgotten, and does not come back when 
   });
 });
 
+it.each(['partial', 'unknown'])('gives no number to an empty answer that is not whole (%s)', coverage => {
+  host.state = { phase: 'ready', coverage };
+  host.data = [];
+  expect(told()[0]).toEqual(['Releases', null, undefined]);
+});
+
 it('reads again when the list says later than the read that the connection is back', () => {
   stands('disconnected', 'Disconnected');
   const { result, rerender } = renderHook(() => helmPane.useTree!(context('pods', ['helm-cluster'])));

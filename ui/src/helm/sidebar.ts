@@ -153,7 +153,8 @@ function toldOf(all: readonly ReleaseRow[] | undefined, whole: boolean, only: re
   const rows = markStuck(only ? all.filter(row => only.includes(row.namespace)) : all, now);
   const expected = rows.filter(row => row.status !== 'Uninstalled'), unread = expected.filter(row => healthOf(row.health).word === 'Unknown').length;
   return {
-    count: whole ? rows.length : { value: rows.length, approximate: true }, wanting: rows.filter(needsLook).sort(byAttention), going: rows.filter(isGoing).sort(byAttention),
+    // None found is no number while something was not looked at.
+    count: whole ? rows.length : rows.length ? { value: rows.length, approximate: true } : null, wanting: rows.filter(needsLook).sort(byAttention), going: rows.filter(isGoing).sort(byAttention),
     unread: unread > 0 && unread === expected.length ? 'all' : unread,
   };
 }
