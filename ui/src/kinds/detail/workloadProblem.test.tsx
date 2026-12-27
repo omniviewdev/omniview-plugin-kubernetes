@@ -242,6 +242,8 @@ describe('a broken workload says why', () => {
     ];
 
     expect(problem(sections(deployment()))!.rows.map(({ word }) => word)).toEqual(['MinimumReplicasUnavailable', 'ProgressDeadlineExceeded']);
+    // The check that finds the same is not listed beside its row.
+    expect(problem(sections(deployment()))).toMatchObject({ covers: ['kubernetes/deployment.rollout-stuck'] });
   });
 
   it('keeps what a quota refused, which no Pod can say', () => {
@@ -250,6 +252,7 @@ describe('a broken workload says why', () => {
     const rows = problem(sections(deployment({ unavailableReplicas: 2, conditions: [unavailable[0], refused] })))!.rows;
 
     expect(rows).toMatchObject([{ word: 'FailedCreate', subject: 'ReplicaFailure', detail: 'exceeded quota: shop, requested: pods=1', note: refused.message }]);
+    expect(problem(sections(deployment({ unavailableReplicas: 2, conditions: [unavailable[0], refused] })))).toMatchObject({ covers: ['kubernetes/deployment.cannot-create-pods'] });
   });
 
   it('holds one place while the Pods are read where a quota has let none be made, the row the refusal then takes', () => {

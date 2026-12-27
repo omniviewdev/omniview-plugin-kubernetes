@@ -164,7 +164,7 @@ func Fields(group, resourceName string) []resource.FactField {
 		fields = append(fields, readyField)
 	}
 	fields = append(fields, statusKinds[key].fields...)
-	fields = append(fields, clusterKinds[key].fields...)
+	fields = append(fields, problemKinds[key].fields...)
 	return append(fields, linkKinds[key].fields...)
 }
 
@@ -202,7 +202,7 @@ type Native struct {
 	// summaries remembers the certificate summaries of a TLS Secret's data (a Secret kind's only): one cache for each connection, as the Native is. Nil for any other kind.
 	summaries *summaryCache
 	status    statusFunc // nil for a kind that declares no status facts
-	// problems derives what the cluster pack reads of the kind; nil for a kind it does not judge.
+	// problems derives what the checks read of a fault of the kind; nil for a kind they do not judge.
 	problems func(object, metadata map[string]any, facts map[string]resource.FactValue)
 	links    linkFunc // nil for a kind whose only link is its controller
 	kinds    *Kinds
@@ -216,7 +216,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	native := &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		secret: key == secrets, revisions: key == deployments, status: statusKinds[key].derive, problems: clusterKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		secret: key == secrets, revisions: key == deployments, status: statusKinds[key].derive, problems: problemKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
 		readiness: readyKinds[group] != nil, ready: readyKinds[group][resourceName],
 	}
 	if native.secret {

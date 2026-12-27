@@ -13,7 +13,7 @@ import type { KindStatus } from '../status';
 import { podDefinition } from '../pods/definition';
 import { authorityIssue, useKindSource } from '../useKindRows';
 
-import { conditionRows, type ConditionInput } from './conditions';
+import { conditionRows, type ConditionInput, notOk, type ConditionRow } from './conditions';
 import { conditionInputs } from './object';
 import { CONDITION_HEADINGS, conditionProblems, latestOf, problemSection, type Problem } from './problemSection';
 
@@ -249,6 +249,18 @@ function rowsToCome(role: KindStatus['role'] | undefined, wanted: number, status
   return Math.min(Math.max(absent, 1), SHOWN) + (absent > SHOWN ? 1 : 0);
 }
 
+/** The check that says of a Deployment or a Job what a condition's row says. */
+const CHECKS: Readonly<Record<string, string>> = {
+  ReplicaFailure: 'kubernetes/deployment.cannot-create-pods',
+  Progressing: 'kubernetes/deployment.rollout-stuck',
+  Failed: 'kubernetes/job.failed',
+};
+
+/** The checks that the rows of the page say: by the conditions it shows, and by the refusal the events told. */
+const coveredChecks = (rows: readonly ConditionRow[], refused: boolean): readonly string[] => [
+  ...new Set([...(refused ? ['kubernetes/deployment.cannot-create-pods'] : []), ...rows.filter(notOk).flatMap(({ type }) => (Object.hasOwn(CHECKS, type) ? [CHECKS[type]] : []))]),
+];
+
 /** The `useSections` of a kind that makes Pods: the table of what is wrong, first on the page. */
 export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadShape): (input: KindSectionsInput) => KindSections {
   return function useWorkloadProblem({ pluginID, shown, resolve }) {
@@ -349,7 +361,7 @@ export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadS
       // A Pod's name is told apart by its end.
       const headings = failing.length > 0 || reading ? { of: reading || problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit', ofWidth: 300 }
         : refused === undefined && !denied ? CONDITION_HEADINGS : { of: 'Object', figure: 'Since' };
-      const section = problemSection(problems, headings);
+      const section = problemSection(problems, headings, undefined, coveredChecks(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions), refused !== undefined));
       return section === undefined ? [] : [section];
     }, [denied, missing, places, answer, events, status, failing, shownPods, namespace, words, kubelet, resolve]);
     const layer = !asking || shown === undefined ? undefined : createElement(

@@ -1,0 +1,140 @@
+{
+ "apiVersion": "v1",
+ "kind": "Node",
+ "metadata": {
+  "annotations": {
+   "node.alpha.kubernetes.io/ttl": "0",
+   "volumes.kubernetes.io/controller-managed-attach-detach": "true"
+  },
+  "creationTimestamp": "2026-12-27T02:24:07Z",
+  "labels": {
+   "beta.kubernetes.io/arch": "arm64",
+   "beta.kubernetes.io/os": "linux",
+   "kubernetes.io/arch": "arm64",
+   "kubernetes.io/hostname": "ksm-real-worker",
+   "kubernetes.io/os": "linux"
+  },
+  "name": "ksm-real-worker",
+  "resourceVersion": "1059",
+  "uid": "0c4d37a1-9f0b-4ef5-ba41-3d0bca00e4f5"
+ },
+ "spec": {
+  "podCIDR": "10.244.1.0/24",
+  "podCIDRs": [
+   "10.244.1.0/24"
+  ],
+  "providerID": "kind://docker/ksm-real/ksm-real-worker"
+ },
+ "status": {
+  "addresses": [
+   {
+    "address": "172.18.0.5",
+    "type": "InternalIP"
+   },
+   {
+    "address": "ksm-real-worker",
+    "type": "Hostname"
+   }
+  ],
+  "allocatable": {
+   "cpu": "18",
+   "ephemeral-storage": "2112646064Ki",
+   "hugepages-1Gi": "0",
+   "hugepages-2Mi": "0",
+   "hugepages-32Mi": "0",
+   "hugepages-64Ki": "0",
+   "memory": "32808748Ki",
+   "pods": "110"
+  },
+  "capacity": {
+   "cpu": "18",
+   "ephemeral-storage": "2112646064Ki",
+   "hugepages-1Gi": "0",
+   "hugepages-2Mi": "0",
+   "hugepages-32Mi": "0",
+   "hugepages-64Ki": "0",
+   "memory": "32808748Ki",
+   "pods": "110"
+  },
+  "conditions": [
+   {
+    "lastHeartbeatTime": "2026-12-27T02:26:00Z",
+    "lastTransitionTime": "2026-12-27T02:24:07Z",
+    "message": "kubelet has sufficient memory available",
+    "reason": "KubeletHasSufficientMemory",
+    "status": "False",
+    "type": "MemoryPressure"
+   },
+   {
+    "lastHeartbeatTime": "2026-12-27T02:26:00Z",
+    "lastTransitionTime": "2026-12-27T02:24:07Z",
+    "message": "kubelet has no disk pressure",
+    "reason": "KubeletHasNoDiskPressure",
+    "status": "False",
+    "type": "DiskPressure"
+   },
+   {
+    "lastHeartbeatTime": "2026-12-27T02:26:00Z",
+    "lastTransitionTime": "2026-12-27T02:24:07Z",
+    "message": "kubelet has sufficient PID available",
+    "reason": "KubeletHasSufficientPID",
+    "status": "False",
+    "type": "PIDPressure"
+   },
+   {
+    "lastHeartbeatTime": "2026-12-27T02:26:00Z",
+    "lastTransitionTime": "2026-12-27T02:24:25Z",
+    "message": "kubelet is posting ready status",
+    "reason": "KubeletReady",
+    "status": "True",
+    "type": "Ready"
+   }
+  ],
+  "daemonEndpoints": {
+   "kubeletEndpoint": {
+    "Port": 10250
+   }
+  },
+  "features": {
+   "supplementalGroupsPolicy": true
+  },
+  "nodeInfo": {
+   "architecture": "arm64",
+   "bootID": "8fde41b7-d9d7-4f05-98cc-a37938115839",
+   "containerRuntimeVersion": "containerd://2.1.3",
+   "kernelVersion": "7.0.14-linuxkit",
+   "kubeProxyVersion": "",
+   "kubeletVersion": "v1.34.0",
+   "machineID": "e60cdf5c7bd64d99a89e60cce9db091f",
+   "operatingSystem": "linux",
+   "osImage": "Debian GNU/Linux 12 (bookworm)",
+   "swap": {
+    "capacity": 1073737728
+   },
+   "systemUUID": "e60cdf5c7bd64d99a89e60cce9db091f"
+  },
+  "runtimeHandlers": [
+   {
+    "features": {
+     "recursiveReadOnlyMounts": true,
+     "userNamespaces": true
+    },
+    "name": "runc"
+   },
+   {
+    "features": {
+     "recursiveReadOnlyMounts": true,
+     "userNamespaces": true
+    },
+    "name": ""
+   },
+   {
+    "features": {
+     "recursiveReadOnlyMounts": true,
+     "userNamespaces": true
+    },
+    "name": "test-handler"
+   }
+  ]
+ }
+}

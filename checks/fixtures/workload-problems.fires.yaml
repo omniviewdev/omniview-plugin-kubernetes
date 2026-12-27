@@ -1,0 +1,91 @@
+# What each check of the workloads that Pods do not explain says.
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: stuckCreating, kind: stringMap, track: none}, {name: stuckTerminating, kind: stringMap, track: none}, {name: failedPod, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: rollout, kind: stringMap, track: none}]
+- type: "k8s:batch/jobs"
+  displayName: Job
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: outcome, kind: stringMap, track: none}]
+- type: "k8s:batch/cronjobs"
+  displayName: CronJob
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: lastRun, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: unmade
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: unmade, scope: {namespace: shop}}
+  facts: {"stuckCreating": {"container": "app", "since": "2026-11-30T23:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: lingering
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: lingering, scope: {namespace: shop}}
+  facts: {"stuckTerminating": {"finalizers": "example.com/hold", "since": "2026-11-30T23:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: evicted
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: evicted, scope: {namespace: shop}}
+  facts: {"failedPod": {"reason": "Evicted", "since": "2026-11-30T23:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: refused
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: refused, scope: {namespace: shop}}
+  facts: {"rollout": {"cannotCreate": "true", "cannotCreateSince": "2026-11-30T23:00:00Z", "refusal": "exceeded quota: pods", "stuck": "false"}}
+- id: late
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: late, scope: {namespace: shop}}
+  facts: {"rollout": {"cannotCreate": "false", "stuck": "true"}}
+- id: gave-up
+  type: "k8s:batch/jobs"
+  provider: kubernetes
+  address: {id: gave-up, scope: {namespace: shop}}
+  facts: {"outcome": {"reason": "BackoffLimitExceeded", "since": "2026-11-30T23:00:00Z"}}
+- id: unsuccessful
+  type: "k8s:batch/cronjobs"
+  provider: kubernetes
+  address: {id: unsuccessful, scope: {namespace: shop}}
+  facts: {"lastRun": {"since": "2026-11-30T23:00:00Z"}}
+expect:
+- {subject: unmade, check: kubernetes/pod.stuck-creating, outcome: fire, message: "Its containers are still being made.", evidence: {"container": "app", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: unmade, check: kubernetes/pod.stuck-terminating, outcome: clear}
+- {subject: unmade, check: kubernetes/pod.failed, outcome: clear}
+- {subject: lingering, check: kubernetes/pod.stuck-creating, outcome: clear}
+- {subject: lingering, check: kubernetes/pod.stuck-terminating, outcome: fire, message: "It is still there (finalizers: example.com/hold).", evidence: {"finalizers": "example.com/hold", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: lingering, check: kubernetes/pod.failed, outcome: clear}
+- {subject: evicted, check: kubernetes/pod.stuck-creating, outcome: clear}
+- {subject: evicted, check: kubernetes/pod.stuck-terminating, outcome: clear}
+- {subject: evicted, check: kubernetes/pod.failed, outcome: fire, message: "The Pod failed (Evicted).", evidence: {"reason": "Evicted", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: refused, check: kubernetes/deployment.cannot-create-pods, outcome: fire, message: "New Pods are refused: exceeded quota: pods", evidence: {"refusal": "exceeded quota: pods"}}
+- {subject: refused, check: kubernetes/deployment.rollout-stuck, outcome: clear}
+- {subject: late, check: kubernetes/deployment.cannot-create-pods, outcome: clear}
+- {subject: late, check: kubernetes/deployment.rollout-stuck, outcome: fire, message: "The new version is past its deadline."}
+- {subject: gave-up, check: kubernetes/job.failed, outcome: fire, message: "It gave up (BackoffLimitExceeded).", evidence: {"reason": "BackoffLimitExceeded"}}
+- {subject: unsuccessful, check: kubernetes/cronjob.failing, outcome: fire, message: "Its runs since the last success have not succeeded."}

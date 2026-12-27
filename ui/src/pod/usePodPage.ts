@@ -32,6 +32,7 @@ import { usePodForward } from './forward/command';
 import { podLogsCommand } from './logs/command';
 import { useCrashWords } from './logs/lastLines';
 import { useMakingProblem } from './overview/making';
+import { coveredChecks } from './overview/problems';
 import { useProbeWords } from './overview/probes';
 import { usePodProblems } from './overview/usePodProblems';
 import { podOverview } from './overview/model';
@@ -221,7 +222,7 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
             making === undefined ? words ?? [] : [making],
             { of: 'Container', figure: 'Last exit' },
             logsOf === undefined || logsOf.disabledReason !== undefined ? undefined : { label: 'Logs', onSelect: logsOf.onSelect },
-            found?.covers,
+            coveredChecks(found, making),
           ),
           ...(containers === undefined ? {} : { containers }),
           ...(placement === undefined ? {} : { placement }),

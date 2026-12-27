@@ -132,7 +132,8 @@ export function podProblems(pod: PodDetail, now = Date.now()): PodProblems {
   const over = phase === 'Pending' || phase === 'Succeeded' || phase === 'Failed';
   const none = containerStatuses.length > 0 && containerStatuses.every(({ name = '', state }) => down.has(name) || state?.running === undefined);
   const problems = [...whole, ...found.map(({ problem }) => problem)];
-  const covers = [...new Set(problems.flatMap(({ word }) => (Object.hasOwn(CHECKS, word) ? CHECKS[word] : [])))];
+  const failed = phase === 'Failed' && problems.length > 0 ? ['kubernetes/pod.failed'] : [];
+  const covers = [...new Set([...failed, ...problems.flatMap(({ word }) => (Object.hasOwn(CHECKS, word) ? CHECKS[word] : []))])];
   const creating = problems.length === 0 && phase === 'Pending' && pod.metadata.creationTimestamp !== undefined
     ? [...initContainerStatuses, ...containerStatuses].find(({ state }) => ORDINARY.has(state?.waiting?.reason ?? ''))
     : undefined;
@@ -146,6 +147,10 @@ export function podProblems(pod: PodDetail, now = Date.now()): PodProblems {
     ...(moments.length === 0 ? {} : { due: Math.min(...moments) }),
   };
 }
+
+/** The checks that the page's problems say: of a container that is being made only where the cluster's events said why, which is what the page then shows. */
+export const coveredChecks = (found: PodProblems | undefined, making: Problem | undefined): readonly string[] | undefined =>
+  making === undefined ? found?.covers : [...(found?.covers ?? []), 'kubernetes/pod.stuck-creating'];
 
 /** The problems as of now, and no earlier than a moment that was waited for, which a timer may reach a little early by the clock. */
 export const problemsNow = (pod: PodDetail, waited: number): PodProblems => podProblems(pod, Math.max(waited, Date.now()));
