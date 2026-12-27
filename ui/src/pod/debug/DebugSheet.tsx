@@ -2,7 +2,6 @@ import { useDraft } from '@omniviewdev/runtime/ui/v2';
 import { Field, FormActions, Notice, Select, Sheet, Stack, Text, TextInput, type FieldMessage } from '@omniviewdev/kit';
 import { useEffect, useEffectEvent, useState } from 'react';
 
-
 // The form of a debug container: an image, with the default the old UI had, and the running container to inspect. It says that the container stays in the Pod, and, before the start, what the person may not do.
 
 /** Whether the cluster lets the person add a debug container to the Pod, and open a shell in it. */
@@ -22,6 +21,8 @@ const MODES: ReadonlyArray<{ readonly value: DebugMode; readonly label: string }
 const ROOT_GIVES = 'Root in this Pod: full control of the target’s files, processes and secrets, and of every container that shares its processes; can capture traffic.';
 
 export type DebugSheetProps = {
+  /** The Pod's: two of one name in two namespaces are two things. */
+  readonly namespace: string;
   readonly pod: string;
   /** The container the press was about: the first choice. */
   readonly target: string;
@@ -54,9 +55,9 @@ const heldIn = (kept: unknown): Held | undefined => {
   return 'target' in kept && typeof kept.target === 'string' ? { ...image, target: kept.target } : image;
 };
 
-export function DebugSheet({ pod, target, targets, access, noRoot, blocked, onStart, onClose }: DebugSheetProps) {
+export function DebugSheet({ namespace, pod, target, targets, access, noRoot, blocked, onStart, onClose }: DebugSheetProps) {
   // One draft for the container that the sheet was opened for: the image, and another container that was chosen to look into. The access is chosen anew each time.
-  const [held, hold, forget] = useDraft<Held>('Debug', NOTHING, { of: target === '' ? pod : `${target} in ${pod}`, parse: heldIn });
+  const [held, hold, forget] = useDraft<Held>('Debug', NOTHING, { of: target === '' ? `${namespace}/${pod}` : `${target} in ${namespace}/${pod}`, parse: heldIn });
   const image = held.image ?? DEFAULT_DEBUG_IMAGE, chosen = held.target ?? target;
   const setImage = (next: string) => { hold(({ image: _, ...rest }) => (next === DEFAULT_DEBUG_IMAGE ? rest : { ...rest, image: next })); };
   const setChosen = (next: string) => { hold(({ target: _, ...rest }) => (next === target ? rest : { ...rest, target: next })); };

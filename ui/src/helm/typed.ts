@@ -1,6 +1,7 @@
 import { useDraft } from '@omniviewdev/runtime/ui/v2';
 import { useState } from 'react';
 
+import type { Draft } from './drafts';
 import type { Choice } from './views/choice';
 import type { ReleaseName } from './views/facts';
 import { strategies, type Strategy } from './views/operations';
@@ -10,7 +11,7 @@ export type Typed = {
   readonly text?: string | undefined;
   readonly name?: string | undefined;
   readonly namespace?: string | undefined;
-  /** These two go with what is typed, and are no draft of their own. */
+  /** These two go with what is typed, and are no draft of their own: those that were chosen here, and for a run that is planned again those of the run, which a new load of the plugin no longer has. */
   readonly picked?: Partial<Choice> | undefined;
   readonly strategy?: Strategy | undefined;
 };
@@ -62,16 +63,17 @@ export type TypedDraft = {
   readonly forget: () => void;
 };
 
-/** The draft of a page's wizard. `begunWith` is the text that the page opens with, for a run that is planned again. */
-export function useTyped(noun: 'upgrade' | 'install', begunWith = ''): TypedDraft {
+/** The draft of a page's wizard. `run`: what a run that is planned again was started with, which the page opens with. */
+export function useTyped(noun: 'upgrade' | 'install', run?: Draft): TypedDraft {
   const [held, hold, forget] = useDraft<Typed>(noun === 'install' ? 'Install' : 'Upgrade', NOTHING, { parse: typedIn });
   const [picked, setPicked] = useState<Partial<Choice>>(() => held.picked ?? {});
   const [strategy, setStrategy] = useState(() => held.strategy);
-  const [opening, setOpening] = useState(begunWith);
-  const keep = (change: Typed) => { hold((last) => withTyped(last, change, picked, strategy)); };
+  const [opening, setOpening] = useState(run?.text ?? '');
+  const beside = (next: Partial<Choice>, chosen: Strategy | undefined) => [{ ...run?.choice, ...next }, chosen ?? run?.strategy] as const;
+  const keep = (change: Typed) => { hold((last) => withTyped(last, change, ...beside(picked, strategy))); };
   // A choice changes the draft only where something typed goes with it.
   const choose = (next: Partial<Choice>, chosen: Strategy | undefined) => {
-    hold((last) => (Object.keys(last).length === 0 ? last : withTyped(last, {}, next, chosen)));
+    hold((last) => (Object.keys(last).length === 0 ? last : withTyped(last, {}, ...beside(next, chosen))));
   };
 
   return {

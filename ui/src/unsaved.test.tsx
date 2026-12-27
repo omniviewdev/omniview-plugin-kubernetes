@@ -65,16 +65,16 @@ it('has the host keep a local port that was typed for a forward, until it is emp
 });
 
 it('has the host keep an image that was typed for a debug container, until the person cancels', () => {
-  render(<DebugSheet pod="web" target="app" targets={['app']} access={async () => undefined} noRoot={undefined} blocked={undefined} onStart={() => undefined} onClose={() => undefined} />);
+  render(<DebugSheet namespace="shop" pod="web" target="app" targets={['app']} access={async () => undefined} noRoot={undefined} blocked={undefined} onStart={() => undefined} onClose={() => undefined} />);
   expect(told.form).toBeUndefined();
   type('Image', 'alpine:3');
-  expect(told.form).toBe('Debug of app in web');
+  expect(told.form).toBe('Debug of app in shop/web');
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(told.form).toBeUndefined();
 });
 
 it('opens a debug sheet again with the image that was typed for that container, and not for another', () => {
-  const sheet = (target: string) => <DebugSheet pod="web" target={target} targets={['app', 'side']} access={async () => undefined} noRoot={undefined} blocked={undefined} onStart={() => undefined} onClose={() => undefined} />;
+  const sheet = (target: string) => <DebugSheet namespace="shop" pod="web" target={target} targets={['app', 'side']} access={async () => undefined} noRoot={undefined} blocked={undefined} onStart={() => undefined} onClose={() => undefined} />;
   render(sheet('app'));
   type('Image', 'alpine:3');
   cleanup();

@@ -36,7 +36,7 @@ export function Upgrade(props: ReleaseProps) {
   const { connection: where } = props.context.route, anew = !params.again;
   const [draft] = useState(() => anew ? undefined : draftOf(where, release));
   useEffect(() => { if (anew) dropDraft(where, release); }, [anew, where, release]);
-  const typed = useTyped('upgrade', draft?.text), { picked, pick } = typed, strategy = typed.strategy ?? draft?.strategy ?? 'resetThenReuse';
+  const typed = useTyped('upgrade', draft), { picked, pick } = typed, strategy = typed.strategy ?? draft?.strategy ?? 'resetThenReuse';
   const base = facts && baseOf(facts), never = facts && cannotUpgrade(facts.head);
   const choice = withPicked(draft?.choice ?? { ...nothingChosen, source: 'release', chart: base?.chart ?? '', ...chartIn(params) }, picked);
   const sources = useSources(plugin, choice.source === 'repository' ? id : undefined, choice);
