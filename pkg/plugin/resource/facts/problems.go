@@ -16,6 +16,7 @@ const (
 	CrashLoop       = "crashLoop"
 	OOMKilled       = "oomKilled"
 	Unschedulable   = "unschedulable"
+	NotReady        = "notReady"
 )
 
 var problemFields = func() []resource.FactField {
@@ -25,6 +26,7 @@ var problemFields = func() []resource.FactField {
 		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container and, as since, its last end."},
 		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
 		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
+		{Name: NotReady, Description: "A running Pod that is not ready while none of its containers is stopped or still starting: detail and, as since, since when."},
 		{Name: OwnerKind, Description: "Kind of what a Pod with a problem is of: its controller, or the Deployment or Rollout above its ReplicaSet."},
 		{Name: OwnerName, Description: "Name of what a Pod with a problem is of."},
 	}
@@ -122,9 +124,66 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 		}
 		break
 	}
+	if status["phase"] == "Running" {
+		if detail, since := notReady(status); since != "" {
+			put(NotReady, map[string]string{"detail": detail, "since": since})
+		}
+	}
 	if found {
 		podOwner(metadata, facts)
 	}
+}
+
+// notReady is what keeps a running Pod from being ready where nothing else says it, and since when: the latest of the Ready condition's change and of the start of
+// a running container, so that the time its init containers took is not counted. It says nothing of a Pod that is starting (a container whose startup probe has
+// not passed) or finishing, or of one with a container that is not running, which has causes and checks of its own.
+func notReady(status map[string]any) (detail, since string) {
+	conditions, _ := status["conditions"].([]any)
+	for _, value := range conditions {
+		if condition, _ := value.(map[string]any); condition["type"] == "Ready" && condition["status"] == "False" {
+			since = text(condition, "lastTransitionTime")
+			break
+		}
+	}
+	if since == "" {
+		return "", ""
+	}
+	seen := false
+	// An init container that runs in a running Pod is one that stays beside the others.
+	for _, field := range [...]string{"initContainerStatuses", "containerStatuses"} {
+		statuses, _ := status[field].([]any)
+		if len(statuses) > maxContainers {
+			return "", ""
+		}
+		for _, value := range statuses {
+			container, _ := value.(map[string]any)
+			state, _ := container["state"].(map[string]any)
+			running, ok := state["running"].(map[string]any)
+			if !ok {
+				// An init container that has run to its end is done with.
+				if field == "initContainerStatuses" && container["ready"] == true {
+					continue
+				}
+				return "", ""
+			}
+			if container["started"] == false {
+				return "", ""
+			}
+			// The API writes every time in one form, so the later one is the greater text.
+			since = max(since, text(running, "startedAt"))
+			seen = true
+			if detail == "" && container["ready"] != true {
+				detail = "Container " + text(container, "name") + " is not ready."
+			}
+		}
+	}
+	if !seen {
+		return "", ""
+	}
+	if detail == "" {
+		detail = "The Pod is not ready."
+	}
+	return factText(detail), since
 }
 
 func text(object map[string]any, key string) string {

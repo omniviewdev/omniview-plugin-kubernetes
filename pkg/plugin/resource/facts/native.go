@@ -160,6 +160,9 @@ func Fields(group, resourceName string) []resource.FactField {
 	case key == secrets:
 		fields = append(fields, secretFields...)
 	}
+	if readyKinds[group] != nil {
+		fields = append(fields, readyField)
+	}
 	fields = append(fields, statusKinds[key].fields...)
 	return append(fields, linkKinds[key].fields...)
 }
@@ -192,6 +195,8 @@ type Native struct {
 	secret      bool
 	// revisions says that the kind keeps the tag and digest of its images.
 	revisions bool
+	// readiness says that a check reads the Ready condition of the group's objects, and judged that it reads this kind's.
+	readiness, judged bool
 	// summaries remembers the certificate summaries of a TLS Secret's data (a Secret kind's only): one cache for each connection, as the Native is. Nil for any other kind.
 	summaries *summaryCache
 	status    statusFunc // nil for a kind that declares no status facts
@@ -208,6 +213,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
 		secret: key == secrets, revisions: key == deployments, status: statusKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		readiness: readyKinds[group] != nil, judged: readyKinds[group][resourceName],
 	}
 	if native.secret {
 		native.summaries = newSummaryCache()
@@ -312,6 +318,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	}
 	if n.status != nil {
 		n.status(object.Object, facts)
+	}
+	if n.readiness {
+		readiness(n.judged, object.Object, metadata, facts)
 	}
 }
 

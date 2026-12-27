@@ -1,0 +1,79 @@
+types:
+- type: "k8s:cert-manager.io/certificates"
+  displayName: Certificate
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:external-secrets.io/externalsecrets"
+  displayName: ExternalSecret
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  displayName: HelmRelease
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  displayName: Kustomization
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  displayName: GitRepository
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: cert-manager-failed
+  type: "k8s:cert-manager.io/certificates"
+  provider: kubernetes
+  address: {id: cert-manager-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:50:00Z", "reason": "SecretSyncedError"}}
+- id: external-secrets-failed
+  type: "k8s:external-secrets.io/externalsecrets"
+  provider: kubernetes
+  address: {id: external-secrets-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:50:00Z", "reason": "SecretSyncedError"}}
+- id: flux-helm-failed
+  type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  provider: kubernetes
+  address: {id: flux-helm-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:50:00Z", "reason": "SecretSyncedError"}}
+- id: flux-kustomize-failed
+  type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  provider: kubernetes
+  address: {id: flux-kustomize-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:50:00Z", "reason": "SecretSyncedError"}}
+- id: flux-source-failed
+  type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  provider: kubernetes
+  address: {id: flux-source-failed, scope: {namespace: shop}}
+  facts: {"readyCondition": {"status": "False", "since": "2026-11-30T23:50:00Z", "reason": "SecretSyncedError"}}
+expect:
+- {subject: cert-manager-failed, check: kubernetes/cert-manager.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: external-secrets-failed, check: kubernetes/external-secrets.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: flux-helm-failed, check: kubernetes/flux-helm.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: flux-kustomize-failed, check: kubernetes/flux-kustomize.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: flux-source-failed, check: kubernetes/flux-source.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
