@@ -25,6 +25,8 @@ const (
 
 var (
 	nativeCreatedField = resourcev2.FieldPath{"metadata", "creationTimestamp"}
+	// Where an object says when it was asked to go.
+	nativeLeavingField = resourcev2.FieldPath{"metadata", "deletionTimestamp"}
 	nativePhaseField   = resourcev2.FieldPath{"status", "phase"}
 	// The paths the server owns: a person never writes them, and a diff of an edit leaves them out. A status is one of them only
 	// where a subresource of its own writes it.
@@ -76,6 +78,8 @@ func nativeBasePresentation(binding nativeType) *resourcev2.TypePresentation {
 	}
 	if !nativeBuiltinGroup(binding.GVR.Group) {
 		presentation.Group = nativeCustomResourcesGroup
+		// The host draws a custom resource's pages, and says Deleting over its conditions while this holds a time.
+		presentation.LeavingField = nativeLeavingField
 	}
 	return presentation
 }
@@ -294,6 +298,7 @@ func nativeCostOf(p *resourcev2.TypePresentation) nativePresentationCost {
 	cost := nativePresentationCost{nodes: 1, fields: nativeMessageMembers, bytes: len(p.Group) + nativeMessageBytes}
 	cost.path(p.CreatedField)
 	cost.path(p.StatusField)
+	cost.path(p.LeavingField)
 	for _, path := range p.ReadOnlyPaths {
 		cost.path(path)
 	}
