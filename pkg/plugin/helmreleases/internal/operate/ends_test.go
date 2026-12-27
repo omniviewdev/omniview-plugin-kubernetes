@@ -3,6 +3,7 @@ package operate
 import (
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -144,6 +145,33 @@ func TestThePodOfADeletedHookCanStillRun(t *testing.T) {
 				_, _ = l.Rollback(t.Context(), l.api, shop, given)
 				out := outcomeOf(l.seen())
 				expect(t, []any{out["code"], out["stillRunning"]}, []any{"hookGone", want})
+			})
+		})
+	}
+}
+
+func TestAnUninstallWhoseLoginEndedSaysSo(t *testing.T) {
+	for name, fails := range map[string]func(*http.Request) bool{
+		"before it looks at an object": func(*http.Request) bool { return true },
+		"before it deletes it":         func(r *http.Request) bool { return !reads(r) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := newAwayLab(t, removing(release.HookPreDelete))
+				plan := l.plansAway(awayOptions())
+				l.whileHook("Complete", func() {})
+				var ended atomic.Bool
+				l.loggedOut = func(r *http.Request) bool { return ended.Load() && fails(r) }
+				next := l.on
+				l.on = func(w http.ResponseWriter, r *http.Request, c call) bool {
+					if c.verb == "delete" && c.resource == "configmaps" && !c.dry {
+						ended.Store(true) // This one is still answered.
+					}
+					return next(w, r, c)
+				}
+				run := l.goesAway(plan)
+				out := outcomeOf(run)
+				expect(t, []any{run["state"], out["code"], out["text"]}, []any{failed, "clusterLost", "The login ended: ConfigMap/b. The result could not be stored."})
 			})
 		})
 	}

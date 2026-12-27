@@ -861,6 +861,7 @@ func (x *execution) settleAway(err error) {
 	} else {
 		x.last.Info = x.was
 	}
+	x.failure.code, x.failure.text = code, text
 	if !x.stores() {
 		return
 	}
@@ -931,7 +932,7 @@ func (x *execution) stores() bool {
 		x.finish(unknown, "recordUnknown", "Every object is gone, but the cluster did not confirm the record.")
 		return false
 	}
-	x.finish(failed, "clusterLost", "The uninstall did not end, and its result could not be stored.")
+	x.finish(failed, "clusterLost", x.failure.text+" The result could not be stored.")
 	return false
 }
 
