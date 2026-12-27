@@ -20,8 +20,8 @@ const REQUEST_TYPE = 'k8s:cert-manager.io/certificaterequests';
 /** The kinds of issuer whose type is known from the reference: cert-manager's own. Another group's issuer is named and not linked. */
 const ISSUERS: Readonly<Record<string, string>> = { Issuer: 'k8s:cert-manager.io/issuers', ClusterIssuer: 'k8s:cert-manager.io/clusterissuers' };
 const MAX_NODES = 250;
-/** The longest wait a timer takes. */
-const LONGEST_WAIT = 2 ** 31 - 1;
+/** The longest the page waits before it looks at the clock again: a timer does not count the time a computer sleeps. */
+const LONGEST_WAIT = 60_000;
 const collator = new Intl.Collator('en', { numeric: true });
 
 type Neighbourhood = GraphAnswers['neighbourhood'];

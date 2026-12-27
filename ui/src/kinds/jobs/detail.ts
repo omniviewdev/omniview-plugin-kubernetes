@@ -5,9 +5,9 @@ import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { conditionInputs, controllerOf, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
-import { facts, momentFact, overviewModel, refFact, runningFact, textFact, type KindOverview } from '../detail/overview';
-import { helmReleaseFact } from '../detail/provenance';
+import { conditionInputs, detailMeta, templateSpecOf, type DetailMeta } from '../detail/object';
+import { facts, momentFact, overviewModel, runningFact, textFact, type KindOverview } from '../detail/overview';
+import { helmReleaseFact, controllerFact } from '../detail/provenance';
 import { count, isObject, type Json } from '../object';
 
 import { completionsText, jobRow, type JobRow } from './row';
@@ -66,7 +66,6 @@ export const jobOverview = overviewModel((host, resolve): KindOverview => {
   const row = jobRow(host);
   const detail = jobDetail(host);
   const { metadata, spec, conditions } = detail;
-  const owner = controllerOf(metadata.ownerReferences);
   const { startedAt, createdAt } = row;
   const late = startedAt !== undefined && (createdAt === undefined || startedAt - createdAt >= STARTED_AFTER_MS);
   return {
@@ -77,7 +76,7 @@ export const jobOverview = overviewModel((host, resolve): KindOverview => {
       textFact('completions', 'Completions', row.completions === undefined ? undefined : completionsText(row.completions)),
       textFact('parallelism', 'Parallelism', spec.parallelism === undefined ? undefined : String(spec.parallelism)),
       textFact('backoff', 'Backoff limit', spec.backoffLimit === undefined ? undefined : String(spec.backoffLimit)),
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }, { resolve }),
+      controllerFact(metadata, resolve),
       momentFact('started', 'Started', late ? startedAt : undefined),
       runningFact('duration', 'Duration', row.status?.word === 'Running' ? startedAt : undefined),
       textFact('duration', 'Duration', tookOf(row)),
