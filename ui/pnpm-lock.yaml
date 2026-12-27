@@ -190,7 +190,7 @@ importers:
         version: 5.28.8(@typescript/typescript6@6.0.2)(eslint@10.13.0)
       '@omniviewdev/vite-plugin':
         specifier: 0.36.1-feature-ui-next.1508.1
-        version: 0.36.1-feature-ui-next.1508.1(@omniviewdev/kit@0.36.1-feature-ui-next.1508.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))
+        version: 0.36.1-feature-ui-next.1508.1(@omniviewdev/kit@0.36.1-feature-ui-next.1508.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.8(yaml@2.9.1))
       '@stylistic/eslint-plugin':
         specifier: 5.10.0
         version: 5.10.0(eslint@10.13.0)
@@ -202,7 +202,7 @@ importers:
         version: 10.4.2
       '@testing-library/jest-dom':
         specifier: 7.0.1
-        version: 7.0.1(@testing-library/dom@10.4.2)(vitest@5.1.2(jsdom@31.3.0)(vite@7.3.7(yaml@2.9.1)))
+        version: 7.0.1(@testing-library/dom@10.4.2)(vitest@5.1.2(jsdom@31.3.0)(vite@7.3.8(yaml@2.9.1)))
       '@testing-library/react':
         specifier: 16.3.3
         version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -217,7 +217,7 @@ importers:
         version: typescript@7.0.2
       '@vitejs/plugin-react':
         specifier: 5.2.0
-        version: 5.2.0(vite@7.3.7(yaml@2.9.1))
+        version: 5.2.0(vite@7.3.8(yaml@2.9.1))
       babel-plugin-react-compiler:
         specifier: 1.0.0
         version: 1.0.0
@@ -267,11 +267,11 @@ importers:
         specifier: 8.72.1
         version: 8.72.1(@typescript/typescript6@6.0.2)(eslint@10.13.0)
       vite:
-        specifier: 7.3.7
-        version: 7.3.7(yaml@2.9.1)
+        specifier: 7.3.8
+        version: 7.3.8(yaml@2.9.1)
       vitest:
         specifier: 5.1.2
-        version: 5.1.2(jsdom@31.3.0)(vite@7.3.7(yaml@2.9.1))
+        version: 5.1.2(jsdom@31.3.0)(vite@7.3.8(yaml@2.9.1))
 
 packages:
 
@@ -2363,8 +2363,8 @@ packages:
   uri-js@4.4.1:
     resolution: {integrity: sha512-7rKUyy33Q1yc98pQ1DAmLtwX109F7TIfWlW1Ydo8Wl1ii1SeHieeh0HHfPeL2fMXK6z0s8ecKs9frCuLJvndBg==}
 
-  vite@7.3.7:
-    resolution: {integrity: sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==}
+  vite@7.3.8:
+    resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -2904,12 +2904,12 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
       ts-invariant: 0.10.3
 
-  '@omniviewdev/vite-plugin@0.36.1-feature-ui-next.1508.1(@omniviewdev/kit@0.36.1-feature-ui-next.1508.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.7(yaml@2.9.1))':
+  '@omniviewdev/vite-plugin@0.36.1-feature-ui-next.1508.1(@omniviewdev/kit@0.36.1-feature-ui-next.1508.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite@7.3.8(yaml@2.9.1))':
     dependencies:
       '@omniviewdev/runtime': 0.36.1-feature-ui-next.1508.1(@omniviewdev/kit@0.36.1-feature-ui-next.1508.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       rollup: 4.65.1
       typescript: '@typescript/typescript6@6.0.2'
-      vite: 7.3.7(yaml@2.9.1)
+      vite: 7.3.8(yaml@2.9.1)
       yaml: 2.9.1
     transitivePeerDependencies:
       - '@omniviewdev/base-ui'
@@ -3179,7 +3179,7 @@ snapshots:
       picocolors: 1.1.1
       pretty-format: 27.5.1
 
-  '@testing-library/jest-dom@7.0.1(@testing-library/dom@10.4.2)(vitest@5.1.2(jsdom@31.3.0)(vite@7.3.7(yaml@2.9.1)))':
+  '@testing-library/jest-dom@7.0.1(@testing-library/dom@10.4.2)(vitest@5.1.2(jsdom@31.3.0)(vite@7.3.8(yaml@2.9.1)))':
     dependencies:
       '@adobe/css-tools': 4.5.0
       '@testing-library/dom': 10.4.2
@@ -3189,7 +3189,7 @@ snapshots:
       picocolors: 1.1.1
       redent: 3.0.0
     optionalDependencies:
-      vitest: 5.1.2(jsdom@31.3.0)(vite@7.3.7(yaml@2.9.1))
+      vitest: 5.1.2(jsdom@31.3.0)(vite@7.3.8(yaml@2.9.1))
 
   '@testing-library/react@16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -3488,7 +3488,7 @@ snapshots:
   '@unrs/resolver-binding-win32-x64-msvc@1.13.0':
     optional: true
 
-  '@vitejs/plugin-react@5.2.0(vite@7.3.7(yaml@2.9.1))':
+  '@vitejs/plugin-react@5.2.0(vite@7.3.8(yaml@2.9.1))':
     dependencies:
       '@babel/core': 7.29.13
       '@babel/plugin-transform-react-jsx-self': 7.29.7(@babel/core@7.29.13)
@@ -3496,18 +3496,18 @@ snapshots:
       '@rolldown/pluginutils': 1.0.0-rc.3
       '@types/babel__core': 7.20.5
       react-refresh: 0.18.0
-      vite: 7.3.7(yaml@2.9.1)
+      vite: 7.3.8(yaml@2.9.1)
     transitivePeerDependencies:
       - supports-color
 
-  '@vitest/mocker@5.1.2(vite@7.3.7(yaml@2.9.1))':
+  '@vitest/mocker@5.1.2(vite@7.3.8(yaml@2.9.1))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 7.3.7(yaml@2.9.1)
+      vite: 7.3.8(yaml@2.9.1)
 
   '@vitest/spy@5.1.2': {}
 
@@ -4405,7 +4405,7 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  vite@7.3.7(yaml@2.9.1):
+  vite@7.3.8(yaml@2.9.1):
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.7)
@@ -4417,10 +4417,10 @@ snapshots:
       fsevents: 2.3.3
       yaml: 2.9.1
 
-  vitest@5.1.2(jsdom@31.3.0)(vite@7.3.7(yaml@2.9.1)):
+  vitest@5.1.2(jsdom@31.3.0)(vite@7.3.8(yaml@2.9.1)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@7.3.7(yaml@2.9.1))
+      '@vitest/mocker': 5.1.2(vite@7.3.8(yaml@2.9.1))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -4431,7 +4431,7 @@ snapshots:
       tinybench: 6.2.3
       tinyexec: 1.3.1
       tinyglobby: 0.2.17
-      vite: 7.3.7(yaml@2.9.1)
+      vite: 7.3.8(yaml@2.9.1)
       why-is-node-running: 3.2.1
     optionalDependencies:
       jsdom: 31.3.0
