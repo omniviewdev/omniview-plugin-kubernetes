@@ -33,7 +33,7 @@ const visuals: kit.VisualSource = {
   get: key => logos.get(key.startsWith('res:') ? (fake.rows[DETAIL] as readonly unknown[] | undefined)?.length ? 'res:' : '' : key),
   subscribe: (_, listener) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; },
 };
-const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
+const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', pressed: 0, cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
   const { useMemo, useSyncExternalStore } = await import('react');
   const follow = (listener: () => void) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; };
@@ -56,7 +56,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => {
     },
     useConnectionReadiness() {
       useSyncExternalStore(follow, () => fake.version);
-      return { phase: fake.connection, connect: async () => undefined, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined };
+      return { phase: fake.connection, connect: async () => undefined, retryByPress: async () => { fake.pressed += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined };
     },
   };
 });
@@ -496,6 +496,11 @@ describe('an operation of another client', () => {
     const next = answers.detail([10, 'pending-upgrade'], [9, 'failed'], [8, 'deployed']), updated = '2026-12-23T19:10:00Z';
     await tell(DETAIL, { ...next, updated, history: next.history.map((row, index) => index ? row : { ...row, updated }) });
     expect(said()).not.toContain('has no result');
+    // Nor is an uninstall of another client, which marks the very same one.
+    await tell(DETAIL, { ...answers.detail([9, 'uninstalling'], [8, 'deployed']), deleted: updated });
+    expect(said()).toContain('No result yet');
+    expect(said()).not.toContain('has no result');
+    expect(buttons('Review recovery…')).toHaveLength(0);
   });
 
   it('is not said to run where only its record speaks for it', async () => {
@@ -1637,6 +1642,23 @@ describe('the run', () => {
     const step = { id: 'apply:apps/Deployment//checkout', phase: 'apply', kind: 'object', object: 'apps/Deployment//checkout', name: 'Deployment/checkout', planned, state: 'failed', result: 'failed', text: 'This login may not create deployments.apps in shop.', started: '2026-12-23T19:10:01Z', ended: '2026-12-23T19:10:02Z' };
     await open(upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [step], record: { revision: 8, status: 'failed', settled: true }, outcome: { code: 'denied', text: 'This login may not create deployments.apps in shop: Deployment/checkout.', applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } }));
     expect(buttons('Open Deployment')).toHaveLength(open_);
+  });
+
+  it('has the way to sign in where the login ended, until a person pressed', async () => {
+    const end = (login: boolean) => upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [], record: { revision: 8, status: 'failed', settled: true }, outcome: { code: 'denied', text: login ? 'The login ended: Deployment/checkout.' : 'The cluster forbids it: Deployment/checkout.', login, applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
+    await open(end(false));
+    expect(buttons('Sign in')).toHaveLength(0);
+    await tell(RUN, end(true));
+    fake.pressed = 0;
+    await press('Sign in');
+    expect(fake.pressed).toBe(1);
+    expect(buttons('Sign in')).toHaveLength(0);
+  });
+
+  it('has it as well while the login that is gone keeps the run from being followed', async () => {
+    await open(upgrades.run('running'), pending);
+    await tell(RUN, undefined, { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } });
+    expect(buttons('Sign in')).toHaveLength(1);
   });
 
   it('tells apart what is left and what nobody could look for', async () => {

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -573,6 +574,7 @@ func (r *Run) Object() map[string]any {
 		out["outcome"] = map[string]any{
 			"code": r.outcome.code, "text": r.outcome.text, "applied": int64(applied), "notApplied": int64(open), "unknown": int64(lost),
 			"stillRunning": manifests.List(r.hooksOut), "notReady": manifests.List(r.outcome.notReady),
+			"login": strings.HasPrefix(r.outcome.text, loginEnded),
 		}
 		gone, why := r.lostData(), r.outcome.reason
 		unsettled := r.unsettled()
@@ -604,10 +606,21 @@ func (r *Run) Object() map[string]any {
 
 func (r *Run) unsettled() bool { return !r.settled && (pending(r.status) || r.status == unknown) }
 
-// LeftOpen says that a run ended and that the record of this revision has no result of it.
-func (o *Operations) LeftOpen(k Key, revision int) bool {
+// LeftOpen says that a run ended and left this revision with this status, which is no result. Another client can work on the
+// same revision since: an uninstall marks the newest one with a status of its own, and another record has another time.
+func (o *Operations) LeftOpen(k Key, revision int, status, updated string) bool {
+	at, err := time.Parse(time.RFC3339, updated)
+	if err != nil {
+		return false
+	}
 	r := o.Run(k)
-	return r != nil && r.last().plan.result() == revision && r.Unsure()
+	if r == nil {
+		return false
+	}
+	r = r.last()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.over() && r.unsettled() && r.plan.result() == revision && r.status == status && r.marker.Truncate(time.Second).Equal(at.Truncate(time.Second))
 }
 
 // Unsure says that a run ended and nobody knows what the store holds of it.

@@ -933,6 +933,7 @@ func (x *execution) stores() bool {
 }
 
 func (x *execution) wasTaken() {
+	x.countsHooks()
 	if x.last.Info.Status == common.StatusUninstalling {
 		x.give()
 	}

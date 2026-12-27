@@ -27,6 +27,8 @@ export type RunAct = Pick<ChangeAct, 'copy' | 'openReleases' | 'recover'> & {
   readonly openNotes: () => void;
   /** Opens what changed between two stored revisions. */
   readonly compare: (from: number, to: number) => void;
+  /** Begins the login again, where that ended. */
+  readonly signIn?: (() => void) | undefined;
   /** Reads the run and the release once more. */
   readonly readAgain: () => void;
 } & RolloutAct;
@@ -207,7 +209,8 @@ function Finished({ run, facts, act }: { readonly run: LiveRun; readonly facts: 
   return <>
     <Line live actions={<>
       {noted && <Button size="compact" icon="file-text" onClick={act.openNotes}>Release notes</Button>}
-      {openIt && <Button size="compact" variant="primary" onClick={openIt}>{`Open ${refIn(suspect)?.kind ?? 'object'}`}</Button>}
+      {act.signIn && <Button size="compact" variant="primary" onClick={act.signIn}>Sign in</Button>}
+      {openIt && <Button size="compact" variant={act.signIn ? undefined : 'primary'} onClick={openIt}>{`Open ${refIn(suspect)?.kind ?? 'object'}`}</Button>}
       {outcome.code === 'recordUnknown' && run.recoverable && <Button size="compact" icon="refresh" onClick={act.readAgain}>Read again</Button>}
       {run.recoverable ? act.recover && <Button size="compact" onClick={act.recover}>Review recovery…</Button>
         : state !== 'succeeded' && state !== 'unknown' && outcome.code !== 'takenOver' && <>{back !== undefined && <Button size="compact" icon="undo" onClick={() => { act.review(back); }}>{`Review rollback to ${rev(back)}…`}</Button>}
@@ -267,9 +270,9 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
     <div className={styles.run}>
       {replaced && <Notice tone="warning" title="Newer run shown" />}
       {!run && !seen ? denied ? <Needs needs={`list secrets in ${release.namespace}`} copy={act.copy} text={accessRequest(connection.label, `list secrets in ${release.namespace}`, 'It shows the run of a Helm release.')} />
-        : lost ? <Notice tone="warning" title={lost.reason} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
+        : lost ? <Notice tone="warning" title={lost.reason} actions={act.signIn && <Button size="compact" onClick={act.signIn}>Sign in</Button>} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
         : <section className={styles.status} aria-label="Run status">
-          {lost && shown && !isOver(shown) ? <Line live actions={run?.source === 'live' && shown.stop.possible && <StopRun run={shown} sent={read.sent} now={now} act={act} connection={connection} release={release} />}><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
+          {lost && shown && !isOver(shown) ? <Line live actions={<>{act.signIn && <Button size="compact" onClick={act.signIn}>Sign in</Button>}{run?.source === 'live' && shown.stop.possible && <StopRun run={shown} sent={read.sent} now={now} act={act} connection={connection} release={release} />}</>}><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
             : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} now={now} act={act} /> : <><OnlyStored run={run} facts={facts} now={now} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
             : isActive(shown) ? <Working run={shown} facts={read} act={act} connection={connection} release={release} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}

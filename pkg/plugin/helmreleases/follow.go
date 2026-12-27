@@ -69,7 +69,9 @@ func followReleases(ctx context.Context, c *Client, req resource.SourceRequest, 
 	defer stop()
 	go f.kindsChange(ctx)
 	if f.lists() {
-		go f.runsEnd(ctx)
+		changed, leave := c.operations.Watch()
+		defer leave()
+		go f.runsEnd(ctx, changed)
 	}
 	for keys := range slices.Chunk(f.watch.Stored(), frameRows) {
 		changes, err := f.changes(ctx, keys, true)
@@ -146,9 +148,7 @@ func (f *following) kindsChange(ctx context.Context) {
 func (f *following) lists() bool { return !opened(f.format) && f.client.operations != nil }
 
 // runsEnd has the rows looked at again when a run ends: one that stored no result leaves its record as it was.
-func (f *following) runsEnd(ctx context.Context) {
-	changed, leave := f.client.operations.Watch()
-	defer leave()
+func (f *following) runsEnd(ctx context.Context, changed <-chan struct{}) {
 	for {
 		select {
 		case <-changed:
@@ -310,7 +310,7 @@ func (f *following) others(ctx context.Context, done []releases.Key) []releases.
 	if f.lists() {
 		for _, run := range f.client.operations.Runs() {
 			sent := f.sent[run.Key]
-			if sent != (releases.Release{}) && f.open[run.Key] != sent && f.client.operations.LeftOpen(run.Key, sent.Revision) {
+			if sent != (releases.Release{}) && f.open[run.Key] != sent && f.client.operations.LeftOpen(run.Key, sent.Revision, sent.Status, sent.Updated) {
 				f.open[run.Key] = sent
 				out = append(out, run.Key)
 			}
