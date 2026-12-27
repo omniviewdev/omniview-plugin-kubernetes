@@ -89,6 +89,10 @@ func StatusOf(group, resourceName string, object map[string]any) (word, role str
 	}
 	found := map[string]resource.FactValue{}
 	kind.derive(object, found)
+	if key := (groupResource{group, resourceName}); !ownDeletion[key] {
+		metadata, _ := object["metadata"].(map[string]any)
+		leaving(metadata, found)
+	}
 	if said := found[Status].String; said != nil {
 		word = *said
 	}

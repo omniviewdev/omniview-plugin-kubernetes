@@ -3,6 +3,7 @@ import type { Cell } from '@omniviewdev/kit';
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETING_CHOICE, deletingOption } from '../leaving';
 import { templateReader } from '../detail/template';
 import { workloadProblem } from '../detail/workloadProblem';
 import { ageCell, mono, none, statusCell } from '../display';
@@ -33,12 +34,14 @@ const filters = resourceFilters(jobRecord, [
       { value: 'complete', label: 'Complete', visual: { role: 'healthy' } },
       { value: 'failed', label: 'Failed', visual: { role: 'error' } },
       { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+      deletingOption,
     ],
     paths: ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status'],
     read: (row) => {
       // The table needs the spec map to exist, but does not use any of its members for State.
       if (jobRecord(row)?.record.coverage.paths.includes('/spec')) return null;
       switch (row.status?.word) {
+        case DELETING: return DELETING_CHOICE;
         case 'Running': return 'running';
         case 'Complete': return 'complete';
         case 'Failed': return 'failed';

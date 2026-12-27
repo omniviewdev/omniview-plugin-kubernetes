@@ -5,6 +5,7 @@ import { nodePlacement } from '../../extensions/details';
 import { nodeReferences } from '../../metrics/bounds';
 import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETION_PATH, DELETING_CHOICE, deletingOption } from '../leaving';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
@@ -34,10 +35,13 @@ const filters = resourceFilters(
         { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
         { value: 'notready', label: 'NotReady', visual: { role: 'error' } },
         { value: 'cordoned', label: 'Scheduling disabled', visual: { role: 'stopped' } },
+        deletingOption,
       ],
-      paths: ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status'],
+      paths: ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status', DELETION_PATH],
       read: ({ status }) => {
         switch (status?.word) {
+          case DELETING:
+            return DELETING_CHOICE;
           case 'Ready':
             return 'ready';
           case 'NotReady':

@@ -2,6 +2,7 @@ import type { StatusRole } from '@omniviewdev/kit';
 
 import type { DaemonSetRow } from './daemonsets/row';
 import type { KindRow, Ratio } from './definition';
+import { leavingStatus, reportOf } from './leaving';
 import type { JobRow } from './jobs/row';
 import type { NodeRow } from './nodes/row';
 import type { PersistentVolumeClaimRow } from './persistentvolumeclaims/row';
@@ -24,9 +25,10 @@ export type Rule<TRow extends KindRow> = (row: TRow, now: number) => Verdict | u
 
 const counted = (value: number, one: string): string => `${value.toLocaleString('en-US')} ${one}${value === 1 ? '' : 's'}`;
 
-/** The word of a row whose role is one of the two that fail. */
-function byRole({ status }: { readonly status: KindStatus | undefined }, extra?: string): Verdict | undefined {
-  return status?.role === 'error' || status?.role === 'attention' ? { word: status.word, role: status.role, ...(extra === undefined ? {} : { extra }) } : undefined;
+/** The word of a row whose role is one of the two that fail: of what the object reports, and else of a deletion that has taken long. */
+function byRole(row: { readonly status: KindStatus | undefined; readonly reported?: KindStatus | undefined; readonly leaving?: number | undefined }, extra?: string, now = Date.now()): Verdict | undefined {
+  const failing = [reportOf(row), row.leaving === undefined ? undefined : leavingStatus(row.leaving, now)].find((status) => status?.role === 'error' || status?.role === 'attention');
+  return failing === undefined ? undefined : { word: failing.word, role: failing.role as Severity, ...(extra === undefined ? {} : { extra }) };
 }
 
 const readyOf = ({ ready, total }: Ratio): string => `${ready.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} ready`;
@@ -47,19 +49,19 @@ export const podRule: Rule<PodRow> = (row) => {
 };
 
 /** Jobs: a Job whose state is Failed (`jobState`: the Failed condition, when the Job did not complete). */
-export const jobRule: Rule<JobRow> = (row) => byRole(row);
+export const jobRule: Rule<JobRow> = (row, now) => byRole(row, undefined, now);
 
 /** Nodes: a Node that is not Ready (NotReady is an error, Unknown, no Ready condition reported yet, needs a look). A cordoned Node that is Ready is a choice and does not fail. */
-export const nodeRule: Rule<NodeRow> = (row) => byRole(row);
+export const nodeRule: Rule<NodeRow> = (row, now) => byRole(row, undefined, now);
 
 /** What a Deployment and a StatefulSet say of their counts: the word of `workloadState`, and the replicas that are ready of those it wants. */
 type Counted = KindRow & { readonly status: KindStatus | undefined; readonly ready: Ratio | undefined };
 
 /** Deployments and StatefulSets: Unavailable (an error) and Partially ready (needs a look) fail, with `N of M ready`. A rollout in progress, a pause and a scale to zero are not failures. */
-export const workloadRule: Rule<Counted> = (row) => byRole(row, row.ready === undefined ? undefined : readyOf(row.ready));
+export const workloadRule: Rule<Counted> = (row, now) => byRole(row, row.ready === undefined ? undefined : readyOf(row.ready), now);
 
 /** DaemonSets: the same words, over the nodes it wants a Pod on. */
-export const daemonSetRule: Rule<DaemonSetRow> = (row) => byRole(row, row.desired === undefined || row.ready === undefined ? undefined : readyOf({ ready: row.ready, total: row.desired }));
+export const daemonSetRule: Rule<DaemonSetRow> = (row, now) => byRole(row, row.desired === undefined || row.ready === undefined ? undefined : readyOf({ ready: row.ready, total: row.desired }), now);
 
 /** How long a claim may be Pending before it is failing: the mock's five minutes (k8s-cluster.js:213). Pending is a state in motion until then. */
 export const STUCK_AFTER_MS = 5 * 60_000;

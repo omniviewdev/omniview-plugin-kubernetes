@@ -98,6 +98,7 @@ describe('the filter catalog', () => {
       { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
       { value: 'notready', label: 'NotReady', visual: { role: 'error' } },
       { value: 'cordoned', label: 'Scheduling disabled', visual: { role: 'stopped' } },
+      { value: 'deleting', label: 'Deleting', visual: { role: 'info' } },
     ]);
   });
 

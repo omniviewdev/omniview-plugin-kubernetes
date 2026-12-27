@@ -5,6 +5,7 @@ import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
+import { DELETION_PATH } from '../leaving';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
@@ -66,7 +67,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
       {
         ...workloadStateFilter,
         options: [...workloadStateFilter.options, pausedStateOption],
-        paths: ['/spec/replicas', '/spec/paused', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
+        paths: ['/spec/replicas', '/spec/paused', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas', DELETION_PATH],
       },
       {
         id: 'strategy',
