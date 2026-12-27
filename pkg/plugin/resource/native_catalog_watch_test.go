@@ -41,7 +41,7 @@ func TestNativeCatalogWatchCoalescesAndTrailsDiscovery(t *testing.T) {
 		go func() {
 			defer close(done)
 			n := 0
-			runNativeCatalogWatch(ctx, changes, nil, func() nativeRefreshWait {
+			runNativeCatalogWatch(ctx, changes, nil, nil, func() nativeRefreshWait {
 				n++
 				calls <- time.Now()
 				switch n {
@@ -119,7 +119,7 @@ func TestNativeCatalogWatchRetriesDeniedRegistrationWithoutReconnectStorm(t *tes
 		changes, done := make(chan struct{}, 1), make(chan struct{})
 		go func() {
 			defer close(done)
-			watchNativeRegistration(ctx, w, func() {
+			watchNativeRegistration(ctx, w, func(bool) {
 				select {
 				case changes <- struct{}{}:
 				case <-ctx.Done():

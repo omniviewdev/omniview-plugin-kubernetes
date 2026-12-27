@@ -116,18 +116,21 @@ func TestNativeSearchWordsOfTheClusterAreCappedCleanedAndDeduplicated(t *testing
 	requireAuthoredCatalog(t, read)
 }
 
-func TestNativeShortNameOfTwoBuiltInKindsIsTheCoreGroups(t *testing.T) {
-	// kube-apiserver serves `ev` for the core Events and for the Events of events.k8s.io: kubectl takes the first group it lists, the core group.
-	read := searchDiscovery(
+func TestNativeEventsAreOneKind(t *testing.T) {
+	// kube-apiserver serves each Event in the core group and in events.k8s.io: two kinds of one object would be found twice.
+	both := searchDiscovery(
 		searchList("events.k8s.io/v1", searchResource("events", "Event", true, []string{"ev"}, nil)),
 		searchList("v1", searchResource("events", "Event", true, []string{"ev"}, nil)),
 	)
 
-	got := searchTypes(t, read)
+	got := searchTypes(t, both)
 
 	require.Equal(t, []string{"ev"}, got["k8s:/events"].ShortNames)
-	require.Nil(t, got["k8s:events.k8s.io/events"].ShortNames)
-	requireAuthoredCatalog(t, read)
+	require.NotContains(t, got, "k8s:events.k8s.io/events")
+	requireAuthoredCatalog(t, both)
+
+	alone := searchTypes(t, searchDiscovery(searchList("events.k8s.io/v1", searchResource("events", "Event", true, []string{"ev"}, nil))))
+	require.Contains(t, alone, "k8s:events.k8s.io/events", "where the core group serves no Events the other group's stay")
 }
 
 // What a built-in kind says is the API server's, and no extension decides it: an extension that adds a resource to a built-in group (an aggregated API can advertise any

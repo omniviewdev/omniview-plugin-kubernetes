@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -73,6 +74,10 @@ type nativeCatalogGeneration struct {
 
 	// hints is what the connection's definition watch read (native_printer_columns.go).
 	hints nativeCRDHints
+	// removed says the registration watches read a deletion that no catalog read has begun for.
+	removed atomic.Bool
+	// removalRead is when a deletion last began a catalog read, protected by kubernetesProvider.mu.
+	removalRead time.Time
 }
 
 // admitReview waits for one of the connection's workloadRBACMaxReviews slots and returns what gives it back. A caller that is cancelled while it waits gives up and reads nothing.

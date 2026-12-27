@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/safetext"
@@ -15,6 +16,15 @@ const ClusterRejected = "The cluster rejected the resource request."
 
 // RefusedRequest is the sentence of a refusal that is no matter of a right, and whose own is not repeated.
 const RefusedRequest = "The cluster refused this request."
+
+// UnservedKind is the sentence of a request for a kind the cluster does not serve.
+const UnservedKind = "The cluster does not serve this kind."
+
+// Unserved reports whether the cluster answered that it has no such resource at all, which is not an object of it being absent. The answer
+// is the one of the server's router, plain text and no Status, as for a definition or an API service that was removed.
+func Unserved(err error) bool {
+	return apierrors.IsNotFound(err) && apierrors.IsUnexpectedServerError(err)
+}
 
 // What a refusal says of why. A cluster's message can quote what was sent, and a webhook, an admission policy or a proxy writes what it likes, so no text of another's
 // is repeated. A webhook and a policy are named; a refused object is told by the places and the kinds of its causes; and the API server's own sentence is repeated only

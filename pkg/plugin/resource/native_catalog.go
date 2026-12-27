@@ -381,6 +381,11 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 			}
 		}
 	}
+	// The API server serves each Event in the core group and in events.k8s.io, as one stored object. One kind is offered for
+	// it, the core one, or a search finds every Event twice.
+	if _, core := result["k8s:/events"]; core {
+		delete(result, "k8s:events.k8s.io/events")
+	}
 	applyNativeSearchWords(result)
 	for token, binding := range result {
 		binding.Subresources = make(map[string]metav1.APIResource)

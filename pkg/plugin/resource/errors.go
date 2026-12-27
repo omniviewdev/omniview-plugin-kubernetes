@@ -32,6 +32,9 @@ func classifyResourceError(err error) error {
 
 		kind := diag.ClassifyError(statusErr, false).ResourceCode()
 		switch {
+		case diag.Unserved(statusErr):
+			// The kind is gone and the catalog may not have caught up: a host says a cluster does not serve it, not that a read failed.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Kind not served", Message: diag.UnservedKind}
 		case code == 422:
 			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.InvalidSentence(statusErr.ErrStatus.Details)}
 		case code == 400:
