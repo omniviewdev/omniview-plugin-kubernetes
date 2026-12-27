@@ -139,3 +139,115 @@ checks:
       fires: [fixtures/security.fires.yaml]
       clears: [fixtures/security.clears.yaml]
       unknown: [fixtures/security.unknown.yaml]
+  - id: kubernetes/deployment.pod-security
+    version: 1.0.0
+    title: Its Pods fail the Pod Security Standards
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the Deployment at the level that is set, baseline or restricted.
+    category: security
+    class: security.deployment.pod-security
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:apps/deployments"
+    params:
+      level:
+        schema: { type: string, enum: [baseline, restricted] }
+        default: baseline
+    # What fails baseline fails restricted too: the fact is there where restricted is failed. A template that cannot be read has an empty one: the condition of
+    # the ternary reads what is not there, so that the check is unknown.
+    when: >-
+      has(self.facts.podSecurity)
+      && (self.facts.podSecurity.restricted != '' ? params.level == 'restricted' || has(self.facts.podSecurity.baseline) : false)
+    evidence:
+      level: params.level
+      checks: "params.level == 'restricted' ? self.facts.podSecurity.restricted : self.facts.podSecurity.baseline"
+    message: 'It fails the {evidence.level} standard: {evidence.checks}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]
+  - id: kubernetes/statefulset.pod-security
+    version: 1.0.0
+    title: Its Pods fail the Pod Security Standards
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the StatefulSet at the level that is set, baseline or restricted.
+    category: security
+    class: security.statefulset.pod-security
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:apps/statefulsets"
+    params:
+      level:
+        schema: { type: string, enum: [baseline, restricted] }
+        default: baseline
+    # What fails baseline fails restricted too: the fact is there where restricted is failed. A template that cannot be read has an empty one: the condition of
+    # the ternary reads what is not there, so that the check is unknown.
+    when: >-
+      has(self.facts.podSecurity)
+      && (self.facts.podSecurity.restricted != '' ? params.level == 'restricted' || has(self.facts.podSecurity.baseline) : false)
+    evidence:
+      level: params.level
+      checks: "params.level == 'restricted' ? self.facts.podSecurity.restricted : self.facts.podSecurity.baseline"
+    message: 'It fails the {evidence.level} standard: {evidence.checks}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]
+  - id: kubernetes/daemonset.pod-security
+    version: 1.0.0
+    title: Its Pods fail the Pod Security Standards
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the DaemonSet at the level that is set, baseline or restricted.
+    category: security
+    class: security.daemonset.pod-security
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:apps/daemonsets"
+    params:
+      level:
+        schema: { type: string, enum: [baseline, restricted] }
+        default: baseline
+    # What fails baseline fails restricted too: the fact is there where restricted is failed. A template that cannot be read has an empty one: the condition of
+    # the ternary reads what is not there, so that the check is unknown.
+    when: >-
+      has(self.facts.podSecurity)
+      && (self.facts.podSecurity.restricted != '' ? params.level == 'restricted' || has(self.facts.podSecurity.baseline) : false)
+    evidence:
+      level: params.level
+      checks: "params.level == 'restricted' ? self.facts.podSecurity.restricted : self.facts.podSecurity.baseline"
+    message: 'It fails the {evidence.level} standard: {evidence.checks}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]
+  - id: kubernetes/cronjob.pod-security
+    version: 1.0.0
+    title: Its Pods fail the Pod Security Standards
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the CronJob at the level that is set, baseline or restricted.
+    category: security
+    class: security.cronjob.pod-security
+    severity: info
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:batch/cronjobs"
+    params:
+      level:
+        schema: { type: string, enum: [baseline, restricted] }
+        default: baseline
+    # What fails baseline fails restricted too: the fact is there where restricted is failed. A template that cannot be read has an empty one: the condition of
+    # the ternary reads what is not there, so that the check is unknown.
+    when: >-
+      has(self.facts.podSecurity)
+      && (self.facts.podSecurity.restricted != '' ? params.level == 'restricted' || has(self.facts.podSecurity.baseline) : false)
+    evidence:
+      level: params.level
+      checks: "params.level == 'restricted' ? self.facts.podSecurity.restricted : self.facts.podSecurity.baseline"
+    message: 'It fails the {evidence.level} standard: {evidence.checks}.'
+    tests:
+      fires: [fixtures/posture.fires.yaml]
+      clears: [fixtures/posture.clears.yaml]
+      unknown: [fixtures/posture.unknown.yaml]

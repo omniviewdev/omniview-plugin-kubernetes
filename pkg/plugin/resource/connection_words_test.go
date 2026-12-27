@@ -37,8 +37,6 @@ func requestError(t *testing.T, config *rest.Config) error {
 // failures are the ways a connection gets no client, each as the request to it fails.
 func failures(t *testing.T) map[string]*rest.Config {
 	t.Helper()
-	refusing := httptest.NewServer(http.NotFoundHandler())
-	refusing.Close()
 	failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "broken", http.StatusInternalServerError) }))
 	t.Cleanup(failing.Close)
 	limiting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "slow down", http.StatusTooManyRequests) }))
@@ -55,7 +53,7 @@ func failures(t *testing.T) map[string]*rest.Config {
 	}
 	timedOut := &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
 	return map[string]*rest.Config{
-		"refused":       {Host: refusing.URL},
+		"refused":       {Host: "http://127.0.0.1:1"},
 		"unknown host":  failWith(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", Name: "cluster.invalid", IsNotFound: true}}),
 		"silent":        failWith(timedOut),
 		"answers 500":   {Host: failing.URL},

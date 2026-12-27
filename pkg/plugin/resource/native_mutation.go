@@ -80,6 +80,9 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 			withholdComputed(object)
 		} else {
 			extractor = derive.For(request.Reference.Address.Provider, request.Reference.Address.Authority)
+			if request.DryRun {
+				extractor = extractor.DryRun()
+			}
 		}
 		result, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, extractor)
 		if err == nil && withheld {
