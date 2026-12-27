@@ -1,8 +1,11 @@
 package resource
 
 import (
+	_ "embed"
+	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"google.golang.org/protobuf/proto"
@@ -49,6 +52,23 @@ var (
 	}
 )
 
+// pagedTypes are the types that have a page of the plugin's own: ui/src/kinds, whose test (pagedTypes.test.ts) holds the file to its pages.
+//
+//go:embed paged_types.json
+var pagedTypes []byte
+
+var nativePagedTypes = sync.OnceValue(func() map[string]bool {
+	var listed []string
+	if err := json.Unmarshal(pagedTypes, &listed); err != nil {
+		panic(err) // The file is part of the build.
+	}
+	paged := make(map[string]bool, len(listed))
+	for _, one := range listed {
+		paged[one] = true
+	}
+	return paged
+})
+
 // nativeBuiltinStatus says what the status of each built-in kind that has one holds: a phase, conditions or both.
 var nativeBuiltinStatus = map[[2]string]struct{ phase, conditions bool }{
 	{"", "namespaces"}:             {phase: true, conditions: true},
@@ -78,7 +98,9 @@ func nativeBasePresentation(binding nativeType) *resourcev2.TypePresentation {
 	}
 	if !nativeBuiltinGroup(binding.GVR.Group) {
 		presentation.Group = nativeCustomResourcesGroup
-		// The host draws a custom resource's pages, and says Deleting over its conditions while this holds a time.
+	}
+	// The host draws the pages of what the plugin has none for, and says Deleting over its conditions while this holds a time. A page of the plugin's own says it by itself.
+	if !nativeBuiltinGroup(binding.GVR.Group) || !nativePagedTypes()["k8s:"+binding.GVR.Group+"/"+binding.GVR.Resource] {
 		presentation.LeavingField = nativeLeavingField
 	}
 	return presentation
