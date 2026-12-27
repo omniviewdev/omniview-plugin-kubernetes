@@ -151,6 +151,9 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 		params map[string]any
 		edits  []func(runtime.Object)
 		want   []sdkaction.Change
+		// with is what else the cluster holds, and reads are the calls made of it after the dry run.
+		with  []runtime.Object
+		reads []string
 	}{
 		{name: "scale up", target: "deployment", action: "scale", params: map[string]any{"replicas": float64(5)},
 			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"}}},
@@ -168,7 +171,9 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			want: []sdkaction.Change{{Path: "/spec/paused", Op: sdkaction.ChangeAdd, After: "true"}}},
 		{name: "resume", target: "deployment", action: "resume",
 			edits: []func(runtime.Object){func(o runtime.Object) { o.(*appsv1.Deployment).Spec.Paused = true }},
-			want:  []sdkaction.Change{{Path: "/spec/paused", Op: sdkaction.ChangeRemove, Before: "true"}}},
+			want:  []sdkaction.Change{{Path: "/spec/paused", Op: sdkaction.ChangeRemove, Before: "true"}},
+			with:  []runtime.Object{replicaSetOf(testDeployment("web", "default", 3), "web-a", "1", 3, testDeployment("web", "default", 3).Spec.Template)},
+			reads: []string{"list"}},
 		{name: "scale a statefulset", target: "statefulset", action: "scale", params: map[string]any{"replicas": float64(4)},
 			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "2", After: "4"}}},
 		{name: "restart a statefulset", target: "statefulset", action: "rollout-restart", want: restartAdded},
@@ -194,7 +199,7 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			request := workloadActionRequest(tc.action, target.id, target.namespace, tc.params)
 
 			// The preview, against a cluster that honours a dry run.
-			kube := fake.NewSimpleClientset(target.object(tc.edits...))
+			kube := fake.NewSimpleClientset(append(tc.with, target.object(tc.edits...))...)
 			serveDryRun(kube)
 			before, err := kube.Tracker().Get(target.gvr, target.namespace, target.id)
 			require.NoError(t, err)
@@ -204,7 +209,7 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			require.Empty(t, preview.Warnings)
 			require.Empty(t, preview.Blockers)
 			requireNoWrite(t, kube, target.gvr, target.namespace, target.id, before)
-			require.Equal(t, []string{"get", "patch"}, verbsOf(kube), "one read and one dry run, and no other call")
+			require.Equal(t, append([]string{"get", "patch"}, tc.reads...), verbsOf(kube), "one read, one dry run, and no call but those the warnings need")
 			if len(tc.want) == 0 {
 				require.Empty(t, preview.Changes)
 			} else {

@@ -92,7 +92,7 @@ const beyondPatchWarning = "The cluster's dry run changes more than the action s
 // A change shows values at the paths the patch sets (previewValues) and nowhere else.
 func previewPatch[T runtime.Object](
 	ctx context.Context, objects patchClient[T], gvr schema.GroupVersionResource, name string,
-	patchType types.PatchType, patch nativePatch,
+	patchType types.PatchType, patch nativePatch, beyond ...func(before T) []string,
 ) (sdkaction.Preview, error) {
 	rule, err := previewValues(gvr, patch)
 	if err != nil {
@@ -123,6 +123,9 @@ func previewPatch[T runtime.Object](
 			var warnings []string
 			if changesBeyond(changes, paths) {
 				warnings = []string{beyondPatchWarning}
+			}
+			for _, say := range beyond {
+				warnings = append(warnings, say(before)...)
 			}
 			return boundedPreview(changes, version, warnings...)
 		}
