@@ -133,11 +133,10 @@ describe('the state: kubectl v1.35\'s printJob, branch by branch', () => {
     expect(job({ completions: 1 }, condition('Failed')).status?.word).toBe('Failed');
   });
 
-  it('is Terminating while the Job is being deleted, after a terminal condition and before the others', () => {
-    expect(deleting({}).status?.word).toBe('Terminating');
-    expect(deleting(condition('Suspended')).status?.word).toBe('Terminating');
-    expect(deleting(condition('Failed')).status?.word).toBe('Failed');
-    expect(deleting(condition('Complete')).status?.word).toBe('Complete');
+  it('is Deleting while the Job is being deleted, whatever its conditions say', () => {
+    for (const status of [{}, condition('Suspended'), condition('Failed'), condition('Complete')]) {
+      expect(deleting(status).status?.word).toBe('Deleting');
+    }
   });
 
   it('is Suspended by its condition only: a request to suspend (spec.suspend) is Running until the controller says so', () => {
@@ -152,8 +151,8 @@ describe('the state: kubectl v1.35\'s printJob, branch by branch', () => {
     expect(job({ completions: 1 }, { conditions: [{ type: 'Failed', status: 'False' }] }).status?.word).toBe('Running');
   });
 
-  it('draws each word with its role: Running running, Complete healthy, Failed error, Suspended stopped, Terminating progress, and the two transient words with none', () => {
-    expect([running, complete, failed, suspended, deleting({})].map((target) => target.status?.role)).toEqual(['running', 'healthy', 'error', 'stopped', 'progress']);
+  it('draws each word with its role: Running running, Complete healthy, Failed error, Suspended stopped, and the two transient words with none', () => {
+    expect([running, complete, failed, suspended].map((target) => target.status?.role)).toEqual(['running', 'healthy', 'error', 'stopped']);
     expect(job({ completions: 1 }, condition('FailureTarget')).status?.role).toBeUndefined();
   });
 });

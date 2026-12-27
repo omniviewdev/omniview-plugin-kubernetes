@@ -29,6 +29,8 @@ export type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
 
 /** What every row of every kind holds: the identity the list shows and keys rows by. */
 export type KindRow = {
+  /** When the object was asked to go, for a kind that says no word of its own for that: its `status` is then `Deleting` (`leaving.ts`). */
+  readonly leaving?: number | undefined;
   /** `HostRecord.key`, the host's identity of the record. Neither the name nor any field mints one. */
   readonly key: string;
   /** The observed address and UID, without its resource body. */

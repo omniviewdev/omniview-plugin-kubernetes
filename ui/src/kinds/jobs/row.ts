@@ -35,10 +35,6 @@ export function jobState(job: JobObject): string {
     return 'Failed';
   }
 
-  if (job.metadata?.deletionTimestamp !== undefined) {
-    return 'Terminating';
-  }
-
   for (const type of ['Suspended', 'FailureTarget', 'SuccessCriteriaMet']) {
     if (has(type)) {
       return type;

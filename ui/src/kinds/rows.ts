@@ -2,6 +2,7 @@ import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { KindRow, RowModel } from './definition';
 import { createdAt, nameTail } from './fields';
+import { leavingSince, leavingStatus } from './leaving';
 import type { ObjectMeta } from './object';
 
 /**
@@ -18,11 +19,13 @@ export function identityOf(host: HostRecord, object: { readonly metadata?: Objec
  * that changed (18 µs a Pod, plan 2.2), and an unchanged array of records gives the same array of rows. `searchParts` are what a person can read in a row; the text of a row is built once.
  * A kind that adds to a row's menu or opens a row's own page (`list.rowOutlet`, `detail.tabPoints`) asks to keep the record a row came from (`keepRecord`), because what it publishes of the object
  * is the object's, not the list's: `record` answers it, and only for a row this model made. Every other kind pays nothing for it.
+ * A row of an object that is being deleted says `Deleting` for its status, whatever `decode` made of the object, unless the kind has a word of its own for that (`ownDeletion`: a Pod's and a Namespace's `Terminating`).
  */
 export function rowModel<TRow extends KindRow>(
   decode: (host: HostRecord) => TRow,
   searchParts: (row: TRow) => ReadonlyArray<string | undefined>,
   keepRecord = false,
+  ownDeletion = false,
 ): Required<RowModel<TRow>> {
   const rowOf = new WeakMap<HostRecord, TRow>();
   const recordOf = new WeakMap<TRow, HostRecord>();
@@ -33,6 +36,12 @@ export function rowModel<TRow extends KindRow>(
     let found = rowOf.get(host);
     if (found === undefined) {
       found = decode(host);
+      const since = ownDeletion ? undefined : leavingSince(host.record.body);
+      if (since !== undefined) {
+        // The role is read when it is drawn: nothing in the object changes when its deletion has taken long.
+        Object.defineProperties(found, { leaving: { enumerable: true, value: since }, status: { enumerable: true, get: () => leavingStatus(since, Date.now()) } });
+      }
+
       rowOf.set(host, found);
       if (keepRecord) {
         recordOf.set(found, host);

@@ -41,4 +41,6 @@ export const {
   },
   (row) => [row.name, row.status?.word, row.claim, row.storageClass],
   true,
+  // It says `Terminating` of its own.
+  true,
 );

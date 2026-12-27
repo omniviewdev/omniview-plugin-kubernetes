@@ -16,6 +16,7 @@ import { usedByPlan } from '../../related/plan';
 import { useRelatedSections } from '../../related/useRelatedSections';
 import type { KindDetail, KindSections, KindSessions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../delete';
+import { leavingStatus } from '../leaving';
 import type { KindFailureKind } from '../state';
 
 import type { useDetailEditor } from './editor/useDetailEditor';
@@ -163,6 +164,9 @@ export function useKindDetailPage(
     [overviewOf, podTemplateOf, record, resolve],
   );
   const age = useAge(overview?.createdAt, compactAge);
+  // An object that is being deleted says so over the state of its overview, with for how long; the clock that keeps that current turns it into a warning.
+  const leaving = record === undefined ? undefined : kind.model.row(record).leaving;
+  const goingFor = useAge(leaving, compactAge);
   const status: DetailState = connection.unchosen !== undefined
     ? { kind: 'not-found', title: connection.unchosen, message: 'Nothing was read.' }
     : named
@@ -220,7 +224,10 @@ export function useKindDetailPage(
     resolve,
     onRefresh,
   });
-  const shown = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  const extended = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  const shown = extended === undefined || leaving === undefined
+    ? extended
+    : { ...extended, state: { word: `Deleting for ${goingFor}`, role: leavingStatus(leaving, Date.now()).role } };
   // The sheets and dialogs of the page (the command's dialog, the viewer a card opens) are mounted once, in the page's layer.
   const layer = sessions.dialog === undefined && added.layer === undefined ? undefined : createElement(Fragment, null, sessions.dialog, added.layer);
   const ordinary =
