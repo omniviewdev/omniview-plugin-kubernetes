@@ -1,7 +1,7 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/pod.restarts
-    version: 1.1.0
+    version: 1.2.0
     title: Pod reports more than five container restarts in total
     description: The count is cumulative across the pod's regular containers. It does not show when they restarted. A Pod whose container is failing now is listed by that cause instead.
     category: reliability
@@ -16,6 +16,7 @@ checks:
       && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
       && !has(self.facts.containerConfig)
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
+      && !(has(self.facts.notReady) && now - timestamp(self.facts.notReady.since) > duration('5m'))
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
@@ -133,6 +134,30 @@ checks:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
       unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.not-ready
+    version: 1.0.0
+    title: A Pod stays not ready
+    description: The Pod has been running and not ready for five minutes or longer, and nothing says why by a cause of its own. It takes no traffic of a Service. Its readiness probe, its log and its events say why.
+    category: availability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.notReady) && now - timestamp(self.facts.notReady.since) > duration('5m')
+      && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
+      && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
+    evidence:
+      detail: self.facts.notReady.detail
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: '{evidence.detail}'
+    tests:
+      fires: [fixtures/pod-not-ready.fires.yaml]
+      clears: [fixtures/pod-not-ready.clears.yaml]
+      unknown: [fixtures/pod-not-ready.unknown.yaml]
   - id: kubernetes/deployment.paused
     version: 1.0.0
     title: Deployment rollout is paused
@@ -161,3 +186,118 @@ checks:
       fires: [fixtures/deployment-paused.fires.yaml]
       clears: [fixtures/deployment-paused.clears.yaml]
       unknown: [fixtures/deployment-paused.unknown.yaml]
+  - id: kubernetes/cert-manager.not-ready
+    version: 1.0.0
+    title: A cert-manager certificate or issuer is not ready
+    description: The Ready condition has been False for five minutes or longer. This reads Certificates, Issuers and ClusterIssuers; one that is suspended is left alone.
+    category: availability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:cert-manager.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/external-secrets.not-ready
+    version: 1.0.0
+    title: An external secret or its store is not ready
+    description: The Ready condition has been False for five minutes or longer. This reads ExternalSecrets, SecretStores and ClusterSecretStores; one that is suspended is left alone.
+    category: availability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:external-secrets.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/flux-helm.not-ready
+    version: 1.0.0
+    title: A Flux Helm release is not ready
+    description: The Ready condition has been False for five minutes or longer, or Flux is retrying a release that failed. This reads HelmReleases; one that is suspended is left alone.
+    category: availability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:helm.toolkit.fluxcd.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'The release is failing ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/flux-kustomize.not-ready
+    version: 1.0.0
+    title: A Flux kustomization is not ready
+    description: The Ready condition has been False for five minutes or longer, or Flux is retrying a reconciliation that failed. This reads Kustomizations; one that is suspended is left alone.
+    category: availability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:kustomize.toolkit.fluxcd.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'The kustomization is failing ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/flux-source.not-ready
+    version: 1.0.0
+    title: A Flux source is not ready
+    description: The source has been failing for five minutes or longer, because its artifact cannot be fetched or its Ready condition stays False. This reads Git, Helm and OCI repositories and buckets; one that is suspended is left alone.
+    category: availability
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:source.toolkit.fluxcd.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'The source has failed for more than five minutes ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]

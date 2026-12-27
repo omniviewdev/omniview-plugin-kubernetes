@@ -64,7 +64,8 @@ describe('what is wrong with a Pod', () => {
 
       expect(found.problems).toMatchObject([{ word: 'Not ready', role: 'attention', subject: 'app' }]);
       expect(found.problems[0]?.detail).toBeUndefined();
-      expect(found.covers).toBeUndefined();
+      // The check that finds the same is not listed beside it.
+      expect(found.covers).toEqual(['kubernetes/pod.not-ready']);
       expect(found).toMatchObject({ idle: false });
       expect(found.crashed).toBeUndefined();
     }

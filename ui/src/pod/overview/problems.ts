@@ -20,6 +20,7 @@ const CHECKS: Readonly<Record<string, readonly string[]>> = {
   CreateContainerConfigError: ['kubernetes/pod.container-config'],
   CreateContainerError: ['kubernetes/pod.container-config'],
   'Not scheduled': ['kubernetes/pod.unschedulable'],
+  'Not ready': ['kubernetes/pod.not-ready'],
 };
 
 export type PodProblems = {

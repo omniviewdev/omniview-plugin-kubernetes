@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-var podChecks = []string{"pod.restarts", "pod.image-pull", "pod.container-config", "pod.crash-loop", "pod.oom-killed", "pod.unschedulable"}
+var podChecks = []string{"pod.restarts", "pod.image-pull", "pod.container-config", "pod.crash-loop", "pod.oom-killed", "pod.unschedulable", "pod.not-ready"}
 
 var checkedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
