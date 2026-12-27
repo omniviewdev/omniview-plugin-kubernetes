@@ -278,7 +278,7 @@ func budgetProblems(object, metadata map[string]any, facts map[string]resource.F
 	if metadata["deletionTimestamp"] != nil {
 		return
 	}
-	// It counts from when the budget stopped allowing. The eviction that takes the last one away writes the number and not the condition.
+	// It counts from when the budget stopped allowing, which is when its condition turned False: while the condition still allows, it says no time.
 	allows, _ := conditionSaid(object, "DisruptionAllowed")
 	since := ""
 	if allows.status == "False" {

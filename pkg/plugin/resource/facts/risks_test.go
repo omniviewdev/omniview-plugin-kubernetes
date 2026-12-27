@@ -85,16 +85,17 @@ func TestWhatWillBreak(t *testing.T) {
 		})
 	}
 
-	// A budget counts from when it stopped allowing: its condition turned False. The eviction that takes the last one away writes the number and not the condition.
+	// A budget counts from when it stopped allowing: its condition turned False.
 	for _, row := range []struct {
-		name, status, since, want string
+		name, status, reason, since, want string
 	}{
-		{"it stopped allowing then", "False", "2026-03-01T08:00:00Z", "2026-03-01T08:00:00Z"},
-		{"its condition still says it allows", "True", "2026-03-01T08:00:00Z", unknown},
-		{"since no one knows when", "False", "", unknown},
+		{"it stopped allowing then", "False", "InsufficientPods", "2026-03-01T08:00:00Z", "2026-03-01T08:00:00Z"},
+		{"the cluster stopped working it out then", "False", "SyncFailed", "2026-03-01T08:00:00Z", "2026-03-01T08:00:00Z"},
+		{"its condition still says it allows", "True", "SufficientPods", "2026-03-01T08:00:00Z", unknown},
+		{"since no one knows when", "False", "InsufficientPods", "", unknown},
 	} {
 		t.Run("budget since: "+row.name, func(t *testing.T) {
-			condition := map[string]any{"type": "DisruptionAllowed", "status": row.status, "reason": "InsufficientPods"}
+			condition := map[string]any{"type": "DisruptionAllowed", "status": row.status, "reason": row.reason}
 			if row.since != "" {
 				condition["lastTransitionTime"] = row.since
 			}

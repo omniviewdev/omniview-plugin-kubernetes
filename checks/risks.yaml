@@ -23,7 +23,7 @@ checks:
   - id: kubernetes/budget.blocks-drain
     version: 1.0.0
     title: A disruption budget lets no Pod move
-    description: For five minutes, every Pod of the budget has been healthy and none may be disrupted, or the cluster cannot work the budget out and refuses every eviction, so a Node upgrade or drain will hang on it. That is so too of a Pod without a controller under a budget of maxUnavailable or of a percentage. A budget whose Pods are down now is left alone.
+    description: The budget has allowed nothing for five minutes and every Pod of it is healthy now, or the cluster cannot work the budget out and refuses every eviction, so a Node upgrade or drain will hang on it. That is so too of a Pod without a controller under a budget of maxUnavailable or of a percentage. A budget whose Pods are down now is left alone.
     category: reliability
     class: workloads.budget.blocks-drain
     severity: info
