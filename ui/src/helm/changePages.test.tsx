@@ -1681,16 +1681,19 @@ describe('the run', () => {
     });
 
     // The one that was seen can be over, and the host would find a newer one by the release.
-    it.each([true, false])('names a run that was only seen by its own id, and not by its release, where the host stops runs: %s', async hosts => {
+    // The runtime answers a login that is refused before anything is sent as `denied`, in the word of a no.
+    it.each([[true, { status: 'error', code: 'UNAUTHORIZED', message: 'x' }], [false, { status: 'error', code: 'UNAUTHORIZED', message: 'x' }], [true, { status: 'denied' }]] as const)('names a run that was only seen by its own id, and not by its release, where the host stops runs: %s, and the answer is %o', async (hosts, refusal) => {
       const stopRun = vi.fn(async (_: StopRunTargetV1) => 'reached' as const);
       if (hosts) fake.stopRun = stopRun;
-      await signedOut(`RUN-SEEN-${hosts}`);
+      await signedOut(`RUN-SEEN-${hosts}-${refusal.status}`);
       const answer = question();
       await stops('Stop upgrade…');
-      await answer({ status: 'error', code: 'UNAUTHORIZED', message: 'x' });
+      await answer(refusal);
       expect(stopRun).not.toHaveBeenCalled();
-      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: `RUN-SEEN-${hosts}` } }]);
+      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: `RUN-SEEN-${hosts}-${refusal.status}` } }]);
       expect(status()).toContain('Stop it in Activity');
+      expect(status()).not.toContain('not approved');
+      expect(isOff('Stop upgrade…')).toBe(false);
     });
   });
 
