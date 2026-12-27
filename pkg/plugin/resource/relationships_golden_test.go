@@ -84,7 +84,10 @@ var relationshipKinds = []struct {
 	{"cert-manager.io/v1", "certificates", "Certificate", true},
 	{"elbv2.k8s.aws/v1beta1", "targetgroupbindings", "TargetGroupBinding", true}, {"vpcresources.k8s.aws/v1beta1", "securitygrouppolicies", "SecurityGroupPolicy", true},
 	{"karpenter.sh/v1", "nodeclaims", "NodeClaim", false}, {"karpenter.sh/v1", "nodepools", "NodePool", false},
-	{"karpenter.k8s.aws/v1", "ec2nodeclasses", "EC2NodeClass", false},
+	// The node class of each cloud, as its CRD names it, and one of a provider that no list of the plugin names.
+	{"karpenter.k8s.aws/v1", "ec2nodeclasses", "EC2NodeClass", false}, {"eks.amazonaws.com/v1", "nodeclasses", "NodeClass", false},
+	{"karpenter.azure.com/v1beta1", "aksnodeclasses", "AKSNodeClass", false}, {"karpenter.k8s.gcp/v1alpha1", "gcenodeclasses", "GCENodeClass", false},
+	{"karpenter.kwok.sh/v1alpha1", "kwoknodeclasses", "KWOKNodeClass", false},
 }
 
 func relationshipSnapshot(t testing.TB, extra ...*metav1.APIResourceList) (*kubernetesProvider, *nativeCatalogSnapshot) {
@@ -135,7 +138,7 @@ func relationshipsGolden(t *testing.T) (relationshipGolden, *nativeCatalogSnapsh
 	for _, descriptor := range snapshot.catalog.Types {
 		entry := relationshipGoldenType{
 			Type: descriptor.Type, Identity: dimensionNames(descriptor.IdentityDimensions), Query: dimensionNames(descriptor.QueryDimensions),
-			Links: descriptor.Links, Relationships: provider.relationships[descriptor.Type],
+			Links: descriptor.Links, Relationships: provider.declaredRelationships(snapshot, descriptor.Type),
 		}
 		for _, capability := range descriptor.Capabilities {
 			if capability.Operation == resourcev2.OperationSourceUpdates {
@@ -245,9 +248,9 @@ func TestACatalogWithoutKarpenterIsAsItWas(t *testing.T) {
 		return strings.HasPrefix(descriptor.Type, "k8s:karpenter.")
 	}
 	rest := slices.DeleteFunc(slices.Clone(with.catalog.Types), karpenter)
-	assert.Len(t, with.catalog.Types, len(rest)+3)
+	assert.Len(t, with.catalog.Types, len(rest)+6)
 	assert.ElementsMatch(t, rest, without.catalog.Types)
-	assert.Len(t, with.bindings, len(without.bindings)+3)
+	assert.Len(t, with.bindings, len(without.bindings)+6)
 	for token, binding := range without.bindings {
 		assert.Equal(t, with.bindings[token].GVR, binding.GVR, token)
 		assert.Equal(t, with.bindings[token].Descriptor, binding.Descriptor, token)
@@ -281,5 +284,33 @@ func TestEveryRelationshipIsOneTheHostTakesAndPointsAtATypeOfTheCatalog(t *testi
 				require.Len(t, declaration.ScopeExtractors, len(target.Identity), "%s declares %s of %s, which is named by its namespace", entry.Type, declaration.Type, declaration.TargetType)
 			}
 		}
+	}
+}
+
+// Every kind that a nodeClassRef can name is linked, whatever its cloud: by the pool and the claim that name it, and by each Node that carries its label.
+func TestEveryNodeClassOfTheClusterIsLinkedToWhatUsesIt(t *testing.T) {
+	provider, snapshot := relationshipSnapshot(t)
+	provider.catalogs = map[string]*nativeCatalogSnapshot{"route": snapshot}
+	declared := func(source string) []string {
+		var targets []string
+		for _, descriptor := range provider.declaredRelationships(snapshot, source) {
+			if strings.Contains(strings.ToLower(descriptor.TargetType), "nodeclass") {
+				targets = append(targets, descriptor.TargetType)
+			}
+		}
+		// A pool or a claim declares a class twice where a reference without a group may name it.
+		slices.Sort(targets)
+		return slices.Compact(targets)
+	}
+	every := []string{"k8s:eks.amazonaws.com/nodeclasses", "k8s:karpenter.azure.com/aksnodeclasses", "k8s:karpenter.k8s.aws/ec2nodeclasses", "k8s:karpenter.k8s.gcp/gcenodeclasses", "k8s:karpenter.kwok.sh/kwoknodeclasses"}
+	for _, source := range []string{"k8s:/nodes", "k8s:karpenter.sh/nodeclaims", "k8s:karpenter.sh/nodepools"} {
+		assert.ElementsMatch(t, every, declared(source), source)
+	}
+	assert.Empty(t, declared("k8s:/pods"))
+
+	// Without Karpenter a class is named by nothing.
+	provider, snapshot = snapshotOf(t, func(groupVersion string) bool { return !strings.HasPrefix(groupVersion, "karpenter.sh/") })
+	for _, descriptor := range provider.declaredRelationships(snapshot, "k8s:/nodes") {
+		assert.NotContains(t, strings.ToLower(descriptor.TargetType), "nodeclass")
 	}
 }

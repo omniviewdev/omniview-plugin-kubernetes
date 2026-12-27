@@ -59,7 +59,6 @@ var extensionKinds = map[string]string{
 	"k8s:vpcresources.k8s.aws/securitygrouppolicies": "vpcresources.k8s.aws",
 	"k8s:karpenter.sh/nodeclaims":                    "karpenter.sh",
 	"k8s:karpenter.sh/nodepools":                     "karpenter.sh",
-	"k8s:karpenter.k8s.aws/ec2nodeclasses":           "karpenter.k8s.aws",
 	"k8s:gateway.networking.k8s.io/gateways":         "gateway.networking.k8s.io",
 	"k8s:gateway.networking.k8s.io/gatewayclasses":   "gateway.networking.k8s.io",
 }
