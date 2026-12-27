@@ -32,7 +32,8 @@ func TestPublishedFactSetsSayWhatTheCatalogSays(t *testing.T) {
 			t.Errorf("the set of %s/%s names no field", group, name)
 		}
 		for _, field := range said {
-			if declared[field[1]] != kinds[field[2]] {
+			kind, known := kinds[field[2]]
+			if found, is := declared[field[1]]; !known || !is || found != kind {
 				t.Errorf("the set of %s/%s says %s is a %s, the catalog declares %q", group, name, field[1], field[2], declared[field[1]])
 			}
 		}

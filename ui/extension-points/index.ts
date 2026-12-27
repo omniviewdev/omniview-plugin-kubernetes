@@ -20,7 +20,7 @@ import { definePoint, defineProtocol, types } from '@omniviewdev/runtime/ui/exte
  * - `serviceAccount`: `spec.serviceAccountName`.
  * - `containers`: the names of the regular containers, in the spec's order: no init, ephemeral or debug container. Absent when there are more than a list holds, never cut.
  * - `defaultContainer`: the regular container that the `kubectl.kubernetes.io/default-container` annotation names. No other text of that annotation, and no other annotation, is a fact.
- * - `restarts`: the sum of `restartCount` over the regular containers, absent until each of them has reported its own: none reported, or only some, is not zero.
+ * - `restarts`: the sum of `restartCount` over the regular containers, absent until each of them has reported its own: none reported, or only some, is not zero. Absent too for a Pod with more than 256 container statuses.
  */
 export const podFacts = defineProtocol('kubernetes/pod-facts@1', {
   kind: 'facts',
@@ -40,7 +40,7 @@ export const podFacts = defineProtocol('kubernetes/pod-facts@1', {
  * A Deployment.
  *
  * - `desiredReplicas`: `spec.replicas`, or 1 when the Deployment leaves it out.
- * - `readyReplicas`: `status.readyReplicas`; 0 for a Deployment whose status leaves it out, and absent for one with no status yet.
+ * - `readyReplicas`: `status.readyReplicas`; 0 when the status leaves it out, also before the controller has first reported. Absent for a Deployment with no status.
  */
 export const deploymentFacts = defineProtocol('kubernetes/deployment-facts@1', {
   kind: 'facts',
