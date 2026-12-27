@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -278,4 +279,5 @@ func TestARefusedListIsAnErrorInItsSpan(t *testing.T) {
 // The module may not import the login gate, so that both word it alike is asked here.
 func TestTheModuleKnowsAPathThatTheLoginGateRefused(t *testing.T) {
 	require.Equal(t, kubeauth.PathRefused, cluster.PathRefusedMessage)
+	require.True(t, cluster.LoggingIn(&url.Error{Op: "Get", Err: kubeauth.ErrLoggingIn}))
 }

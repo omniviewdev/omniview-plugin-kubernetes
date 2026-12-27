@@ -2,16 +2,21 @@ package operate
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 // What a run says at its end is what the cluster holds.
@@ -42,6 +47,86 @@ func TestAHookThatIsDeletedEndsItsWait(t *testing.T) {
 			t.Error(results(run))
 		}
 	})
+}
+
+func TestAnInstallLeavesNoHookThatWasDeleted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": freshHook})
+		plan := l.plans(installOptions(), "")
+		l.on = func(_ http.ResponseWriter, _ *http.Request, c call) bool {
+			if c.String() == "watch jobs" && l.get(jobsAt+"hook") != nil {
+				l.erase(jobsAt + "hook")
+			}
+			return false
+		}
+		out := outcomeOf(l.does(plan))
+		expect(t, []any{out["code"], out["left"]}, []any{"hookGone", []any{}})
+	})
+}
+
+// What was chosen for a failure is done however a hook ended badly, before the objects and after them.
+func TestWhatFollowsAFailureComesAfterEachEndOfAHook(t *testing.T) {
+	const hook = "apiVersion: batch/v1\nkind: Job\nmetadata: {name: hook, annotations: {helm.sh/hook: %s}}\nspec: {template: {spec: {containers: [{name: x, image: x}]}}}\n"
+	codes := map[string]string{"fails": "hookFailed", "hangs": "hookTimedOut", "is deleted": "hookGone"}
+	bad := func(l lab, how string) {
+		switch how {
+		case "fails":
+			l.ends("Failed")
+		case "is deleted":
+			l.on = func(_ http.ResponseWriter, _ *http.Request, c call) bool {
+				if c.String() == "watch jobs" && l.get(jobsAt+"hook") != nil {
+					l.erase(jobsAt + "hook")
+				}
+				return false
+			}
+		}
+	}
+	for how, code := range codes {
+		for _, when := range []string{"pre", "post"} {
+			for _, then := range []string{Uninstall, RollBack, Leave} {
+				if then != RollBack {
+					t.Run("install, "+when+" "+how+", "+then, func(t *testing.T) {
+						synctest.Test(t, func(t *testing.T) {
+							l := newInstallLab(t, map[string]string{"web/templates/hook.yaml": fmt.Sprintf(hook, when+"-install")})
+							o := installOptions()
+							o.OnFailure = then
+							plan := l.plans(o, "")
+							bad(l.lab, how)
+							out := outcomeOf(l.does(plan))
+							there := l.get(objectsAt+"a") != nil
+							if then == Uninstall {
+								expect(t, []any{out["code"], out["uninstalled"], out["left"], l.status(1), there}, []any{code, succeeded, []any{}, "none", false})
+								return
+							}
+							expect(t, []any{out["code"], out["uninstalled"], slices.Contains(out["left"].([]any), any("Job/hook")), l.status(1), there}, []any{code, "no", how != "is deleted", "failed", when == "post"})
+						})
+					})
+				}
+				if then != Uninstall {
+					t.Run("upgrade, "+when+" "+how+", "+then, func(t *testing.T) {
+						synctest.Test(t, func(t *testing.T) {
+							l := newUpgradeLab(t, map[string]string{"web/templates/hook.yaml": fmt.Sprintf(hook, when+"-upgrade")})
+							former := l.color("a")
+							o := upgradeOptions()
+							o.OnFailure = then
+							plan := l.plans(o, ofRepository("color: other"))
+							bad(l.lab, how)
+							out := outcomeOf(l.does(plan))
+							changed := l.color("a") != former
+							if then == RollBack {
+								expect(t, []any{out["code"], changed, l.status(3)}, []any{code, false, "failed"})
+								if when == "post" { // Before the objects there is nothing to roll back.
+									expect(t, []any{out["rolledBack"], l.status(4)}, []any{succeeded, "deployed"})
+								}
+								return
+							}
+							expect(t, []any{out["code"], out["rolledBack"], l.status(3), l.status(4), changed}, []any{code, "no", "failed", "none", when == "post"})
+						})
+					})
+				}
+			}
+		}
+	}
 }
 
 func TestALookThatFailsDoesNotEndTheWaitForAHook(t *testing.T) {
@@ -233,7 +318,11 @@ func TestTheObjectOfAHookThatCannotBeDeletedHasItsReason(t *testing.T) {
 
 func TestALoginThatEndedIsNoLostCluster(t *testing.T) {
 	ended := &url.Error{Op: "Delete", URL: "https://PRIVATE", Err: errors.New("getting credentials: exec: executable PRIVATE failed with exit code 1")}
-	expect(t, explain(ended, "x"), told{text: "The login ended.", away: true, untried: true})
+	// The connection makes a login again after a while, and nothing is sent meanwhile.
+	waits := &url.Error{Op: "Delete", URL: "https://PRIVATE", Err: sdk.NewError("UNAVAILABLE", cluster.LoggingInMessage)}
+	for _, err := range []error{ended, waits} {
+		expect(t, explain(err, "x"), told{text: "The login ended.", away: true, untried: true})
+	}
 
 }
 

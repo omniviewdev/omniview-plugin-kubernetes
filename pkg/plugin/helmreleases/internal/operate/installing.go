@@ -447,7 +447,8 @@ func (x *execution) takeAway(settled bool) (how, why string) {
 	x.mu.Lock()
 	lost := 0
 	for _, s := range x.steps {
-		if s.result == unknown {
+		// A hook whose object was deleted was answered: only what it did is unknown.
+		if s.result == unknown && (s.kind != "hook" || x.failure.code != "hookGone") {
 			lost++
 		}
 	}
