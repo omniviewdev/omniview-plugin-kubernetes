@@ -68,7 +68,7 @@ function answer(answers: Readonly<Record<string, unknown>>) {
     return jsonToValue(JSON.parse(JSON.stringify(value)) as Parameters<typeof jsonToValue>[0]);
   });
 }
-const refusal = (code: string, field?: string, said = 'Refused') => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: said } } : {}) });
+const refusal = (code: string, field?: string) => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: 'Refused' } } : {}) });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
 /** A long readme is drawn a part at a time, each after the one before, until no more comes. */
 const allParts = async () => { for (let drawn = -1; drawn !== document.querySelectorAll('section').length;) { drawn = document.querySelectorAll('section').length; await settle(); } };
@@ -742,9 +742,13 @@ describe('what changes from one version to another', () => {
     expect(row('App')).toEqual(['3', '4']);
     expect(row('Data')).toBeUndefined();
     cleanup();
-    await open(refusal('UNAVAILABLE', '/login', 'Login needed'), outline());
-    expect(said()).toContain('Login needed');
-    cleanup();
+    // The host hands on the sentence of a read, and no field.
+    for (const sentence of ['Login needed', 'Login not sent: other address']) {
+      await open(Object.assign(refusal('UNAVAILABLE'), { message: sentence, detail: sentence }), outline());
+      expect(said()).toContain(sentence);
+      expect(said()).not.toContain('Source not responding');
+      cleanup();
+    }
     await open(refusal('UNAVAILABLE'), outline());
     expect(said()).toContain('Source not responding');
     expect(row('Objects')).toEqual(['', '5']);
