@@ -92,6 +92,7 @@ function standFace(stands: StopRunResultV1): Face {
 /** What came of the request to stop. The run itself says when it stops. */
 function stopFace({ stop }: LiveRun, sent: Sent | undefined, away: boolean): Face | undefined {
   if (stop.requested) return { role: 'progress', label: 'Stop requested', motion: 'still' };
+  // Whether the person said yes is not known here before the host answers.
   if (sent?.state === 'asked') return sent.byHost ? undefined : { role: 'progress', label: 'Stopping', motion: 'still' };
   switch (sent?.outcome.status) {
     case undefined: return undefined;
@@ -120,13 +121,13 @@ function Applied({ run }: { readonly run: LiveRun }) {
 function StopRun({ run, sent, now, away = false, act, connection, release }: { readonly run: LiveRun; readonly act: RunAct; /** Nobody follows the run now. */ readonly away?: boolean } & Pick<RunFacts, 'sent' | 'now'> & Pick<ChangeFacts, 'connection' | 'release'>) {
   const [asking, ask] = useState(false), leaves = leftByStop(run);
   const end = useBegun(asking ? run.id : undefined, () => { ask(false); act.stop(); });
-  const { stop, operation } = run, rest = restOf(sent, now), asked = stopFace(run, sent, away), came = sent?.state === 'over' ? sent.outcome : undefined;
+  const { stop, operation } = run, busy = sent?.state === 'asked' && sent.byHost === true, rest = restOf(sent, now), asked = stopFace(run, sent, away), came = sent?.state === 'over' ? sent.outcome : undefined;
   // One that is only asked for can be asked for again: the plugin can have refused it since, and the host asks the person nothing while it has not.
   const done = came?.status === 'ok' || (came?.status === 'stop' && came.stands === 'reached');
   const own = () => { if (leaves) ask(true); else act.stop(); };
   return <>
-    {asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger"
-      disabledReason={sent?.state === 'asked' && sent.byHost ? 'Waiting for your answer' : sent?.state === 'asked' || stop.requested || done ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (act.stopInHost) act.stopInHost(own); else own(); }}>{leaves || act.stopInHost ? `Stop ${operation}…` : `Stop ${operation}`}</Button>
+    {asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger" busy={busy}
+      disabledReason={busy ? undefined : sent?.state === 'asked' || stop.requested || done ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (act.stopInHost) act.stopInHost(own); else own(); }}>{leaves || act.stopInHost ? `Stop ${operation}…` : `Stop ${operation}`}</Button>
     {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
       onCancel={() => { ask(false); }} onConfirm={end} />}
   </>;
@@ -290,7 +291,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
       {!run && !seen ? denied ? <Needs needs={`list secrets in ${release.namespace}`} copy={act.copy} text={accessRequest(connection.label, `list secrets in ${release.namespace}`, 'It shows the run of a Helm release.')} />
         : lost ? <Notice tone="warning" title={lost.reason} actions={act.signIn && <Button size="compact" onClick={act.signIn}>Sign in</Button>} /> : reading ? <LoadingBody label="Run" columns={2} /> : <EmptyState icon="activity" title="No run" action={{ label: 'Open release', onSelect: act.openRelease }} />
         : <section className={styles.status} aria-label="Run status">
-          {lost && shown && !isOver(shown) ? <Line live actions={<>{act.signIn && <Button size="compact" onClick={act.signIn}>Sign in</Button>}{run?.source === 'live' && (shown.stop.possible || shown.stop.requested) && <StopRun run={shown} sent={read.sent} now={now} away act={act} connection={connection} release={release} />}</>}><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
+          {lost && shown && !isOver(shown) ? <Line live actions={<>{act.signIn && <Button size="compact" onClick={act.signIn}>Sign in</Button>}{run?.source !== 'storage' && (shown.stop.possible || shown.stop.requested) && <StopRun run={shown} sent={read.sent} now={now} away act={act} connection={connection} release={release} />}</>}><Status role="attention">{`Was ${step ? `at ${nameOfStep(step, part)}` : runFace(shown).label.toLowerCase()}`}</Status>{lost.since && <span {...tip(clock(lost.since, true))} className={styles.time}>{`${age(lost.since, now)} ago`}</span>}</Line>
             : run?.source === 'storage' ? past ? <Kept run={run} past={past} facts={facts} seen={seen !== undefined} now={now} act={act} /> : <><OnlyStored run={run} facts={facts} now={now} act={act} />{!seen && <Line><Text tone="muted">{NOT_KEPT}</Text></Line>}</>
             : isActive(shown) ? <Working run={shown} facts={read} act={act} connection={connection} release={release} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
