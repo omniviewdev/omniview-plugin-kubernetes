@@ -22,10 +22,10 @@ const (
 var problemFields = func() []resource.FactField {
 	fields := []resource.FactField{
 		{Name: ImagePull, Description: "A container whose image cannot be pulled: container, image, reason and, as since, when its containers stopped being ready."},
-		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when its containers stopped being ready."},
+		{Name: ContainerConfig, Description: "A container that cannot be created or run: container, detail and, as since, when its containers stopped being ready; causeType, causeName and causeState where a Secret or ConfigMap it takes is missing or holds no such key."},
 		{Name: CrashLoop, Description: "A container that was started three times or more and stopped for another reason than memory: container and, as since, its last end."},
 		{Name: OOMKilled, Description: "A container that was started twice or more and last stopped for want of memory: container and, as since, its last end."},
-		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when."},
+		{Name: Unschedulable, Description: "A Pod that no node can take: detail and, as since, since when; causeType, causeName and causeState where a claim of a volume is missing."},
 		{Name: NotReady, Description: "A running Pod that is not ready while none of its containers is stopped or still starting: detail and, as since, since when."},
 		{Name: StuckCreating, Description: "A scheduled Pod whose containers are still to be made, with no cause of its own: container and, as since, since it was scheduled."},
 		{Name: StuckTerminating, Description: "A Pod that is being deleted: its finalizers and, as since, when its grace time ends."},
@@ -106,7 +106,11 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 					if reason != "CreateContainerConfigError" || detail == "" {
 						detail = "the runtime cannot create it."
 					}
-					put(ContainerConfig, map[string]string{"container": text(container, "name"), "detail": detail, "since": unreadySince(status)})
+					values := map[string]string{"container": text(container, "name"), "detail": detail, "since": unreadySince(status)}
+					if reason == "CreateContainerConfigError" {
+						configCause(object, container, detail, values)
+					}
+					put(ContainerConfig, values)
 				}
 			}
 			restarts, _ := count(container, "restartCount")
@@ -136,7 +140,9 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 			if detail == "" {
 				detail = "Unschedulable"
 			}
-			put(Unschedulable, map[string]string{"detail": detail, "since": since})
+			values := map[string]string{"detail": detail, "since": since}
+			claimCause(object, detail, values)
+			put(Unschedulable, values)
 		}
 		break
 	}

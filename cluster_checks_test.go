@@ -22,7 +22,8 @@ func clusterPack(t *testing.T) check.Pack {
 	require.NoError(t, err)
 	pack, err := check.DecodePack(data)
 	require.NoError(t, err)
-	require.Empty(t, check.Validate(pluginid.ID, pack))
+	// A check of this pack explains checks of the others, so they are sound as one set, as a host compiles them.
+	require.Empty(t, check.Validate(pluginid.ID, packsOfManifest(t)...))
 	return pack
 }
 
@@ -32,7 +33,7 @@ func clusterOutcome(t *testing.T, id, group, resourceName, kind string, object m
 	derived := resource.Derive[*unstructured.Unstructured](facts.NewNative(group, resourceName, kind, facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster"), &unstructured.Unstructured{Object: object})
 	require.NotNil(t, derived)
 	require.NoError(t, resource.ValidateDerivedFacts(resource.ResourceType{Type: "k8s:" + group + "/" + resourceName, Facts: facts.Fields(group, resourceName), Links: facts.Links(group, resourceName)}, *derived))
-	library, issues := eval.Compile(pluginid.ID, clusterPack(t))
+	library, issues := eval.Compile(pluginid.ID, packsOfManifest(t)...)
 	require.Empty(t, issues)
 	compiled, ok := library.Check(pluginid.ID + "/" + id)
 	require.True(t, ok, id)

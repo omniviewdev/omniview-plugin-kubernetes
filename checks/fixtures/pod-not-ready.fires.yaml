@@ -16,4 +16,4 @@ subjects:
   address: {id: stuck, scope: {namespace: shop}}
   facts: {"notReady": {"detail": "Container app is not ready.", "since": "2026-11-30T23:50:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
 expect:
-- {subject: stuck, check: kubernetes/pod.not-ready, outcome: fire, message: "Container app is not ready.", evidence: {"detail": "Container app is not ready.", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: stuck, check: kubernetes/pod.not-ready, outcome: fire, message: "Container app is not ready.", evidence: {"since": "2026-11-30T23:50:00Z", "detail": "Container app is not ready.", "ownerKind": "Deployment", "ownerName": "web"}}

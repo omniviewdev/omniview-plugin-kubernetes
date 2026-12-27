@@ -54,3 +54,12 @@ Known limits:
 - `cronjob.failing` can show for a healthy CronJob after its cluster was off (a sleeping laptop), while the first run after the gap goes: at a period under half an hour, with `startingDeadlineSeconds` (the late run is skipped), or where that run still goes when the next is due. A run that succeeds ends it.
 - `autoscaler.cannot-scale` says nothing while the metrics API does not answer.
 - `<kind>.controls-node` does not judge DaemonSets, a Pod that has a controller other than these kinds (a Job of no CronJob, a bare ReplicaSet, an operator's own kind) or a Windows `hostProcess` container. A read-only mount of `/etc` or `/proc` is not told, though what is in `/etc` can be read; nor is a path below `/etc/kubernetes` or `/var/lib/kubelet`. A Pod that carries the labels of this plugin's node shell is left out, whoever made it and for as long as it stays.
+
+## What causes what
+
+A host draws one cause with its problems under it (host `docs/plugins/checks.md`).
+
+- `node.not-ready` explains `pod.not-ready`, `pod.stuck-creating` and `pod.stuck-terminating` of the Pods that run on the Node: what a lost Node does to a Pod. It never explains by a wildcard, and never `pod.restarts`, a crash loop or an image: those were there before, or are not of the Node.
+- These four give the evidence `since`. A host puts nothing under a Node whose fault began more than a minute after its own, and compares only where the Node says when.
+- `causeType`, `causeName`, `causeState` name a thing that is not there: a Secret or ConfigMap a container takes (`pod.container-config`, in the kubelet's fixed words), a claim of a volume (`pod.unschedulable`), a ServiceAccount of a template (`deployment.cannot-create-pods`). Only a name the object itself names.
+- A Secret or ConfigMap that only a volume takes is not named: the Pod says it in events alone.

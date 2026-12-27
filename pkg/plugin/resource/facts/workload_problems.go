@@ -157,6 +157,7 @@ func deploymentProblems(object, metadata map[string]any, facts map[string]resour
 	values := map[string]string{"cannotCreate": "false", "stuck": "false"}
 	if cannot {
 		values["cannotCreate"], values["cannotCreateSince"], values["refusal"] = "true", refused.since, refusal(object, "ReplicaFailure")
+		accountCause(object, values["refusal"], values)
 	}
 	if stuck {
 		values["stuck"] = "true"

@@ -74,16 +74,16 @@ subjects:
   address: {id: unsuccessful, scope: {namespace: shop}}
   facts: {"lastRun": {"since": "2026-11-30T23:00:00Z"}}
 expect:
-- {subject: unmade, check: kubernetes/pod.stuck-creating, outcome: fire, message: "Its containers are still being made.", evidence: {"container": "app", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: unmade, check: kubernetes/pod.stuck-creating, outcome: fire, message: "Its containers are still being made.", evidence: {"since": "2026-11-30T23:00:00Z", "container": "app", "ownerKind": "Deployment", "ownerName": "web"}}
 - {subject: unmade, check: kubernetes/pod.stuck-terminating, outcome: clear}
 - {subject: unmade, check: kubernetes/pod.failed, outcome: clear}
 - {subject: lingering, check: kubernetes/pod.stuck-creating, outcome: clear}
-- {subject: lingering, check: kubernetes/pod.stuck-terminating, outcome: fire, message: "It is still there (finalizers: example.com/hold).", evidence: {"finalizers": "example.com/hold", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: lingering, check: kubernetes/pod.stuck-terminating, outcome: fire, message: "It is still there (finalizers: example.com/hold).", evidence: {"since": "2026-11-30T23:00:00Z", "finalizers": "example.com/hold", "ownerKind": "Deployment", "ownerName": "web"}}
 - {subject: lingering, check: kubernetes/pod.failed, outcome: clear}
 - {subject: evicted, check: kubernetes/pod.stuck-creating, outcome: clear}
 - {subject: evicted, check: kubernetes/pod.stuck-terminating, outcome: clear}
 - {subject: evicted, check: kubernetes/pod.failed, outcome: fire, message: "The Pod failed (Evicted).", evidence: {"reason": "Evicted", "ownerKind": "Deployment", "ownerName": "web"}}
-- {subject: refused, check: kubernetes/deployment.cannot-create-pods, outcome: fire, message: "New Pods are refused: exceeded quota: pods", evidence: {"refusal": "exceeded quota: pods"}}
+- {subject: refused, check: kubernetes/deployment.cannot-create-pods, outcome: fire, message: "New Pods are refused: exceeded quota: pods", evidence: {"refusal": "exceeded quota: pods", "causeType": "", "causeName": "", "causeState": ""}}
 - {subject: refused, check: kubernetes/deployment.rollout-stuck, outcome: clear}
 - {subject: late, check: kubernetes/deployment.cannot-create-pods, outcome: clear}
 - {subject: late, check: kubernetes/deployment.rollout-stuck, outcome: fire, message: "The new version is past its deadline."}
