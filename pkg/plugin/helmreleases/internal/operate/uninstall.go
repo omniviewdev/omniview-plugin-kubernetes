@@ -197,8 +197,8 @@ func (w *work) compareAway() (bool, error) {
 			served.state, served.objects, served.text = fail, idsFrom(lost), "Nobody could find out whether the cluster serves "+list(missing)+"."
 		}
 	}
-	if len(entries)+len(unserved) > manifests.MaxObjects {
-		return false, sdk.NewError("RESOURCE_LIMIT", "The release has more than "+strconv.Itoa(manifests.MaxObjects)+" objects. Use the Helm client.")
+	if err := fits("release", len(entries)+len(unserved)); err != nil {
+		return false, err
 	}
 	infos, err := build(w.dry.client, documents(entries), false)
 	if err != nil || len(infos) != len(entries) {

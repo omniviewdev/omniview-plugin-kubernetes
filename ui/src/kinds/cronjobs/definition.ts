@@ -1,6 +1,7 @@
 import { cronJobLogsCommand } from '../../logs/workload/command';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition, type KindSessionInput, type KindSessions } from '../definition';
+import { DELETING, DELETION_PATH, DELETING_CHOICE, deletingOption } from '../leaving';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
 import { member } from '../object';
@@ -30,9 +31,11 @@ const filters = resourceFilters(cronJobRecord, [
     options: [
       { value: 'active', label: 'Active', visual: { role: 'healthy' } },
       { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+      deletingOption,
     ],
-    paths: ['/spec/suspend'],
+    paths: ['/spec/suspend', DELETION_PATH],
     read: ({ status }) => {
+      if (status?.word === DELETING) return DELETING_CHOICE;
       if (status?.word === 'Active') return 'active';
       if (status?.word === 'Suspended') return 'suspended';
       return undefined;

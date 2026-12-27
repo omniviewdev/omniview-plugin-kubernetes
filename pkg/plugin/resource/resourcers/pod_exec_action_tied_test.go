@@ -24,6 +24,7 @@ import (
 	"k8s.io/streaming/pkg/httpstream"
 	"k8s.io/streaming/pkg/httpstream/spdy"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
@@ -188,8 +189,10 @@ func TestPodExecReturnsKnownExitFromSPDY(t *testing.T) {
 	}, nil)
 	request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"false"}, "timeoutSeconds": int64(5)})
 	request.Reference.Address.Type = "k8s:/pods"
-	value, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(t.Context(), client, request)
+	ctx, sent := writeoutcome.Watch(t.Context())
+	value, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(ctx, client, request)
 	require.NoError(t, err)
+	assert.False(t, resource.IsWriteRefused(sent.Prove(context.Canceled, false)), "a command that ran was sent, however its run ends")
 	native, err := resource.NativeFromValue(value)
 	require.NoError(t, err)
 	result := native.(map[string]any)
@@ -265,4 +268,45 @@ func TestPodExecLostSPDYStatusReportsUnknown(t *testing.T) {
 	spans := recorder.Ended()
 	require.Len(t, spans, 1)
 	assert.Contains(t, spans[0].Attributes(), attribute.String("outcome", "unknown"))
+}
+
+// A command that ended well was sent too: the end of the connection at that moment must not turn it into nothing sent.
+func TestAPodExecThatEndedWellWasSent(t *testing.T) {
+	client := newPodExecHTTPClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, err := httpstream.Handshake(r, w, []string{kubecommand.StreamProtocolV4Name}); !assert.NoError(t, err) {
+			return
+		}
+		streams := make(chan httpstream.Stream, 3)
+		conn := spdy.NewResponseUpgrader().UpgradeResponse(w, r, func(s httpstream.Stream, _ <-chan struct{}) error {
+			streams <- s
+			return nil
+		})
+		if !assert.NotNil(t, conn) {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		for range 3 {
+			select {
+			case stream := <-streams:
+				if stream.Headers().Get(corev1.StreamType) == corev1.StreamTypeError {
+					_, _ = io.WriteString(stream, `{"status":"Success"}`)
+				}
+				_ = stream.Close()
+			case <-conn.CloseChan():
+				return
+			case <-t.Context().Done():
+				return
+			}
+		}
+		select {
+		case <-conn.CloseChan():
+		case <-t.Context().Done():
+		}
+	}, nil)
+	request := workloadActionRequest("exec", "web", "default", map[string]any{"command": []any{"true"}, "timeoutSeconds": int64(5)})
+	request.Reference.Address.Type = "k8s:/pods"
+	ctx, sent := writeoutcome.Watch(t.Context())
+	_, err := NewPodResourcer(zap.NewNop().Sugar()).ExecuteAction(ctx, client, request)
+	require.NoError(t, err)
+	assert.False(t, resource.IsWriteRefused(sent.Prove(context.Canceled, false)))
 }

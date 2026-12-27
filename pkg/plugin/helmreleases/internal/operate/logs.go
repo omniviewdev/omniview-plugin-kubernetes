@@ -116,7 +116,7 @@ func (f *rolls) knows(of string) bool {
 
 // keeps holds one log for each cause: the last that had a line.
 func (r *Run) keeps(l lastWords) {
-	defer r.from.tell()
+	defer r.from.tell(false)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.forgets {

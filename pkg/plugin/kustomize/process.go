@@ -57,6 +57,8 @@ type task struct {
 	Left   int
 	// Differ, List and Keep say what is wanted of the result.
 	Differ, List, Keep, Digests bool
+	// Whole keeps the digests of names beside the fields that have none.
+	Whole bool
 	// Object is the one to answer the text of.
 	Object *Object
 }
@@ -108,7 +110,11 @@ type Text struct {
 	Object
 	Text   string `json:"text"`
 	Hidden int    `json:"hidden"`
-	Cut    bool   `json:"cut"`
+	// Defaults are the places of a live object that the server filled. They are left out.
+	Defaults int `json:"defaults,omitempty"`
+	// Files is the text of the files beside a live object, with the names that have a digest marked in both.
+	Files string `json:"files,omitempty"`
+	Cut   bool   `json:"cut"`
 }
 
 // made is what the process answers, and what the page gets.
@@ -123,6 +129,7 @@ type made struct {
 	Objects []Object `json:"objects,omitempty"`
 	Object  *Text    `json:"object,omitempty"`
 	Change  *Change  `json:"change,omitempty"`
+	Live    *Live    `json:"live,omitempty"`
 }
 
 func does(p program, input []byte) []byte {
@@ -131,7 +138,7 @@ func does(p program, input []byte) []byte {
 	if json.Unmarshal(input, &t) != nil {
 		panic("no task")
 	}
-	w := &work{files: newFiles(p), known: map[string]*kustomization{}}
+	w := &work{files: newFiles(p), known: map[string]*kustomization{}, whole: t.Whole}
 	out := came{Answer: made{Problems: []Problem{}}}
 	if t.Do == doScan {
 		w.scan(&out.Answer)
@@ -232,7 +239,7 @@ func (w *work) one(k *kustomization, t *task, out *came) {
 func (w *work) pick(objects []built, wanted Object, k *kustomization, out *made) {
 	var found []built
 	for _, b := range objects {
-		if b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) {
+		if b.is(wanted) {
 			found = append(found, b)
 		}
 	}
@@ -270,9 +277,11 @@ func (w *work) ready(name string, out *made) *kustomization {
 
 const maxText = 256 << 10
 
-func textOf(b built) *Text {
+func textOf(b built) *Text { return textIn(b, masker) }
+
+func textIn(b built, masker manifests.Masker) *Text {
 	out := &Text{Object: b.Object}
-	body, err := kubeyaml.Marshal(manifests.Masker{}.Mask(b.id(), b.Fields, &out.Hidden))
+	body, err := kubeyaml.Marshal(masker.Mask(b.id(), b.Fields, &out.Hidden))
 	if err != nil {
 		return nil
 	}

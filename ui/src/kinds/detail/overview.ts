@@ -16,6 +16,8 @@ import type { TagModel } from './metadata';
 
 /** An object another object refers to: its kind as the API spells it (`CronJob`), its name and, for a kind that lives in a namespace, its namespace. */
 export type ObjectRef = {
+  /** The API group (empty for the core group), where the reference says it: another group can have a kind of the same name. */
+  readonly group?: string | undefined;
   readonly kind: string;
   readonly name: string;
   readonly namespace?: string | undefined;

@@ -388,6 +388,33 @@ func TestHelmAddsNoReadOfATypeThatAnotherPageHolds(t *testing.T) {
 	require.NotContains(t, fmt.Sprint(list.row("team-7/app-0007"), one.row("team-7/app-0007")), "hunter2")
 }
 
+// Every object of the release can be read, and only what its Pods belong to cannot. The refusal is inside a workload then, and the page has to hear of it to ask again.
+func TestARightToSeeReplicaSetsThatCameBackIsSeenAtTheNextOpening(t *testing.T) {
+	server := helmServer(t)
+	server.Put(helmtest.Release("shop", "web", 1, "deployed", map[string]any{"manifest": helmManifest("web")}))
+	putHelmDeployment(server, "shop", "web", 0)
+	putBrokenHelmPod(server, "shop", "web")
+	var allowed atomic.Bool
+	server.Deny = func(request string) bool { return !allowed.Load() && strings.Contains(request, "replicasets") }
+	f := startHelmFixture(t, server.URL)
+	const cause = "ImagePullBackOff"
+	page, _ := f.open(t, helm.ReleaseType, helmOpen, "shop/web")
+	require.NotContains(t, page.says("shop/web"), cause)
+	require.NotEmpty(t, page.row("shop/web")["refusedAt"].String, "the page hears of no refusal, and asks nothing when it opens")
+
+	allowed.Store(true)
+	time.Sleep(1100 * time.Millisecond) // Nothing is asked for again within a second.
+	require.NotContains(t, page.says("shop/web"), cause)
+	target := resourcev2.ReadTarget{Route: f.route, Provider: f.catalog.Provider, Authority: "host", Type: helm.ReleaseType, Representation: "helm.release.detail", Scope: resourcev2.QueryScope{
+		{Dimension: "namespace", Match: resourcev2.ScopeOneOf, Values: &[]string{"shop"}}, {Dimension: "name", Match: resourcev2.ScopeOneOf, Values: &[]string{"web"}},
+	}}
+	_, err := f.provider.Enumerate(f.ctx, resourcev2.EnumerateRequest{Target: target})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return strings.Contains(page.says("shop/web"), cause) && page.row("shop/web")["refusedAt"].Kind == ""
+	}, 20*time.Second, 10*time.Millisecond, "%s", page.says("shop/web"))
+}
+
 func TestHelmReadsItsRecordsFromAnOpenSecretsPage(t *testing.T) {
 	server := helmServer(t)
 	server.Put(helmtest.Release("shop", "web", 1, "superseded", map[string]any{"manifest": helmManifest("web")}), helmtest.Release("shop", "web", 2, "deployed", map[string]any{"manifest": helmManifest("web")}))

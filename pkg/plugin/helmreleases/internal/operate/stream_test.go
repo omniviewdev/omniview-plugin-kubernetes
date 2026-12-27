@@ -21,8 +21,10 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/test/bufconn"
+	"helm.sh/helm/v4/pkg/release/common"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 // The changes of these tests go through the stream, as those of the host do. They answer when the run ended, with the
@@ -564,4 +566,86 @@ func TestAnInstallSaysWhatToOpen(t *testing.T) {
 	for e := range out {
 		expect(t, opened(e), "") // The host has the release of these already.
 	}
+}
+
+// The run of an action knows of Helm's writes, though Helm hands its requests out without the context of the run.
+func TestTheActionKnowsWhatItsRunSent(t *testing.T) {
+	stream := func(ctx context.Context, l lab, given map[string]any) (*writeoutcome.Sent, error) {
+		ctx, sent := writeoutcome.Watch(ctx)
+		out := make(chan Event, 1000)
+		return sent, l.Stream(ctx, l.api, shop, given, RollbackAction, placeAt, out)
+	}
+	t.Run("nothing, for the check refused it", func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.put(objectsAt+"a", func(o map[string]any) { o["data"] = map[string]any{"color": "other"} })
+		l.reset()
+		sent, err := stream(t.Context(), l, given)
+		expect(t, []any{l.wrote(), sdk.ErrorCode(err), sdk.IsWriteRefused(sent.Prove(err, false))}, []any{[]string(nil), "CONFLICT", true})
+	})
+	t.Run("a write that was refused", func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.on = refuse("patch configmaps a", 403, problem(403, "Forbidden", "PRIVATE"))
+		_, other := writeoutcome.Watch(t.Context())
+		sent, err := stream(t.Context(), l, given)
+		expect(t, []any{err != nil, sdk.IsWriteRefused(sent.Prove(err, false))}, []any{true, false})
+		// It is no write of another action that is at work meanwhile.
+		expect(t, sdk.IsWriteRefused(other.Prove(errors.New("away"), false)), true)
+	})
+	t.Run("nothing yet, and it goes on without its caller", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			l := newLab(t)
+			given := input(t, l.planned(options()))
+			hold := make(chan struct{})
+			l.at("get configmaps new", func() { <-hold })
+			ctx, leave := context.WithCancel(t.Context())
+			time.AfterFunc(time.Second, leave)
+			sent, err := stream(ctx, l, given)
+			err = sent.Prove(err, false)
+			expect(t, []any{err != nil, sdk.IsWriteRefused(err)}, []any{true, false})
+			expect(t, sdk.IsWriteRefused(sent.Prove(errors.New("away"), false)), false)
+			close(hold)
+			<-l.Run(shop).done
+			expect(t, l.seen()["state"], succeeded)
+		})
+	})
+}
+
+// Every change of a release, with an API server that is away once the plan was made: none of them wrote, and each says so.
+func TestAChangeThatFindsTheClusterAwayWroteNothing(t *testing.T) {
+	away := func(l lab) {
+		l.reset()
+		l.on = func(w http.ResponseWriter, _ *http.Request, _ call) bool {
+			answer(w, 503, problem(503, "ServiceUnavailable", "away"))
+			return true
+		}
+	}
+	for action, make_ := range held() {
+		t.Run(action, func(t *testing.T) {
+			l, given, _ := make_(t)
+			away(l)
+			ctx, sent := writeoutcome.Watch(t.Context())
+			out := make(chan Event, 1000)
+			err := l.Stream(ctx, l.api, shop, given, action, placeAt, out)
+			close(out)
+			var last Event
+			for e := range out {
+				last = e
+			}
+			expect(t, []any{err != nil, l.wrote(), sdk.IsWriteRefused(sent.Prove(err, false)), last.Type}, []any{true, []string(nil), true, sdkaction.EventError})
+		})
+	}
+	t.Run("recover", func(t *testing.T) {
+		l := newLab(t)
+		l.record(3, common.StatusPendingUpgrade, second)
+		plan, err := l.PlanRecovery(t.Context(), l.api, shop, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		away(l)
+		ctx, sent := writeoutcome.Watch(t.Context())
+		_, err = l.Recover(ctx, l.api, shop, input(t, plan))
+		expect(t, []any{err != nil, l.wrote(), sdk.IsWriteRefused(sent.Prove(err, false))}, []any{true, []string(nil), true})
+	})
 }

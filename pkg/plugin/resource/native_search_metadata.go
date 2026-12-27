@@ -53,8 +53,7 @@ func nativeBuiltinResource(binding nativeType) bool {
 //
 // A short name names one type: a word a type holds is not given to another, so a search for it finds one kind. The built-in resources (nativeBuiltinResources) come
 // first, in the order of their types, then the extensions in the same order. A built-in kind's words are therefore the API server's and never depend on which extensions
-// exist, or on the order discovery listed anything in. Where two built-in kinds say one word (the core Events and the Events of events.k8s.io both say `ev`) the one whose
-// type sorts first keeps it: the core group, as kubectl resolves it.
+// exist, or on the order discovery listed anything in. Where two built-in kinds say one word the one whose type sorts first keeps it.
 //
 // An extension never takes a word that names a built-in kind either: the kind, its singular and its plural, in lower case (`pod`, `pods`), are reserved against the
 // short names of extensions, so an exact search for the name of a kind finds that kind.

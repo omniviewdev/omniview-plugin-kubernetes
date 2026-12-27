@@ -17,6 +17,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   return { ...actual, useConnections: vi.fn(), useBinding: vi.fn(() => ({ data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown', source: { owner: 'graph', key: 'k' } }, refresh: async () => undefined })) };
 });
 vi.mock('../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
+// The page of a workload lists its Pods: they are still being read here.
+vi.mock('../kinds/detail/useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('../extensions/capabilities', () => ({ useCapabilities: vi.fn(), useRowCapabilities: vi.fn() }));
 
 const connections = vi.mocked(runtime.useConnections);

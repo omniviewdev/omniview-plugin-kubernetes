@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
 
-import { podProblems } from './problems';
+import { coveredChecks, podProblems } from './problems';
 
 // What is wrong with a Pod, from its own status: said first on its page.
 
@@ -64,7 +64,8 @@ describe('what is wrong with a Pod', () => {
 
       expect(found.problems).toMatchObject([{ word: 'Not ready', role: 'attention', subject: 'app' }]);
       expect(found.problems[0]?.detail).toBeUndefined();
-      expect(found.covers).toBeUndefined();
+      // The check that finds the same is not listed beside it.
+      expect(found.covers).toEqual(['kubernetes/pod.not-ready']);
       expect(found).toMatchObject({ idle: false });
       expect(found.crashed).toBeUndefined();
     }
@@ -94,6 +95,15 @@ describe('what is wrong with a Pod', () => {
     expect(waiting('ImagePullBackOff')).toEqual(['kubernetes/pod.image-pull']);
     expect(waiting('CreateContainerConfigError')).toEqual(['kubernetes/pod.container-config']);
     expect(podProblems(pod({ phase: 'Pending', conditions: [{ type: 'PodScheduled', status: 'False', reason: 'Unschedulable' }] }), NOW).covers).toEqual(['kubernetes/pod.unschedulable']);
+  });
+
+  it('names the check of a failed Pod, and of one that is not made only where the page says why', () => {
+    const failed = podProblems(pod({ phase: 'Failed', reason: 'Evicted', message: 'low on memory' }), NOW);
+    expect(failed.covers).toEqual(['kubernetes/pod.failed']);
+
+    const found = podProblems(pod({ phase: 'Pending', containerStatuses: [] }), NOW);
+    expect(coveredChecks(found, undefined)).toBeUndefined();
+    expect(coveredChecks(found, { key: 'app', word: 'FailedMount', role: 'attention', subject: 'app' })).toEqual(['kubernetes/pod.stuck-creating']);
   });
 
   it('names a container that is still being made after more than a minute, to ask why', () => {

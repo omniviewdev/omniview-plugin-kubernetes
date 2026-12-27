@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -14,9 +15,11 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
 	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	"github.com/omniviewdev/plugin-sdk/pkg/link"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -71,6 +74,10 @@ type nativeCatalogGeneration struct {
 
 	// hints is what the connection's definition watch read (native_printer_columns.go).
 	hints nativeCRDHints
+	// removed says the registration watches read a deletion that no catalog read has begun for.
+	removed atomic.Bool
+	// removalRead is when a deletion last began a catalog read, protected by kubernetesProvider.mu.
+	removalRead time.Time
 }
 
 // admitReview waits for one of the connection's workloadRBACMaxReviews slots and returns what gives it back. A caller that is cancelled while it waits gives up and reads nothing.
@@ -183,6 +190,66 @@ func newKubernetesProvider(logger *zap.SugaredLogger, retireMetrics func(string)
 	}
 	provider.Controller = controller
 	return provider, nil
+}
+
+// StartConnection starts a connection, or joins one that runs. The SDK makes no clients for the second and tells the plugin nothing of it, so a login that was
+// refused would stay refused: a host that does not stop the connection first has no other word for a person's Sign in.
+func (p *kubernetesProvider) StartConnection(ctx context.Context, id string) (types.ConnectionStatus, error) {
+	var refused error
+	// A connection that does not run is started below, with a login of its own.
+	if status, err := p.GetConnectionStatus(ctx, id); err != nil || status.Status != types.ConnectionStatusConnected {
+		return p.Controller.StartConnection(ctx, id)
+	}
+	_ = p.WithClient(ctx, resourcev2.AccessRoute{Connection: id}, func(ctx context.Context, client *clients.ClientSet) error {
+		if client.StartAgain != nil {
+			refused = client.StartAgain(ctx)
+		}
+		return nil
+	})
+	if refused != nil {
+		return types.ConnectionStatus{}, refused
+	}
+	return p.Controller.StartConnection(ctx, id)
+}
+
+// contextOf is the kubeconfig of a connection and the context in it.
+func contextOf(connection *types.Connection) (path, name string, ok bool) {
+	if path, ok = connection.Data["kubeconfig"].(string); !ok {
+		return "", "", false
+	}
+	name, err := kubeauth.ConnectionContext(connection.Data)
+	return path, name, err == nil
+}
+
+// GetConnectionStatus also says that a start waits for its login: the host asks it while the start runs, and a person has to find who opened the browser.
+func (p *kubernetesProvider) GetConnectionStatus(ctx context.Context, id string) (types.ConnectionStatus, error) {
+	return stateWithLogin(func() (types.ConnectionStatus, error) { return p.Controller.GetConnectionStatus(ctx, id) }, func(connection *types.Connection) bool {
+		path, name, ok := contextOf(connection)
+		return ok && kubeauth.MakesLogin(path, name)
+	})
+}
+
+// stateWithLogin decides by the state that is read last: a start can end while it is asked whether its login program runs.
+func stateWithLogin(read func() (types.ConnectionStatus, error), makesLogin func(*types.Connection) bool) (types.ConnectionStatus, error) {
+	status, err := read()
+	if err != nil || status.Status != types.ConnectionStatusPending || status.Connection == nil || !makesLogin(status.Connection) {
+		return status, err
+	}
+	status, err = read()
+	if err == nil && status.Status == types.ConnectionStatusPending {
+		status.WaitsFor = types.ConnectionWaitsForLogin
+	}
+	return status, err
+}
+
+// StopConnection also ends the login program that the connection waits for: its person gave up on it.
+func (p *kubernetesProvider) StopConnection(ctx context.Context, id string) (types.Connection, error) {
+	if connection, err := p.GetConnection(ctx, id); err == nil {
+		if path, name, ok := contextOf(&connection); ok {
+			kubeauth.EndLogin(path, name)
+		}
+	}
+	return p.Controller.StopConnection(ctx, id)
 }
 
 func (p *kubernetesProvider) startConnection(ctx context.Context, connection types.Connection, client *clients.ClientSet) error {
@@ -478,6 +545,9 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		if request.Action == rbacPermissionsAction {
 			return p.rbacPermissionsAction(ctx, client, binding, request)
 		}
+		if kustomize.IsAction(request.Action) {
+			return p.kustomizeAction(ctx, client, request)
+		}
 		if request.Action == namespaceSummaryAction {
 			return p.namespaceSummaryAction(ctx, client, binding, request)
 		}
@@ -527,7 +597,7 @@ func (p *kubernetesProvider) nativeRegistration(route resourcev2.AccessRoute, bi
 		watcher := resourcers.NewKubernetesResourcerBase[resourcers.MetaAccessor](p.logger, binding.GVR, resourcers.WithFacts(binding.Facts))
 		registration.Source = labelSource(watcher.Source)
 	}
-	return registration
+	return proven(registration)
 }
 
 // checkRevisionIsHeld refuses a run that brings a revision to an action that declares no preview. A registration pins

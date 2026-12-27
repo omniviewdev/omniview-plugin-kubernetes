@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
-var podChecks = []string{"pod.restarts", "pod.image-pull", "pod.container-config", "pod.crash-loop", "pod.oom-killed", "pod.unschedulable"}
+var podChecks = []string{"pod.restarts", "pod.image-pull", "pod.container-config", "pod.crash-loop", "pod.oom-killed", "pod.unschedulable", "pod.not-ready", "pod.stuck-creating", "pod.stuck-terminating", "pod.failed"}
 
 var checkedAt = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
@@ -25,6 +25,10 @@ func ago(d time.Duration) string { return checkedAt.Add(-d).Format(time.RFC3339)
 type podOf map[string]any
 
 func brokenPod(created time.Duration, status map[string]any) podOf {
+	// A Pod says since when its containers are not ready: from its start, where the case says nothing else.
+	if _, said := status["conditions"]; !said {
+		status["conditions"] = []any{map[string]any{"type": "ContainersReady", "status": "False", "lastTransitionTime": ago(created)}}
+	}
 	return podOf{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{
 		"name": "web-1", "namespace": "shop", "creationTimestamp": ago(created), "labels": map[string]any{"pod-template-hash": "5d8f"},
 		"ownerReferences": []any{map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5d8f", "uid": "u", "controller": true}},

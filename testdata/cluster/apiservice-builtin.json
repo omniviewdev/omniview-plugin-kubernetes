@@ -1,0 +1,30 @@
+{
+ "apiVersion": "apiregistration.k8s.io/v1",
+ "kind": "APIService",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:23:55Z",
+  "labels": {
+   "kube-aggregator.kubernetes.io/automanaged": "onstart"
+  },
+  "name": "v1.apps",
+  "resourceVersion": "6",
+  "uid": "0d5aa976-a5bb-4126-bc76-1556a823eb0a"
+ },
+ "spec": {
+  "group": "apps",
+  "groupPriorityMinimum": 17800,
+  "version": "v1",
+  "versionPriority": 15
+ },
+ "status": {
+  "conditions": [
+   {
+    "lastTransitionTime": "2026-12-27T02:23:55Z",
+    "message": "Local APIServices are always available",
+    "reason": "Local",
+    "status": "True",
+    "type": "Available"
+   }
+  ]
+ }
+}

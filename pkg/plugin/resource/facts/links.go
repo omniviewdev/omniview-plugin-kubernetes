@@ -43,6 +43,7 @@ var linkKinds = map[groupResource]linkKind{
 	{"apps", "statefulsets"}:                             {relations: usesRelation, derive: (*Extractor).claimLinks},
 	{"rbac.authorization.k8s.io", "rolebindings"}:        {relations: grantsRelation, derive: (*Extractor).grantLinks, fields: bindingFields},
 	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {relations: grantsRelation, derive: (*Extractor).grantLinks, fields: bindingFields},
+	{"gateway.networking.k8s.io", "gateways"}:            {relations: usesRelation, derive: (*Extractor).certificateLinks},
 }
 
 func usesRelation() []string   { return []string{string(resource.RelUses)} }
@@ -60,7 +61,7 @@ func (x *Extractor) claimLinks(object, metadata map[string]any, derived *resourc
 	if len(templates) == 0 || name == "" || namespace == "" || !known || !target.Namespaced {
 		return
 	}
-	replicas, first := int64(DefaultReplicas), int64(0)
+	replicas, first := int64(defaultReplicas), int64(0)
 	if value, present := spec["replicas"]; present {
 		count, whole := integer(value)
 		if !whole || count < 0 {
@@ -101,6 +102,63 @@ func (x *Extractor) claimLinks(object, metadata map[string]any, derived *resourc
 			made++
 		}
 	}
+}
+
+// certificateLinks links a Gateway to the Secrets that its listeners, and its own connections to backends, name for their certificates. A reference names a Secret
+// unless it says another group or kind, and one with no namespace is in the Gateway's own. A reference to another namespace is linked as it is written: whether a
+// ReferenceGrant allows it is not on the Gateway.
+func (x *Extractor) certificateLinks(object, metadata map[string]any, derived *resource.DerivedFacts) {
+	spec, _ := object["spec"].(map[string]any)
+	own, _ := metadata["namespace"].(string)
+	target, known := x.native.kinds.Lookup("", "Secret")
+	if own == "" || !known || !target.Namespaced {
+		return
+	}
+	made := 0
+	var seen map[[2]string]struct{}
+	link := func(value any) {
+		reference, _ := value.(map[string]any)
+		group, _ := reference["group"].(string)
+		kind, _ := reference["kind"].(string)
+		name, _ := reference["name"].(string)
+		namespace, _ := reference["namespace"].(string)
+		if group != "" || (kind != "" && kind != "Secret") || name == "" || len(name) > maxNameBytes || made == maxKindLinks {
+			return
+		}
+		if namespace == "" {
+			namespace = own
+		}
+		key := [2]string{namespace, name}
+		if _, duplicate := seen[key]; duplicate {
+			return
+		}
+		if seen == nil {
+			seen = make(map[[2]string]struct{}, 4)
+		}
+		seen[key] = struct{}{}
+		made++
+		derived.Links = append(derived.Links, resource.DerivedLink{
+			Relation: string(resource.RelUses), Direction: resource.EdgeOutgoing,
+			Target: resource.ResourceReference{Address: resource.ResourceAddress{
+				Provider: x.provider, Authority: x.authority, Type: target.Type, ID: name, Scope: []resource.ScopeEntry{{Dimension: "namespace", Value: namespace}},
+			}},
+		})
+	}
+	listeners, _ := spec["listeners"].([]any)
+	for _, value := range listeners {
+		listener, _ := value.(map[string]any)
+		tls, _ := listener["tls"].(map[string]any)
+		references, _ := tls["certificateRefs"].([]any)
+		for _, reference := range references {
+			link(reference)
+		}
+	}
+	// The certificate a Gateway presents to its backends: `spec.tls.backend` since Gateway API 1.4, `spec.backendTLS` before it.
+	tls, _ := spec["tls"].(map[string]any)
+	backend, _ := tls["backend"].(map[string]any)
+	link(backend["clientCertificateRef"])
+	backend, _ = spec["backendTLS"].(map[string]any)
+	link(backend["clientCertificateRef"])
 }
 
 // History drops a fact entirely if its encoded JSON exceeds 1 KiB. Keep a

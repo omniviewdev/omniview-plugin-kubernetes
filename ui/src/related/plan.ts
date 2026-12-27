@@ -34,6 +34,10 @@ export type UsedByOf = {
 export type KindUsedBy = {
   /** The object whose users the card shows, from the record of the page's own object: a PersistentVolume shows the users of the claim it is bound to. Nothing: the object is bound to none, and has no card. */
   readonly of?: (record: HostRecord) => UsedByOf | undefined;
+  /** The card has a row for each kind that names the object (`./byKind.ts`) and is not the list of its users: for what certificates are kept in. */
+  readonly byKind?: (record: HostRecord) => boolean;
+  /** Where the card of a row for each kind stands in its column, when it is not last: before a card of the page that comes later than it, which would push it down. */
+  readonly priority?: number;
 };
 
 /** The card for one object, as the hook reads it. */
@@ -45,6 +49,9 @@ export type UsedByPlan = {
   readonly reference: ResourceReference;
   /** The users of an object that lives in no namespace are named with theirs. */
   readonly qualified: boolean;
+  /** A row for each kind that names it. */
+  readonly byKind?: true | undefined;
+  readonly priority?: number | undefined;
 };
 
 /**
@@ -58,9 +65,10 @@ export function usedByPlan(spec: true | KindUsedBy | undefined, record: HostReco
   const given: KindUsedBy = spec === true ? {} : spec;
   const { of } = given;
   const reference = record.record.reference;
+  const byKind = given.byKind?.(record) === true ? { byKind: true as const, priority: given.priority } : {};
   if (of === undefined) {
     const namespace = own.namespace ?? '';
-    return { scope: namespace === '' ? 'this cluster' : namespace, subject: `this ${own.kind}`, reference, qualified: namespace === '' };
+    return { scope: namespace === '' ? 'this cluster' : namespace, subject: `this ${own.kind}`, reference, qualified: namespace === '', ...byKind };
   }
 
   const target = of(record);
@@ -77,5 +85,6 @@ export function usedByPlan(spec: true | KindUsedBy | undefined, record: HostReco
       ...(target.uid === undefined || target.uid === '' ? {} : { incarnation: target.uid }),
     },
     qualified: target.namespace === '',
+    ...byKind,
   };
 }

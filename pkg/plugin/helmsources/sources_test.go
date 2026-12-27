@@ -489,8 +489,8 @@ func TestAnIndexThatFailsLeavesTheLastOne(t *testing.T) {
 		"notFound":  func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) },
 	} {
 		answer = next
-		out := w.do("", refreshAction, map[string]any{"sources": []any{"repo:a"}})
-		require.EqualValues(t, 1, out["failed"], cause)
+		_, err := w.try("", refreshAction, map[string]any{"sources": []any{"repo:a"}})
+		require.ErrorContains(t, err, "was not read", cause)
 		a := w.sources()["repo:a"]
 		require.Equal(t, "failing", a["state"])
 		require.Equal(t, cause, a["cause"])

@@ -35,6 +35,8 @@ export type KindObjectView = {
   readonly readableTarget?: ResolvedResourceTarget | undefined;
   /** Original record of this exact, healthy acquisition. A retained record may still be drawn but cannot supply an outlet or launch. */
   readonly currentRecord: HostRecord | undefined;
+  /** The types the connection's catalog lists, once it is read: what says whether a kind exists there. */
+  readonly catalog: ReadonlyArray<{ readonly type: string }> | undefined;
   /** The admitted acquisition that produced `currentRecord`, for mounted resource tools. */
   readonly currentTarget?: ResolvedResourceTarget | undefined;
   /** Returns the original displayed record while its live witness still holds: the page's `record`. */
@@ -377,6 +379,7 @@ export function useKindObject(kind: { readonly kind: string; readonly type: stri
     readableRecord: readable,
     readableTarget: readable === undefined ? undefined : acquired,
     currentRecord,
+    catalog: resourceTypes.data,
     currentTarget: currentRecord === undefined ? undefined : acquired,
     displayedRecord,
     deleteTarget,

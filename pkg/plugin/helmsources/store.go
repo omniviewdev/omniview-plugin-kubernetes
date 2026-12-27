@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/state"
 )
@@ -159,6 +160,11 @@ func readFrom(root *os.Root, name string, into any) error {
 
 // change writes what the function makes of the file, unless it refuses.
 func (s *store) change(change func(*stored) error) error {
+	return s.alter(change, writeoutcome.Elsewhere)
+}
+
+// alter calls written after each of the files that it wrote.
+func (s *store) alter(change func(*stored) error, written func()) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	held, err := s.readLocked()
@@ -173,10 +179,12 @@ func (s *store) change(change func(*stored) error) error {
 		if s.writeLocked(hubStoreName, held.ofHub) != nil {
 			return errStore
 		}
+		written()
 	}
 	if s.writeLocked(storeName, held) != nil {
 		return errStore
 	}
+	written()
 	s.checks = nil
 	return nil
 }
@@ -203,7 +211,8 @@ func (s *store) writeLocked(name string, held any) error {
 }
 
 func (s *store) remember(id string, last check) {
-	if s.change(func(held *stored) error { held.Checks[id] = last; return nil }) == nil {
+	// What a look at a source found is no change that somebody asked for.
+	if s.alter(func(held *stored) error { held.Checks[id] = last; return nil }, func() {}) == nil {
 		return
 	}
 	s.mu.Lock()

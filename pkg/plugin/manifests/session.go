@@ -21,11 +21,32 @@ const claimsTimeout = 2 * time.Second
 const (
 	firstAgain = 2 * time.Second
 	lastAgain  = time.Minute
-	// recent is an answer that is not asked for again.
-	recent = 10 * time.Second
+	// recent is an answer that is not asked for again, and current one that is given to somebody who asks for what is there now.
+	recent  = 10 * time.Second
+	current = time.Second
 	// doubted is the same for one that a Pod says it misses.
 	doubted = 30 * time.Second
 )
+
+// Interest says how much somebody wants to know.
+type Interest int
+
+const (
+	Glanced Interest = iota + 1 // something else was asked about it
+	Opened                      // a page of it was opened: a right can have come back since
+	Asked                       // somebody asks for what is there now. Only this asks a login again, which can bring up a helper.
+)
+
+// old answers how old a refusal has to be to be asked for again, and false when it is not at all.
+func (i Interest) old(login bool) (time.Duration, bool) {
+	switch {
+	case i == Asked, i == Opened && !login:
+		return current, true
+	case i == Glanced && !login:
+		return recent, true
+	}
+	return 0, false
+}
 
 // Session follows the live state of one Set: its objects, their Pods, and what stands around them. It ends
 // with Close.
@@ -47,39 +68,55 @@ type Session struct {
 	timer *time.Timer
 	due   time.Time
 	pause time.Duration
-	// doubt are the objects that a Pod said it misses, and second pokes when they are asked for again. all says that everything is.
-	doubt  map[usedKey]bool
-	second *time.Timer
-	all    bool
+	// doubt are the objects that a Pod said it misses, and second pokes when they are asked for again. interest says that everything is.
+	doubt    map[usedKey]bool
+	second   *time.Timer
+	interest Interest
 }
 
-// Recheck has the next Read ask again for what no watch tells about, unless that is quite new. Somebody opened a page.
-func (s *Session) Recheck() { s.all = true }
+// Recheck has the next Read ask again for what no watch tells about and for what was refused, unless that is quite new.
+func (s *Session) Recheck(i Interest) { s.interest = max(s.interest, i) }
+
+// wanted says that somebody wants to know an object again that no watch tells about.
+func (s *Session) wanted(o *LiveObject) bool {
+	if s.interest == 0 || o.State == NotServed || o.served.Kind == (cluster.Kind{}) {
+		return false
+	}
+	age := time.Since(o.At)
+	switch o.State {
+	case Denied, Unauthenticated:
+		limit, asks := s.interest.old(o.State == Unauthenticated)
+		return asks && age >= limit
+	case Observed:
+		return age >= recent || s.interest == Asked && age >= current
+	}
+	return s.interest == Asked && age >= current // The others are asked for by themselves: see askAgain.
+}
 
 // again reads what no watch tells about and what can have changed.
 func (s *Session) again(ctx context.Context) {
 	var ask []*LiveObject
-	var due time.Duration
+	var pause time.Duration
 	for i := range s.live.Objects {
 		o := &s.live.Objects[i]
 		k, age := usedKey{o.Kind, o.Namespace, o.Name}, time.Since(o.At)
 		switch {
-		case o.State != Observed || s.follows(o):
-		case s.all && age >= recent, s.doubt[k] && age >= doubted:
+		case s.follows(o):
+		case s.wanted(o), o.State == Observed && s.doubt[k] && age >= doubted:
 			ask = append(ask, o)
-		case s.doubt[k]:
-			due = max(due, doubted-age)
+		case o.State == Observed && s.doubt[k]:
+			pause = max(pause, doubted-age)
 			continue
 		}
 		delete(s.doubt, k)
 	}
-	s.all = false
+	s.interest = 0
 	if s.second != nil {
 		s.second.Stop()
 		s.second = nil
 	}
-	if due != 0 {
-		s.second = time.AfterFunc(due, s.poke)
+	if pause != 0 {
+		s.second = time.AfterFunc(pause, s.poke)
 	}
 	readObjects(ctx, s.from, s.live.Set.Owner, ask)
 }
@@ -138,12 +175,14 @@ func (s *Session) askAgain(ctx context.Context, fresh bool) {
 		s.rest()
 		s.pause = firstAgain
 	}
-	var ask []*LiveObject
+	var ask, old []*LiveObject
 	for i := range s.live.Objects {
 		o := &s.live.Objects[i]
 		// Without its kind nothing can be read, and a change of the kinds comes by itself.
 		if (o.State == Absent || o.State == Unknown) && o.served.Kind != (cluster.Kind{}) && !s.follows(o) {
-			ask = append(ask, o)
+			if ask = append(ask, o); time.Since(o.At) >= current {
+				old = append(old, o)
+			}
 		}
 	}
 	if len(ask) == 0 || s.live.Set.Phase == Leaving {
@@ -154,7 +193,7 @@ func (s *Session) askAgain(ctx context.Context, fresh bool) {
 		if time.Now().Before(s.due) {
 			return
 		}
-		readObjects(ctx, s.from, s.live.Set.Owner, ask)
+		readObjects(ctx, s.from, s.live.Set.Owner, old)
 		s.pause = min(2*s.pause, lastAgain)
 	}
 	s.due, s.timer = time.Now().Add(s.pause), time.AfterFunc(s.pause, s.poke)
@@ -163,6 +202,7 @@ func (s *Session) askAgain(ctx context.Context, fresh bool) {
 // Read answers the live state now. For a fresh Set, which is another one than before, it waits for the first
 // answer of what it has to follow, and asks for what it cannot.
 func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) {
+	s.board.retry(s.interest)
 	_, turned := s.board.take()
 	select {
 	case <-s.kinds: // An object that the cluster did not serve can be there now.
@@ -210,6 +250,7 @@ func (s *Session) Read(ctx context.Context, set Set, fresh bool) (State, error) 
 		s.suspect(before, out.Objects)
 	}
 	out.judge()
+	out.refused = s.board.refusedAt()
 	return out, nil
 }
 

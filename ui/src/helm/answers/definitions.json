@@ -2258,7 +2258,7 @@
     "name": "widgets.x.test",
     "namespace": "",
     "reason": "",
-    "text": "---\n# Source: web/templates/crd.yaml\n\u003chidden name 1\u003e: \u003chidden\u003e\napiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: widgets.x.test\n"
+    "text": "---\n# Source: web/templates/crd.yaml\napiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata:\n  name: widgets.x.test\nspec:\n  group: \u003chidden\u003e\n  names:\n    kind: \u003chidden\u003e\n    plural: \u003chidden\u003e\n  scope: \u003chidden\u003e\n  versions:\n  - name: \u003chidden\u003e\n    served: true\n    storage: true\n"
    },
    {
     "action": "delete",

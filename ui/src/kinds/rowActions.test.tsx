@@ -137,7 +137,7 @@ describe('the menus of the other rows', () => {
     mount(deploymentDefinition.type, listed);
     press(rowMenu(deploymentDefinition, listed.records[0]!), 'Logs');
     expect(openLogs.mock.calls[0]![0].resource.route).toEqual({ page: 'deployment', connection: 'kind-test', params: { namespace: 'shop', name: 'api' } });
-    expect(rowMenu(deploymentDefinition, workload({}))[0]).toMatchObject({ disabled: 'This Deployment has no pods, so it has no logs to read.' });
+    expect(rowMenu(deploymentDefinition, workload({}))[0]).toMatchObject({ disabled: 'No Pods' });
   });
 
   it('opens the logs of a CronJob that has run', () => {
@@ -146,7 +146,7 @@ describe('the menus of the other rows', () => {
     mount(cronJobDefinition.type, listed);
     press(rowMenu(cronJobDefinition, listed.records[0]!), 'Logs');
     expect(openLogs.mock.calls[0]![0]).toMatchObject({ title: 'nightly', resource: { kind: 'CronJob' } });
-    expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'This CronJob has not run yet, so it has no logs to read.' });
+    expect(rowMenu(cronJobDefinition, cronJob({}))[0]).toMatchObject({ disabled: 'Not run yet' });
   });
 
   const worker = () => identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
@@ -164,13 +164,26 @@ describe('the menus of the other rows', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('says in the list that a Node shell was not approved', async () => {
+  it.each([
+    ['answers the host gives without asking', { status: 'denied', code: 'PAUSED', retryAfterSeconds: 21 }, 'No Node shell was started: Omniview did not ask, after your last answers. Try again in 21 seconds.'],
+    ['a refusal of the host\'s rules', { status: 'denied', code: 'FORBIDDEN' }, 'No Node shell was started: Omniview does not allow it here.'],
+  ] as const)('says in the list why no Node shell was started, after %s', async (_, outcome, words) => {
+    vi.mocked(runtime.runAction).mockResolvedValue(outcome);
+    const node = worker();
+    mount(nodeDefinition.type, { records: [node] });
+    press(rowMenu(nodeDefinition, node), 'Node shell…');
+    await act(async () => undefined);
+    expect(screen.getByRole('dialog', { name: 'Node shell' })).toHaveTextContent(words);
+  });
+
+  it('draws no dialog in the list after the person\'s own No to a Node shell', async () => {
     vi.mocked(runtime.runAction).mockResolvedValue({ status: 'denied' });
     const node = worker();
     mount(nodeDefinition.type, { records: [node] });
     press(rowMenu(nodeDefinition, node), 'Node shell…');
     await act(async () => undefined);
-    expect(screen.getByRole('dialog', { name: 'Node shell' })).toHaveTextContent('No Node shell was started: the request was not approved.');
+    expect(runtime.runAction).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('opens nothing on a Node that left the list', () => {

@@ -135,7 +135,7 @@ func TestAChartAtAnotherAddressAsksThePerson(t *testing.T) {
 	require.NoError(t, fetch("/artifactory/team/web-1.0.0.tgz"))
 	require.Error(t, fetch("/artifactory/other/web-1.0.0.tgz"), "the yes was for one address")
 	_, err = act("helm.source.refresh", nil)
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "was not read", "the server has no index")
 	_, err = do("helm.source.logout", nil)
 	require.NoError(t, err)
 	require.Error(t, fetch("/artifactory/team/web-1.0.0.tgz"), "a log out takes the yes back")

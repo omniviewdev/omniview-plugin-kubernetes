@@ -1,8 +1,8 @@
-import { valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
+import { jsonToValue, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 
 import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
-import { masked, text as shown, type ObjectRef, type ReleaseName } from './views/facts';
+import { masked, text as shown, type ObjectRef, type ReleaseListFacts, type ReleaseName } from './views/facts';
 import type { LiveDiff, LiveObject, LivePlace } from './views/live';
 import { brief, grantIds, isOver, refIn, strategies, usual, type Charted, type Check, type Definition, type Fallback, type InstallPlan, type Left, type LiveRun, type Mark, type Options, type PlannedAction, type PlannedChart, type PlannedField, type PlannedHook, type PlannedObject, type PlannedValues, type Reached, type RecoveryPlan, type RollbackPlan, type Rollout, type RolloutItem, type RolloutPod, type Room, type RoomOf, type RolloutSide, type Run, type RunState, type RunStep, type Setter, type StepState, type UninstallPlan, type UpgradePlan, type Warning } from './views/operations';
 import { helmStatusOf } from './views/words';
@@ -25,8 +25,8 @@ function markOf(value: unknown): Mark | undefined {
   return fields && revision && status ? { revision, status: helmStatusOf(status), chart: textOf(fields.chart), version: textOf(fields.chartVersion), at: instant(fields.updated) } : undefined;
 }
 function optionsOf(value: unknown): Options {
-  const fields = members(value);
-  return { wait: oneOf(fields?.wait, 'hooks', 'workloads') ?? usual.wait, timeout: amountOf(fields?.timeoutSeconds) ?? usual.timeout, onFailure: oneOf(fields?.onFailure, 'leave', 'removeCreated', 'rollback', 'uninstall') ?? usual.onFailure, deletesData: fields?.deletesData === true,
+  const fields = members(value), of = members(fields?.copyOf), cluster = textOf(of?.connection), namespace = textOf(of?.namespace), name = textOf(of?.name);
+  return { ...(cluster && namespace && name ? { copyOf: { cluster, namespace, name } } : {}), wait: oneOf(fields?.wait, 'hooks', 'workloads') ?? usual.wait, timeout: amountOf(fields?.timeoutSeconds) ?? usual.timeout, onFailure: oneOf(fields?.onFailure, 'leave', 'removeCreated', 'rollback', 'uninstall') ?? usual.onFailure, deletesData: fields?.deletesData === true,
     ...(fields?.createNamespace === true ? { createNamespace: true } : {}), ...(fields?.skipCrds === true ? { skipCrds: true } : {}),
     ...(fields?.keepHistory === true ? { keepHistory: true } : {}), ...(fields?.skipHooks === true ? { skipHooks: true } : {}), ...(texts(fields?.accept).length ? { accept: texts(fields?.accept) } : {}), ...(textOf(fields?.note) ? { note: textOf(fields?.note) } : {}) };
 }
@@ -81,8 +81,11 @@ function executeOf(answer: Value, action: string): Execute | undefined {
   const { action: named, input } = execute.value;
   return named?.kind === 'string' && named.value === action && input ? { action, input } : undefined;
 }
-/** The start that a plan names, with a note beside what the plan says. */
-export const withNote = ({ action, input }: Execute, note: string): Execute => ({ action, input: input.kind === 'map' ? { ...input, value: { ...input.value, note: { kind: 'string', value: note } } } : input });
+/** The start that a plan names, with what a person says beside the plan: a note, and how long each wait may take. */
+export function withStart({ action, input }: Execute, beside: { readonly note?: string; readonly timeoutSeconds: number }): Execute {
+  const more = jsonToValue(beside);
+  return { action, input: input.kind === 'map' && more.kind === 'map' ? { ...input, value: { ...input.value, ...more.value } } : input };
+}
 export type Startable<T> = { readonly plan: T; readonly execute: Execute | undefined };
 
 function planned(answer: Value, operation: string, action: string, { namespace, name }: ReleaseName) {
@@ -143,7 +146,7 @@ function valuesOf(value: unknown): PlannedValues | undefined {
   return fields && {
     edited: count(fields.edited), kept: count(fields.kept), dropped: count(fields.dropped), moreFields: count(fields.moreFields), moreIssues: count(fields.moreIssues), partial: fields.partial === true,
     fields: each(fields.fields, item => { const path = textOf(item.path), change = oneOf(item.change, 'added', 'changes', 'removed'); return path && change ? { path, change, before: setterOf(item.before), after: setterOf(item.after), beforeType: textOf(item.beforeType), afterType: textOf(item.afterType) } : undefined; }),
-    issues: each(fields.issues, item => { const path = textOf(item.path), id = oneOf(item.id, 'dropped', 'type', 'unknown'); return path && id ? { id, path, is: textOf(item.is), wants: textOf(item.wants) } : undefined; }),
+    issues: each(fields.issues, item => { const path = textOf(item.path), id = oneOf(item.id, 'dropped', 'empty', 'type', 'unknown'); return path && id ? { id, path, becomes: oneOf(item.becomes, 'chart', 'former', 'nothing'), is: textOf(item.is), wants: textOf(item.wants) } : undefined; }),
     choices: each(fields.choices, item => { const strategy = oneOf(item.strategy, ...strategies); return strategy ? { strategy, flag: textOf(item.flag) ?? '', kept: amountOf(item.kept), dropped: amountOf(item.dropped), changes: amountOf(item.changes) } : undefined; }),
   };
 }
@@ -265,6 +268,20 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
 }
 
 /** What is not in the cluster as this revision states it. It changes nothing, so there is nothing to start. */
+export const LIST_GAPS = 'helm.releases.gaps';
+/** The storages that a list lacks: the right that each of the refused ones needs, and those that gave no answer. */
+export function gapsOf(answer: Value): Startable<NonNullable<ReleaseListFacts['namespaces']['gaps']>> | undefined {
+  const fields = members(valueToJSON(answer));
+  if (!fields || !Array.isArray(fields.gaps)) return undefined;
+  const refused = new Map<string, string[]>(), silent: string[] = [];
+  for (const gap of each(fields.gaps, gap => gap)) {
+    const resource = textOf(gap.resource), place = textOf(gap.namespace) || 'every namespace';
+    if (!resource) return undefined;
+    if (gap.refused === true) refused.set(resource, [...refused.get(resource) ?? [], place]);
+    else silent.push(`${resource === 'configmaps' ? 'ConfigMaps' : 'Secrets'} in ${place}`);
+  }
+  return { plan: { needs: [...refused].map(([resource, places]) => `list ${resource} in ${places.join(', ')}`), silent }, execute: undefined };
+}
 export function liveDiffOf(answer: Value, revision: number): Startable<LiveDiff> | undefined {
   const fields = members(valueToJSON(answer)), counts = members(fields?.counts), at = instant(fields?.at);
   if (!fields || !counts || !at || fields.revision !== revision) return undefined;

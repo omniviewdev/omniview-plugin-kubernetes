@@ -1,12 +1,12 @@
 import { healthOf, type ReleaseRow } from './facts';
-import { attentionRank, concernOf, isPending, isStuck, QUIET_MS } from './words';
+import { attentionRank, concernOf, isPending, isStuck, LOADING, QUIET_MS } from './words';
 
 export const chartOf = ({ chart, version }: ReleaseRow) => [chart, version].filter(Boolean).join(' ');
 
 export function countReleases(rows: readonly ReleaseRow[]) {
   const count = (test: (row: ReleaseRow) => boolean) => rows.filter(test).length;
   return { total: rows.length, running: count(isGoing), stuck: count(row => row.stuck === true), failed: count(row => row.status === 'Failed'), unreadable: count(row => row.status === 'Unreadable'), awaited: count(row => row.awaited === true), unread: count(row => row.unread !== undefined && !row.awaited && row.status !== 'Unreadable'),
-    missing: count(row => healthOf(row.health).word === 'Missing'), degraded: count(row => healthOf(row.health).word === 'Degraded'), unobserved: count(row => healthOf(row.health).word === 'Unknown') };
+    missing: count(row => healthOf(row.health).word === 'Missing'), degraded: count(row => healthOf(row.health).word === 'Degraded'), /* What is being read is not unknown. */ unobserved: count(({ health }) => healthOf(health).word === 'Unknown' && !(health.state === 'unknown' && health.word === LOADING)) };
 }
 
 export const standing = (row: ReleaseRow) => ({ status: row.status, health: healthOf(row.health), stuck: row.stuck });

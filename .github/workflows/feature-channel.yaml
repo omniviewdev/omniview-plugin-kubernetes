@@ -8,30 +8,20 @@ on:
 permissions:
   contents: read
 
+# A run that started finishes. Of those waiting, only the newest counts: GitHub drops the older.
+concurrency:
+  group: feature-channel-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64
 
 jobs:
-  # The report jobs tell the marketplace where this run stands, so a build shows as soon as it starts. No job needs them,
-  # they run on hosted runners that start in seconds, and only they are given the API key besides publish. They use the marketplace's public
-  # address, as OMNIVIEW_API_URL is one that only the self-hosted runner reaches. The marketplace
-  # only moves a build forward, so a late report changes nothing.
-  # A report job that fails (action download, lost runner, time limit) does not fail the run.
-  # The step stops before the job does: a step over its limit fails, while a job over its limit counts as cancelled.
-  report-start:
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
-        timeout-minutes: 1
-        with:
-          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          publisher-slug: omniview
-          plugin-id: kubernetes
-          state: building
-
+  # The reports tell the marketplace where this run stands. `building` and `publishing` are steps of jobs that run no
+  # third-party build code; `testing` and the end have none to sit in, so they are jobs of their own, which no job needs.
+  # The API key goes to these and to publish only: never to the job that builds. They use the marketplace's public
+  # address. The marketplace only moves a build forward, so a late report changes nothing, and a report that fails
+  # (action download, lost runner, time limit) does not fail the run.
   report-testing:
     continue-on-error: true
     needs: build
@@ -39,28 +29,13 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+      - uses: omniviewdev/publish-plugin-action/report-build@main
         timeout-minutes: 1
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
           publisher-slug: omniview
           plugin-id: kubernetes
           state: testing
-
-  report-publishing:
-    continue-on-error: true
-    needs: archive-smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 2
-    permissions: {}
-    steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
-        timeout-minutes: 1
-        with:
-          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          publisher-slug: omniview
-          plugin-id: kubernetes
-          state: publishing
 
   resolve:
     runs-on: [omniview]
@@ -69,6 +44,15 @@ jobs:
       channel: ${{ steps.channel.outputs.channel }}
       version: ${{ steps.channel.outputs.version }}
     steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@main
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: building
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -76,7 +60,7 @@ jobs:
           persist-credentials: false
 
       - id: channel
-        uses: omniviewdev/publish-plugin-action/resolve-channel@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action/resolve-channel@main
         with:
           kind: plugin
           channels-url: ${{ vars.OMNIVIEW_API_URL }}/v1/plugins/kubernetes/channels
@@ -152,6 +136,15 @@ jobs:
     needs: [resolve, build, archive-smoke]
     runs-on: [omniview]
     steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@main
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: publishing
+
       - uses: actions/download-artifact@v4
         with:
           name: plugin-archives
@@ -187,7 +180,7 @@ jobs:
           exit 1
 
       - name: Publish to marketplace
-        uses: omniviewdev/publish-plugin-action@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action@main
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
           api-url: ${{ vars.OMNIVIEW_API_URL }}
@@ -209,7 +202,7 @@ jobs:
     timeout-minutes: 2
     permissions: {}
     steps:
-      - uses: omniviewdev/publish-plugin-action/report-build@2f9d1eea567c06cff8c274136b487dcc35909207 # after v1.5.1
+      - uses: omniviewdev/publish-plugin-action/report-build@main
         timeout-minutes: 1
         if: always()
         with:

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/utils/tie"
+
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -113,13 +115,23 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	config.AcceptContentTypes = "application/json"
 	config.ContentType = "application/json"
 	var client *http.Client
+	var gate func(http.RoundTripper) http.RoundTripper
 	if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
+		if gate, err = gated(config, kubeconfigPath, kubeContext, eks.tokens, eks.httpClient.Transport, true); err != nil {
+			return nil, err
+		}
 		// EKS builds its authenticated client before client-go constructors run.
 		// Preserve that exact transport, including TLS and token acquisition.
 		copy := *eks.httpClient
 		client = &copy
 		setEKSUserAgent(client)
 	} else {
+		// A leased login is the host's, which renews it.
+		if _, leased := strategy.(*boundAuthStrategy); !leased {
+			if gate, err = gated(config, kubeconfigPath, kubeContext, nil, nil, true); err != nil {
+				return nil, err
+			}
+		}
 		client, err = rest.HTTPClientFor(config)
 		if err != nil {
 			return nil, err
@@ -128,6 +140,11 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 		client = &copy
 	}
 	client.Transport = diag.Transport(client.Transport)
+	var again func(context.Context) error
+	if gate != nil {
+		gated := gate(client.Transport).(*gatedTransport)
+		client.Transport, again = gated, startAgain(gated.gate, kubeconfigPath, kubeContext, config)
+	}
 	// Construct once from the exact configured/authenticated transport, before
 	// installing resource-only response budgets.
 	progress.step("clientset")
@@ -137,6 +154,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	}
 	apiServer.Path = strings.TrimSuffix(path.Join("/", apiServer.Path), "/")
 	streamingHTTP := *client
+	streamingHTTP.Transport = &seenTransport{base: client.Transport}
 	streamingClientset, err := kubernetes.NewForConfigAndClient(config, &streamingHTTP)
 	if err != nil {
 		return nil, err
@@ -170,7 +188,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 	progress.done("discovery")
 	progress.step("complete")
 	return &KubeClientBundle{Clientset: clientset, Dynamic: dyn, Discovery: disco,
-		RestConfig: config, HTTPClient: client,
+		RestConfig: config, HTTPClient: client, StartAgain: again,
 		StreamingClientset: streamingClientset, StreamingHTTPClient: &streamingHTTP, Metadata: meta}, nil
 }
 
@@ -217,10 +235,7 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 		if t.refuse != nil && !t.isReviewCreate(req) {
 			if err := t.refuse(); err != nil {
-				if req.Body != nil {
-					_ = req.Body.Close()
-				}
-				return nil, err
+				return nil, tie.RefuseRequest(req, err)
 			}
 		}
 	}
@@ -230,7 +245,7 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	if t.lifetime != nil || (t.finiteTimeout > 0 && !watchRequest) {
 		if t.lifetime != nil {
 			if err := t.lifetime.Err(); err != nil {
-				return nil, err
+				return nil, tie.RefuseRequest(req, err)
 			}
 		}
 		var ctx context.Context

@@ -1,0 +1,68 @@
+# A time that the object does not say: the check cannot tell for how long.
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: stuckCreating, kind: stringMap, track: none}, {name: stuckTerminating, kind: stringMap, track: none}, {name: failedPod, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: rollout, kind: stringMap, track: none}]
+- type: "k8s:batch/jobs"
+  displayName: Job
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: outcome, kind: stringMap, track: none}]
+- type: "k8s:batch/cronjobs"
+  displayName: CronJob
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: lastRun, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: pod
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: pod, scope: {namespace: shop}}
+  facts: {"stuckCreating": {"container": "app"}, "stuckTerminating": {"finalizers": "none"}, "failedPod": {"reason": "Error"}}
+- id: deployment
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: deployment, scope: {namespace: shop}}
+  facts: {"rollout": {}}
+- id: job
+  type: "k8s:batch/jobs"
+  provider: kubernetes
+  address: {id: job, scope: {namespace: shop}}
+  facts: {"outcome": {"reason": "x"}}
+- id: cronjob
+  type: "k8s:batch/cronjobs"
+  provider: kubernetes
+  address: {id: cronjob, scope: {namespace: shop}}
+  facts: {"lastRun": {}}
+expect:
+- {subject: pod, check: kubernetes/pod.stuck-creating, outcome: unknown}
+- {subject: pod, check: kubernetes/pod.stuck-terminating, outcome: unknown}
+- {subject: pod, check: kubernetes/pod.failed, outcome: unknown}
+- {subject: deployment, check: kubernetes/deployment.cannot-create-pods, outcome: unknown}
+- {subject: deployment, check: kubernetes/deployment.rollout-stuck, outcome: unknown}
+- {subject: job, check: kubernetes/job.failed, outcome: unknown}
+- {subject: cronjob, check: kubernetes/cronjob.failing, outcome: unknown}

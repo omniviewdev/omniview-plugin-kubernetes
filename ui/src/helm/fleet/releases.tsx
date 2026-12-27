@@ -9,11 +9,12 @@ import { healthFaceOf, healthOf, type Params } from '../views/facts';
 import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
 import { Age, Word } from '../views/parts';
 import styles from '../views/views.module.css';
-import { age, amount, face, healthRank, helmRank, plural, standingFace, statusProps, when } from '../views/words';
+import { age, amount, face, healthRank, helmRank, standingFace, statusProps, when } from '../views/words';
+import { countWord } from '../grasp';
 
 import type { Fleet } from './clusters';
 import { releaseIn } from './links';
-import { emptyOf, factsOf, isWhole, useClusters } from './parts';
+import { emptyOf, graspOfFleet, factsOf, isWhole, useClusters } from './parts';
 import { grouped, groupingIn, groupOf, type FleetRow, type Grouping } from './rows';
 
 export type Columns = { readonly value: DataTableLayout | undefined; readonly onChange: (next: DataTableLayout) => void; readonly fixed?: string | undefined } | undefined;
@@ -118,7 +119,7 @@ export function AllReleases(props: ListProps) {
   return <div className={styles.page}>
     <PageHeader title="All Helm releases" tile={tile} facts={factsOf(fleet)} />
     <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={ALL_RELEASES_PAGE} /></Stack>}>
-      <Totals total={empty.kind === 'loading' && !rows.length ? 'Loading…' : plural(count.total, 'release')} items={[
+      <Totals total={countWord(graspOfFleet(fleet), count.total, 'release')} items={[
         { count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }, { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
         { count: count.stuck, label: 'stuck', to: where({ attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
       ]} />

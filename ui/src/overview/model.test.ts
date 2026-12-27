@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { checked, finding } from '../attention/testing';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
 import { deploymentDefinition } from '../kinds/deployments/definition';
@@ -9,19 +10,22 @@ import { nodeDefinition } from '../kinds/nodes/definition';
 import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims/definition';
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
+import type { Severity } from '../kinds/verdicts';
 
-import type { Failing, KindWords, Observation, Problem, Severity } from './assess';
 import type { Fact, Facts } from './facts';
 import { overviewModel, type Inputs, type OverviewModel } from './model';
+import type { KindWords, Observation, Problem } from './observation';
+import { podStatesOf } from './podStates';
 
-// The overview as plain data: what each section says, from what each kind's read says (`assess.ts`) and what the connection's facts say (`facts.ts`). Nothing here draws or reads: a function of its inputs, so that every
+// The overview as plain data: what each section says, from what each kind's read says (`observation.ts`) and what the connection's facts say (`facts.ts`). Nothing here draws or reads: a function of its inputs, so that every
 // state the page can be in is a case below. The five questions of the mock's page (k8s-cluster.js:1-13): what needs attention, what runs in it, what the cluster is, how loaded it is and what changed; the last two
 // are not here (no metrics are served to the UI, and the plugin has no Events kind), and the page says nothing of them.
 
 /** A kind's read that is whole and holds three objects, none failing. Each case says what differs. */
 const observation = (kind: KindWords, over: Partial<Observation> = {}): Observation => ({ kind, served: true, loaded: 3, complete: true, problem: undefined, failing: [], ...over });
 
-const failingOf = (name: string, word: string, role: Severity, over: Partial<Failing> = {}): Failing => ({ name, namespace: 'shop', word, role, extra: undefined, ...over });
+let made = 0;
+const failingOf = (word: string, role: Severity, name = `made-${String(made += 1)}`, controller?: { readonly kind: string; readonly name: string }) => ({ word, role, row: { key: name, name, namespace: 'shop', nameTail: 0, ...(controller === undefined ? {} : { controller }) } });
 
 const problem = (cause: string, over: Partial<Problem> = {}): Problem => ({ denied: false, cause, retry: vi.fn(async () => undefined), ...over });
 const denied = (kind: KindWords): Problem => ({ denied: true, cause: `You don't have permission to list ${kind.nouns.other}.`, retry: undefined });
@@ -47,14 +51,20 @@ function inputs(over: Partial<Inputs> = {}): Inputs {
     nodes: observation(nodeDefinition),
     namespaces: observation(namespaceDefinition),
     nodesReady: 3,
+    findings: { supported: true, findings: checked() },
     facts: FACTS,
     ...over,
   };
 }
 
 const model = (over: Partial<Inputs> = {}): OverviewModel => overviewModel(inputs(over));
-const titles = (over: Partial<Inputs> = {}) => model(over).attention?.rows.map((row) => row.title);
+const rowsOf = ({ found, said }: OverviewModel['attention']) => [...found, ...said];
+const titles = (over: Partial<Inputs> = {}) => rowsOf(model(over).attention).map((row) => row.title);
+const found = (...names: string[]): Inputs['findings'] => ({ supported: true, findings: checked({ findings: names.map((name) => finding(name)) }) });
 const factsWith = (over: Partial<Facts>): Facts => ({ ...FACTS, ...over });
+
+/** A link to a list that asks for some of its rows. */
+const asksFor = (page: string, field: string, values: readonly string[]) => ({ page, params: { filter: JSON.stringify({ [field]: values }) } });
 
 describe('the header: the state of the connection, and who it is', () => {
   it('says the connection is Connected, in the healthy role: the page is only drawn for a connection that is', () => {
@@ -86,149 +96,13 @@ describe('the header: the state of the connection, and who it is', () => {
   });
 });
 
-describe('Needs attention: one row for the objects of a kind that fail in one way, as the mock\'s `attentionRow` words it', () => {
-  // The section is drawn from the start and stays: one that came when the reads answered pushed the page down under the person.
-  it('keeps its place when nothing fails: it says so once every read is whole', () => {
-    expect(model().attention).toMatchObject({ rows: [], quiet: 'none' });
-  });
+describe('Needs attention: what the checks found, and no judgement of the page\'s own', () => {
+  it('lists what the checks found, and beside it what its own lists say fails and no finding speaks of', () => {
+    const pods = observation(podDefinition, { failing: [failingOf('CrashLoopBackOff', 'error')] });
+    const claims = observation(persistentVolumeClaimDefinition, { failing: [failingOf('Lost', 'error')] });
 
-  it('says how many objects of the kind fail and how: `3 Pods in CrashLoopBackOff`, `2 Deployments partially ready`, `1 Pod with an error`', () => {
-    const pods = observation(podDefinition, { failing: [failingOf('a', 'CrashLoopBackOff', 'error'), failingOf('b', 'CrashLoopBackOff', 'error'), failingOf('c', 'CrashLoopBackOff', 'error'), failingOf('d', 'Error', 'error')] });
-    const deployments = observation(deploymentDefinition, { failing: [failingOf('x', 'Partially ready', 'attention'), failingOf('y', 'Partially ready', 'attention')] });
-
-    expect(titles({ pods, deployments })).toEqual(['3 Pods in CrashLoopBackOff', '1 Pod with an error', '2 Deployments partially ready']);
-  });
-
-  it.each<['nodes' | 'jobs' | 'claims' | 'statefulSets' | 'pods', KindWords, Failing, string]>([
-    ['nodes', nodeDefinition, failingOf('n1', 'NotReady', 'error', { namespace: '' }), '1 Node not ready'],
-    ['nodes', nodeDefinition, failingOf('n1', 'Unknown', 'attention', { namespace: '' }), '1 Node unknown'],
-    ['jobs', jobDefinition, failingOf('j', 'Failed', 'error'), '1 Job failed'],
-    ['claims', persistentVolumeClaimDefinition, failingOf('c', 'Pending', 'attention'), '1 PersistentVolumeClaim pending'],
-    ['pods', podDefinition, failingOf('p', 'Not ready', 'attention'), '1 Pod not ready'],
-    ['pods', podDefinition, failingOf('p', 'OOMKilled', 'error'), '1 Pod in OOMKilled'],
-    ['pods', podDefinition, failingOf('p', 'Init:Error', 'error'), '1 Pod in Init:Error'],
-    ['statefulSets', statefulSetDefinition, failingOf('s', 'Unavailable', 'error'), '1 StatefulSet unavailable'],
-  ])('words the %s that fail with %s as %s: a word the platform spells as a name is `in <name>`, and the rest read as a phrase', (key, kind, failing, title) => {
-    expect(titles({ [key]: observation(kind, { failing: [failing] }) })).toEqual([title]);
-  });
-
-  it('says the first names of the objects under the title: `api-1, api-2 and 3 more`', () => {
-    const failing = ['api-1', 'api-2', 'api-3', 'api-4', 'api-5'].map((name) => failingOf(name, 'CrashLoopBackOff', 'error'));
-
-    expect(model({ pods: observation(podDefinition, { failing }) }).attention?.rows[0]?.detail).toEqual({ text: 'api-1, api-2 and 3 more' });
-  });
-
-  it('says two names as they are, with no "and 0 more"', () => {
-    const failing = ['api-1', 'api-2'].map((name) => failingOf(name, 'CrashLoopBackOff', 'error'));
-
-    expect(model({ pods: observation(podDefinition, { failing }) }).attention?.rows[0]?.detail).toEqual({ text: 'api-1, api-2' });
-  });
-
-  it('says one object by its name, its namespace and what more is known of it: `api-1 · shop · 3 restarts`', () => {
-    const one = (failing: Failing) => model({ pods: observation(podDefinition, { failing: [failing] }) }).attention?.rows[0]?.detail;
-
-    expect(one(failingOf('api-1', 'CrashLoopBackOff', 'error', { extra: '3 restarts' }))).toEqual({ text: 'api-1 · shop · 3 restarts' });
-    expect(one(failingOf('api-1', 'CrashLoopBackOff', 'error'))).toEqual({ text: 'api-1 · shop' });
-    expect(model({ nodes: observation(nodeDefinition, { failing: [failingOf('n1', 'NotReady', 'error', { namespace: '' })] }) }).attention?.rows[0]?.detail).toEqual({ text: 'n1' });
-  });
-
-  it('links the title to the kind\'s list, unfiltered: the lists have no filter a route can name', () => {
-    const failing = ['a', 'b'].map((name) => failingOf(name, 'CrashLoopBackOff', 'error'));
-
-    expect(model({ pods: observation(podDefinition, { failing }) }).attention?.rows[0]?.to).toEqual({ page: 'pods' });
-  });
-
-  it('links one object to its own page when the plugin has one, as the mock opens it', () => {
-    const pod = model({ pods: observation(podDefinition, { failing: [failingOf('api-1', 'Error', 'error')] }) }).attention?.rows[0]?.to;
-    const node = model({ nodes: observation(nodeDefinition, { failing: [failingOf('n1', 'NotReady', 'error', { namespace: '' })] }) }).attention?.rows[0]?.to;
-    const claim = model({ claims: observation(persistentVolumeClaimDefinition, { failing: [failingOf('data', 'Pending', 'attention')] }) }).attention?.rows[0]?.to;
-
-    expect(pod).toEqual({ page: 'pod', params: { namespace: 'shop', name: 'api-1' } });
-    expect(node).toEqual({ page: 'node', params: { name: 'n1' } });
-    expect(claim).toEqual({ page: 'persistentvolumeclaim', params: { namespace: 'shop', name: 'data' } });
-  });
-
-  it('puts the errors first, then the kinds in the order of the mock\'s rank (Pods, Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, claims, Nodes), and the words of one kind in the order they were first seen', () => {
-    const rows = model({
-      pods: observation(podDefinition, { failing: [failingOf('p1', 'Not ready', 'attention'), failingOf('p2', 'CrashLoopBackOff', 'error'), failingOf('p3', 'Unknown', 'attention')] }),
-      deployments: observation(deploymentDefinition, { failing: [failingOf('d1', 'Partially ready', 'attention')] }),
-      jobs: observation(jobDefinition, { failing: [failingOf('j1', 'Failed', 'error')] }),
-      claims: observation(persistentVolumeClaimDefinition, { failing: [failingOf('c1', 'Pending', 'attention')] }),
-      nodes: observation(nodeDefinition, { failing: [failingOf('n1', 'NotReady', 'error', { namespace: '' })] }),
-    }).attention?.rows;
-
-    expect(rows?.map((row) => [row.severity, row.title])).toEqual([
-      ['error', '1 Pod in CrashLoopBackOff'],
-      ['error', '1 Job failed'],
-      ['error', '1 Node not ready'],
-      ['attention', '1 Pod not ready'],
-      ['attention', '1 Pod unknown'],
-      ['attention', '1 Deployment partially ready'],
-      ['attention', '1 PersistentVolumeClaim pending'],
-    ]);
-  });
-
-  it('counts the objects that fail, not the rows', () => {
-    const failing = ['a', 'b', 'c'].map((name) => failingOf(name, 'CrashLoopBackOff', 'error'));
-    const jobs = observation(jobDefinition, { failing: [failingOf('j', 'Failed', 'error')] });
-
-    expect(model({ pods: observation(podDefinition, { failing }), jobs }).attention?.count).toBe(4);
-  });
-
-  it('keys each row by its kind and its word, so that a row keeps its place while others come and go', () => {
-    const pods = observation(podDefinition, { failing: [failingOf('a', 'CrashLoopBackOff', 'error'), failingOf('b', 'Error', 'error')] });
-
-    expect(model({ pods }).attention?.rows.map((row) => row.id)).toEqual(['pods:CrashLoopBackOff', 'pods:Error']);
-  });
-
-  it('says nothing of a kind that is not served, and that one is still read while it is on its way', () => {
-    const gone = observation(deploymentDefinition, { served: false, loaded: 0, failing: [] });
-    const loading = observation(jobDefinition, { loaded: 0, complete: false });
-
-    expect(model({ deployments: gone, jobs: loading }).attention).toMatchObject({ rows: [], quiet: 'reading' });
-    expect(model({ deployments: gone }).attention).toMatchObject({ quiet: 'none' });
-    // Only the head of a set is held, and nothing in it fails: what is not read may.
-    expect(model({ pods: observation(podDefinition, { loaded: 256, complete: false }) }).attention).toMatchObject({ quiet: 'so-far' });
-  });
-
-  // Objects that were seen to fail are not the objects that fail when the set is not whole: the first rows (256 of 5,025 Pods), a partial or unknown enumeration, and a read that failed after its rows were held leave objects that were not seen.
-  // The rows say at least that many (`3+`), and the badge, which has no way to say it, says nothing.
-  describe('of a kind whose set is not whole', () => {
-    const crashing = [failingOf('a', 'CrashLoopBackOff', 'error'), failingOf('b', 'CrashLoopBackOff', 'error'), failingOf('c', 'Error', 'error')];
-
-    it('says at least how many fail, and has no badge', () => {
-      const pods = observation(podDefinition, { complete: false, loaded: 256, failing: crashing });
-
-      const { attention } = model({ pods });
-
-      expect(attention?.rows.map((row) => row.title)).toEqual(['2+ Pods in CrashLoopBackOff', '1+ Pods with an error']);
-      expect(attention?.count).toBeUndefined();
-    });
-
-    it('says the same of a read that failed after the set was held: what failed in the rows of the last good read is at least that many', () => {
-      const pods = observation(podDefinition, { problem: problem('The cluster did not answer.'), failing: [failingOf('a', 'CrashLoopBackOff', 'error')] });
-
-      const { attention } = model({ pods });
-
-      expect(attention?.rows[0]?.title).toBe('1+ Pods in CrashLoopBackOff');
-      expect(attention?.count).toBeUndefined();
-    });
-
-    it('has no badge while another kind that is read is not whole either: it may fail too, and the badge cannot say at least', () => {
-      const pods = observation(podDefinition, { failing: [failingOf('a', 'CrashLoopBackOff', 'error')] });
-      const jobs = observation(jobDefinition, { loaded: 0, complete: false });
-
-      expect(model({ pods, jobs }).attention?.rows.map((row) => row.title)).toEqual(['1 Pod in CrashLoopBackOff']);
-      expect(model({ pods, jobs }).attention?.count).toBeUndefined();
-      expect(model({ pods }).attention?.count).toBe(1);
-    });
-
-    it('does not wait on a kind the person may not list: it has no objects to count, and its row says so', () => {
-      const pods = observation(podDefinition, { failing: [failingOf('a', 'CrashLoopBackOff', 'error')] });
-      const nodes = observation(nodeDefinition, { loaded: 0, complete: false, problem: denied(nodeDefinition) });
-
-      expect(model({ pods, nodes }).attention?.count).toBe(1);
-    });
+    expect(titles({ pods, claims })).toEqual(['Lost', 'CrashLoopBackOff']);
+    expect(titles({ pods, findings: found('api-1') })).toEqual(['A container keeps stopping', 'CrashLoopBackOff']);
   });
 });
 
@@ -236,34 +110,33 @@ describe('Needs attention: a kind that cannot be listed', () => {
   it('is one row for the kind, `<Kinds> can\'t be listed`, with the cause under it: the words of the failure', () => {
     const pods = observation(podDefinition, { loaded: 0, complete: false, problem: problem('The cluster did not answer.') });
 
-    expect(model({ pods }).attention?.rows).toEqual([
-      { id: 'pods:unreadable', severity: 'attention', title: 'Pods can\'t be listed', detail: { text: 'The cluster did not answer.' }, to: undefined },
+    expect(rowsOf(model({ pods }).attention)).toEqual([
+      { id: 'pods:unreadable', mark: 'attention', title: 'Pods can\'t be listed', detail: { text: 'The cluster did not answer.' } },
     ]);
   });
 
   it('says in the plugin\'s own words that the user may not list the kind', () => {
     const jobs = observation(jobDefinition, { loaded: 0, complete: false, problem: denied(jobDefinition) });
 
-    expect(model({ jobs }).attention?.rows[0]).toMatchObject({ title: 'Jobs can\'t be listed', detail: { text: 'You don\'t have permission to list Jobs.' } });
+    expect(rowsOf(model({ jobs }).attention)[0]).toMatchObject({ title: 'Jobs can\'t be listed', detail: { text: 'You don\'t have permission to list Jobs.' } });
   });
 
-  it('is after the objects that fail, one row for each kind that cannot be listed, in the order of the rank', () => {
+  it('is after what was found, one row for each kind that cannot be listed, in the order of the rank', () => {
     const nodes = observation(nodeDefinition, { loaded: 0, complete: false, problem: problem('The cluster did not answer.') });
     const pods = observation(podDefinition, { loaded: 0, complete: false, problem: denied(podDefinition) });
-    const jobs = observation(jobDefinition, { failing: [failingOf('j', 'Failed', 'error')] });
 
-    expect(titles({ nodes, pods, jobs })).toEqual(['1 Job failed', 'Pods can\'t be listed', 'Nodes can\'t be listed']);
+    expect(titles({ nodes, pods, findings: found('api-1') })).toEqual(['A container keeps stopping', 'Pods can\'t be listed', 'Nodes can\'t be listed']);
   });
 
-  it('keeps the objects it has read beside a read that failed after them: both are said', () => {
-    const pods = observation(podDefinition, { complete: false, problem: problem('Lost the cluster.'), failing: [failingOf('a', 'Error', 'error')] });
+  it('counts what was found beside a kind the person may not list, and not beside a read that failed', () => {
+    const forbidden = observation(nodeDefinition, { loaded: 0, complete: false, problem: denied(nodeDefinition) });
+    const failed = observation(nodeDefinition, { loaded: 0, complete: false, problem: problem('The cluster did not answer.') });
 
-    // What failed in the rows of the last good read is at least that many, and the badge, which cannot say it, says none.
-    expect(titles({ pods })).toEqual(['1+ Pods with an error', 'Pods can\'t be listed']);
-    expect(model({ pods }).attention?.count).toBeUndefined();
+    expect(model({ nodes: forbidden, findings: found('a', 'b') }).attention.count).toBe(2);
+    expect(model({ nodes: failed, findings: found('a', 'b') }).attention.count).toBeUndefined();
   });
 
-  it('is no count when no object fails: the rows say what they say, and no zero is made up', () => {
+  it('is no count when nothing was found: the rows say what they say, and no zero is made up', () => {
     const pods = observation(podDefinition, { loaded: 0, complete: false, problem: denied(podDefinition) });
 
     expect(model({ pods }).attention?.count).toBeUndefined();
@@ -272,7 +145,7 @@ describe('Needs attention: a kind that cannot be listed', () => {
   it('says nothing of a kind that is not served, whatever it holds', () => {
     const pods = observation(podDefinition, { served: false, loaded: 0, complete: false, problem: problem('x') });
 
-    expect(model({ pods }).attention).toMatchObject({ rows: [], quiet: 'none' });
+    expect(titles({ pods })).toEqual(['No findings']);
   });
 
   it('offers Retry when a read that failed can be asked again, and asks every one of them', () => {
@@ -295,8 +168,8 @@ describe('Needs attention: a kind that cannot be listed', () => {
     expect(model({ jobs }).attention?.retry).toBeUndefined();
   });
 
-  it('offers no Retry for the objects that fail: they are not a read that failed', () => {
-    expect(model({ pods: observation(podDefinition, { failing: [failingOf('a', 'Error', 'error')] }) }).attention?.retry).toBeUndefined();
+  it('offers no Retry for what was found: it is not a read that failed', () => {
+    expect(model({ findings: found('a') }).attention?.retry).toBeUndefined();
   });
 });
 
@@ -305,37 +178,35 @@ describe('Needs attention: the API groups that did not answer', () => {
   const said = { count: 3, groups: [{ groupVersion: 'metrics.k8s.io/v1beta1', reason: 'x' }, { groupVersion: 'custom.metrics.k8s.io/v1beta1', reason: 'x' }, { groupVersion: 'external.metrics.k8s.io/v1beta1', reason: 'x' }] };
 
   it('is one row, `3 API groups are unavailable`, with the first names, after the rest of the section', () => {
-    const pods = observation(podDefinition, { failing: [failingOf('a', 'Error', 'error')] });
-    const { rows } = model({ pods, facts: groups(current(said as never)) }).attention ?? { rows: [] };
+    const rows = rowsOf(model({ findings: found('a'), facts: groups(current(said as never)) }).attention);
 
     expect(rows.at(-1)).toEqual({
       id: 'api-groups',
-      severity: 'attention',
+      mark: 'attention',
       title: '3 API groups are unavailable',
       detail: { text: 'metrics.k8s.io/v1beta1, custom.metrics.k8s.io/v1beta1 and 1 more' },
-      to: undefined,
     });
     expect(rows).toHaveLength(2);
   });
 
   it('says one group in the singular, and counts the groups the backend did not list (it names the first 32)', () => {
-    expect(model({ facts: groups(current({ count: 1, groups: [{ groupVersion: 'apps/v1', reason: 'x' }] } as never)) }).attention?.rows[0]).toMatchObject({ title: '1 API group is unavailable', detail: { text: 'apps/v1' } });
-    expect(model({ facts: groups(current({ count: 40, groups: [{ groupVersion: 'a/v1', reason: '' }, { groupVersion: 'b/v1', reason: '' }] } as never)) }).attention?.rows[0]).toMatchObject({ detail: { text: 'a/v1, b/v1 and 38 more' } });
+    expect(rowsOf(model({ facts: groups(current({ count: 1, groups: [{ groupVersion: 'apps/v1', reason: 'x' }] } as never)) }).attention)[0]).toMatchObject({ title: '1 API group is unavailable', detail: { text: 'apps/v1' } });
+    expect(rowsOf(model({ facts: groups(current({ count: 40, groups: [{ groupVersion: 'a/v1', reason: '' }, { groupVersion: 'b/v1', reason: '' }] } as never)) }).attention)[0]).toMatchObject({ detail: { text: 'a/v1, b/v1 and 38 more' } });
   });
 
   it('says only how many when no name can be read', () => {
-    expect(model({ facts: groups(current({ count: 2 } as never)) }).attention?.rows[0]).toMatchObject({ title: '2 API groups are unavailable', detail: undefined });
+    expect(rowsOf(model({ facts: groups(current({ count: 2 } as never)) }).attention)[0]).toMatchObject({ title: '2 API groups are unavailable', detail: undefined });
   });
 
   it('says the fact is stale when it is: the groups it names were last read at that time, and may answer now', () => {
     const stale: Fact = { state: 'stale', value: said as never, observedAt: 1_000 };
 
-    expect(model({ facts: groups(stale) }).attention?.rows[0]).toMatchObject({ title: '3 API groups are unavailable', detail: { stale: { at: 1_000 } } });
+    expect(rowsOf(model({ facts: groups(stale) }).attention)[0]).toMatchObject({ title: '3 API groups are unavailable', detail: { stale: { at: 1_000 } } });
   });
 
   it('is not a row when no group is unavailable, when the fact cannot be read, when it is on its way, or when its value is not one the backend writes', () => {
     for (const fact of [{ state: 'absent' }, { state: 'unreadable', code: undefined }, { state: 'loading' }, current({ count: 0 } as never), current('three' as never)] as Fact[]) {
-      expect(model({ facts: groups(fact) }).attention.rows, JSON.stringify(fact)).toEqual([]);
+      expect(titles({ facts: groups(fact) }), JSON.stringify(fact)).toEqual(['No findings']);
     }
   });
 });
@@ -368,12 +239,16 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
       expect(rowOf({})?.status).toEqual({ role: 'healthy', label: 'Healthy' });
     });
 
-    it('is Needs attention in the role of the worst of what fails: an error when one is, else attention', () => {
-      const both = observation(podDefinition, { failing: [failingOf('a', 'Not ready', 'attention'), failingOf('b', 'Error', 'error')] });
-      const some = observation(podDefinition, { failing: [failingOf('a', 'Not ready', 'attention')] });
+    it('is nothing for a kind of which there is no object: none of it is not healthy', () => {
+      expect(rowOf({ cronJobs: observation(cronJobDefinition, { loaded: 0 }) }, 'cronjobs')?.status).toBeUndefined();
+    });
 
-      expect(rowOf({ pods: both })?.status).toEqual({ role: 'error', label: 'Needs attention' });
-      expect(rowOf({ pods: some })?.status).toEqual({ role: 'attention', label: 'Needs attention' });
+    it('is Needs attention with no mark of how badly: the severity of a fault is the checks\' to say, and a mark from the lists\' words could differ from it', () => {
+      const both = observation(podDefinition, { failing: [failingOf('Not ready', 'attention'), failingOf('Error', 'error')] });
+      const some = observation(podDefinition, { failing: [failingOf('Not ready', 'attention')] });
+
+      expect(rowOf({ pods: both })?.status).toEqual({ label: 'Needs attention' });
+      expect(rowOf({ pods: some })?.status).toEqual({ label: 'Needs attention' });
     });
 
     it('is Access denied for a kind the user may not list, and Read failed for one whose read failed: both errors', () => {
@@ -390,7 +265,7 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
     });
 
     it('says what it knows first: what fails, then what could not be read, then what is on its way', () => {
-      const failing = [failingOf('a', 'Error', 'error')];
+      const failing = [failingOf('Error', 'error')];
 
       expect(rowOf({ pods: observation(podDefinition, { loaded: 256, complete: false, failing }) })?.status.label).toBe('Needs attention');
       expect(rowOf({ pods: observation(podDefinition, { loaded: 256, complete: false, problem: problem('x'), failing }) })?.status.label).toBe('Needs attention');
@@ -422,11 +297,16 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
   });
 
   describe('Failing', () => {
+    it('opens a list narrowed to what was counted: every word once, by the filter that reads it as the count did', () => {
+      const failing = [failingOf('Error', 'error'), failingOf('Not ready', 'attention'), failingOf('Error', 'error')];
+      expect(rowOf({ pods: observation(podDefinition, { failing }) })?.failing).toEqual({ kind: 'link', text: '3', to: asksFor('pods', 'problem', ['Error', 'Not ready']) });
+    });
+
     const failing = (pods: Observation) => rowOf({ pods })?.failing;
-    const some = [failingOf('a', 'Error', 'error'), failingOf('b', 'Error', 'error'), failingOf('c', 'Error', 'error')];
+    const some = [failingOf('Error', 'error'), failingOf('Error', 'error'), failingOf('Error', 'error')];
 
     it('is the number that fail, a link to the kind\'s list', () => {
-      expect(failing(observation(podDefinition, { failing: some }))).toEqual({ kind: 'link', text: '3', to: { page: 'pods' } });
+      expect(failing(observation(podDefinition, { failing: some }))).toEqual({ kind: 'link', text: '3', to: asksFor('pods', 'problem', ['Error']) });
     });
 
     it('is None failing when the whole set is here and nothing fails', () => {
@@ -438,7 +318,7 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
     });
 
     it('is `N+` when the set is not complete and some were seen: at least that many', () => {
-      expect(failing(observation(podDefinition, { loaded: 256, complete: false, failing: some }))).toEqual({ kind: 'link', text: '3+', to: { page: 'pods' } });
+      expect(failing(observation(podDefinition, { loaded: 256, complete: false, failing: some }))).toEqual({ kind: 'link', text: '3+', to: asksFor('pods', 'problem', ['Error']) });
     });
 
     it('is Not available when nothing was read, and a dash while it is on its way', () => {
@@ -462,7 +342,7 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
       });
 
       it('is `N+` when some were failing in what was last seen: the count is a floor, and the rest is unknown', () => {
-        expect(failing(held({ failing: some }))).toEqual({ kind: 'link', text: '3+', to: { page: 'pods' } });
+        expect(failing(held({ failing: some }))).toEqual({ kind: 'link', text: '3+', to: asksFor('pods', 'problem', ['Error']) });
       });
 
       it('keeps the Total it last held, and the Status says the read failed', () => {
@@ -626,5 +506,15 @@ describe('Cluster: what the cluster is', () => {
   it('says the address of the API server in the code face, across the whole row', () => {
     expect(row('api-server')).toMatchObject({ mono: true, wide: true });
     expect(row('version')).not.toHaveProperty('mono');
+  });
+});
+
+describe('Pods by state', () => {
+  const pods = observation(podDefinition);
+  it('opens the Pods of the state that was counted, and those of the other states together', () => {
+    const counts = new Map(['Running', 'Completed', 'Pending', 'Error', 'A', 'B', 'C', 'D', 'E', 'F'].map((word, i) => [word, 20 - i] as const));
+    const rows = podStatesOf(pods, counts);
+    expect(rows[0]?.value).toMatchObject({ kind: 'link', to: asksFor('pods', 'reason', ['Running']) });
+    expect(rows.at(-1)?.value).toMatchObject({ kind: 'link', to: asksFor('pods', 'reason', ['E', 'F']) });
   });
 });

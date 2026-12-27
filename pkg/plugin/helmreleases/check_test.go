@@ -30,7 +30,7 @@ func clientOn(t *testing.T, server *kubetest.Server) *Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewClient(from, NewOperations())
+	return NewClient(from, NewOperations(), NewLoans())
 }
 
 func healthsOf(t *testing.T, c *Client) map[string]string {

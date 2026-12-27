@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"go.yaml.in/yaml/v3"
 	"helm.sh/helm/v4/pkg/chart/common/util"
 	chart "helm.sh/helm/v4/pkg/chart/v2"
 	"helm.sh/helm/v4/pkg/chart/v2/loader"
@@ -58,11 +60,15 @@ type counts struct{ Kept, Dropped, Changes int }
 type valuesReport struct {
 	valuesTold
 	edit, release, former, defaults, config map[string]any
+	// merged is what the templates get.
+	merged map[string]any
 	// formerDefaults are those of the chart of the former revision.
 	formerDefaults map[string]any
 	// fetched says that the defaults are those of a package, so their names are the ones of the chart.
 	fetched  bool
 	strategy string
+	// emptied are the places where the release that this one is a copy of has a value.
+	emptied  [][]string
 	parts    []string // names of subcharts
 	switches []string // paths that turn subcharts on and off
 }
@@ -87,6 +93,44 @@ func (r *valuesTold) answer(strategy string) map[string]any {
 	}
 }
 
+// leftOut answers the first line that Helm leaves out without a word: a text ends for it at `...`, after a map in braces, and where a line is indented less than the first.
+func leftOut(text string) int {
+	decoder := yaml.NewDecoder(strings.NewReader(text))
+	for i := 0; ; i++ {
+		var doc yaml.Node
+		if err := decoder.Decode(&doc); err != nil {
+			if at := yamlLine.FindStringSubmatch(err.Error()); i != 0 && at != nil {
+				near, _ := strconv.Atoi(at[1])
+				return outdented(text, near)
+			}
+			return 0
+		}
+	}
+}
+
+// outdented finds the line that ends a document. The reader names one that can be some lines above it.
+func outdented(text string, near int) int {
+	first, next := -1, 0
+	for i, line := range strings.Split(text, "\n") {
+		it := strings.TrimLeft(line, " ")
+		indent := len(line) - len(it)
+		switch it = strings.TrimSpace(it); {
+		case strings.HasPrefix(line, "---"):
+			first = -1
+		case strings.HasPrefix(line, "..."):
+			first = math.MaxInt
+		case it == "" || it[0] == '#':
+		case first < 0:
+			first = indent
+		case i+1 >= near && indent < first:
+			return i + 1
+		case i+1 > near && next == 0:
+			next = i + 1
+		}
+	}
+	return cmp.Or(next, near)
+}
+
 var yamlLine = regexp.MustCompile(`line ([0-9]{1,7})`)
 
 // merge answers the values that the release will have of its own, as Helm merges them, and makes the chart ready for
@@ -99,7 +143,7 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 		edit = map[string]any{}
 	}
 	r.edit, r.release, r.strategy, r.fetched = edit, m.Base.Config, m.Strategy, m.Source.Kind != FromRelease
-	r.parts = partsOf(made)
+	r.parts, r.emptied = partsOf(made), m.Emptied
 	if !m.Install {
 		if r.former, err = util.CoalesceValues(m.Base.Chart, m.Base.Config); err != nil {
 			r.former = clones(m.Base.Config)
@@ -108,19 +152,12 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 			r.formerDefaults = nil
 		}
 	}
-	if r.defaults, err = util.CoalesceValues(made, nil); err != nil {
-		r.defaults = clones(made.Values)
-	}
+	r.defaults = defaultsOf(made)
 	for _, d := range made.Metadata.Dependencies {
 		if d != nil {
 			for path := range strings.SplitSeq(d.Condition, ",") {
 				r.switches = append(r.switches, strings.TrimSpace(path))
 			}
-		}
-		if d != nil && d.Alias != "" {
-			below, _ := r.defaults[d.Name].(map[string]any)
-			above, _ := r.defaults[d.Alias].(map[string]any)
-			r.defaults[d.Alias] = util.CoalesceTables(orEmpty(clones(above)), clones(below))
 		}
 	}
 	r.Edited = len(leavesOf(edit))
@@ -144,6 +181,10 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 		m.say(state)
 		return nil, false
 	}
+	if line := leftOut(m.task.Values); line != 0 {
+		m.say(check{id: "values", state: fail, line: line, text: "Helm reads nothing from line " + strconv.Itoa(line) + " on. Those values would be lost."})
+		return nil, false
+	}
 	config := r.of(m.Strategy)
 	if m.Strategy == Reuse {
 		made.Values = clones(r.former)
@@ -158,6 +199,22 @@ func (m *maker) merge(made *chart.Chart) (map[string]any, bool) {
 	}
 	r.config = config
 	return config, true
+}
+
+// defaultsOf are the values that a chart states, with those of its subcharts under the names that they have here.
+func defaultsOf(made *chart.Chart) map[string]any {
+	out, err := util.CoalesceValues(made, nil)
+	if err != nil {
+		out = clones(made.Values)
+	}
+	for _, d := range made.Metadata.Dependencies {
+		if d != nil && d.Alias != "" {
+			below, _ := out[d.Name].(map[string]any)
+			above, _ := out[d.Alias].(map[string]any)
+			out[d.Alias] = util.CoalesceTables(orEmpty(clones(above)), clones(below))
+		}
+	}
+	return out
 }
 
 func partsOf(c *chart.Chart) []string {
@@ -292,6 +349,7 @@ func at(values map[string]any, path []string) (any, bool) {
 
 // compare says what the templates get now that those of the former revision did not.
 func (r *valuesReport) compare(merged map[string]any) {
+	r.merged = merged
 	r.differences(leavesOf(merged), func(path []string, change string, was, will any) {
 		if len(r.Fields) == maxValueFields {
 			r.More++
@@ -334,6 +392,7 @@ func (r *valuesReport) issue(id string, path []string, more map[string]any) {
 // judge looks for values that the new chart may not take as they are meant.
 func (r *valuesReport) judge(knows func(path []string) bool) {
 	kept, edited := leavesOf(r.config), leavesOf(r.edit)
+	r.empties(edited)
 	for _, path := range slices.Sorted(maps.Keys(leavesOf(r.release))) {
 		_, stays := kept[path]
 		_, changed := edited[path]
@@ -371,6 +430,41 @@ func (r *valuesReport) judge(knows func(path []string) bool) {
 	walk(nil, r.config, r.defaults)
 }
 
+// empties looks for values that were left empty where the chart has a default, or the release a value. An empty value is null, which takes a
+// value of the release away, and then the default is back. Where the release had none, it takes the default away.
+func (r *valuesReport) empties(edited map[string]any) {
+	for _, joined := range slices.Sorted(maps.Keys(edited)) {
+		path := strings.Split(joined, "\x00")
+		wanted, _ := at(r.defaults, path)
+		had, _ := at(r.release, path)
+		copied := slices.ContainsFunc(r.emptied, func(it []string) bool { return slices.Equal(it, path) })
+		if edited[joined] != nil || isBlank(wanted) && isBlank(had) && !copied {
+			continue
+		}
+		becomes := "nothing"
+		if value, ok := at(r.merged, path); ok && !isBlank(value) {
+			if becomes = "chart"; r.strategy == Reuse {
+				becomes = "former"
+			}
+		}
+		r.issue("empty", path, map[string]any{"becomes": becomes})
+	}
+}
+
+func isBlank(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case []any:
+		return len(v) == 0
+	case map[string]any:
+		return len(v) == 0
+	}
+	return false
+}
+
 func (r *valuesReport) worked(path []string, wanted any) bool {
 	before, ok := at(r.formerDefaults, path)
 	return ok && typeOf(before) == typeOf(wanted)
@@ -379,6 +473,7 @@ func (r *valuesReport) worked(path []string, wanted any) bool {
 func (r *valuesTold) warn(say func(id, text, detail string, objects ...string)) {
 	for _, it := range []struct{ id, warning, text, detail string }{
 		{"dropped", "valuesDropped", " of the release not kept", "This file does not have them, so the default of the chart applies, or nothing: "},
+		{"empty", "valuesEmpty", " left empty", "Empty is null for Helm, which takes a value away. The default of the chart comes in its place, or nothing: "},
 		{"type", "valuesType", " of another type than the chart expects", "A template can fail or pass over them: "},
 		{"unknown", "valuesUnknown", " that the chart does not name", "Perhaps nothing reads them: "},
 	} {

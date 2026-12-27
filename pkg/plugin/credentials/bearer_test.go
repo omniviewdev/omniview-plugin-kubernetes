@@ -612,12 +612,18 @@ func TestAHolderIsNeverPrintedWithItsToken(t *testing.T) {
 func TestCloseEndsTheWatchWipesTheTokenAndLeavesNoGoroutine(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		source := serving("token-one")
-		b, _ := begin(t, source, active(1))
+		b, stream := begin(t, source, active(1))
 		api := &fakeAPI{}
 		old := secretOf(b)
 
 		b.Close()
 		b.Close() // Twice is safe.
+
+		select {
+		case <-stream.closed:
+		default:
+			t.Fatal("Close returned with the stream of the watch open")
+		}
 
 		select {
 		case <-b.stopped:

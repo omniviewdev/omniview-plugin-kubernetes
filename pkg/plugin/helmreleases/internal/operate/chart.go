@@ -431,8 +431,8 @@ func (w *work) definitions(of []madeDefinition) {
 			continue
 		}
 		c.served = versionsOf(lives[i])
-		is := own(lives[i])
-		will, _ := guess(is, nil, own(stated)).(map[string]any)
+		is := manifests.Own(lives[i])
+		will, _ := guess(is, nil, manifests.Own(stated)).(map[string]any)
 		if c.state = same; !equal(is, will) {
 			c.state = differs
 			manifests.Masker{}.CompareThree(&c.fields, manifests.Object{APIVersion: "apiextensions.k8s.io/v1", Kind: definition, Name: c.name}, nil, is, will)

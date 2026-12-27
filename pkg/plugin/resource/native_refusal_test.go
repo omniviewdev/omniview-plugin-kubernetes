@@ -8,7 +8,9 @@ import (
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // invalid is the API server's answer to an object it does not take, as kube-apiserver 1.34 words it.
@@ -186,4 +188,17 @@ func TestKubernetesRefusalThatNamesNoPlaceSendsNoFields(t *testing.T) {
 			require.Empty(t, typed.Fields)
 		})
 	}
+}
+
+// A patch that one rule refuses is marked at its own place, and the sentence says the rule's words.
+func TestKubernetesRefusedPatchSaysTheRulesWords(t *testing.T) {
+	status := invalid(cause(metav1.CauseTypeFieldValueInvalid, "spec", `Invalid value: "object": max must be at least min`))
+	status.Details.Group, status.Details.Kind = "probe.io", "Thing"
+
+	err := nativeRefusal(&apierrors.StatusError{ErrStatus: status}, schema.GroupVersionResource{Group: "probe.io", Version: "v1", Resource: "things"}, []resourcev2.FieldChange{setChange(t, "9", "spec", "min")})
+
+	var refused *resourcev2.ResourceOperationError
+	require.ErrorAs(t, err, &refused)
+	require.Equal(t, map[string]string{"/spec/min": "not valid"}, refused.Fields)
+	require.Equal(t, "The cluster rejected the resource request: spec: max must be at least min.", refused.Message)
 }

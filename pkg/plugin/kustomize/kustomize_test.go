@@ -306,7 +306,7 @@ func TestTwoOverlaysAreComparedByWhatTheyAreMadeFrom(t *testing.T) {
 			t.Errorf("no %s in %s", want, text)
 		}
 	}
-	if same, _ := do(t, folderOf(t, shop()), request{Do: askCompare, Path: "base", To: "base"}); !same.Change.empty() || same.Change.Same != 3 {
+	if same, _ := do(t, folderOf(t, shop()), request{Do: askCompare, Path: "base", To: "base"}); !same.Change.empty() || same.Change.Same != 3 || same.Change.SamePlaced != 0 {
 		t.Errorf("%+v", same.Change)
 	}
 }
@@ -457,6 +457,33 @@ func TestANameThatLooksGeneratedIsItsOwn(t *testing.T) {
 	}
 }
 
+func TestTwoOfOneHiddenNameInOneFileAreToldApart(t *testing.T) {
+	const secrets = "apiVersion: v1\nkind: Secret\nmetadata: {name: login-2456789bcd}\ndata: {one: YQ==}\n---\napiVersion: v1\nkind: Secret\nmetadata: {name: login-kb2dtgh5mk}\ndata: {%s: YQ==}\n"
+	dir := folderOf(t, map[string]string{
+		"a/kustomization.yaml": "resources: [all.yaml]\n", "a/all.yaml": fmt.Sprintf(secrets, "two"),
+		"b/kustomization.yaml": "resources: [../a]\nnamespace: b\npatches:\n- target: {kind: Secret, name: login-kb2dtgh5mk}\n  patch: '[{\"op\": \"add\", \"path\": \"/data/three\", \"value\": \"YQ==\"}]'\n",
+	})
+	out, _ := do(t, dir, request{Do: askResult, Path: "a"})
+	if len(out.Objects) != 2 || out.Objects[0].At != 1 || out.Objects[1].At != 2 {
+		t.Fatalf("%+v", out.Objects)
+	}
+	for i, want := range []string{"one: ", "two: "} {
+		if one, text := do(t, dir, request{Do: askObject, Path: "a", Object: out.Objects[i]}); one.Object == nil || !strings.Contains(text, want) {
+			t.Error(text)
+		}
+	}
+	// Each side says which one it is there.
+	compared, text := do(t, dir, request{Do: askCompare, Path: "a", To: "b"})
+	if compared.Change == nil || len(compared.Change.Changed) != 2 {
+		t.Fatal(text)
+	}
+	for _, c := range compared.Change.Changed {
+		if c.Was == nil || c.At == 0 || c.Was.At != c.At {
+			t.Errorf("%+v", c)
+		}
+	}
+}
+
 // A mark that a patch carries would say that its target is another object.
 func TestAPatchCarriesNoMark(t *testing.T) {
 	dir := folderOf(t, map[string]string{
@@ -486,9 +513,9 @@ vars:
 resources[1] web.yaml: changes +1 -0
 configurations[0] unused.yaml: nothing
 configurations[1] c.yaml: with images[0]
-images[0] nginx: changes Thing/x *:<nil>><nil>
+images[0] nginx: changes Thing/x spec.picture:<nil>><nil>
 images[1] gone: nothing
-vars[0] HOST: changes Thing/x *:<nil>><nil>`
+vars[0] HOST: changes Thing/x spec.host:<nil>><nil>`
 	if got := stepsOf(t, dir, "."); got != want {
 		t.Errorf("got\n%s", got)
 	}
@@ -550,6 +577,20 @@ func TestAFolderHasOneName(t *testing.T) {
 		t.Skip("two spellings are two names here")
 	}
 	if out, text := do(t, dir, request{Do: askScan}); len(out.Kustomizations) != 2 || out.Kustomizations[0].Uses[0].Path != "base" {
+		t.Error(text)
+	}
+}
+
+func TestALabelIsToldUnlessItSpeaksOfASecret(t *testing.T) {
+	dir := folderOf(t, map[string]string{
+		"a/kustomization.yaml": "resources: [all.yaml]\ncommonLabels: {team: checkout, api-token: hunter, pin: '839201', build: a1b2c3d4e5}\n", "a/all.yaml": deployments("web"),
+		"b/kustomization.yaml": "resources: [../a]\ncommonLabels: {team: payments, api-token: other}\n",
+	})
+	_, text := do(t, dir, request{Do: askObject, Path: "a", Object: Object{APIVersion: "apps/v1", Kind: "Deployment", Name: "web"}})
+	if !strings.Contains(text, "team: checkout") || strings.Contains(text, "hunter") || strings.Contains(text, "839201") || strings.Contains(text, "a1b2c3d4e5") {
+		t.Error(text)
+	}
+	if _, text = do(t, dir, request{Do: askCompare, Path: "a", To: "b"}); !strings.Contains(text, `"from":"checkout"`) || !strings.Contains(text, `"to":"payments"`) || strings.Contains(text, "hunter") {
 		t.Error(text)
 	}
 }

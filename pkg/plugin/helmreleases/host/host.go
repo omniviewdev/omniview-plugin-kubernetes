@@ -35,6 +35,7 @@ type Facts interface {
 }
 
 // Access is the login of the connection for work that outlives one request: its transport has no limit for a body or a time.
+// The transport of Client counts each write for the run that its context names, as it is handed out (package writeoutcome).
 type Access struct {
 	Config *rest.Config
 	Client *http.Client
@@ -102,4 +103,7 @@ type Connection interface {
 	API
 	Facts
 	Operator
+	// Lease calls work while the connection is held open, as one read does. ctx ends when the connection is being closed, which
+	// waits for work, and one that is being closed or was opened again since leases nothing. Lease answers an error in all of these cases.
+	Lease(ctx context.Context, work func(context.Context) error) error
 }

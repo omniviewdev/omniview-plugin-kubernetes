@@ -2,7 +2,7 @@ import { count, each, instant, members, textOf, texts } from '../fields';
 import type { ChartLook } from '../look';
 import { INSTALL_PAGE } from '../releases';
 import { compareVersions } from '../fleet/semver';
-import type { Choice } from '../views/choice';
+import { nameIn, type Choice } from '../views/choice';
 import { originOf } from '../record';
 import type { Params, ReleaseRow } from '../views/facts';
 import { grantIds, type Grant } from '../views/operations';
@@ -31,7 +31,7 @@ const placeOf = (source: string) => source.replace(/^(repo|oci):/, '');
 /** A repository of the plugin's own list has a part of the mark of its address at the end of its name, because Helm can have the same name. */
 const kept = /^repo:.*~hub[0-9a-f]{12}$/;
 export const isKept = (source: string) => kept.test(source);
-export const sourceLabel = (source: string) => isHub(source) ? HUB_NAME : placeOf(isMasked(source) ? source.slice(0, -13) : isKept(source) ? source.slice(0, -16) : source);
+export const sourceLabel = (source: string) => isHub(source) ? HUB_NAME : nameIn(placeOf(isMasked(source) ? source.slice(0, -13) : isKept(source) ? source.slice(0, -16) : source), isRegistry(source) || undefined);
 const filled = (params: Readonly<Record<string, string | undefined>>) => Object.fromEntries(Object.entries(params).filter((entry): entry is [string, string] => !!entry[1]));
 /** What a link says of the address of a source. A registry has it in its id. */
 export const markOf = (source: string, mark: string | undefined) => isRegistry(source) || isHub(source) ? undefined : mark || undefined;
@@ -107,6 +107,8 @@ export function catalogOf(body: unknown): CatalogPage | undefined {
     }),
   };
 }
+/** The same without what it says of a cluster. */
+export const plainCharts = (charts: readonly CatalogChart[]): readonly CatalogChart[] => charts.map(chart => chart.installed || chart.update ? { ...chart, installed: 0, update: false } : chart);
 
 export type HubPage = { readonly state: 'ready'; readonly charts: readonly CatalogChart[]; readonly total: number; readonly next?: number | undefined } | { readonly state: 'paused'; readonly seconds: number } | { readonly state: 'unreachable' | 'unreadable' | 'stale' };
 /** What Artifact Hub answered. A chart that a source of this computer has too is that of the source. */
@@ -132,27 +134,40 @@ export type ChartVersion = { readonly version: string; readonly app?: string | u
 /** A release of a chart of this name. Which source it is from is another question (`homeOf`). */
 export type InstalledRelease = Pick<ReleaseRow, 'firstDeployed' | 'origin'> & { readonly namespace: string; readonly name: string; readonly version: string; readonly app?: string | undefined; readonly revision?: number | undefined };
 export type ChartVersions = { readonly state: SourceState; readonly hub?: HubFacts | undefined; /** What the newest version says of itself. */ readonly icon?: string | undefined; readonly sources: readonly string[]; readonly items: readonly ChartVersion[]; readonly total: number; /** The registry stopped before the end of its list. */ readonly partial: boolean; readonly installs: Installs; readonly releases: readonly InstalledRelease[]; /** Those of the source, to show. */ readonly address: string; readonly mark: string; readonly label?: string | undefined };
+const releaseIn = (item: Readonly<Record<string, unknown>>): InstalledRelease | undefined => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion), revision: count(item.revision) || undefined, firstDeployed: instant(item.firstDeployed), origin: originOf(item.from) } : undefined; };
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
   return {
     state, installs, hub: hubFactsOf(fields.hub), address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),
-    releases: each(fields.releases, item => { const namespace = textOf(item.namespace), name = textOf(item.name), version = textOf(item.version); return namespace && name && version ? { namespace, name, version, app: textOf(item.appVersion), revision: count(item.revision) || undefined, firstDeployed: instant(item.firstDeployed), origin: originOf(item.from) } : undefined; }),
+    releases: each(fields.releases, releaseIn),
   };
+}
+/** The same without what it says of a cluster: which releases are there, and what that one takes. */
+export const plainVersions = (versions: ChartVersions): ChartVersions => ({ ...versions, installs: 'unknown', releases: [], items: versions.items.map(item => ({ ...item, fits: 'unknown', installed: 0 })) });
+/** Which releases have a chart, as far as the plugin read them. */
+export type Installed = Pick<ChartVersions, 'installs' | 'releases'>;
+export function installedOf(body: unknown): Installed | undefined {
+  const fields = members(body), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
+  return fields && installs ? { installs, releases: each(fields.releases, releaseIn) } : undefined;
 }
 export const byName = (a: InstalledRelease, b: InstalledRelease) => a.name.localeCompare(b.name) || a.namespace.localeCompare(b.namespace);
 export const isOlder = ({ version }: InstalledRelease, next: string) => compareVersions(version, next) < 0;
 const isRelease = ({ version }: ChartVersion) => !version.split('+')[0].includes('-');
 /** The version that a page shows when its address names none: the newest that a person can take here, else the newest release. */
 export const newestIn = (items: readonly ChartVersion[]) => (items.find(item => isRelease(item) && !item.deprecated && item.fits !== 'no') ?? items.find(isRelease) ?? items[0])?.version;
+/** Whether a cluster said of any of them that it takes it or not. */
+export const isJudged = (items: readonly ChartVersion[]) => items.some(({ fits }) => fits === 'yes' || fits === 'no');
+/** The version that a page shows when its address names none. `taken`: what it was when a cluster last judged them. The page stays with it until one does again. */
+export const versionIn = (items: readonly ChartVersion[], taken: string | undefined) => !isJudged(items) && items.some(({ version }) => version === taken) ? taken : newestIn(items);
 
 // ---- Contents ----
 
 export type Dependency = { readonly id: string; readonly name: string; readonly alias?: string | undefined; readonly version?: string | undefined; readonly locked?: string | undefined; readonly repository?: string | undefined; readonly condition?: string | undefined; readonly included: boolean };
 export type Definition = { readonly id: string; readonly name: string; readonly kind?: string | undefined; readonly versions: readonly string[]; readonly path: string };
 export type ChartImage = { readonly image: string; readonly path: string };
-export type ValueField = { readonly path: string; readonly type?: string | undefined; readonly about?: string | undefined; readonly value?: string | undefined; readonly choices: readonly string[]; readonly required: boolean; readonly line: number; /** The schema says so, and not the defaults alone. */ readonly schema: boolean };
+export type ValueField = { readonly path: string; readonly type?: string | undefined; readonly about?: string | undefined; readonly value?: string | undefined; readonly choices: readonly string[]; readonly required: boolean; readonly line: number; /** The schema says so, and not the defaults alone. */ readonly schema: boolean; /** Helm refuses every other type. */ readonly typed: boolean; /** Helm refuses every other value than the choices. */ readonly only: boolean };
 const kinds = ['chart', 'values', 'schema', 'readme', 'notes', 'template', 'crd', 'licence', 'subchart', 'other'] as const;
 export type FileKind = (typeof kinds)[number];
 export type PackageFile = { readonly path: string; readonly kind: FileKind; readonly size: number; readonly state: 'text' | 'binary' | 'large' };
@@ -160,7 +175,7 @@ export type Contents = {
   readonly name: string; readonly version: string; readonly app?: string | undefined; readonly about?: string | undefined; readonly library: boolean; readonly deprecated: boolean;
   readonly kube?: string | undefined; readonly fits: Fits; readonly cluster?: string | undefined; readonly home?: string | undefined; readonly icon?: string | undefined; readonly sources: readonly string[]; readonly maintainers: readonly { readonly name: string; readonly email?: string | undefined }[];
   readonly licence?: string | undefined; readonly licenceFile?: string | undefined;
-  readonly dependencies: readonly Dependency[]; readonly crds: readonly Definition[]; readonly images: readonly ChartImage[]; readonly fields: readonly ValueField[]; readonly remoteSchema: boolean; readonly files: readonly PackageFile[];
+  readonly dependencies: readonly Dependency[]; readonly crds: readonly Definition[]; readonly images: readonly ChartImage[]; readonly fields: readonly ValueField[]; /** The objects that take no other names than those of their fields; the empty path is all of the values. */ readonly closed: readonly string[]; readonly remoteSchema: boolean; readonly files: readonly PackageFile[];
   /** How many of a list were left out, by its name. */
   readonly more: Readonly<Record<string, number>>;
   /** The host of the source. */
@@ -177,13 +192,16 @@ export function contentsOf(body: unknown): Contents | undefined {
     dependencies: each(fields.dependencies, item => { const name = textOf(item.name), alias = textOf(item.alias); return name ? { id: alias ?? name, name, alias, version: textOf(item.version), locked: textOf(item.locked), repository: textOf(item.repository), condition: textOf(item.condition), included: yes(item.included) } : undefined; }),
     crds: each(fields.crds, item => { const name = textOf(item.name), path = textOf(item.path); return name && path ? { id: `${path}/${name}`, name, kind: textOf(item.kind), versions: texts(item.versions), path } : undefined; }),
     images: each(fields.images, item => { const image = textOf(item.image), path = textOf(item.path); return image && path ? { image, path } : undefined; }),
-    fields: each(fields.fields, item => { const path = textOf(item.path); return path ? { path, type: textOf(item.type), about: textOf(item.description), value: textOf(item.default), choices: texts(item.enum), required: yes(item.required), line: count(item.line), schema: item.from === 'schema' } : undefined; }),
+    fields: each(fields.fields, item => { const path = textOf(item.path); return path ? { path, type: textOf(item.type), about: textOf(item.description), value: textOf(item.default), choices: texts(item.enum), required: yes(item.required), line: count(item.line), schema: item.from === 'schema', typed: item.typed === true, only: item.only === true } : undefined; }),
+    closed: texts(fields.closed),
     remoteSchema: yes(fields.remoteSchema),
     files: each(fields.files, item => { const path = textOf(item.path), state = oneOf(item.state, 'text', 'binary', 'large'); return path && state ? { path, state, kind: oneOf(item.kind, ...kinds) ?? 'other', size: count(item.size) } : undefined; }),
     more: Object.fromEntries(Object.entries(more).map(([name, field]) => [name, count(field)])),
     host: textOf(fields.host), digest, stated: trust.stated === 'matches', manifestDigest: textOf(trust.manifestDigest), provenance: oneOf(trust.provenance, 'unsigned', 'notVerified') ?? 'notChecked',
   };
 }
+/** The same without what it says of a cluster. */
+export const plainContents = (contents: Contents): Contents => ({ ...contents, fits: 'unknown', cluster: undefined });
 export function fileTextOf(body: unknown, path: string): string | undefined {
   const fields = members(body);
   return fields?.path === path && typeof fields.text === 'string' ? fields.text : undefined;

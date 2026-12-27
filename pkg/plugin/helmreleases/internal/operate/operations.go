@@ -1,6 +1,7 @@
 package operate
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/way"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
 
 const (
@@ -37,6 +39,9 @@ const (
 
 	// The most characters that Helm takes as a note.
 	maxNote = 256
+
+	// The limits that a person can give to each wait.
+	shortestWait, longestWait = time.Minute, time.Hour
 
 	// Changes of this process at once, over all connections. Each holds requests and memory of its own.
 	maxTogether = 8
@@ -71,7 +76,7 @@ type Operations struct {
 	touches  []*touching
 	runs     []*Run // the newest last, one for each release
 	busy     map[Key]bool
-	watching map[chan struct{}]bool
+	watching map[*watcher]bool
 
 	occupied occupied
 }
@@ -79,7 +84,7 @@ type Operations struct {
 func New() *Operations {
 	secret := make([]byte, 32)
 	_, _ = rand.Read(secret) // It never fails: see its documentation.
-	return &Operations{secret: secret, busy: make(map[Key]bool), watching: make(map[chan struct{}]bool)}
+	return &Operations{secret: secret, busy: make(map[Key]bool), watching: make(map[*watcher]bool)}
 }
 
 func (o *Operations) remember(p *plan) {
@@ -116,8 +121,8 @@ func (o *Operations) running(key Key) bool {
 }
 
 // approve takes the plan that an input names, once, and holds its release for one change. An input that says
-// anything else than the plan is refused, because a person was asked about the input. Only a note comes with the start:
-// it changes nothing that a plan says.
+// anything else than the plan is refused, because a person was asked about the input. Only a note and the limit of the
+// waits come with the start: they change nothing that a plan says.
 func (o *Operations) approve(key Key, input map[string]any, op *operation) (*plan, error) {
 	id, _ := input["plan"].(string)
 	note := ""
@@ -128,6 +133,15 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 		}
 		input = maps.Clone(input)
 		delete(input, "note")
+	}
+	limit := time.Duration(0)
+	if given, ok := input["timeoutSeconds"]; ok && op != recoveries {
+		seconds, _ := given.(int64)
+		if limit = time.Duration(seconds) * time.Second; limit < shortestWait || limit > longestWait {
+			return nil, invalid("timeoutSeconds", "The time limit has to be 60 to 3600 seconds. Nothing was changed.")
+		}
+		input = maps.Clone(input)
+		delete(input, "timeoutSeconds")
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -152,7 +166,7 @@ func (o *Operations) approve(key Key, input map[string]any, op *operation) (*pla
 	}
 	o.plans = slices.Delete(o.plans, at, at+1)
 	o.busy[key] = true
-	found.options.Note = note
+	found.options.Note, found.options.Timeout = note, cmp.Or(limit, found.limit)
 	return found, nil
 }
 
@@ -173,27 +187,67 @@ func (o *Operations) release(key Key) {
 	o.mu.Unlock()
 }
 
-// Watch answers a channel that is told of every change of a run.
+// tellEvery is the shortest time between two looks at the runs while none of them ends. Each look reads the whole run.
+const tellEvery = 250 * time.Millisecond
+
+// watcher is somebody who follows the runs.
+type watcher struct {
+	changed chan struct{}
+	at      time.Time
+	// later tells what changed too soon after the last time.
+	later *time.Timer
+}
+
+// Watch answers a channel that is told of the changes of the runs: of an end at once, and else at most each tellEvery.
 func (o *Operations) Watch() (changed <-chan struct{}, leave func()) {
-	c := make(chan struct{}, 1)
+	w := &watcher{changed: make(chan struct{}, 1)}
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.watching[c] = true
-	return c, func() {
+	o.watching[w] = true
+	return w.changed, func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		delete(o.watching, c)
+		delete(o.watching, w)
+		if w.later != nil {
+			w.later.Stop()
+			w.later = nil
+		}
 	}
 }
 
-func (o *Operations) tell() {
+// tell says that a run changed. The end of one does not wait.
+func (o *Operations) tell(ended bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for c := range o.watching {
-		select {
-		case c <- struct{}{}:
-		default:
+	for w := range o.watching {
+		rest := tellEvery - time.Since(w.at)
+		switch {
+		case ended || rest <= 0:
+			w.now()
+		case w.later == nil:
+			var timer *time.Timer
+			timer = time.AfterFunc(rest, func() {
+				o.mu.Lock()
+				defer o.mu.Unlock()
+				if w.later == timer { // Else something was told meanwhile.
+					w.now()
+				}
+			})
+			w.later = timer
 		}
+	}
+}
+
+// now has the watcher look again. It is called with the lock of the runs.
+func (w *watcher) now() {
+	if w.later != nil {
+		w.later.Stop()
+		w.later = nil
+	}
+	w.at = time.Now()
+	select {
+	case w.changed <- struct{}{}:
+	default:
 	}
 }
 
@@ -236,7 +290,7 @@ func (o *Operations) add(r *Run) {
 	clear(o.runs[len(held):])
 	o.runs = append(held, r)
 	o.mu.Unlock()
-	o.tell()
+	o.tell(false)
 }
 
 // start does a plan that approve took. The run goes on for as long as the connection is open. A caller that goes away
@@ -245,8 +299,11 @@ func (o *Operations) start(ctx context.Context, from host.Connection, p *plan) *
 	r := newRun(o, p)
 	r.sees, r.keep, r.charts = from, from.KeepSource, from
 	o.add(r)
+	// It goes on when its action returns early, so until its end nobody can say that nothing was sent.
+	over, _ := writeoutcome.Sending(ctx)
 	go func() {
 		defer close(r.done)
+		defer over()
 		defer func() { p.next = nil }() // It holds values. What a page reads of a run never comes from it.
 		defer o.release(p.key)
 		defer together.Add(-1)

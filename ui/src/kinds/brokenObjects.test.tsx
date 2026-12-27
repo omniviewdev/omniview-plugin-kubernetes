@@ -1,17 +1,28 @@
 import type { SignalEvents } from '@omniviewdev/runtime/ui/v2';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
-import { renderHook } from '@testing-library/react';
+import { render, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { KindSections } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import { nodeOverview } from './nodes/detail';
 import { useMakingProblem } from '../pod/overview/making';
+import { detailTarget } from './index';
+import { nodeDefinition } from './nodes/definition';
 import { persistentVolumeClaimDefinition } from './persistentvolumeclaims/definition';
 import { hostRecord } from './testing';
 
 // The pages of a broken Deployment, Node and claim say what is wrong before anything else.
 
 const events = vi.hoisted(() => ({ asked: [] as unknown[], heard: [] as unknown[] }));
+// The workload's Pods are read and none is there: what its own conditions say is what is left to show.
+const listed = vi.hoisted(() => ({ target: { error: null }, collection: { data: [] as unknown[], state: { phase: 'ready' } } }));
+vi.mock('./useKindRows', async (importActual) => ({
+  ...(await importActual<typeof import('./useKindRows')>()),
+  useKindSource: () => listed,
+}));
+// The page's own listing of a workload's Pods (usage, rollout) is not what is under test here.
+vi.mock('./detail/useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({
   ...(await importActual<typeof runtime>()),
   useSignalEvents: (options: unknown) => {
@@ -31,7 +42,17 @@ describe('the page of a broken object', () => {
     expect(problem(nodeOverview(node('True'), resolve).sections)).toBeUndefined();
   });
 
-  const workloadOf = (record: ReturnType<typeof hostRecord>) => renderHook(() => deploymentDefinition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined })).result.current.sections;
+  // The page mounts what the sections give it, which is where they read.
+  const workloadOf = (record: ReturnType<typeof hostRecord>) => {
+    let read: KindSections = { sections: [] };
+    function Page() {
+      read = deploymentDefinition.detail!.useSections!({ graph: undefined, pluginID: 'kubernetes', shown: record, record, target: undefined });
+      return <>{read.layer}</>;
+    }
+
+    render(<Page />);
+    return read.sections;
+  };
 
   it('says why a Deployment is not available', () => {
     const record = hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { replicas: 2 }, status: { conditions: [{ type: 'Available', status: 'False', reason: 'MinimumReplicasUnavailable', message: 'Deployment does not have minimum availability.' }, { type: 'Progressing', status: 'True', reason: 'NewReplicaSetAvailable' }] } }, undefined, 'k8s:apps/deployments');
@@ -56,6 +77,25 @@ describe('the page of a broken object', () => {
     events.heard = [{ id: 'old', at: 1, severity: 'warning', reason: 'Other', message: 'older' }, { id: 'new', at: 2, severity: 'warning', reason: 'ProvisioningFailed', message: 'storageclass.storage.k8s.io "fast" not found' }];
 
     expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ priority: 1, rows: [{ word: 'Pending', role: 'attention', subject: 'fast', detail: 'storageclass.storage.k8s.io "fast" not found' }] });
+  });
+
+  it('names the check that says the same of a claim, so that it is not listed beside it', () => {
+    events.heard = [{ id: 'new', at: 2, severity: 'warning', reason: 'ProvisioningFailed', message: 'no storage class' }];
+
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ covers: ['kubernetes/claim.no-volume'] });
+    expect(problem(sectionsOf(claim('Lost')))).toMatchObject({ covers: ['kubernetes/claim.lost'] });
+  });
+
+  it('names the checks that say the same of a Node', () => {
+    const conditions = [
+      { type: 'Ready', status: 'Unknown', reason: 'NodeStatusUnknown' },
+      { type: 'DiskPressure', status: 'True', reason: 'KubeletHasDiskPressure' },
+      { type: 'MemoryPressure', status: 'False', reason: 'KubeletHasSufficientMemory' },
+    ];
+    const node = (of: object[]) => problem(nodeDefinition.detail!.overview!(hostRecord({ metadata: { name: 'worker' }, status: { conditions: of } }, undefined, 'k8s:/nodes'), detailTarget).sections ?? []);
+
+    expect(node(conditions)).toMatchObject({ covers: ['kubernetes/node.not-ready', 'kubernetes/node.pressure'] });
+    expect(node(conditions.slice(0, 1))).toMatchObject({ covers: ['kubernetes/node.not-ready'] });
   });
 
   it('calls no Problem a claim that waits as it should, or one nothing was said of yet', () => {

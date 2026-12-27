@@ -26,6 +26,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/operate"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 const whatIsListed = "Releases that Helm stores in Secrets or ConfigMaps are listed. Another storage of Helm is not read."
@@ -65,17 +66,19 @@ type Client struct {
 	pages  continuations
 	// operations change releases. The other clients of the connection share them.
 	operations *Operations
+	// loans are shared by all connections of the plugin.
+	loans *Loans
 	// storage is where Helm is set to keep new releases.
 	storage string
 }
 
-func NewClient(from host.Connection, operations *Operations) *Client {
+func NewClient(from host.Connection, operations *Operations, loans *Loans) *Client {
 	driver := os.Getenv("HELM_DRIVER")
 	inConfigMaps, storage := driver == "configmap" || driver == "configmaps", "secret"
 	if inConfigMaps {
 		storage = "configmap"
 	}
-	return &Client{from: from, reader: releases.Open(from, inConfigMaps), operations: operations, storage: storage}
+	return &Client{from: from, reader: releases.Open(from, inConfigMaps), operations: operations, loans: loans, storage: storage}
 }
 
 // Registration puts the module before the registration of the code that it replaces: every read and its own
@@ -210,7 +213,7 @@ func getRelease(ctx context.Context, c *Client, req resource.GetRequest) (resour
 		return c.record(rows[0], rows[0].Object(), indexFormat, from)
 	}
 	if opened(req.Representation) {
-		c.reader.Touch(namespace, address.ID)
+		c.reader.Touch(namespace, address.ID, interestIn(req.Representation))
 		return openRelease(ctx, c, req.Representation, namespace, address.ID, from)
 	}
 	row, err := c.reader.Get(ctx, namespace, address.ID)
@@ -218,6 +221,14 @@ func getRelease(ctx context.Context, c *Client, req resource.GetRequest) (resour
 		return resource.Record{}, err
 	}
 	return c.row(row, req.Representation, unfollowed, from)
+}
+
+// interestIn is what somebody wants who reads a release once. The record is what a page reads when it opens.
+func interestIn(format string) manifests.Interest {
+	if format == liveFormat.ID {
+		return manifests.Asked
+	}
+	return manifests.Opened
 }
 
 // opened says that a format belongs to one release and is read for it.
@@ -303,7 +314,7 @@ func classify(err error) error {
 		return resource.NewError("RESOURCE_LIMIT", "This revision is too large to read one object of it.")
 	case apierrors.IsForbidden(err):
 		return resource.NewError("FORBIDDEN", "The selected context cannot perform this Kubernetes read.")
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		return resource.NewError("UNAUTHORIZED", "Authenticate the selected Kubernetes context and reconnect.")
 	case apierrors.IsNotFound(err):
 		return resource.NewError("NOT_FOUND", "The requested Helm release was not found.")

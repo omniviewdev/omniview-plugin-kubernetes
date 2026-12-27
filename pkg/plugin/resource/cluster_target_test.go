@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/utils/tie"
+
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -175,6 +177,20 @@ func TestAHelmChangeDoesNotStartOnClientsThatMayNotWrite(t *testing.T) {
 	assert.Equal(t, 1, changes)
 }
 
+// Another connection of the plugin reads a release through this one only while the login that lent it is the one that is open.
+func TestAHelmLeaseIsOfTheClientsThatAskedForIt(t *testing.T) {
+	f := newScopeWatchFixture(t)
+	var reads int
+	read := func(ctx context.Context) error { reads++; return ctx.Err() }
+	require.NoError(t, (&helmConnection{newModuleCluster(f.provider, f.client, scopeWatchRoute.Connection), "session"}).Lease(t.Context(), read))
+
+	require.Error(t, (&helmConnection{newModuleCluster(f.provider, newScopeWatchFixture(t).client, scopeWatchRoute.Connection), "session"}).Lease(t.Context(), read))
+	_, err := f.provider.StopConnection(t.Context(), scopeWatchRoute.Connection)
+	require.NoError(t, err)
+	require.Error(t, (&helmConnection{newModuleCluster(f.provider, f.client, scopeWatchRoute.Connection), "session"}).Lease(t.Context(), read))
+	assert.Equal(t, 1, reads)
+}
+
 // recordingAPI is an API server that records the requests it gets.
 type recordingAPI struct {
 	*httptest.Server
@@ -220,6 +236,7 @@ func TestClientsWriteNothingOnceTheirContextLeadsToAnotherCluster(t *testing.T) 
 	writtenKubeconfig(t, path, other.URL, "one")
 	err = configMaps.Delete(t.Context(), "c", metav1.DeleteOptions{})
 	assert.ErrorContains(t, err, "This connection now points at another cluster. Reconnect.")
+	assert.True(t, tie.RequestRefused(err), "it was refused before it was sent")
 	assert.Equal(t, "CONFLICT", resourcev2.ErrorCode(err))
 	_, err = configMaps.Get(t.Context(), "c", metav1.GetOptions{})
 	assert.NoError(t, err, "what is shown can still be read")

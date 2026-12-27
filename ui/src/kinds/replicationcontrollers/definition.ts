@@ -1,4 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETION_PATH } from '../leaving';
 import { ageCell, countCell, namesCell, statusCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
@@ -54,7 +55,7 @@ export const replicationControllerDefinition: KindDefinition<ReplicationControll
       {
         ...workloadStateFilter,
         options: replicaSetStateOptions,
-        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas'],
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', DELETION_PATH],
       },
     ]),
   },

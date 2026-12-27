@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { podSpecOf } from '../../podspec/object';
 import type { TemplateSubject } from '../../podspec/subject';
 import type { KindDetail, KindSessionInput, KindSessions } from '../definition';
+import { jobDefinition } from '../jobs/definition';
 import { jobOverview } from '../jobs/detail';
+import { connectionState } from '../state';
+import { identityOf, rowModel } from '../rows';
 import { hostRecord } from '../testing';
 
 import type { KindOverview } from './overview';
@@ -38,6 +41,7 @@ const kindOf = (kind: string, identity: KindDetail['identity']): DetailedKind =>
   tile: { icon: 'rocket', tone: 'blue' },
   page: `${kind.toLowerCase()}s`,
   detail: { page: kind.toLowerCase(), identity, overview: () => EMPTY, hostDelete: true },
+  model: rowModel((host) => identityOf(host, { metadata: { name: 'cart-api', namespace: 'checkout' } }, false), () => []),
 }) as DetailedKind;
 
 const DEPLOYMENT = kindOf('Deployment', ['namespace', 'name']);
@@ -87,6 +91,23 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.clearAllMocks();
+});
+
+describe('useKindDetailPage: an object that is being deleted', () => {
+  const leaving = (deletionTimestamp: string) => hostRecord({ metadata: { name: 'cart-api', namespace: 'checkout', deletionTimestamp } });
+  const stateOf = (deletionTimestamp: string) => {
+    const record = leaving(deletionTimestamp);
+    useKindObject.mockReturnValue(view({ record, currentRecord: record }));
+    return mount().result.current.source.view?.state;
+  };
+
+  it('says Deleting in the header over the state of its overview, with for how long', () => {
+    expect(stateOf(new Date(NOW - 2 * 60_000).toISOString())).toEqual({ role: 'info', label: 'Deleting for 2m' });
+  });
+
+  it('is a warning once it has taken long', () => {
+    expect(stateOf(new Date(NOW - 11 * 60_000).toISOString())).toEqual({ role: 'attention', label: 'Deleting for 11m' });
+  });
 });
 
 describe('useKindDetailPage: which object it reads, and where', () => {
@@ -321,6 +342,15 @@ describe('detailState: the object\'s page, in the words of the object', () => {
     expect(after).toEqual({ kind: 'failed', message: 'The cluster did not answer.', retry: expect.any(Function) });
   });
 
+  it('says why a connection did not start, with a Retry', () => {
+    const failed = connectionState('error', 'kubelogin not found.');
+    if (failed === undefined) {
+      throw new Error('a state expected');
+    }
+
+    expect(state({ state: failed, record: undefined })).toEqual({ kind: 'failed', message: 'kubelogin not found.', retry: expect.any(Function) });
+  });
+
   it('says of a silent server what the list says: the runtime\'s sentence, which names it and says since when', () => {
     const message = 'dead-east does not answer since 14:05.';
     const said = { kind: 'failed', message, retry: expect.any(Function) };
@@ -440,8 +470,8 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(result.current.resourceReference).toBeUndefined();
   });
 
-  it.each(['Failed', 'Complete'])('preserves the %s Job result while native deletion is in progress', (outcome) => {
-    const kind = { ...DEPLOYMENT, kind: 'Job', detail: { ...DEPLOYMENT.detail, overview: jobOverview } };
+  it.each(['Failed', 'Complete'])('says Deleting over the %s result of a Job while native deletion is in progress', (outcome) => {
+    const kind = { ...DEPLOYMENT, kind: 'Job', model: jobDefinition.model, detail: { ...DEPLOYMENT.detail, overview: jobOverview } };
     const record = hostRecord({
       metadata: { name: 'cart-api', namespace: 'checkout', deletionTimestamp: '2026-11-21T12:00:00Z' },
       spec: { completions: 1 },
@@ -449,7 +479,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     }, 'row:job', 'k8s:batch/jobs');
     useKindObject.mockReturnValue(view({ record }));
     const { source } = mount({}, kind).result.current;
-    expect(source.view?.state?.label).toBe(outcome);
+    expect(source.view?.state?.label).toBe('Deleting for 0s');
     expect(source.view?.operation).toMatchObject({ state: 'running', progress: 'indeterminate' });
   });
 

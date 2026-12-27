@@ -408,6 +408,8 @@ type record struct {
 			Description string
 			Deprecated  bool
 		}
+		// Values are the defaults of the chart.
+		Values json.RawMessage
 	}
 	Config   json.RawMessage
 	Manifest string

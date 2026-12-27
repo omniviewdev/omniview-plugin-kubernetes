@@ -3,19 +3,20 @@ package networker
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 	corev1client "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/portforward"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	live "github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/utils"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -91,7 +92,7 @@ func (l podLife) end(ctx context.Context) error {
 		if errors.As(err, new(*podGoneError)) {
 			return err
 		}
-		if ctx.Err() != nil || apierrors.IsForbidden(err) {
+		if ctx.Err() != nil || apierrors.IsForbidden(err) || pathRefused(err) {
 			return nil
 		}
 		if loginFailed(err) {
@@ -133,7 +134,7 @@ func (l podLife) end(ctx context.Context) error {
 // follow reads the pod and watches it until the watch ends. uid is the pod that is followed, from the first read on.
 func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	pod, err := l.pods.Get(ctx, l.name, metav1.GetOptions{})
-	if missing(err, corev1.Resource("pods"), l.name) {
+	if live.Missing(err, corev1.Resource("pods"), l.name) {
 		return errPodDeleted
 	}
 	if err != nil {
@@ -174,27 +175,28 @@ func (l podLife) follow(ctx context.Context, uid *types.UID) error {
 	return nil
 }
 
-// loginFailed says that a request had no login, or one that was refused.
+// loginFailed says that a request had no login, or one that was refused. A good login that one path refuses is no such failure.
 func loginFailed(err error) bool {
-	return err != nil && (apierrors.IsUnauthorized(err) || diag.LoginFailed(err))
+	return err != nil && !pathRefused(err) && (apierrors.IsUnauthorized(err) || diag.LoginFailed(err))
 }
 
-// missing says whether the API server answered that it has no such object. A proxy in front of it answers 404 too, for a path or a cluster it does not know.
-func missing(err error, resource schema.GroupResource, name string) bool {
-	var answer apierrors.APIStatus
-	if !apierrors.IsNotFound(err) || apierrors.IsUnexpectedServerError(err) || !errors.As(err, &answer) {
+// pathRefused says that the cluster takes the login, and refuses it what was asked for: as a missing right does, though the answer is 401. client-go hands on
+// the text alone of a tunnel that was refused, with its address before the refusal.
+func pathRefused(err error) bool {
+	if err == nil {
 		return false
 	}
-	details := answer.Status().Details
-	return details != nil && details.Kind == resource.Resource && details.Group == resource.Group && details.Name == name
+	text := err.Error()
+	return diag.ClassifyError(err, false).PathRefused || strings.HasPrefix(text, "error upgrading connection: ") && strings.HasSuffix(text, ": "+diag.PathRefused)
 }
 
-// goneBy says how the pod uid is gone, by what the API server has under its name.
+// goneBy says how the pod uid is gone, by what the API server has under its name. One that is deleted ends its containers first, and has not finished by itself.
 func goneBy(pod *corev1.Pod, uid types.UID) error {
+	ended := pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed
 	switch {
-	case pod.UID != uid:
+	case pod.UID != uid, ended && pod.DeletionTimestamp != nil:
 		return errPodDeleted
-	case pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed:
+	case ended:
 		return errPodFinished
 	default:
 		return nil

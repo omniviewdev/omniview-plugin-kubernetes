@@ -1,0 +1,19 @@
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: notReady, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: stuck
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: stuck, scope: {namespace: shop}}
+  facts: {"notReady": {"detail": "Container app is not ready.", "since": "2026-11-30T23:50:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+expect:
+- {subject: stuck, check: kubernetes/pod.not-ready, outcome: fire, message: "Container app is not ready.", evidence: {"detail": "Container app is not ready.", "ownerKind": "Deployment", "ownerName": "web"}}

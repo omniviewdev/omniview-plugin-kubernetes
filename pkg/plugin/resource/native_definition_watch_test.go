@@ -67,7 +67,7 @@ func scriptedDefinitionWatch(t *testing.T, script func(watched *scriptedDefiniti
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchNativeRegistration(ctx, watched, func() { signalled.Add(1) }, hints)
+			watchNativeRegistration(ctx, watched, func(bool) { signalled.Add(1) }, hints)
 		}()
 		defer func() { stop(); <-done }()
 		script(watched, func() []string {

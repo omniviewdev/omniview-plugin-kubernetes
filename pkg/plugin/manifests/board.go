@@ -71,6 +71,9 @@ type table struct {
 	stop  context.CancelFunc
 	state tableState
 	since time.Time
+	// asking says that a follow of it runs, and answered when the last one said something.
+	asking   bool
+	answered time.Time
 	// held is nil while no watch answers.
 	held *shelf
 }
@@ -97,9 +100,36 @@ func (b *board) open(q cluster.Query) {
 		return
 	}
 	ctx, stop := context.WithCancel(b.ctx)
-	t := &table{query: q, once: b.once, stop: stop, since: time.Now()}
+	t := &table{query: q, once: b.once, stop: stop, since: time.Now(), asking: true}
 	b.tables[q] = t
 	go b.follow(ctx, q, t)
+}
+
+// retry asks again for what was refused, when somebody wants to know. Nobody tells when a right or a login comes back.
+func (b *board) retry(i Interest) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for q, t := range b.tables {
+		if age, asks := i.old(t.state == tableLogin); !asks || t.asking || t.state != tableDenied && t.state != tableLogin || time.Since(t.answered) < age {
+			continue
+		}
+		t.stop()
+		ctx, stop := context.WithCancel(b.ctx)
+		t.stop, t.asking = stop, true
+		go b.follow(ctx, q, t)
+	}
+}
+
+// refusedAt answers since when nobody asked again for a kind that was refused, and zero where none was.
+func (b *board) refusedAt() (oldest time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, t := range b.tables {
+		if t.state == tableDenied && (oldest.IsZero() || t.answered.Before(oldest)) {
+			oldest = t.answered
+		}
+	}
+	return oldest
 }
 
 func (b *board) drop(q cluster.Query) {
@@ -147,7 +177,7 @@ func (b *board) follow(ctx context.Context, q cluster.Query, t *table) {
 			state = tableDenied
 		case errors.Is(err, cluster.ErrNotServed):
 			state = tableNotServed
-		case apierrors.IsUnauthorized(err):
+		case cluster.LoginRefused(err):
 			// A login helper can renew an expired login after the first refusal.
 			if refusals++; refusals > 1 || b.once {
 				state = tableLogin
@@ -156,6 +186,7 @@ func (b *board) follow(ctx context.Context, q cluster.Query, t *table) {
 		b.mu.Lock()
 		t.held = nil
 		b.turn(t, state)
+		t.asking, t.answered = state == tableLost, time.Now()
 		b.mu.Unlock()
 		if state != tableLost {
 			return

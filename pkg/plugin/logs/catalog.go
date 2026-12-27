@@ -49,6 +49,10 @@ type catalog struct {
 	had bool
 	// note, where a session of signals has it, is told the Pod of each source, and an empty one of a source that goes.
 	note func(source string, pod types.UID)
+	// runs is, for each instance that the SDK was told, how many containers had run before it; lastRead, where a kind reads the sources, is the
+	// instance of a source that was last read.
+	runs     map[string]int32
+	lastRead func(source string) string
 }
 
 // seenPod is what the catalog keeps of a pod: its UID, its controller, and its containers as the
@@ -67,7 +71,7 @@ type seenPod struct {
 func newCatalog(resource, name string, uid types.UID) *catalog {
 	return &catalog{
 		resource: resource, name: name, uid: uid,
-		owned: map[types.UID]bool{}, pods: map[string]*seenPod{}, told: map[string]map[string]siglogs.LogSource{},
+		owned: map[types.UID]bool{}, pods: map[string]*seenPod{}, told: map[string]map[string]siglogs.LogSource{}, runs: map[string]int32{},
 	}
 }
 
@@ -308,6 +312,9 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 		if c.note != nil {
 			c.note(source.ID, c.pods[name].uid)
 		}
+		if source.Instance != "" {
+			c.runs[source.Instance] = source.fate.runs
+		}
 		old, known := have[source.ID]
 		switch {
 		case !known:
@@ -315,7 +322,7 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 		case !sourceEqual(old, source.LogSource):
 			event := siglogs.SourceEvent{Type: siglogs.SourceUpdated, Source: source.LogSource}
 			if old.Instance != "" && old.Instance != source.Instance {
-				event.Reason = source.restart
+				event.Reason = c.restartOf(source)
 			}
 			events = append(events, event)
 		}
@@ -335,6 +342,25 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 		c.had = true
 	}
 	return events
+}
+
+// missingRun is added to the reason of a restart where a container ran between the one that was last read and the new one.
+const missingRun = "some lines may be missing"
+
+// restartOf is why source has a new instance: how the container before it ended, and, where more than one has run since the one
+// that was last read, that lines are missing.
+func (c *catalog) restartOf(source podSource) string {
+	if c.lastRead == nil {
+		return source.restart
+	}
+	before, known := c.runs[c.lastRead(source.ID)]
+	switch {
+	case !known || source.fate.runs <= before+1:
+		return source.restart
+	case source.restart == "":
+		return missingRun
+	}
+	return source.restart + "; " + missingRun
 }
 
 func sourceEqual(a, b siglogs.LogSource) bool {

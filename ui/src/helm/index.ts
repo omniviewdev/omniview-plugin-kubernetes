@@ -6,3 +6,10 @@ export { helmPages, type ObjectTarget, type ObjectVisual } from './contribution'
 export { helmPane, isPluginPage, useHasPane, useOpenRelease } from './pane';
 export { RELEASE_TYPE, releaseTarget, releasesNamed } from './releases';
 export { HELM_GROUP, helmGroup, useHelm } from './sidebar';
+// How this plugin asks itself, reads an answer and marks what it does not tell. The page of Kustomize does the same.
+export { count, each, members, textOf, texts, type Fields } from './fields';
+export { ask as askPlugin } from './sources/ask';
+export type { Subject } from './operate';
+export { useNow } from './source';
+export { Marks, Masked, Unknown } from './views/parts';
+export { age } from './views/words';

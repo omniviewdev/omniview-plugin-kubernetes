@@ -38,6 +38,5 @@ export default defineConfig({
   },
   build: {
     outDir: process.env.OMNIVIEW_BUILD_OUTPUT_DIRECTORY || 'dist',
-    sourcemap: true,
   },
 });

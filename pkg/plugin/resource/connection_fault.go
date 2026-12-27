@@ -2,6 +2,7 @@ package resource
 
 import (
 	"context"
+	"errors"
 	"net/http/httptrace"
 	"sync/atomic"
 	"time"
@@ -13,12 +14,15 @@ import (
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
 
 // signInAgain is what a fault of the login asks of the person, in the words of the pages; loginPending is the fault of a login command that does not end.
 const (
 	signInAgain  = "The connection needs you to sign in."
 	loginPending = "The login command has not finished. "
+	// loggingIn is the Details of a check that is PENDING for a login. A host that does not read WaitsFor tells it by this word from a connection that starts.
+	loggingIn = "Logging in"
 )
 
 // beforeTheCallerStops is ctx with its deadline brought forward by a second, so that there is time to say why a request has no answer.
@@ -30,8 +34,9 @@ func beforeTheCallerStops(ctx context.Context) (context.Context, context.CancelF
 }
 
 // ask sends request and reports false where the time for an answer ran out while the request still waited for its login command: client-go runs the command
-// before it sends, and waits for it whatever becomes of the request, which is left to end with the command.
-func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, request func(context.Context) rest.Result) (rest.Result, bool) {
+// before it sends, and once more where the cluster refuses the login that it had. It waits for it whatever becomes of the request, which is left to end with
+// the command.
+func (p *kubeConnectionProvider) ask(ctx context.Context, conn *types.Connection, config *rest.Config, request func(context.Context) rest.Result) (rest.Result, bool) {
 	if !kubeauth.RunsLoginCommand(config) {
 		return request(ctx), true
 	}
@@ -43,14 +48,24 @@ func (p *kubeConnectionProvider) ask(ctx context.Context, config *rest.Config, r
 	defer cancel()
 	var sent atomic.Bool
 	traced := httptrace.WithClientTrace(own, &httptrace.ClientTrace{GetConn: func(string) { sent.Store(true) }})
+	waits := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
+		path, name, ok := contextOf(conn)
+		return !sent.Load() || ok && kubeauth.MakesLogin(path, name)
+	}
 	done := make(chan rest.Result, 1)
 	go func() { done <- request(traced) }()
 	select {
 	case result := <-done:
+		if own.Err() != nil && waits() {
+			return rest.Result{}, false
+		}
 		return result, true
 	case <-own.Done():
 	}
-	if !sent.Load() && ctx.Err() == nil {
+	if waits() {
 		return rest.Result{}, false
 	}
 	return <-done, true
@@ -77,6 +92,15 @@ func sentenceOf(failure diag.TransportFailure) string {
 func startFault(err error) error {
 	if err == nil {
 		return nil
+	}
+	var program *kubeauth.NotStarted
+	if errors.As(err, &program) {
+		said := program.Name + " can't be run."
+		if program.Missing {
+			said = program.Name + " not found."
+		}
+		// Neither the code of a login, since no person could make one, nor NOT_FOUND: that is a connection that is gone, and its pages offer no Retry.
+		return &resourcev2.ResourceOperationError{Code: "INVALID_REQUEST", Message: said, Err: err}
 	}
 	if diag.LoginFailed(err) {
 		return &resourcev2.ResourceOperationError{Code: "UNAUTHORIZED", Message: signInAgain, Err: err}

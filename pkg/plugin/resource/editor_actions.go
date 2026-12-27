@@ -8,11 +8,12 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/omniview/kubernetes/pkg/plugin/kustomize"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	authenticationv1 "k8s.io/api/authentication/v1"
-	certificatesv1 "k8s.io/api/certificates/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -75,15 +76,9 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 		}
 	case "k8s:certificates.k8s.io/certificatesigningrequests":
 		if verbSliceContains(binding.Subresources["approval"].Verbs, "update") {
-			addProtocol(sdkaction.Descriptor{
-				ID: "kubernetes.csr-approval.v1", Label: "Update approval", Icon: "clipboard-check",
-				Group: "access", Order: 50, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
-				Confirmation: &sdkaction.Confirmation{
-					Title:   "Decide certificate request {name}?",
-					Message: "This records the selected approval or denial. An approval can allow the certificate to be issued.",
-					Label:   "Update Approval",
-				},
-			})
+			for _, descriptor := range certificateApprovalDescriptors() {
+				addProtocol(descriptor)
+			}
 		}
 	case "k8s:/nodes":
 		if verbSliceContains(binding.API.Verbs, "get") {
@@ -118,20 +113,27 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 			result = append(result, rbacPermissionsDescriptor())
 		}
 	case namespaceType:
+		result = append(result, kustomize.LiveActions()...)
 		if binding.GVR.Version == "v1" && verbSliceContains(binding.API.Verbs, "get") {
 			result = append(result, namespaceSummaryDescriptor(), namespaceLimitsDescriptor())
 		}
-	case "k8s:cert-manager.io/certificates", "k8s:cert-manager.io/certificaterequests":
+	case "k8s:cert-manager.io/certificates":
 		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
 			addProtocol(sdkaction.Descriptor{
 				ID: "kubernetes.cert-manager.v1", Label: "cert-manager workflow", Icon: "shield",
 				Group: "editor", Order: 30, Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectWrite,
 				Confirmation: &sdkaction.Confirmation{
 					Title:   "Run cert-manager workflow for {name}?",
-					Message: "This requests certificate renewal or records the selected approval or denial.",
+					Message: "This requests certificate renewal.",
 					Label:   "Run Workflow",
 				},
 			})
+		}
+	case "k8s:cert-manager.io/certificaterequests":
+		if verbSliceContains(binding.Subresources["status"].Verbs, "update") {
+			for _, descriptor := range certificateApprovalDescriptors() {
+				addProtocol(descriptor)
+			}
 		}
 	case "k8s:pkg.crossplane.io/providerrevisions", "k8s:pkg.crossplane.io/configurationrevisions", "k8s:pkg.crossplane.io/functionrevisions":
 		if verbSliceContains(binding.API.Verbs, "get") && verbSliceContains(binding.API.Verbs, "list") && verbSliceContains(binding.API.Verbs, "patch") {
@@ -195,11 +197,34 @@ func editorActionDescriptors(binding nativeType) []sdkaction.Descriptor {
 	return result
 }
 
-// Never return API diagnostic bodies: review and token input may contain credentials.
+// Never return API diagnostic bodies: review and token input may contain credentials. What says that the outcome of a
+// write is not known keeps saying it.
 func editorSafeError(err error) error {
 	if err == nil {
 		return nil
 	}
+	var unknown interface{ ActionOutcomeUnknown() bool }
+	if errors.As(err, &unknown) && unknown.ActionOutcomeUnknown() {
+		const unsure = "It is not known whether this was done. Check before you try again."
+		// One that was cut short may have been made like any other, and says it in the same words.
+		for cut, code := range map[error]string{context.Canceled: "CANCELLED", context.DeadlineExceeded: "TIMEOUT"} {
+			var safe *resourcev2.ResourceOperationError
+			if errors.Is(err, cut) && !errors.As(err, &safe) {
+				return writeoutcome.Unknown(resourcev2.NewError(code, unsure))
+			}
+		}
+		return writeoutcome.Unknown(editorErrorText(err, unsure))
+	}
+	safe := editorErrorText(err, "Kubernetes rejected or could not complete this operation")
+	// The words change and the proof that nothing was written stays.
+	if resourcev2.IsWriteRefused(err) {
+		return resourcev2.WriteRefused(safe)
+	}
+	return safe
+}
+
+// editorErrorText is the error without what the server said: its class, and says where the plugin has no sentence.
+func editorErrorText(err error, says string) error {
 	var safe *resourcev2.ResourceOperationError
 	if errors.As(err, &safe) {
 		return safe
@@ -223,11 +248,19 @@ func editorSafeError(err error) error {
 	if apierrors.IsInvalid(err) || apierrors.IsBadRequest(err) {
 		code = "INVALID_REQUEST"
 	}
-	return resourcev2.NewError(code, "Kubernetes rejected or could not complete this operation")
+	return resourcev2.NewError(code, says)
 }
 
 func editorAction(ctx context.Context, client *clients.ClientSet, binding nativeType, request resourcev2.ActionRequest) (result resourcev2.Value, err error) {
 	defer func() { err = editorSafeError(err) }()
+	// written is set once a write was accepted: what fails after it, in reading or wording its answer, does not say that
+	// nothing changed.
+	written := false
+	defer func() {
+		if written {
+			err = writeoutcome.Unknown(err)
+		}
+	}()
 	if err = ctx.Err(); err != nil {
 		return
 	}
@@ -262,7 +295,7 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes client is unavailable")
 	}
 	switch request.Action {
-	case editorReview, "kubernetes.service-account-token.v1", "kubernetes.csr-approval.v1", "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
+	case editorReview, "kubernetes.service-account-token.v1", certificateApproveAction, certificateDenyAction, certificateAccessAction, certificateFactsAction, "kubernetes.pod-eviction.v1", secretValueAction, secretCopyAction, dataUpdateAction, dataAccessAction, dataInspectAction, serviceEndpointsAction, debugAccessAction:
 		if client.KubeClient == nil {
 			return result, resourcev2.NewError("UNAVAILABLE", "Kubernetes typed client is unavailable")
 		}
@@ -311,6 +344,8 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		return serviceEndpoints(ctx, client, request, namespace)
 	case debugAccessAction:
 		return debugAccess(ctx, client, request, namespace)
+	case certificateApproveAction, certificateDenyAction, certificateAccessAction, certificateFactsAction:
+		return editorCertificateDecision(ctx, client, binding, request, namespace)
 	case "kubernetes.cert-manager.v1":
 		return editorCertManager(ctx, client, binding, request, namespace)
 	case crossplaneActivationProtocol:
@@ -375,8 +410,9 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		body.Namespace = namespace
 		response, tokenErr := client.KubeClient.CoreV1().ServiceAccounts(namespace).CreateToken(ctx, name, &body, metav1.CreateOptions{})
 		if tokenErr != nil {
-			return result, tokenErr
+			return result, writeoutcome.Mark(tokenErr, tokenErr)
 		}
+		written = true
 		if bindingErr := validateReturnedServiceAccountToken(response, name, namespace, current.UID); bindingErr != nil {
 			if response != nil {
 				response.Status.Token = ""
@@ -384,38 +420,6 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 			return result, bindingErr
 		}
 		output = response
-	case "kubernetes.csr-approval.v1":
-		var body certificatesv1.CertificateSigningRequest
-		if err = json.Unmarshal(data, &body); err != nil {
-			return result, err
-		}
-		if body.Name != name || body.ResourceVersion == "" {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Approval requires exact name and observed resourceVersion")
-		}
-		current, getErr := client.KubeClient.CertificatesV1().CertificateSigningRequests().Get(ctx, name, metav1.GetOptions{})
-		if getErr != nil {
-			return result, getErr
-		}
-		if current.ResourceVersion != body.ResourceVersion || (request.Reference.Incarnation != nil && string(current.UID) != *request.Reference.Incarnation) {
-			return result, resourcev2.NewError("CONFLICT", "Certificate request changed")
-		}
-		if len(body.Status.Conditions) != 1 {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Choose one approval or denial condition")
-		}
-		condition := body.Status.Conditions[0]
-		if (condition.Type != certificatesv1.CertificateApproved && condition.Type != certificatesv1.CertificateDenied) || condition.Status != "True" {
-			return result, resourcev2.NewError("INVALID_REQUEST", "Invalid approval condition")
-		}
-		for _, existing := range current.Status.Conditions {
-			if existing.Type == certificatesv1.CertificateApproved || existing.Type == certificatesv1.CertificateDenied || existing.Type == certificatesv1.CertificateFailed {
-				return result, resourcev2.NewError("CONFLICT", "Certificate request already decided")
-			}
-		}
-		if len(current.Status.Certificate) != 0 {
-			return result, resourcev2.NewError("CONFLICT", "Certificate request already issued")
-		}
-		current.Status.Conditions = append(current.Status.Conditions, condition)
-		output, err = client.KubeClient.CertificatesV1().CertificateSigningRequests().UpdateApproval(ctx, name, current, metav1.UpdateOptions{})
 	case "kubernetes.pod-eviction.v1":
 		var body policyv1.Eviction
 		if err = json.Unmarshal(data, &body); err != nil {
@@ -437,7 +441,8 @@ func editorAction(ctx context.Context, client *clients.ClientSet, binding native
 		}
 		body.DeleteOptions.Preconditions = &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion}
 		err = client.KubeClient.PolicyV1().Evictions(namespace).Evict(ctx, &body)
-		output = map[string]any{"accepted": err == nil}
+		written, err = err == nil, writeoutcome.Mark(err, err)
+		output = map[string]any{"accepted": written}
 	case "kubernetes.metrics.v1":
 		if !strings.HasSuffix(binding.GVR.Group, "metrics.k8s.io") {
 			return result, resourcev2.NewError("INVALID_REQUEST", "Not a metrics API")
@@ -521,11 +526,13 @@ func editorScale(ctx context.Context, client *clients.ClientSet, binding nativeT
 	}
 	var scale *unstructured.Unstructured
 	if request.Action == editorScaleUpdate {
-		scale, err = resource.Update(ctx, body, metav1.UpdateOptions{}, "scale")
-	} else {
-		scale, err = resource.Get(ctx, name, metav1.GetOptions{}, "scale")
+		if scale, err = resource.Update(ctx, body, metav1.UpdateOptions{}, "scale"); err != nil {
+			return resourcev2.Value{}, writeoutcome.Mark(err, err)
+		}
+		value, err := resourcev2.ValueFromNative(scale.Object)
+		return value, writeoutcome.Unknown(err)
 	}
-	if err != nil {
+	if scale, err = resource.Get(ctx, name, metav1.GetOptions{}, "scale"); err != nil {
 		return resourcev2.Value{}, err
 	}
 	if request.Action == scaleReplicasAction {

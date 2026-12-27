@@ -1,7 +1,7 @@
 import { MiddleEllipsis, MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
 
 import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
-import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf } from './objects';
+import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf } from './objects';
 import { Masked, Word } from './parts';
 import styles from './views.module.css';
 import { type Face } from './words';
@@ -11,7 +11,7 @@ const severity: Partial<Record<Face['role'], number>> = { error: 0, attention: 1
 const kindOrder = { controller: 0, manifest: 1, hook: 2 } as const;
 
 /** Attention first. A Pod that says why comes before the objects above it. Where nothing is wrong, what runs Pods comes first. */
-export const bySeverity = (members: readonly Member[]) => members.map((member, index) => ({ member, index, rank: severity[stateOf(member).role] ?? 3 }))
+export const bySeverity = (members: readonly Member[]) => members.map((member, index) => ({ member, index, rank: severity[verdictOf(member)] ?? 3 }))
   .sort((a, b) => a.rank - b.rank || (a.rank < 3 ? kindOrder[a.member.relation] - kindOrder[b.member.relation] : Number(a.member.relation === 'hook') - Number(b.member.relation === 'hook') || stepOf(a.member.ref) - stepOf(b.member.ref)) || a.index - b.index).map(({ member }) => member);
 
 /** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
@@ -30,9 +30,9 @@ export const stateColumn = (members: readonly Member[]): DataTableColumn<Member>
 });
 
 /** The object of a row of differences, and the place in it. */
-export const fieldColumn = <T extends { readonly label: string; readonly path: string }>(): DataTableColumn<T> => ({
+export const fieldColumn = <T extends { readonly label: string; readonly pair?: readonly [string, string, string] | undefined; readonly path: string }>(): DataTableColumn<T> => ({
   id: 'field', header: 'Object and field', fit: 'id', text: ({ label, path }) => label.length > path.length ? label : path,
-  cell: ({ label, path }) => <><div>{label}</div>{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
+  cell: ({ label, pair, path }) => <>{pair ? <div className={styles.pair}><span>{`${pair[0]} `}</span><MiddleEllipsis>{pair[1]}</MiddleEllipsis><span>{' / '}</span><MiddleEllipsis>{pair[2]}</MiddleEllipsis></div> : <div>{label}</div>}{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
 });
 /** One side of such a row: a value, one that is withheld, none, or a word about the place. */
 export type Side = Shown | { readonly word: string } | undefined;

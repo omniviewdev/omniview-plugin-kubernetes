@@ -3,11 +3,13 @@ import type { Cell } from '@omniviewdev/kit';
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETING_CHOICE, deletingOption } from '../leaving';
 import { templateReader } from '../detail/template';
 import { workloadProblem } from '../detail/workloadProblem';
 import { ageCell, mono, none, statusCell } from '../display';
 import { count, flag, member, objects } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, jobRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
 
@@ -32,12 +34,14 @@ const filters = resourceFilters(jobRecord, [
       { value: 'complete', label: 'Complete', visual: { role: 'healthy' } },
       { value: 'failed', label: 'Failed', visual: { role: 'error' } },
       { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+      deletingOption,
     ],
     paths: ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status'],
     read: (row) => {
       // The table needs the spec map to exist, but does not use any of its members for State.
       if (jobRecord(row)?.record.coverage.paths.includes('/spec')) return null;
       switch (row.status?.word) {
+        case DELETING: return DELETING_CHOICE;
         case 'Running': return 'running';
         case 'Complete': return 'complete';
         case 'Failed': return 'failed';
@@ -77,6 +81,7 @@ const filters = resourceFilters(jobRecord, [
       return suspend === undefined ? undefined : String(suspend);
     },
   },
+  problemFilter<JobRow>(jobRule, ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status']),
 ], {
   legacy: {
     running: { field: 'state', value: 'running' },
@@ -116,7 +121,10 @@ export const jobDefinition: KindDefinition<JobRow> = {
     '/spec/parallelism',
     '/spec/completionMode',
     '/spec/suspend',
+    '/status/active',
     '/status/succeeded',
+    '/status/failed',
+    '/status/terminating',
     '/status/startTime',
     '/status/completionTime',
     '/status/conditions/*/type',
@@ -183,6 +191,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
     // (`../../forward/workload`): the pods a finished Job made have logs to read and nothing to forward to.
     useSections: workloadProblem({
       kind: 'Job',
+      row: jobRow,
       wanted: (spec) => count(member(spec, 'parallelism')) ?? 1,
       // A Job that completed is done, and one whose Pods run as they should is well, whatever failed on the way.
       broken: (_spec, status) => {

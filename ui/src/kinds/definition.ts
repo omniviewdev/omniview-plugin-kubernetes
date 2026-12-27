@@ -1,6 +1,7 @@
+import type { KindStatus } from './status';
 import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { typeVisualKey, type FindingsHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
 import type { ObjectPlacement } from '../extensions/details';
@@ -29,6 +30,10 @@ export type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
 
 /** What every row of every kind holds: the identity the list shows and keys rows by. */
 export type KindRow = {
+  /** When the object was asked to go, for a kind that says no word of its own for that: its `status` is then `Deleting` (`leaving.ts`). */
+  readonly leaving?: number | undefined;
+  /** The status the object reports of itself, on a row that is `leaving`: what every sum reads (`leaving.ts` `reportOf`). */
+  readonly reported?: KindStatus | undefined;
   /** `HostRecord.key`, the host's identity of the record. Neither the name nor any field mints one. */
   readonly key: string;
   /** The observed address and UID, without its resource body. */
@@ -116,7 +121,7 @@ export type KindDefinition<TRow extends KindRow> = {
   readonly model: RowModel<TRow>;
   /**
    * The fields of an object that the list reads, beside those that every list reads (`listReads`): what its rows, its search, its filters, a row's menu and the conditions of a row's actions are made of. They are JSON pointers in which a `*` stands for
-   * each element of a list, and the host sends the list nothing else of an object. A field that is read and not named here looks like one that the object does not have: `reads.test.ts` holds each kind to its own.
+   * each element of a list, and the host sends the list nothing else of an object. A field that is read and not named here looks like one that the object does not have: `reads.test.tsx` holds each kind to its own.
    */
   readonly reads: readonly string[];
   readonly columns: readonly KindColumn[];
@@ -192,6 +197,8 @@ export type KindSessionInput = {
 export type KindSectionsInput = {
   /** The graph of the connection the page is read in, when it has one: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
   readonly graph: PageGraph | undefined;
+  /** What the plugin's checks found, as the host gives it to the page (`ContextV1.findings`); absent on a host that has no such handle. */
+  readonly findings?: FindingsHostV1 | undefined;
   readonly pluginID: string;
   readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;

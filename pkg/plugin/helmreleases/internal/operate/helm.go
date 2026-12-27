@@ -500,6 +500,9 @@ func (d recorder) Create(key string, given releaser.Releaser) error {
 	x.last = r
 	x.change(func() { x.marker = r.Info.LastDeployed })
 	switch err := d.Driver.Create(key, r); {
+	case errors.Is(err, errOtherRecord):
+		x.end(atRecord, unknown, "", "The answer of the API server was lost, and the record of this name holds something else.")
+		return err
 	case errors.Is(err, errUnsure):
 		x.end(atRecord, unknown, "", "The answer of the API server was lost, and the record could not be read.")
 		return err
@@ -1074,7 +1077,7 @@ func (c *client) look(former, target *resource.Info, attempt *attempt, options [
 			was.Object = former.Object.DeepCopyObject()
 		}
 		again.Object = info.Object.DeepCopyObject()
-		if after, err := c.x.reads.try(was, again, options); err != nil || !equal(own(live), own(after)) {
+		if after, err := c.x.reads.try(was, again, options); err != nil || !equal(manifests.Own(live), manifests.Own(after)) {
 			return ""
 		}
 		if attempt.missing {

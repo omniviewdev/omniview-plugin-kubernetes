@@ -2,12 +2,12 @@ import type { ChipTone, TimelineMark, TimelineRow, TimelineSpan } from '@omnivie
 
 import type { Asked, Member, ObjectId, ObjectRef, ReleaseFacts } from './facts';
 import { valueOf } from './facts';
-import { titleOf } from './objects';
+import { isPast, liveFace, titleOf } from './objects';
 import { amount, clock, plural, rev, writerWord } from './words';
 
 /** The last write of one program to one object. The name is what the program says of itself. Without `at` the time that the cluster has cannot be true. */
 export type Write = { readonly id: ObjectId; readonly ref: ObjectRef; readonly by: string; readonly at?: string | undefined; readonly fields: readonly string[]; readonly more: number; /** A part of Kubernetes itself wrote it. */ readonly cluster?: boolean };
-export type Outside = { readonly writes: readonly Write[]; readonly more: number; readonly missing: number; readonly unread: number; readonly needs: readonly string[]; /** When the cluster stored the record of a revision. */ readonly stored: ReadonlyMap<number, number> };
+export type Outside = { /** When the plugin looked. What came later is not in it. */ readonly read?: string | undefined; readonly writes: readonly Write[]; readonly more: number; readonly missing: number; readonly unread: number; readonly needs: readonly string[]; /** When the cluster stored the record of a revision. */ readonly stored: ReadonlyMap<number, number> };
 /** A stretch of time in which a workload had the same Pods ready. Times are in milliseconds. Without `ready` nobody recorded how many. */
 export type Stretch = { readonly from: number; readonly to: number; readonly ready?: number | undefined; readonly desired?: number | undefined; /** What its controller says of it, where that is more than that all is well. */ readonly status?: { readonly word: string; readonly tone: 'info' | 'warning' | 'error' } | undefined };
 /** What the host recorded of a workload. `since`: before it nothing was recorded or read. `proven`: the host says itself what it recorded, and what not. */
@@ -101,7 +101,8 @@ export function rangeFor(happened: readonly Happened[], now: number): Range {
 /** Since when all Pods of all workloads are ready and no controller says otherwise, as far as it is known now. Without a time that is recorded only that they are. */
 export function readyOf(facts: ReleaseFacts, life: Life): { readonly since?: number | undefined } | undefined {
   const workloads = workloadsOf(facts);
-  if (!workloads.length || !workloads.every(({ live }) => { const seen = valueOf(live); return seen?.replicas && seen.replicas.ready >= seen.replicas.desired && seen.state.role === 'healthy'; })) return undefined;
+  // What nobody sees now is not ready now.
+  if (!workloads.length || isPast(workloads) || !workloads.every(({ live }) => { const seen = valueOf(live); return seen?.replicas && seen.replicas.ready >= seen.replicas.desired && seen.state.role === 'healthy'; })) return undefined;
   const times = workloads.map(({ id }) => {
     const recorded = life.recorded?.get(id);
     if (recorded?.state !== 'ready' || !recorded.proven) return undefined;
@@ -173,7 +174,7 @@ export function drawnOf(facts: ReleaseFacts, life: Life, happened: readonly Happ
   const rows: TimelineRow[] = [{ id: 'revisions', label: 'Revisions', marks: marksOf('revisions'), value: rev(facts.head.number) }];
   const workloads = life.recorded ? workloadsOf(facts) : [];
   for (const { id, ref, live } of workloads.slice(0, MOST)) {
-    const recorded = life.recorded!.get(id), seen = valueOf(live), replicas = seen?.replicas, status = seen?.state.role, value = replicas ? `${amount(replicas.ready)}/${amount(replicas.desired)}` : undefined;
+    const recorded = life.recorded!.get(id), seen = valueOf(live), replicas = seen?.replicas, past = live.state === 'stale', status = past ? liveFace(live).role : seen?.state.role, value = replicas ? `${past ? 'Was ' : ''}${amount(replicas.ready)}/${amount(replicas.desired)}` : undefined;
     if (recorded?.state !== 'ready') { rows.push({ id, label: ref.name, spans: [{ from: place(from), to: place(now), label: recorded?.state === 'failed' ? 'Not read' : 'Loading', shape: 'hatch', tone: 'muted' }], value, status }); continue; }
     const spans: TimelineSpan[] = [];
     if (recorded.since > start) spans.push({ from: place(start), to: place(Math.min(recorded.since, now)), label: 'Not recorded', shape: 'hatch', tone: 'muted' });
@@ -186,7 +187,7 @@ export function drawnOf(facts: ReleaseFacts, life: Life, happened: readonly Happ
     rows.push({ id, label: ref.name, spans: spans.sort((a, b) => a.from - b.from), value, status });
   }
   const outside = answerOf(life.outside), notes = notesOf(life);
-  rows.push({ id: 'outside', label: 'Changed outside', marks: marksOf('outside', 'pencil'), value: notes[0] ?? (outside && outside.writes.every(({ cluster }) => cluster) ? 'No trace' : undefined) });
+  rows.push({ id: 'outside', label: 'Changed outside', marks: marksOf('outside', 'pencil'), value: notes[0] ?? (outside && outside.writes.every(({ cluster }) => cluster) ? ['No trace', outside.read && clock(outside.read, true)].filter(Boolean).join(' · ') : undefined) });
   if (outside?.writes.some(({ cluster }) => cluster)) rows.push({ id: 'cluster', label: 'Cluster', marks: marksOf('cluster') });
   return { domain: [place(from), place(now)], format, rows, at, more: Math.max(0, workloads.length - MOST) };
 }

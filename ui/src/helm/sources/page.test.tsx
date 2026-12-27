@@ -339,3 +339,18 @@ it('sends nothing for Enter in a field: only the button of a form does', async (
   expect([...sent(call), ...sent(start)].map(({ action }) => action).filter(action => /login|edit|update|add|check/i.test(action))).toEqual([]);
   expect(start).not.toHaveBeenCalled();
 });
+
+it('reads the list again when a refresh ends, however fast, and says how many sources were not read', async () => {
+  await show();
+  const read = () => call.mock.calls.filter(([{ request }]) => request.action === 'helm.source.list').length;
+  for (const outcome of [{ status: 'ok', value: jsonToValue({ total: 3, failed: 1 }) }, { status: 'error', code: 'UNAVAILABLE', message: 'No source was read.' }] as readonly ActionOutcome[]) {
+    // The list during the refresh is of before; only one of after its end has the new state.
+    start.mockImplementation(async () => { fake.rows = [...fake.rows, facts(`late-${outcome.status}`)]; return outcome; });
+    const before = read();
+    await press('Refresh all');
+    await settle();
+    expect(read()).toBeGreaterThan(before);
+    expect(said()).toContain(`late-${outcome.status}`);
+    expect(said()).toContain(outcome.status === 'ok' ? '1 of 3 sources not read' : 'No source was read');
+  }
+});

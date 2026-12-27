@@ -1,6 +1,7 @@
 import { annotationModels, labelModels } from '../detail/metadata';
-import { controllerOf, detailMeta } from '../detail/object';
-import { facts, momentFact, overviewModel, refFact, textFact, type KindOverview } from '../detail/overview';
+import { detailMeta } from '../detail/object';
+import { facts, momentFact, overviewModel, textFact, type KindOverview } from '../detail/overview';
+import { controllerFact } from '../detail/provenance';
 import { isObject, type Json } from '../object';
 
 import { leaseRow } from './row';
@@ -13,7 +14,6 @@ export const leaseOverview = overviewModel((host, resolve): KindOverview => {
   const row = leaseRow(host);
   const body = isObject(host.record.body) ? host.record.body : NOTHING;
   const meta = detailMeta(body.metadata);
-  const owner = controllerOf(meta.ownerReferences);
   return {
     state: undefined,
     createdAt: row.createdAt,
@@ -23,7 +23,7 @@ export const leaseOverview = overviewModel((host, resolve): KindOverview => {
       momentFact('renewed', 'Renewed', row.renewedAt),
       textFact('duration', 'Lease duration', row.duration === undefined ? undefined : `${row.duration.toLocaleString('en-US')}s`),
       textFact('transitions', 'Transitions', row.transitions?.toLocaleString('en-US')),
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: meta.namespace }, { resolve }),
+      controllerFact(meta, resolve),
     ),
     conditions: [],
     labels: labelModels(meta.labels),

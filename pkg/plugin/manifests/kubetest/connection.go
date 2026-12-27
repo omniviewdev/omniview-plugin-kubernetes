@@ -140,6 +140,14 @@ func (c *Connection) List(ctx context.Context, query cluster.Query, visit func(*
 	return nil
 }
 
+func (c *Connection) Heads(ctx context.Context, query cluster.Query, after string) ([]metav1.PartialObjectMetadata, string, error) {
+	page, err := c.metadata.Resource(c.version(query.Kind)).Namespace(query.Namespace).List(ctx, metav1.ListOptions{Limit: 500, Continue: after})
+	if err != nil {
+		return nil, "", err
+	}
+	return page.Items, page.Continue, nil
+}
+
 func (c *Connection) Follow(ctx context.Context, query cluster.Query, emit func(cluster.Event) error) error {
 	objects := c.objects.Resource(c.version(query.Kind)).Namespace(query.Namespace)
 	list, err := objects.List(ctx, metav1.ListOptions{})

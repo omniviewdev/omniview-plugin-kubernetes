@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -94,6 +95,9 @@ func (o Options) answer() map[string]any {
 	}
 	if o.New != nil {
 		out["createNamespace"], out["skipCrds"] = o.New.CreateNamespace, o.New.SkipDefinitions
+		if of := o.New.CopyOf; of != nil {
+			out["copyOf"] = map[string]any{"connection": of.Connection, "namespace": of.Namespace, "name": of.Name}
+		}
 	}
 	return out
 }
@@ -107,6 +111,8 @@ type plan struct {
 	storage    string
 	expires    limit.Limit
 	options    Options
+	// limit is that of each wait, where the start names none.
+	limit time.Duration
 	// input is what a run has to bring, to the letter.
 	input map[string]any
 
@@ -460,6 +466,10 @@ func (w *work) open() (err error) {
 		if r.mark.name == "" {
 			continue
 		}
+		if r.mark.name == w.headMark.name && r.to != &w.head { // It is the same record.
+			*r.to = w.head
+			continue
+		}
 		if *r.to, err = w.store.read(w.ctx, r.mark); err != nil && !errors.Is(err, errUnreadable) {
 			return err
 		}
@@ -491,6 +501,14 @@ func (w *work) fits(r *release.Release) error {
 		return sdk.NewError("RESOURCE_LIMIT", "Revision "+strconv.Itoa(r.Version)+" runs more than "+strconv.Itoa(maxHooks)+" hooks in "+w.op.a+". Use the Helm client.")
 	}
 	return nil
+}
+
+// fits refuses what has too many objects. An object that both revisions have is one.
+func fits(what string, objects int) error {
+	if objects <= manifests.MaxObjects {
+		return nil
+	}
+	return sdk.NewError("RESOURCE_LIMIT", fmt.Sprintf("This %s has %d objects, and Omniview takes at most %d. Use the Helm client.", what, objects, manifests.MaxObjects))
 }
 
 func tooLong(info *resource.Info) bool { return len(info.Name) > 253 || len(info.Namespace) > 63 }
@@ -541,8 +559,8 @@ func (w *work) look(running bool) error {
 	if err != nil || !ok {
 		return err
 	}
-	if len(former)+len(target) > manifests.MaxObjects {
-		return sdk.NewError("RESOURCE_LIMIT", "Both revisions together have more than "+strconv.Itoa(manifests.MaxObjects)+" objects. Use the Helm client.")
+	if err := fits("change", len(target)+len(former.Difference(target))); err != nil {
+		return err
 	}
 	if slices.ContainsFunc(slices.Concat(former, target), tooLong) {
 		return sdk.NewError("RESOURCE_LIMIT", "This release has an object with a longer name than Kubernetes takes.")
@@ -737,6 +755,9 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if info == nil {
 			info = o.former
 		}
+		if o.target != nil {
+			w.dry.holds(pathOf(info))
+		}
 		live, err := read(info)
 		mu.Lock()
 		defer mu.Unlock()
@@ -755,6 +776,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		}
 		return takes
 	})
+	defer w.dry.letsAll() // Also of what is not tried.
 	afters := make([]map[string]any, len(w.objects))
 	repairs, scalers := w.op == rollbacks && w.To == w.deployedMark.revision, &scalers{w: w}
 	refusals := make([]told, len(w.objects))
@@ -788,7 +810,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		marked(o.target, w.key.Name, w.key.Namespace)
 		var before map[string]any
 		if o.former != nil {
-			before = w.own(o.former, normal(stated[o]))
+			before = w.own(o.former, manifests.Normal(stated[o]))
 		}
 		wanted, err := plain(o.target.Object)
 		if err != nil {
@@ -799,10 +821,10 @@ func (w *work) compare(former, target kube.ResourceList) error {
 			// An upgrade compares an object that only the new manifest has with that manifest, and a rollback with what is live.
 			from = as(o.target, o.target.Object.DeepCopyObject())
 		}
-		after, err := w.dry.try(from, o.target, updateOptions(w.onServer, w.takesFields()))
+		after, err := w.dry.tryFirst(from, o.target, updateOptions(w.onServer, w.takesFields()))
 		if o.tried = err == nil; !o.tried {
 			refusals[i] = explain(err, w.where(o))
-			after, _ = guess(w.own(o.target, live), before, w.own(o.target, normal(wanted))).(map[string]any)
+			after, _ = guess(w.own(o.target, live), before, w.own(o.target, manifests.Normal(wanted))).(map[string]any)
 		}
 		afters[i] = w.own(o.target, after)
 		o.after, o.before = afters[i], w.statable(o, before)
@@ -861,7 +883,7 @@ func (w *work) compare(former, target kube.ResourceList) error {
 		if c := o.beside; c != nil {
 			o.stays = manifests.NewThreeList(maxObjectFields, &left)
 			c.settle()
-			manifests.Masker{}.CompareAdded(&o.stays, &o.fields, o.Object, c.stated, c.after, c.alone, writersOf(o.is), c.byCluster)
+			manifests.Masker{}.CompareAdded(&o.stays, &o.fields, o.Object, c.stated, c.after, c.alone, manifests.WritersOf(o.is), c.byCluster)
 		}
 	}
 	if away {
@@ -886,7 +908,7 @@ func (w *work) statable(o *object, before map[string]any) map[string]any {
 	if err != nil {
 		return before
 	}
-	out, _ := only(before, alone).(map[string]any)
+	out, _ := manifests.Only(before, alone).(map[string]any)
 	return out
 }
 
@@ -1495,7 +1517,7 @@ func (w *work) about() described {
 func (o *Operations) keep(w *work) (*plan, map[string]any) {
 	now := time.Now()
 	p := &plan{
-		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: o.clock.For(planLives), options: w.Options, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
+		id: rand.Text(), op: w.op, key: w.key, storage: w.store.kind, expires: o.clock.For(planLives), options: w.Options, limit: w.Timeout, head: w.headMark, target: w.targetMark, deployed: w.deployedMark, base: w.baseMark,
 		onServer: w.onServer, objects: w.objects, hooks: w.hooks, sends: w.sends, session: w.from.Session(), other: w.other, hooked: w.hooked, agreed: w.agreesTo(), moved: w.moved, becomes: w.becomes, adopts: w.adopts, who: w.who, risks: w.risks, lost: w.lost, undone: w.undone,
 	}
 	counts := map[string]int{create: 0, change: 0, same: 0, remove: 0, keep: 0, notOurs: 0, gone: 0, unknown: 0}

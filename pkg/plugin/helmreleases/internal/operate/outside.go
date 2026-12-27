@@ -118,7 +118,7 @@ func (w *work) outside(c *compared, by *clock) (out []write) {
 	}
 	born, _ := metadataIn(live)["creationTimestamp"].(string)
 	made, _ := time.Parse(time.RFC3339, born)
-	for _, writer := range writersOf(live) {
+	for _, writer := range manifests.WritersOf(live) {
 		if manifests.WritesForHelm(writer.Name) {
 			continue
 		}

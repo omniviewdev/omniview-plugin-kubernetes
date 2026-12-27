@@ -419,11 +419,10 @@ func TestReconnectPort_APodThatIsGoneIsALostConnection(t *testing.T) {
 	require.ErrorIs(t, err, portforward.ErrLostConnectionToPod)
 }
 
-func TestReconnectPort_AMissingNameEndsTheForward(t *testing.T) {
+func TestReconnectPort_APodOfAnotherVersionWithoutTheNameIsTriedAgain(t *testing.T) {
 	cs := fake.NewSimpleClientset(namedPortPod("web-1", "metrics", 9100))
 	_, err := reconnectPort(t.Context(), cs, "ns", "web-1", containerPort{name: "http"})
-	require.Error(t, err)
-	require.NotErrorIs(t, err, portforward.ErrLostConnectionToPod)
+	require.ErrorIs(t, err, portforward.ErrLostConnectionToPod, "the next pod of a rollout has it")
 }
 
 func TestResolveServiceTargetPort_MultiplePortEntries(t *testing.T) {

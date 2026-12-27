@@ -162,12 +162,12 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
 	require.NoError(t, err)
 	wantCounts := map[string]int{
-		"k8s:/configmaps": 1, "k8s:/nodes": 10, "k8s:/pods": 10, "k8s:/secrets": 4, "k8s:/serviceaccounts": 3,
+		"k8s:/configmaps": 1, "k8s:/nodes": 11, "k8s:/pods": 10, "k8s:/secrets": 4, "k8s:/serviceaccounts": 3,
 		"k8s:apps/daemonsets": 5, "k8s:apps/deployments": 12, "k8s:apps/statefulsets": 10, "k8s:batch/cronjobs": 5,
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
-		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
+		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 5,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
-		helm.ReleaseType: 22, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 0, helm.ChartType: 12, auditType: 0,
+		helm.ReleaseType: 27, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 0, helm.ChartType: 12, auditType: 0,
 	}
 	gotCounts := make(map[string]int, len(fixture.Catalog.Types))
 	ids := map[string]struct{}{}
@@ -207,9 +207,9 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	require.Len(t, fixture.Actions, 20)
 	require.Len(t, fixture.ConnectionActions, 4)
 	require.Len(t, fixture.PluginActions, 31, "eight about charts, sixteen about their sources and seven about folders of Kustomize")
-	require.Len(t, ids, 104)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 85, sdkaction.ScopeType: 27, sdkaction.ScopeConnection: 4, sdkaction.ScopePlugin: 31}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 103, sdkaction.EffectWrite: 33, sdkaction.EffectDestructive: 11}, effects)
+	require.Len(t, ids, 113)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 91, sdkaction.ScopeType: 30, sdkaction.ScopeConnection: 4, sdkaction.ScopePlugin: 31}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 111, sdkaction.EffectWrite: 34, sdkaction.EffectDestructive: 11}, effects)
 	require.Equal(t, 8, streaming)
 
 	for id, types := range map[string][]string{

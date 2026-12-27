@@ -65,6 +65,8 @@ function notAdded(outcome: ActionOutcome, mode: DebugMode): string | undefined {
     case 'denied':
       return 'The debug container was not added: it was not approved.';
     case 'error':
+      // A rule's refusal is told in the backend's sentence (`pod_debug.go`): who refused, and no missing right.
+      if (outcome.code === 'INVALID_INPUT') return outcome.message;
       return outcome.code === 'UNSUPPORTED' ? NOT_ALLOWED[mode] : NOT_ADDED[outcome.code ?? ''] ?? UNKNOWN_OUTCOME;
   }
 }
@@ -154,7 +156,8 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
       return;
     }
 
-    const outcome = await host.runAction({ pluginID: plugin, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTIONS[access], input: jsonToValue({ name, image, targetContainerName }) } });
+    // "Start debugging" was the yes (`reviewed`): the host asks no second question, but where its own rules need one.
+    const outcome = await host.runAction({ pluginID: plugin, reviewed: true, request: { route: current.route, reference: current.record.reference, action: DEBUG_START_ACTIONS[access], input: jsonToValue({ name, image, targetContainerName }) } });
     if (outcome.status === 'ok') return;
     const words = notAdded(outcome, access);
     if (words !== undefined) fail(words);

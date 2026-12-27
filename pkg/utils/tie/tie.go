@@ -155,6 +155,9 @@ type refusedRequestError struct{ error }
 
 func (e refusedRequestError) Unwrap() error { return e.error }
 
+// RequestRefused lets a package that cannot import this one ask for the evidence.
+func (refusedRequestError) RequestRefused() bool { return true }
+
 // RefuseRequest closes a request body and marks its error. Call it only when
 // the request was refused without passing it on to the next transport.
 func RefuseRequest(req *http.Request, err error) error {

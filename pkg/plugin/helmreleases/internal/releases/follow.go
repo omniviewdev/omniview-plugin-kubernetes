@@ -452,7 +452,7 @@ func (r *Reader) track(ctx context.Context, f *follow) error {
 				r.replace(f, found)
 			case apierrors.IsForbidden(err), errors.Is(err, ErrTooMany):
 				return err
-			case r.first(f) && !apierrors.IsUnauthorized(err):
+			case r.first(f) && !cluster.LoginRefused(err):
 				return err
 			}
 		}
@@ -477,7 +477,7 @@ func (r *Reader) track(ctx context.Context, f *follow) error {
 			return ctx.Err()
 		}
 		switch {
-		case apierrors.IsUnauthorized(err):
+		case cluster.LoginRefused(err):
 			// A login helper can renew an expired login after the first refusal.
 			if refusals++; refusals > 1 {
 				return apierrors.NewUnauthorized("cluster authentication required")
@@ -651,7 +651,7 @@ func (r *Reader) stream(ctx context.Context, f *follow, version string) (last st
 	late.Stop()
 	if err == nil {
 		defer events.Stop()
-	} else if apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+	} else if apierrors.IsForbidden(err) || cluster.LoginRefused(err) {
 		return version, false, err
 	}
 	if err != nil {

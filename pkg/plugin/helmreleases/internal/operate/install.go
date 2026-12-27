@@ -29,7 +29,12 @@ const Uninstall = "uninstall"
 // NewRelease is what a person decides about a release that is not there yet.
 type NewRelease struct {
 	CreateNamespace, SkipDefinitions bool
+	// CopyOf is the release that this one is made after. A run says it, so that whoever plans it again plans a copy.
+	CopyOf *CopySource
 }
+
+// CopySource names a release in a connection of the plugin.
+type CopySource struct{ Connection, Namespace, Name string }
 
 // What a plan does with a definition of the crds folder.
 const (
@@ -136,8 +141,8 @@ func (w *work) lookNew(running bool) error {
 	if err != nil || !ok {
 		return err
 	}
-	if len(infos)+len(waiting) > manifests.MaxObjects {
-		return sdk.NewError("RESOURCE_LIMIT", "The chart has more than "+strconv.Itoa(manifests.MaxObjects)+" objects. Use the Helm client.")
+	if err := fits("chart", len(infos)+len(waiting)); err != nil {
+		return err
 	}
 	if slices.ContainsFunc(infos, tooLong) {
 		return sdk.NewError("RESOURCE_LIMIT", "The chart has an object with a longer name than Kubernetes takes.")

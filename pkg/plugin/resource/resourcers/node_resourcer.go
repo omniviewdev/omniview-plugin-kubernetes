@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/http"
 	"slices"
 	"strconv"
 	"sync"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -66,6 +66,7 @@ func (n *NodeResourcer) GetActions(
 			Icon:         "shield",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
+			ReversedBy:   "uncordon",
 			Group:        "scheduling",
 			Order:        10,
 			Presentation: &sdkaction.Presentation{Primary: true},
@@ -96,10 +97,12 @@ func (n *NodeResourcer) GetActions(
 			Icon:         "arrow-down-to-line",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectDestructive,
+			ReversedBy:   "uncordon",
 			Group:        "maintenance",
 			Order:        10,
 			Cancellation: sdkaction.CancellationStop,
 			Streaming:    true,
+			FormState:    drainStateAction,
 			// Its own timeout ends it before, and says what is left.
 			DeadlineSeconds: sdkaction.MaxDeadlineSeconds,
 			Confirmation: &sdkaction.Confirmation{
@@ -121,6 +124,7 @@ func (n *NodeResourcer) GetActions(
 				AdditionalProperties: new(false),
 			},
 		},
+		drainStateDescriptor(),
 		{
 			ID:          "add-taint",
 			Label:       "Add Taint",
@@ -236,6 +240,8 @@ func (n *NodeResourcer) ExecuteAction(
 		return n.executeCordon(ctx, client, input, false, telemetry)
 	case "drain":
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Drain requires streaming execution")
+	case drainStateAction:
+		return drainState(ctx, client, input)
 	case "add-taint":
 		return n.executeAddTaint(ctx, client, input, telemetry)
 	case "remove-taint":
@@ -520,7 +526,12 @@ func (n *NodeResourcer) executeDrain(
 	}
 	queue := &drainQueue{node: input.Reference.Address.ID}
 	lastSee := func() {}
+	// changed is set once the node is cordoned, or may be: no end of this run after it says that nothing changed.
+	changed := false
 	defer func() {
+		if changed {
+			resultErr = writeoutcome.Unknown(resultErr)
+		}
 		word, says := "", ""
 		switch {
 		case resultErr == nil:
@@ -540,15 +551,45 @@ func (n *NodeResourcer) executeDrain(
 		}
 		var refusal *resource.ResourceOperationError
 		switch refused := errors.As(resultErr, &refusal); {
-		case !selectionKnown && refused:
+		case !selectionKnown && refused && !changed:
 			receipts.finish()
 			run.ends(state, "Refused")
 			if event, err := eventOf(end, saidStage, refusal.Message, true); err == nil {
-				event.Data, event.Error = nil, refusal
+				proven := *refusal
+				proven.Err = resource.WriteRefused(resultErr)
+				event.Data, event.Error = nil, &proven
 				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
 			}
 			return
-		case !selectionKnown: // The error has the code, and a host shows the last message.
+		case !selectionKnown && cordonKnown:
+			// The node is cordoned: what stopped the drain is told as a part of it done, whatever it was, and a stop as a stop.
+			reason := word
+			if refusal != nil && operation == "select_pods" && end == sdkaction.EventError {
+				says, reason = refusal.Message, "Refused"
+			} else {
+				says = drainEarlySays(resultErr, word, queue.node, false, true)
+			}
+			receipts.finish()
+			run.ends(state, reason)
+			if event, err := eventOf(end, saidStage, says, true); err == nil {
+				event.Data = nil
+				if end == sdkaction.EventError {
+					event.Error = &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
+				}
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
+			return
+		case !selectionKnown && operation == "patch_node" && changed && end == sdkaction.EventError:
+			// The answer to the cordon was lost. The last event says so: the error alone has no such sentence.
+			says = drainEarlySays(resultErr, word, queue.node, true, false)
+			receipts.finish()
+			run.ends(state, word)
+			if event, err := eventOf(sdkaction.EventUnknown, saidStage, says, true); err == nil {
+				event.Data, event.Error = nil, &resource.ResourceOperationError{Code: "PARTIAL_RESULT", Message: says}
+				offerDrainEvent(context.WithoutCancel(ctx), stream, event)
+			}
+			return
+		case !selectionKnown: // The error has the code and the proof that nothing was written, and a host shows the last message.
 			endsRun(state, word, drainEarlySays(resultErr, word, queue.node, operation == "patch_node", cordonKnown))
 			return
 		}
@@ -587,13 +628,11 @@ func (n *NodeResourcer) executeDrain(
 		var unowned, scratch []string
 		for i := range pods {
 			pod := &pods[i]
-			_, mirror := pod.Annotations[corev1.MirrorPodAnnotationKey]
-			if mirror || (ignoreDaemonSets && isDaemonSetPod(pod)) ||
-				pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			if drainPasses(pod, ignoreDaemonSets) {
 				passed++
 				continue
 			}
-			if !deleteEmptyDirData && slices.ContainsFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.EmptyDir != nil }) {
+			if !deleteEmptyDirData && keepsLocalData(pod) {
 				scratch = append(scratch, pod.Namespace+"/"+pod.Name)
 			}
 			if pod.UID == "" {
@@ -633,8 +672,10 @@ func (n *NodeResourcer) executeDrain(
 	stage, operation = "cordoning", "patch_node"
 	node, err := nodes.Patch(ctx, input.Reference.Address.ID,
 		k8stypes.StrategicMergePatchType, nativeActionPatch(input, `{"spec":{"unschedulable":true}}`), metav1.PatchOptions{})
+	changed = err == nil || !writeoutcome.Refused(err)
 	if err != nil {
-		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, err)
+		// The first write of the drain: a refusal of it, and no later one, proves that nothing was written.
+		return fmt.Errorf("failed to cordon node %s: %w", input.Reference.Address.ID, writeoutcome.Mark(err, err))
 	}
 	cordonKnown, cordoned = true, node.Spec.Unschedulable
 	// stands says whether the node is still the one that was cordoned. The evictions ask it side by side.
@@ -952,17 +993,9 @@ func drainMutationDisposition(err error) string {
 	if err == nil {
 		return sdkaction.DispositionAccepted
 	}
-	if saysTwoBudgets(err) {
-		return "" // It is told as an internal error, and nothing happened.
-	}
-	var status apierrors.APIStatus
-	if errors.As(err, &status) {
-		s := status.Status()
-		// A client error rejects the request, except when it times out.
-		if s.Reason == metav1.StatusReasonNotFound ||
-			(s.Code >= http.StatusBadRequest && s.Code < http.StatusInternalServerError && s.Code != http.StatusRequestTimeout) {
-			return ""
-		}
+	// What was proven not made, and an object that is not there, are no new effect.
+	if writeoutcome.Refused(err) || apierrors.IsNotFound(err) {
+		return ""
 	}
 	return sdkaction.DispositionUncertain
 }

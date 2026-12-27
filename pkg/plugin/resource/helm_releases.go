@@ -63,7 +63,11 @@ func (p *kubernetesProvider) helmRegistrations() []resourcev2.Registration[clien
 	runs := helmreleases.RunRegistration(p.helmClient)
 	runs.Source = labelSource(untilInformersStop(runs.Source))
 	runs.Action = observedHelmAction(helmreleases.RunType, func(string) bool { return true }, runs.Action)
-	return append(registrations, runs)
+	registrations = append(registrations, runs)
+	for i := range registrations {
+		registrations[i] = proven(registrations[i])
+	}
+	return registrations
 }
 
 func (p *kubernetesProvider) helmActions(token string) []sdkaction.Descriptor {
@@ -114,6 +118,7 @@ type helmClients struct {
 	open map[*clients.ClientSet]*helmClient
 	// operations are the plans and runs of each connection. A run that ended can be read after a reconnect.
 	operations map[string]*helmreleases.Operations
+	loans      *helmreleases.Loans
 }
 
 type helmClient struct {
@@ -141,12 +146,16 @@ func (p *kubernetesProvider) helmClient(_ context.Context, client *clients.Clien
 		}
 		p.helmClients.operations[route.Connection] = operations
 	}
-	session := rand.Text()
-	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), session}, operations), stop: stop}
+	if p.helmClients.loans == nil {
+		p.helmClients.loans = helmreleases.NewLoans()
+	}
+	loans, session := p.helmClients.loans, rand.Text()
+	opened := &helmClient{client: helmreleases.NewClient(&helmConnection{newModuleCluster(p, client, route.Connection), session}, operations, loans), stop: stop}
 	p.helmClients.open[client] = opened
 	go func() {
 		<-stop
 		operations.Forget(session) // The next opening can have another login.
+		loans.Forget(opened.client, route.Connection)
 		p.helmClients.mu.Lock()
 		defer p.helmClients.mu.Unlock()
 		if p.helmClients.open[client] == opened {
@@ -185,6 +194,16 @@ func (c *helmConnection) Operate(ctx context.Context, work func(context.Context,
 		}
 		work(ctx, host.Access{Config: client.RESTConfig, Client: client.StreamingHTTPClient, Session: c.session})
 		return nil
+	})
+}
+
+// Lease holds the connection open for one read: it is a lease of the connection for one read, by the client that asked for it and by no other.
+func (c *helmConnection) Lease(ctx context.Context, work func(context.Context) error) error {
+	return c.provider.WithClient(ctx, resourcev2.AccessRoute{Connection: c.connection}, func(ctx context.Context, client *clients.ClientSet) error {
+		if client != c.client {
+			return resourcev2.NewError("RESET_REQUIRED", "The connection was opened again.")
+		}
+		return work(ctx)
 	})
 }
 

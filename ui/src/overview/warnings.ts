@@ -89,6 +89,9 @@ function rowOf(id: string, { newest, others }: Warned): WarningRow {
   };
 }
 
+/** What is said of a cluster whose events were read and hold no warning. */
+export const NO_WARNINGS = 'No warnings.';
+
 function noteOf({ phase, error, incomplete }: SignalEvents, stopped: boolean, none: boolean, asked: 'cluster' | 'namespace'): string | undefined {
   if (phase === 'error') {
     return error?.code === 'FORBIDDEN' ? `You do not have permission to read the events of this ${asked}.` : 'Warnings could not be read.';
@@ -111,7 +114,7 @@ function noteOf({ phase, error, incomplete }: SignalEvents, stopped: boolean, no
     return none ? 'Loading warnings.' : undefined;
   }
 
-  return none ? 'No warnings.' : undefined;
+  return none ? NO_WARNINGS : undefined;
 }
 
 /**

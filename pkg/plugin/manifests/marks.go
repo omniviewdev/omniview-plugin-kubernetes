@@ -50,6 +50,12 @@ func marksOf(object *unstructured.Unstructured) (out marks) {
 	return out
 }
 
+// MarksOf answers who of Flux and Argo CD says that an object is theirs.
+func MarksOf(object *unstructured.Unstructured) []Mark {
+	found := marksOf(object)
+	return slices.DeleteFunc(found[:], func(m Mark) bool { return m == Mark{} })
+}
+
 // managed counts the marks of the objects of the owner, the most frequent first, and the objects that it looked at:
 // its workloads and Services, or all of them where it has none. Nobody can say that there is no manager while it saw none.
 func (l *State) managed() (found []Mark, counts map[Mark]int, looked int) {

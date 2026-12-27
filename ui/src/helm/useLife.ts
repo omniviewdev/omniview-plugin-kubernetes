@@ -14,11 +14,11 @@ const plurals: Readonly<Partial<Record<string, string>>> = { Deployment: 'deploy
 /** One read for each workload is one page of its history. What is older than it is not known here. */
 const PAGE = 200;
 
-export function outsideIn(body: unknown, revision: number): Known<Outside> | undefined {
+export function outsideIn(body: unknown, revision: number, read?: string): Known<Outside> | undefined {
   const fields = members(body);
   if (!fields || fields.revision !== revision) return undefined;
   return known({
-    more: count(fields.moreWrites), missing: count(fields.missing), unread: count(fields.unread), needs: texts(fields.needs),
+    read, more: count(fields.moreWrites), missing: count(fields.missing), unread: count(fields.unread), needs: texts(fields.needs),
     stored: new Map(each(fields.stored, item => { const revision = count(item.revision), at = instant(item.at); return revision && at ? { revision, at: Date.parse(at) } : undefined; }).map(({ revision, at }) => [revision, at])),
     writes: each(fields.writes, item => {
       const id = textOf(item.id), kind = textOf(item.kind), name = textOf(item.name), by = textOf(item.by);
@@ -71,7 +71,7 @@ export function recordedIn({ versions, next }: Pick<GraphHistoryResult, 'version
 export function useLife(plugin: string, graph: PageGraph | undefined, subject: Subject | undefined, facts: ReleaseFacts | undefined, shown: boolean): Life | undefined {
   const revision = (facts?.deployed ?? facts?.head)?.number, storage = facts && storageIn(facts), record = subject && 'record' in subject ? subject : undefined;
   const { answer: outside, again: ask } = useAskedAgain(useMemo(() => shown && record && revision && storage ? outsideOf(plugin, record, revision, storage) : undefined, [plugin, shown, record, revision, storage]),
-    'read access to the objects of the release', useCallback((body: unknown) => revision ? outsideIn(body, revision) : undefined, [revision]));
+    'read access to the objects of the release', useCallback((body: unknown, read?: string) => revision ? outsideIn(body, revision, read) : undefined, [revision]));
 
   const recording = useRecording(shown ? graph : undefined), kept = recording.kind === 'ready' && recording.info.available;
   const address = record?.record.reference.address, home = facts && homeOf(facts.release);

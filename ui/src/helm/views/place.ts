@@ -1,5 +1,5 @@
 import type { CodeEditorMarker, CodeEditorSelection } from '@omniviewdev/kit';
-import { isMap, isNode, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
+import { isAlias, isMap, isNode, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
 
 import { brief, type Check } from './operations';
 
@@ -26,12 +26,42 @@ function rangeOf(text: string, wanted: string): readonly [number, number] | unde
   walk(parseDocument(text).contents, '');
   return found;
 }
+/** What a person wrote at a place, or over all of it, as Helm reads it. It has no answer for a text that cannot be read. */
+export function writtenIn(text: string): ((path: string) => 'typed' | 'empty' | undefined) | undefined {
+  const document = parseDocument(text), wrote = new Map<string, 'typed' | 'empty' | undefined>();
+  if (document.errors.length || (document.contents && !isMap(document.contents) && !(isScalar(document.contents) && document.contents.value === null))) return undefined;
+  // What an alias stands for is not looked up here.
+  let borrows = false;
+  const walk = (node: unknown, path: string) => {
+    if (isAlias(node)) borrows = true;
+    if (!isMap(node)) return;
+    for (const { key, value } of node.items) {
+      // The table joins all names with dots.
+      const own = String(isScalar(key) ? key.value : key), name = path ? `${path}.${own}` : own;
+      if (own === '<<') borrows = true;
+      wrote.set(name, value === null || (isScalar(value) && value.value === null) ? 'empty' : isMap(value) ? undefined : 'typed');
+      walk(value, name);
+    }
+  };
+  walk(document.contents, '');
+  if (borrows) return undefined;
+  return path => {
+    if (wrote.has(path)) return wrote.get(path) ?? 'typed';
+    for (const [name, what] of wrote) if (what && path.startsWith(`${name}.`)) return what;
+    return undefined;
+  };
+}
 function faultAt(text: string, message: string, range: readonly [number, number] | undefined): Fault {
   if (!range) return { message };
   const lines = new LineCounter();
   parseDocument(text, { lineCounter: lines });
   const from = lines.linePos(range[0]), to = lines.linePos(range[1]);
   return { message, at: `Line ${from.line}`, selection: { start: range[0], end: range[1] }, marker: { severity: 'error', message, startLineNumber: from.line, startColumn: from.col, endLineNumber: to.line, endColumn: to.col } };
+}
+/** A remark at a value that is in the text. */
+export function noteAt(text: string, path: string, message: string): CodeEditorMarker | undefined {
+  const marker = faultAt(text, message, rangeOf(text, path)).marker;
+  return marker && { ...marker, severity: 'warning' };
 }
 /** The text holds what stands on a page for a hidden value. The plugin would refuse it, so it is never sent. */
 export function hiddenIn(text: string): Fault | undefined {

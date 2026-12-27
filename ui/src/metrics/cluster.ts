@@ -5,11 +5,10 @@ import { nodeRecord, type NodeRow } from '../kinds/nodes/row';
 import type { ClusterRow, Value } from '../overview/model';
 
 import { nodeReferences } from './bounds';
-import { amount, CURRENT_WORDS, currentRead, lastRead, OFF, RESOURCES, shareOf, SIGNALS, UNREAD, type MetricRead } from './words';
+import { amount, CURRENT_WORDS, currentRead, lastRead, OFF, RESOURCES, shareOf, NOW_INTERVAL_MS, SIGNALS, UNREAD, type MetricRead } from './words';
 
 // The CPU and memory of the cluster: what its Nodes use over what they can allocate. A total is said only when every Node answered: one that leaves a Node out is not the cluster's.
 
-const INTERVAL_MS = 30_000;
 /** The subjects of one query, the most the host takes. */
 const PER_QUERY = 256;
 /** A fixed number of queries, so this is the most Nodes that are totalled. */
@@ -19,7 +18,7 @@ const MAX_NODES = 4 * PER_QUERY;
 type Nodes = { readonly rows: readonly NodeRow[]; readonly complete: boolean };
 
 function useCurrent(subjects: readonly SignalSubjectRequest[]): SignalQuery {
-  return useSignalQuery({ subjects, signals: SIGNALS, intervalMs: INTERVAL_MS, enabled: subjects.length > 0 });
+  return useSignalQuery({ subjects, signals: SIGNALS, intervalMs: NOW_INTERVAL_MS, enabled: subjects.length > 0 });
 }
 
 function totalOf(queries: ReadonlyArray<{ readonly query: SignalQuery; readonly subjects: readonly SignalSubjectRequest[] }>, rows: readonly NodeRow[], { id, label, signal, unit }: (typeof RESOURCES)[number]): Value {

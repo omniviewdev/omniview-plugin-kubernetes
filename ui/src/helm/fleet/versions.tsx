@@ -3,17 +3,18 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { environmentWord } from '../host';
 import { CHART_VISUAL } from '../look';
-import { ALL_RELEASES_PAGE, VERSIONS_PAGE } from '../releases';
+import { ALL_RELEASES_PAGE, COMPARE_PAGE, VERSIONS_PAGE } from '../releases';
 import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
 import styles from '../views/views.module.css';
 import { age, amount, healthFace, healthRank, plural, statusProps, type HealthFact } from '../views/words';
+import { countWord } from '../grasp';
 
 import type { Fleet } from './clusters';
 import { healthAt, uncheckedIn, unknownIn, unknownWord, type Checked, type HealthCheck } from './health';
 import { holdRefusal, type Holds } from './holds';
 import { releaseIn } from './links';
-import { emptyOf, factsOf, HoldNotice, standWord, useClusters } from './parts';
+import { emptyOf, graspOfFleet, factsOf, HoldNotice, standWord, useClusters } from './parts';
 import { tile, Views } from './releases';
 import { appsIn, chartsIn, isKnown, standOf, type AppCell, type Cluster, type FleetRow, type Homes } from './rows';
 import { compareVersions } from './semver';
@@ -43,7 +44,7 @@ export function Versions(props: VersionsProps) {
     <PageHeader title="Chart versions" tile={{ ...tile, icon: 'list-ordered' }} facts={[...factsOf(fleet), ...(apps ? healthFact(health, notKnown, fleet.now) : [])]}
       commands={apps && control.connected ? { secondary: [{ id: 'health', label: 'Check health', icon: 'heart-pulse', busy: health.checking, onSelect: health.check }] } : undefined} />
     <HoldNotice holds={holds} refused={notHeld} />
-    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{plural(rows.length, 'release')}</Text></WorkspaceToolbar>
+    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{countWord(graspOfFleet(fleet), rows.length, 'release')}</Text></WorkspaceToolbar>
     <Grid {...props} notKnown={notKnown} setNotHeld={setNotHeld} apps={apps} empty={emptyOf(fleet, control, 'No Helm releases')} />
     {control.sheet}
   </div>;
@@ -78,6 +79,7 @@ function AppDetails({ plugin, cell: { row, version, behind, held }, health, hold
     {face && <Status {...statusProps(face)}>{face.label}</Status>}
     <Stack direction="row" align="center" gap={8}>
       <Link to={releaseIn(plugin, row.cluster, row)} label={`Open ${row.name} in ${row.clusterLabel}`}>Open release</Link>
+      <Link to={{ page: COMPARE_PAGE, params: { cluster: row.cluster, namespace: row.namespace, name: row.name, pair: row.name } }} label={`Compare ${row.name} in ${row.clusterLabel} with…`}>Compare with…</Link>
       <Button size="row" icon="pin" disabledReason={refusal} onClick={() => { hold(!held); }}>{held ? 'Release hold' : 'Hold'}</Button>
       {refusal && <Text tone="muted">{refusal}</Text>}
     </Stack>
@@ -91,7 +93,7 @@ const drawn = new WeakMap<AppCell, Drawn>();
 function marksOf(plugin: string, id: string, where: string, item: Item, cell: AppCell, change: Change): readonly MatrixMark[] {
   const { health } = item, last = drawn.get(cell);
   if (last?.where === where && last.health === health && last.change === change) return last.marks;
-  const ill = healthMark(where, id, [item]), marks: readonly MatrixMark[] = [...(ill ? [ill] : []), { ...versionMark(where, id, item, false), detailContent: { label: `${id} in ${where}`, width: 260, render: () => <AppDetails plugin={plugin} cell={cell} health={health} hold={on => { change(cell.row, on); }} /> } }];
+  const ill = healthMark(where, id, [item]), marks: readonly MatrixMark[] = [...(ill ? [ill] : []), { ...versionMark(where, id, item, false), detailContent: { label: `${id} in ${where}`, width: 320, render: () => <AppDetails plugin={plugin} cell={cell} health={health} hold={on => { change(cell.row, on); }} /> } }];
   drawn.set(cell, { where, health, change, marks });
   return marks;
 }
@@ -101,15 +103,16 @@ type Column = { readonly header: MatrixHeader; readonly where: string; readonly 
 const checkWords: Partial<Record<Checked['state'], string>> = { reading: 'Checking', slow: 'No answer', failed: 'Not checked', partial: 'Partly checked' };
 /** The clusters in the way of the environments, or one column for each environment. A head says what its cells cannot vouch for. */
 function columnsOf(clusters: readonly Cluster[], places: VersionsProps['places'], checked: HealthCheck['found'], folded: boolean, now: string): readonly Column[] {
-  const shown = clusters.filter(({ state, rows: own }) => own.length > 0 || state !== 'away').map((cluster, at) => ({ cluster, at, place: places.get(cluster.id) })).sort((a, b) => wayOf(a.place) - wayOf(b.place) || a.at - b.at);
+  const shown = clusters.filter(({ state, rows: own }) => own.length > 0 || state !== 'away').map((cluster, at) => ({ cluster, at, place: places.get(cluster.id) })).sort((a, b) => wayOf(a.place) - wayOf(b.place) || (b.place ?? '').localeCompare(a.place ?? '') || a.at - b.at);
   if (folded) return [...groupsOf(shown, ({ place }) => place ?? '')].map(([place, own]) => {
     const all = own.map(({ cluster }) => cluster), known = all.filter(cluster => isKnown(cluster)).length, unchecked = checked.size ? uncheckedIn(checked, all) : 0;
     const word = `${environmentWord(place || undefined) ?? 'No environment'} ${known < all.length ? `${known} of ${all.length}` : all.length}`;
     return { header: { id: `${PLACE}${place}`, label: unchecked ? `${word} · ${unchecked} not checked` : word }, where: word, clusters: all.map(({ id }) => id) };
   });
+  const named = Matrix.supportsColumnGroups && shown.some(({ place }) => environmentWord(place));
   return shown.map(({ cluster, place }) => {
     const { id, label } = cluster, word = environmentWord(place), check = checked.get(id)?.state, stands = [!['live', 'reading'].includes(standOf(cluster)) && standWord(cluster, now), check && checkWords[check]].filter(Boolean).join(' · ');
-    return { header: { id, label: [word ? `${word} / ${label}` : label, stands].filter(Boolean).join(' · '), to: { page: ALL_RELEASES_PAGE, params: { cluster: conditionOf(label)! } } }, where: label, clusters: [id] };
+    return { header: { id, ...(named ? { group: { id: word ?? '', label: word ?? 'No environment' } } : {}), label: [word && !named ? `${word} / ${label}` : label, stands].filter(Boolean).join(' · '), to: { page: ALL_RELEASES_PAGE, params: { cluster: conditionOf(label)! } } }, where: label, clusters: [id] };
   });
 }
 
@@ -170,7 +173,7 @@ function Grid({ plugin, fleet: { clusters, now }, rows, homes, holds: { holdOf, 
         <SearchField label={`Search ${noun}`} placeholder={`Search ${noun}`} value={params.q ?? ''} onValueChange={q => { setParams({ q: q || undefined }); }} />
       </Stack>
     </WorkspaceToolbar>
-    {shown.length ? <Matrix label={`Chart versions by ${folded ? 'environment' : 'cluster'}`} corner={apps ? 'App' : 'Chart'} layout="expanded" columnSizing={folded ? 'stretch' : 'content'} rows={heads} columns={sized} cell={cell} viewport={{ height: 'fill', resetKey: `${needle} ${only} ${noun} ${String(folded)}` }} />
+    {shown.length ? <Matrix label={`Chart versions by ${folded ? 'environment' : 'cluster'}`} corner={apps ? 'App' : 'Chart'} layout="expanded" columnSizing={folded ? 'stretch' : 'content'} markAlign="start" rows={heads} columns={sized} cell={cell} viewport={{ height: 'fill', resetKey: `${needle} ${only} ${noun} ${String(folded)}` }} />
       : <div className={styles.message}><EmptyState icon="search-x" title={`No matching ${noun}`} action={{ label: 'Clear filters', onSelect: () => { setParams({ q: undefined, differs: undefined, unwell: undefined }); } }} /></div>}
   </div>;
 }

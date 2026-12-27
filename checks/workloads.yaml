@@ -1,10 +1,11 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/pod.restarts
-    version: 1.1.0
+    version: 1.2.0
     title: Pod reports more than five container restarts in total
     description: The count is cumulative across the pod's regular containers. It does not show when they restarted. A Pod whose container is failing now is listed by that cause instead.
     category: reliability
+    class: workloads.pod.restarts
     severity: warning
     maturity: stable
     target:
@@ -16,6 +17,7 @@ checks:
       && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
       && !has(self.facts.containerConfig)
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
+      && !(has(self.facts.notReady) && now - timestamp(self.facts.notReady.since) > duration('5m'))
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
@@ -25,6 +27,7 @@ checks:
     title: A container's image cannot be pulled
     description: The kubelet cannot get an image of the Pod, so its container does not start. Check the name and tag of the image, and the pull secret.
     category: availability
+    class: workloads.pod.image-pull
     severity: error
     maturity: stable
     target:
@@ -49,6 +52,7 @@ checks:
     title: A container cannot be created
     description: Something a container needs to be created is missing or wrong, such as a Secret, a ConfigMap, a key of one or the command.
     category: availability
+    class: workloads.pod.container-config
     severity: error
     maturity: stable
     target:
@@ -72,6 +76,7 @@ checks:
     title: A container keeps stopping
     description: A container has stopped and been started again three times or more, the last time within ten minutes. Its log says why.
     category: availability
+    class: workloads.pod.crash-loop
     severity: error
     maturity: stable
     target:
@@ -94,6 +99,7 @@ checks:
     title: A container is killed for its memory again and again
     description: A container was killed because memory ran out and started again. Its memory limit is too low for what it does, or it leaks.
     category: availability
+    class: workloads.pod.oom-killed
     severity: error
     maturity: stable
     target:
@@ -116,6 +122,7 @@ checks:
     title: No node can take the Pod
     description: The scheduler has found no node for the Pod for five minutes or longer, so none of its containers runs.
     category: availability
+    class: workloads.pod.unschedulable
     severity: error
     maturity: stable
     target:
@@ -133,11 +140,37 @@ checks:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
       unknown: [fixtures/pod-problems.unknown.yaml]
+  - id: kubernetes/pod.not-ready
+    version: 1.0.0
+    title: A Pod stays not ready
+    description: The Pod has been running and not ready for five minutes or longer, and nothing says why by a cause of its own. It takes no traffic of a Service. Its readiness probe, its log and its events say why.
+    category: availability
+    class: workloads.pod.not-ready
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.notReady) && now - timestamp(self.facts.notReady.since) > duration('5m')
+      && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
+      && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
+    evidence:
+      detail: self.facts.notReady.detail
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: '{evidence.detail}'
+    tests:
+      fires: [fixtures/pod-not-ready.fires.yaml]
+      clears: [fixtures/pod-not-ready.clears.yaml]
+      unknown: [fixtures/pod-not-ready.unknown.yaml]
   - id: kubernetes/deployment.paused
     version: 1.0.0
     title: Deployment rollout is paused
     description: A paused Deployment keeps running what it ran. Changes to its pod template are not rolled out until it is resumed. Resuming rolls out every change that waits; pausing it again stops that where it is and brings no old pod back.
     category: reliability
+    class: workloads.deployment.paused
     severity: info
     maturity: stable
     target:
@@ -161,3 +194,279 @@ checks:
       fires: [fixtures/deployment-paused.fires.yaml]
       clears: [fixtures/deployment-paused.clears.yaml]
       unknown: [fixtures/deployment-paused.unknown.yaml]
+  - id: kubernetes/cert-manager.not-ready
+    version: 1.0.0
+    title: A cert-manager certificate or issuer is not ready
+    description: The Ready condition has been False for five minutes or longer. This reads Certificates, Issuers and ClusterIssuers; one that is suspended is left alone.
+    category: availability
+    class: certificates.not-ready
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:cert-manager.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/external-secrets.not-ready
+    version: 1.0.0
+    title: An external secret or its store is not ready
+    description: The Ready condition has been False for five minutes or longer. This reads ExternalSecrets, SecretStores and ClusterSecretStores; one that is suspended is left alone.
+    category: availability
+    class: delivery.external-secrets
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:external-secrets.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/flux-helm.not-ready
+    version: 1.0.0
+    title: A Flux Helm release is not ready
+    description: The Ready condition has been False for five minutes or longer, or two attempts at a release have failed. This reads HelmReleases; one that is suspended is left alone.
+    category: availability
+    class: delivery.flux-helm
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:helm.toolkit.fluxcd.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'The release is failing ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/flux-kustomize.not-ready
+    version: 1.0.0
+    title: A Flux kustomization is not ready
+    description: The Ready condition has been False for five minutes or longer, or Flux is retrying a reconciliation that failed. This reads Kustomizations; one that is suspended is left alone.
+    category: availability
+    class: delivery.flux-kustomize
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:kustomize.toolkit.fluxcd.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'The kustomization is failing ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/flux-source.not-ready
+    version: 1.0.0
+    title: A Flux source is not ready
+    description: The source has been failing for five minutes or longer, because its artifact cannot be fetched or its Ready condition stays False. This reads Git, Helm and OCI repositories and buckets; one that is suspended is left alone.
+    category: availability
+    class: delivery.flux-source
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:source.toolkit.fluxcd.io/*"
+    clock: 1m
+    when: >-
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
+    evidence:
+      reason: self.facts.readyCondition.reason
+    message: 'The source has failed for more than five minutes ({evidence.reason}).'
+    tests:
+      fires: [fixtures/ready-condition.fires.yaml]
+      clears: [fixtures/ready-condition.clears.yaml]
+      unknown: [fixtures/ready-condition.unknown.yaml]
+  - id: kubernetes/pod.stuck-creating
+    version: 1.0.0
+    title: A Pod's containers are not made
+    description: The Pod has had a node, with its init containers done, for ten minutes and its containers are still to be made, most often for a volume or its network, or an image that is still being pulled. Its events say why.
+    category: availability
+    class: workloads.pod.stuck-creating
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.stuckCreating) && now - timestamp(self.facts.stuckCreating.since) > duration('10m')
+    evidence:
+      container: self.facts.stuckCreating.container
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'Its containers are still being made.'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/pod.stuck-terminating
+    version: 1.0.0
+    title: A deleted Pod does not go away
+    description: The Pod was deleted and its grace time ended five minutes ago or longer. Its node may be lost, or a finalizer holds it.
+    category: reliability
+    class: workloads.pod.stuck-terminating
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    when: >-
+      has(self.facts.stuckTerminating) && now - timestamp(self.facts.stuckTerminating.since) > duration('5m')
+    evidence:
+      finalizers: self.facts.stuckTerminating.finalizers
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'It is still there (finalizers: {evidence.finalizers}).'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/pod.failed
+    version: 1.0.0
+    title: A Pod failed
+    description: The Pod failed within the window and nothing starts it again, or it was evicted. A Pod of a Job is left to the Job.
+    category: availability
+    class: workloads.pod.failed
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/pods"
+    clock: 1m
+    params:
+      window:
+        schema: { type: string }
+        default: 24h
+    when: >-
+      has(self.facts.failedPod) && now - timestamp(self.facts.failedPod.since) <= duration(params.window)
+    evidence:
+      reason: self.facts.failedPod.reason
+      ownerKind: "has(self.facts.ownerKind) ? self.facts.ownerKind : ''"
+      ownerName: "has(self.facts.ownerName) ? self.facts.ownerName : ''"
+    message: 'The Pod failed ({evidence.reason}).'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/deployment.cannot-create-pods
+    version: 1.0.0
+    title: A Deployment cannot make its Pods
+    description: The cluster has refused to make the Pods of the Deployment for a minute, for a quota or an admission rule.
+    category: availability
+    class: workloads.deployment.cannot-create-pods
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apps/deployments"
+    clock: 1m
+    when: >-
+      has(self.facts.rollout) && self.facts.rollout.cannotCreate == 'true' && now - timestamp(self.facts.rollout.cannotCreateSince) > duration('1m')
+    evidence:
+      refusal: self.facts.rollout.refusal
+    message: 'New Pods are refused: {evidence.refusal}'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/deployment.rollout-stuck
+    version: 1.0.0
+    title: A rollout does not end
+    description: The new version has not come up within the deadline of the Deployment. The old one may still serve.
+    category: availability
+    class: workloads.deployment.rollout-stuck
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apps/deployments"
+    when: >-
+      has(self.facts.rollout) && self.facts.rollout.stuck == 'true'
+    message: 'The new version is past its deadline.'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/job.failed
+    version: 1.0.0
+    title: A Job failed
+    description: The Job gave up within the window. A Job of a CronJob is left to the CronJob, unless a person ran it by hand.
+    category: reliability
+    class: workloads.job.failed
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:batch/jobs"
+    clock: 1m
+    params:
+      window:
+        schema: { type: string }
+        default: 24h
+    when: >-
+      has(self.facts.outcome) && now - timestamp(self.facts.outcome.since) <= duration(params.window)
+    evidence:
+      reason: self.facts.outcome.reason
+    message: 'It gave up ({evidence.reason}).'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/cronjob.failing
+    version: 1.0.0
+    title: A CronJob does not succeed
+    description: A run is over and nothing has succeeded since it was due. It counts from the first run due after the last success, or after the CronJob was made. A run that still goes is waited for. A suspended CronJob is left alone.
+    category: reliability
+    class: workloads.cronjob.failing
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:batch/cronjobs"
+    clock: 1m
+    when: >-
+      has(self.facts.lastRun) && now - timestamp(self.facts.lastRun.since) > duration('5m')
+    message: 'Its runs since the last success have not succeeded.'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]

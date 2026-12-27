@@ -44,7 +44,8 @@ export function InstalledIn({ source, versions, version, name, cluster, origin: 
   const [fault, setFault] = useState<string>(), [all, showAll] = useState(false);
   if (!versions) return null;
   const { installs } = versions, releases = [...versions.releases].sort(byName), shown = all ? releases : releases.slice(0, SHOWN), list = <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link>;
-  if (installs === 'unknown') return <Unread title="Installed in" why="Releases not read">{list}</Unread>;
+  // Only a full answer can say that it is not installed.
+  if (installs === 'unknown' || (installs === 'partial' && !releases.length)) return <Unread title="Installed in" why="Releases not read">{list}</Unread>;
   const keep = (release: InstalledRelease, on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
   const rowOf = (release: InstalledRelease): ListRow => {
     const stand = standing(release), ours = stand === 'ours', word = typeof stand === 'object' ? stand.word : undefined, chosen = isChosen(release), older = upgrade !== undefined && stand !== undefined && isOlder(release, version);
@@ -60,7 +61,7 @@ export function InstalledIn({ source, versions, version, name, cluster, origin: 
   };
   return <SectionCard title={cluster ? `Installed in ${cluster}` : 'Installed in'} count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
     {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
-    <ListRows label="Installed in" rows={releases.length ? shown.map(rowOf) : [{ id: 'none', title: <Text tone="muted">{installs === 'partial' ? 'None found' : 'Not installed'}</Text> }]} />
+    <ListRows label="Installed in" rows={releases.length ? shown.map(rowOf) : [{ id: 'none', title: <Text tone="muted">Not installed</Text> }]} />
     {shown.length < releases.length && <div className={styles.more}><Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`All ${releases.length}`}</Button></div>}
   </SectionCard>;
 }

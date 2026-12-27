@@ -101,7 +101,10 @@ var streamConstructors = map[string]bool{
 
 // allowed is, for each use, the files that may make it and why. A key that ends in a slash is a directory.
 var allowed = map[string]map[string]string{
-	"streams": {streamsFile: "NewTerminalExecutor, NewFiniteExecExecutor, NewPortForwarder"},
+	"streams": {
+		streamsFile:                    "NewTerminalExecutor, NewFiniteExecExecutor, NewPortForwarder",
+		buildersDir + "login_kinds.go": "opens no stream: the transport of the one request that asks whether the API server takes the login of the connection",
+	},
 	"clients": {
 		streamsFile:                                "the finite Pod exec upgrade applies the TLS configuration and auth wrappers of the connection",
 		buildersDir:                                buildersWhy,
@@ -119,6 +122,7 @@ var allowed = map[string]map[string]string{
 		engine + "access.go":                       engineWhy,
 		engine + "affected.go":                     engineWhy,
 		engine + "chart.go":                        engineWhy,
+		engine + "choices.go":                      engineWhy,
 		engine + "compare.go":                      engineWhy,
 		engine + "data.go":                         engineWhy,
 		engine + "helm.go":                         engineWhy,
@@ -164,6 +168,7 @@ var allowed = map[string]map[string]string{
 		"plugin/helmsources/ask.go":               "refuses a request in the clear on the client of a chart registry: it never asks a cluster",
 		"plugin/resource/helm_releases.go":        "leases the generation's streaming client to a change of a release, for as long as the generation lives",
 		"plugin/helmreleases/internal/way/way.go": "hands the leased transport to a plan or to a run, without the login in its configuration, and refuses the writes of a plan",
+		engine + "choices.go":                     engineWhy,
 		engine + "data.go":                        engineWhy,
 		engine + "access.go":                      engineWhy,
 		engine + "affected.go":                    engineWhy,

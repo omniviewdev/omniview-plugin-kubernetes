@@ -17,6 +17,7 @@ import { useRelatedSections } from '../../related/useRelatedSections';
 import type { KindDetail, KindSections, KindSessions, KindRow, KindDefinition } from '../definition';
 import { DELETION_IN_PROGRESS, deletionInProgress, detailDeleteCommand } from '../delete';
 import type { KindFailureKind } from '../state';
+import type { KindStatus } from '../status';
 
 import type { useDetailEditor } from './editor/useDetailEditor';
 import type { KindOverview, ObjectRef } from './overview';
@@ -163,6 +164,10 @@ export function useKindDetailPage(
     [overviewOf, podTemplateOf, record, resolve],
   );
   const age = useAge(overview?.createdAt, compactAge);
+  // An object that is being deleted says so over the state of its overview, with for how long; the clock that keeps that current turns it into a warning.
+  const own = record === undefined ? undefined : (kind.model.row(record) as KindRow & { readonly status?: KindStatus });
+  const leaving = own?.leaving;
+  const goingFor = useAge(leaving, compactAge);
   const status: DetailState = connection.unchosen !== undefined
     ? { kind: 'not-found', title: connection.unchosen, message: 'Nothing was read.' }
     : named
@@ -178,8 +183,9 @@ export function useKindDetailPage(
     () => (template === undefined ? undefined : containersTab({ subject: template, resolve, page: { plugin, connection: selected, kind: kind.kind, namespace, name } })),
     [template, resolve, plugin, selected, kind.kind, namespace, name],
   );
-  // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own; not known (or not yet) is no fact, so a contributor's condition on it never matches.
-  const capabilities = useCapabilities(plugin, selected, placeExtensions !== undefined && status.kind === 'ready');
+  const usedBy = usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace });
+  // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own or whose Used by card names kinds a cluster may not have; not known (or not yet) is no fact, so a contributor's condition on it never matches.
+  const capabilities = useCapabilities(plugin, selected, (placeExtensions !== undefined || usedBy?.byKind === true) && status.kind === 'ready');
   const readableRoute = status.kind === 'ready' && route.page === page && !Object.hasOwn(route.params, 'connection');
   const actionable = readableRoute && !view.refreshing;
   // Sessions and outlets still require the explicit route.
@@ -212,6 +218,7 @@ export function useKindDetailPage(
   const graph = usePageGraph(context, record?.route.connection ?? route.connection);
   const added = (kind.detail.useSections ?? noSections)({
     graph,
+    findings: context.findings,
     pluginID: plugin,
     shown: record,
     record: readable ? view.readableRecord : undefined,
@@ -219,7 +226,10 @@ export function useKindDetailPage(
     resolve,
     onRefresh,
   });
-  const shown = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  const extended = overview !== undefined && added.sections.length > 0 ? { ...overview, sections: [...(overview.sections ?? []), ...added.sections] } : overview;
+  const shown = extended === undefined || leaving === undefined
+    ? extended
+    : { ...extended, state: { word: `Deleting for ${goingFor}`, role: own?.status?.role } };
   // The sheets and dialogs of the page (the command's dialog, the viewer a card opens) are mounted once, in the page's layer.
   const layer = sessions.dialog === undefined && added.layer === undefined ? undefined : createElement(Fragment, null, sessions.dialog, added.layer);
   const ordinary =
@@ -249,7 +259,7 @@ export function useKindDetailPage(
   // The history's tabs, where the window has a history of this connection and the host records the kind: the view's `extraTabs`.
   const withHistory = useHistoryTabs(edited.source, { graph, reference: record?.record.reference, name, kind: kind.kind });
   // The cards that follow the other objects of the connection (Used by), from the same history, and none where the page has no history or the kind has no such card.
-  const withRelated = useRelatedSections(withHistory, { graph, reference: record?.record.reference, usedBy: usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace }), resolve });
+  const withRelated = useRelatedSections(withHistory, { graph, reference: record?.record.reference, usedBy, resolve, catalog: view.catalog, capabilities });
   const displayedDeleteTarget = source.view === undefined ? undefined : deleteTarget;
 
   // The lane is declared from the first render, whatever is not known yet (`connectionFace`): the host reserves it while a plugin loads, and a page that gains it later moves.

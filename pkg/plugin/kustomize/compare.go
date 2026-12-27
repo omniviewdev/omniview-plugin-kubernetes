@@ -20,7 +20,7 @@ const (
 // Changed is an object that differs. A value is there only where manifests tells it.
 type Changed struct {
 	Object
-	// Was is the object before, when it had another name, namespace or version.
+	// Was is the object before, when it had another name, namespace or version, or when more have its name.
 	Was    *Object `json:"was,omitempty"`
 	Fields []any   `json:"fields"`
 	More   int     `json:"more,omitempty"`
@@ -47,6 +47,8 @@ type Change struct {
 	// More counts the objects that the lists leave out, and Same those without a difference.
 	More int `json:"more,omitempty"`
 	Same int `json:"same"`
+	// SamePlaced are those of them that name a namespace.
+	SamePlaced int `json:"samePlaced,omitempty"`
 }
 
 func (c *Change) empty() bool {
@@ -98,16 +100,20 @@ func compare(before, after []built, left *int) Change {
 		last = at
 		a := before[at]
 		if bytes.Equal(a.Raw, b.Raw) {
-			out.Same++
+			if out.Same++; b.Namespace != "" {
+				out.SamePlaced++
+			}
 			continue
 		}
 		c := Changed{Object: b.Object, Renamed: true}
 		if a.id() != b.id() || a.Generated != b.Generated {
 			c.Was, c.Renamed = &a.Object, false
+		} else if a.At+b.At != 0 {
+			c.Was = &a.Object
 		}
 		fields := manifests.NewFieldList(maxObjectFields, left)
 		if was, is := []manifests.Entry{a.entry()}, []manifests.Entry{b.entry()}; !reflect.DeepEqual(a.Fields, b.Fields) {
-			manifests.Masker{}.Compare(&fields, b.id(), was, is)
+			masker.Compare(&fields, b.id(), was, is)
 			c.Renamed = false
 		}
 		c.Fields, c.More = fields.List(), fields.More

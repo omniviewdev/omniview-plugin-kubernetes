@@ -293,6 +293,39 @@ func TestStrategiesOfValues(t *testing.T) {
 	expect(t, l.Operations.plans[len(l.Operations.plans)-1].next.release.Config, map[string]any{})
 }
 
+// An empty value is null. What comes in its place hangs on what the release had, and on what is done with that.
+func TestAnEmptyValueIsSaidWithWhatComesInItsPlace(t *testing.T) {
+	const known, blank, unnamed = "password: changeme\n", "password: ''\n", ""
+	for _, c := range []struct{ defaults, strategy, values, want string }{
+		{known, ResetThenReuse, "password:", "password chart"}, // The release has one.
+		{known, ResetThenReuse, "color:", "color nothing"},     // The release has none, so the default goes.
+		{known, Reset, "password:", "password nothing"},
+		{known, Reuse, "password:", "password former"},
+		{blank, ResetThenReuse, "password:", "password nothing"},
+		{blank, Reset, "password:", "password nothing"},
+		{blank, Reuse, "password:", "password former"},
+		{unnamed, ResetThenReuse, "password:", "password nothing"},
+		{unnamed, Reuse, "password:", "password former"},
+		{known, ResetThenReuse, "blank:", ""},
+		{known, ResetThenReuse, "password: ''", ""},
+	} {
+		l := newUpgradeLab(t, map[string]string{"web/values.yaml": "color: green\nblank: ''\n" + c.defaults, "web/templates/config.yaml": configMap("web", "{{ .Values.color }}")})
+		o := upgradeOptions()
+		o.Strategy = c.strategy
+		plan := l.plans(o, ofRepository(c.values))
+		var got string
+		for _, it := range plan["values"].(map[string]any)["issues"].([]any) {
+			if issue := it.(map[string]any); issue["id"] == "empty" {
+				got += issue["path"].(string) + " " + issue["becomes"].(string)
+			}
+		}
+		expect(t, []any{c, got, slices.Contains(warned(plan), "valuesEmpty")}, []any{c, c.want, c.want != ""})
+		if strings.Contains(printed(plan), "changeme") {
+			t.Error("the plan tells a default")
+		}
+	}
+}
+
 func TestValuesAreNamedAndNeverTold(t *testing.T) {
 	inProcesses(t) // What Helm prints goes with the process.
 	l := newUpgradeLab(t, map[string]string{
@@ -328,6 +361,10 @@ func TestAPlanThatCannotBeMade(t *testing.T) {
 		check string
 		says  string
 	}{
+		"indent":       {text: " color: red\n# more\n\nsize: canary\nlast: 1\n", check: "values", says: "Helm reads nothing from line 4 on. Those values would be lost."},
+		"ended":        {text: "color: red\n...\n# more\nsize: canary\n", check: "values", says: "Helm reads nothing from line 4 on."},
+		"flow":         {text: "{color: red}\n\nsize: canary\n", check: "values", says: "Helm reads nothing from line 3 on."},
+		"indent once":  {text: "\n  color: red\n size: canary\n", check: "values", says: "Helm reads nothing from line 3 on"},
 		"yaml":         {text: "a: b\nc: canary: x\n", check: "values", says: "The values are no valid YAML: look at line 2."},
 		"schema":       {files: map[string]string{"web/values.schema.json": `{"properties":{"color":{"type":"integer"}},"required":["needed"]}`}, text: "color: canary", check: "values", says: "The schema of the chart refuses the values."},
 		"template":     {files: map[string]string{"web/templates/x.yaml": "\n{{ fail .Values.password }}"}, check: "render", says: "The chart refuses these values at web/templates/x.yaml:2:3."},
@@ -352,6 +389,15 @@ func TestAPlanThatCannotBeMade(t *testing.T) {
 			expect(t, l.wrote(), []string(nil))
 			expect(t, len(l.Operations.plans), 0)
 		})
+	}
+}
+
+// Helm takes the values of all documents that begin with `---`.
+func TestValuesOfMoreThanOneDocumentAreTaken(t *testing.T) {
+	for _, text := range []string{"---\ncolor: red\n", "color: red\n---\n", "color: red\n...\n# the end\n", "color: red\n---\nsize: 1\n", "color: red\n...\n---\nsize: 1\n"} {
+		l := newUpgradeLab(t, nil)
+		plan := l.plans(upgradeOptions(), ofRepository(text))
+		expect(t, []any{text, plan["ready"], stateOf(plan, "values")}, []any{text, true, pass})
 	}
 }
 

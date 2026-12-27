@@ -7,6 +7,7 @@ import type { Params } from '../views/facts';
 import { Age, When } from '../views/parts';
 import styles from '../views/views.module.css';
 import { amount, plural, statusProps } from '../views/words';
+import { countWord } from '../grasp';
 
 import { causeFace, faceOf, isFixed, kindWord, loginWord, marksOf, seen, SOURCES_PAGE, stateRank, takesLogin, type Progress, type Source } from './facts';
 
@@ -129,7 +130,7 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
       {progress && <Text tone="muted">{`${amount(ended)} of ${amount(progress.total)}${failed ? ` · ${amount(failed)} failed` : ''}`}</Text>}
       {act.stop && <Button size="compact" icon="square" onClick={act.stop}>Stop</Button>}
     </Stack>}>
-      <Totals total={empty.kind === 'loading' && !rows.length ? 'Loading…' : plural(rows.length, 'source')} items={totals} />
+      <Totals total={countWord(complete ? 'known' : empty.kind === 'loading' ? 'reading' : 'unread', rows.length, 'source')} items={totals} />
     </WorkspaceToolbar>
     <Collection label="Chart sources" noun="source" plural="sources" searchLabel="Search sources by name or address" params={params} setParams={act.setParams} complete={complete}
       rows={sorted} facets={facets} pinned={pinned} text={textIn} yields={['marks', 'login', 'fetched', 'charts', 'address', 'kind']} empty={empty} status="" holding={{ scope: place }}

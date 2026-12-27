@@ -74,10 +74,14 @@ export function useKeptLogs(plugin: string, record: Subject | undefined, run: st
 
 // What was sent, by what it is about. It outlives the page: a person can leave while the question is open, and the call goes on.
 const sent = new Map<string, Sent>();
+/** How many that are over stay. One that waits for its answer always does, so that nothing is sent twice. */
+const MOST_OVER = 50;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 function tell(about: string, state: Sent) {
+  sent.delete(about);
   sent.set(about, state);
+  for (const [oldest] of [...sent].filter(([, { state: at }]) => at === 'over').slice(0, -MOST_OVER)) sent.delete(oldest);
   for (const listener of listeners) listener();
 }
 /** What came of a call about this. */

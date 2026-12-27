@@ -1,0 +1,113 @@
+{
+ "source": "kube-apiserver v1.34.1 (envtest), GET /apis/certificates.k8s.io/v1/certificatesigningrequests?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed.",
+ "captures": [
+  {
+   "label": "one read of an apiserver that holds a pending and an approved request",
+   "serverDate": "Sat, 26 Dec 2026 15:14:22 GMT",
+   "columns": [
+    "Name",
+    "Age",
+    "SignerName",
+    "Requestor",
+    "RequestedDuration",
+    "Condition"
+   ],
+   "priorities": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "rows": [
+    {
+     "cells": [
+      "ci-runner",
+      "8s",
+      "kubernetes.io/kube-apiserver-client",
+      "admin",
+      "<none>",
+      "Approved"
+     ],
+     "object": {
+      "kind": "CertificateSigningRequest",
+      "apiVersion": "certificates.k8s.io/v1",
+      "metadata": {
+       "name": "ci-runner",
+       "uid": "18ece99b-1c19-4756-948c-76e4a84c0fb0",
+       "resourceVersion": "212",
+       "creationTimestamp": "2026-12-26T15:14:14Z",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"certificates.k8s.io/v1\",\"kind\":\"CertificateSigningRequest\",\"metadata\":{\"annotations\":{},\"name\":\"ci-runner\"},\"spec\":{\"request\":\"LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQ1l6Q0NBVXNDQVFBd0hqRU5NQXNHQTFVRUF3d0VhbUZ1WlRFTk1Bc0dBMVVFQ2d3RWMyaHZjRENDQVNJdwpEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBS1B1MHE0Vm03ODl3TGwzUGphS0NoS2NjTEhyCjZCMmpRWGZmbCtQM2dqUXc2ZTcxeGM3bVJOVUxEd25QdFhJQ2d4RDExaDhiOXhPMGxobTdIdXQwbVhTNU43bk4KMFFYVVdBTHFHMDE3bDNRckV3OFRscWtZMzhQdmJNblVlTlJyRGZnVm51eVJkRUtGcndBaE1tTnZ1WG9kVDlybwppVzBaZ01jMmc3Vjhxd3BOK1RLNU5JWWFQREs1bmlWcklYd1Q5ejlOK3hxY0p5UjJlQWpJRDhzSUlHNXYrSWViClhUaG9yWDdkc2NDdnZTN2VvU291dkcwcEFqTVRPZFJ2VXJQTUZ2QmRYRzk2TlJldTJSTTZTeEhXb1UyY0lQNlkKNXBoTUtReUJvQTBGUXFaMTJ3NkUxUk8wUnBqb04wVFcxaTJzeUpFRkpHUlZwYnBqTDNpTjNhMTJseXNDQXdFQQpBYUFBTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFDRlVENFA0ek9CT0o1NjdhYjNQKzFndU1LSkFuQkl1NkxrCkJuazRpc3lubUpPWGVsSFhDOUVsa3hkR1g2S1ViWmV5anB1V1Bnc1Fkd1VJRmJ2d1JOV1NjYUJRY2dZdGVmZlMKSllwZGJxTHNQc0xZSkFadThxeGtPeEc0TUsrNjVjZE1MQVpWYnZ4NFBvaG5SUlVla2pnTlFvbWFITFc2ZWQ3ZApVREpGNGY5SXNzNjZSTTVkL0puTWRPSXN5aWdpSjA0aEF5Unc3Y1lYaEtJT3licE5qY2JmOUtpUXo0RGl1STl3Cm9kMHdZWk1uSGxwRzdXWTV6eUdPVy9yK2JXb0xTajVwdkViU0tER1ZtQ3loc1EvSVNkNkxVUWUwTzNkc01LSlYKZ2VKODEyOVd6Y2dOdmR0c3NTd0Q3Vkc2UFN6dkg1WkdBOVBFZnQxU0Y0NFJnT1J6cEhqRwotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K\",\"signerName\":\"kubernetes.io/kube-apiserver-client\",\"usages\":[\"client auth\"]}}\n"
+       }
+      },
+      "spec": {
+       "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQ1l6Q0NBVXNDQVFBd0hqRU5NQXNHQTFVRUF3d0VhbUZ1WlRFTk1Bc0dBMVVFQ2d3RWMyaHZjRENDQVNJdwpEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBS1B1MHE0Vm03ODl3TGwzUGphS0NoS2NjTEhyCjZCMmpRWGZmbCtQM2dqUXc2ZTcxeGM3bVJOVUxEd25QdFhJQ2d4RDExaDhiOXhPMGxobTdIdXQwbVhTNU43bk4KMFFYVVdBTHFHMDE3bDNRckV3OFRscWtZMzhQdmJNblVlTlJyRGZnVm51eVJkRUtGcndBaE1tTnZ1WG9kVDlybwppVzBaZ01jMmc3Vjhxd3BOK1RLNU5JWWFQREs1bmlWcklYd1Q5ejlOK3hxY0p5UjJlQWpJRDhzSUlHNXYrSWViClhUaG9yWDdkc2NDdnZTN2VvU291dkcwcEFqTVRPZFJ2VXJQTUZ2QmRYRzk2TlJldTJSTTZTeEhXb1UyY0lQNlkKNXBoTUtReUJvQTBGUXFaMTJ3NkUxUk8wUnBqb04wVFcxaTJzeUpFRkpHUlZwYnBqTDNpTjNhMTJseXNDQXdFQQpBYUFBTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFDRlVENFA0ek9CT0o1NjdhYjNQKzFndU1LSkFuQkl1NkxrCkJuazRpc3lubUpPWGVsSFhDOUVsa3hkR1g2S1ViWmV5anB1V1Bnc1Fkd1VJRmJ2d1JOV1NjYUJRY2dZdGVmZlMKSllwZGJxTHNQc0xZSkFadThxeGtPeEc0TUsrNjVjZE1MQVpWYnZ4NFBvaG5SUlVla2pnTlFvbWFITFc2ZWQ3ZApVREpGNGY5SXNzNjZSTTVkL0puTWRPSXN5aWdpSjA0aEF5Unc3Y1lYaEtJT3licE5qY2JmOUtpUXo0RGl1STl3Cm9kMHdZWk1uSGxwRzdXWTV6eUdPVy9yK2JXb0xTajVwdkViU0tER1ZtQ3loc1EvSVNkNkxVUWUwTzNkc01LSlYKZ2VKODEyOVd6Y2dOdmR0c3NTd0Q3Vkc2UFN6dkg1WkdBOVBFZnQxU0Y0NFJnT1J6cEhqRwotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K",
+       "signerName": "kubernetes.io/kube-apiserver-client",
+       "usages": [
+        "client auth"
+       ],
+       "username": "admin",
+       "uid": "u1",
+       "groups": [
+        "system:masters",
+        "system:authenticated"
+       ]
+      },
+      "status": {
+       "conditions": [
+        {
+         "type": "Approved",
+         "status": "True",
+         "reason": "KubectlApprove",
+         "message": "This CSR was approved by kubectl certificate approve.",
+         "lastUpdateTime": "2026-12-26T15:14:16Z",
+         "lastTransitionTime": "2026-12-26T15:14:16Z"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "cells": [
+      "jane-dev",
+      "8s",
+      "kubernetes.io/kube-apiserver-client",
+      "admin",
+      "24h",
+      "Pending"
+     ],
+     "object": {
+      "kind": "CertificateSigningRequest",
+      "apiVersion": "certificates.k8s.io/v1",
+      "metadata": {
+       "name": "jane-dev",
+       "uid": "06f9da53-69d4-494c-8f2b-c7c14e320379",
+       "resourceVersion": "206",
+       "creationTimestamp": "2026-12-26T15:14:14Z",
+       "annotations": {
+        "kubectl.kubernetes.io/last-applied-configuration": "{\"apiVersion\":\"certificates.k8s.io/v1\",\"kind\":\"CertificateSigningRequest\",\"metadata\":{\"annotations\":{},\"name\":\"jane-dev\"},\"spec\":{\"expirationSeconds\":86400,\"request\":\"LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQ1l6Q0NBVXNDQVFBd0hqRU5NQXNHQTFVRUF3d0VhbUZ1WlRFTk1Bc0dBMVVFQ2d3RWMyaHZjRENDQVNJdwpEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBS1B1MHE0Vm03ODl3TGwzUGphS0NoS2NjTEhyCjZCMmpRWGZmbCtQM2dqUXc2ZTcxeGM3bVJOVUxEd25QdFhJQ2d4RDExaDhiOXhPMGxobTdIdXQwbVhTNU43bk4KMFFYVVdBTHFHMDE3bDNRckV3OFRscWtZMzhQdmJNblVlTlJyRGZnVm51eVJkRUtGcndBaE1tTnZ1WG9kVDlybwppVzBaZ01jMmc3Vjhxd3BOK1RLNU5JWWFQREs1bmlWcklYd1Q5ejlOK3hxY0p5UjJlQWpJRDhzSUlHNXYrSWViClhUaG9yWDdkc2NDdnZTN2VvU291dkcwcEFqTVRPZFJ2VXJQTUZ2QmRYRzk2TlJldTJSTTZTeEhXb1UyY0lQNlkKNXBoTUtReUJvQTBGUXFaMTJ3NkUxUk8wUnBqb04wVFcxaTJzeUpFRkpHUlZwYnBqTDNpTjNhMTJseXNDQXdFQQpBYUFBTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFDRlVENFA0ek9CT0o1NjdhYjNQKzFndU1LSkFuQkl1NkxrCkJuazRpc3lubUpPWGVsSFhDOUVsa3hkR1g2S1ViWmV5anB1V1Bnc1Fkd1VJRmJ2d1JOV1NjYUJRY2dZdGVmZlMKSllwZGJxTHNQc0xZSkFadThxeGtPeEc0TUsrNjVjZE1MQVpWYnZ4NFBvaG5SUlVla2pnTlFvbWFITFc2ZWQ3ZApVREpGNGY5SXNzNjZSTTVkL0puTWRPSXN5aWdpSjA0aEF5Unc3Y1lYaEtJT3licE5qY2JmOUtpUXo0RGl1STl3Cm9kMHdZWk1uSGxwRzdXWTV6eUdPVy9yK2JXb0xTajVwdkViU0tER1ZtQ3loc1EvSVNkNkxVUWUwTzNkc01LSlYKZ2VKODEyOVd6Y2dOdmR0c3NTd0Q3Vkc2UFN6dkg1WkdBOVBFZnQxU0Y0NFJnT1J6cEhqRwotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K\",\"signerName\":\"kubernetes.io/kube-apiserver-client\",\"usages\":[\"client auth\"]}}\n"
+       }
+      },
+      "spec": {
+       "request": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0KTUlJQ1l6Q0NBVXNDQVFBd0hqRU5NQXNHQTFVRUF3d0VhbUZ1WlRFTk1Bc0dBMVVFQ2d3RWMyaHZjRENDQVNJdwpEUVlKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBS1B1MHE0Vm03ODl3TGwzUGphS0NoS2NjTEhyCjZCMmpRWGZmbCtQM2dqUXc2ZTcxeGM3bVJOVUxEd25QdFhJQ2d4RDExaDhiOXhPMGxobTdIdXQwbVhTNU43bk4KMFFYVVdBTHFHMDE3bDNRckV3OFRscWtZMzhQdmJNblVlTlJyRGZnVm51eVJkRUtGcndBaE1tTnZ1WG9kVDlybwppVzBaZ01jMmc3Vjhxd3BOK1RLNU5JWWFQREs1bmlWcklYd1Q5ejlOK3hxY0p5UjJlQWpJRDhzSUlHNXYrSWViClhUaG9yWDdkc2NDdnZTN2VvU291dkcwcEFqTVRPZFJ2VXJQTUZ2QmRYRzk2TlJldTJSTTZTeEhXb1UyY0lQNlkKNXBoTUtReUJvQTBGUXFaMTJ3NkUxUk8wUnBqb04wVFcxaTJzeUpFRkpHUlZwYnBqTDNpTjNhMTJseXNDQXdFQQpBYUFBTUEwR0NTcUdTSWIzRFFFQkN3VUFBNElCQVFDRlVENFA0ek9CT0o1NjdhYjNQKzFndU1LSkFuQkl1NkxrCkJuazRpc3lubUpPWGVsSFhDOUVsa3hkR1g2S1ViWmV5anB1V1Bnc1Fkd1VJRmJ2d1JOV1NjYUJRY2dZdGVmZlMKSllwZGJxTHNQc0xZSkFadThxeGtPeEc0TUsrNjVjZE1MQVpWYnZ4NFBvaG5SUlVla2pnTlFvbWFITFc2ZWQ3ZApVREpGNGY5SXNzNjZSTTVkL0puTWRPSXN5aWdpSjA0aEF5Unc3Y1lYaEtJT3licE5qY2JmOUtpUXo0RGl1STl3Cm9kMHdZWk1uSGxwRzdXWTV6eUdPVy9yK2JXb0xTajVwdkViU0tER1ZtQ3loc1EvSVNkNkxVUWUwTzNkc01LSlYKZ2VKODEyOVd6Y2dOdmR0c3NTd0Q3Vkc2UFN6dkg1WkdBOVBFZnQxU0Y0NFJnT1J6cEhqRwotLS0tLUVORCBDRVJUSUZJQ0FURSBSRVFVRVNULS0tLS0K",
+       "signerName": "kubernetes.io/kube-apiserver-client",
+       "expirationSeconds": 86400,
+       "usages": [
+        "client auth"
+       ],
+       "username": "admin",
+       "uid": "u1",
+       "groups": [
+        "system:masters",
+        "system:authenticated"
+       ]
+      },
+      "status": {}
+     }
+    }
+   ]
+  }
+ ]
+}

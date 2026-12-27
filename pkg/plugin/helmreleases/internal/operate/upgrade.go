@@ -36,6 +36,8 @@ type Upgrade struct {
 	Source Source
 	// Values is the text that was typed.
 	Values string
+	// Emptied are the places of a copy that a person left empty, and where the first release has a value.
+	Emptied [][]string
 }
 
 // upgrade is what only the planning of an upgrade has.
@@ -126,7 +128,7 @@ func (w *work) compose() error {
 		return err
 	}
 	do := &task{
-		Package: data, Source: u.Source, Values: u.Values, Strategy: w.Strategy, Caps: u.caps,
+		Package: data, Source: u.Source, Values: u.Values, Emptied: u.Emptied, Strategy: w.Strategy, Caps: u.caps,
 		Name: w.key.Name, Namespace: w.key.Namespace, Next: w.headMark.revision + 1,
 	}
 	if w.op == installs {

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { oldestRead } from './live';
 import { runOf } from './operations';
 import { OLD_AFTER } from './record';
-import { follows, inNamespaces, once, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
+import { follows, inNamespaces, once, oneIn, openingOf, RELEASE_VISUAL, releasesOf, type ReleaseBinding } from './releases';
 import { isBroken, readingOf, type Snapshot } from './snapshot';
 import { denied, known, unknown, type Asked, type Connection, type Known, type ReleaseRow, valueOf } from './views/facts';
 
@@ -12,12 +12,37 @@ const empty: readonly ReleaseRow[] = [];
 
 const storedElsewhere = 'Not supported: HELM_DRIVER=sql';
 
-const withdrawn = ({ phase }: DataState): boolean => phase === 'denied' || phase === 'not-found' || phase === 'replaced';
+const LOGIN_EXPIRED = 'Login expired';
+/** The cluster refused the login itself. No other right and no narrower read helps. */
+const isExpired = ({ phase, error }: DataState): boolean => phase === 'denied' && error?.code === 'UNAUTHORIZED';
+/** The person may not know it any more, or it was of something else. */
+export const withdrawn = ({ phase }: DataState): boolean => phase === 'denied' || phase === 'not-found' || phase === 'replaced';
+
+const NOT_RESPONDING = 'Not responding', NOT_RUNNING = 'Plugin not running';
+const faults: ReadonlyMap<string, string> = new Map([
+  ['UNAVAILABLE', NOT_RESPONDING], ['TIMEOUT', NOT_RESPONDING], ['CONNECTION_ERROR', NOT_RESPONDING], ['OWNER_UNAVAILABLE', NOT_RUNNING],
+  ['CERTIFICATE_ERROR', 'Certificate problem'], ['CONNECTION_NOT_STARTED', 'Not connected'], ['UNSUPPORTED', 'Not supported'],
+]);
+/** Why nobody vouches for what a read holds, in a word or two. Undefined: nothing is wrong, or it is a right that is missing. */
+export function faultOf(state: DataState): string | undefined {
+  if (isExpired(state)) return LOGIN_EXPIRED;
+  if (state.phase !== 'failed' && state.phase !== 'unavailable') return undefined;
+  return faults.get(state.error?.code ?? '') ?? 'Read failed';
+}
+/** The same as a sentence about `what`. The runtime has one for each reason that it knows, and one that names neither what nor why. */
+function whyOf(state: DataState, what: string): string {
+  const fault = faultOf(state);
+  if (fault === NOT_RESPONDING) return 'Cluster not responding';
+  if (fault === NOT_RUNNING) return fault;
+  const told = detailStateOf(state), message = 'message' in told ? told.message?.replace(/\.$/, '') : undefined;
+  return !message || message === 'This data could not be read' ? `${what} could not be read` : message;
+}
 
 // `rows` is what the host last answered, or undefined when it does not verify. Rows stay
 // on screen while the host reads again or after a read fails, and never after a denial.
 export function snapshotOf(state: DataState, rows: readonly ReleaseRow[] | undefined, needs: string, problem?: string): Snapshot {
   const held = { rows: rows && !withdrawn(state) ? rows : empty, complete: false, partial: false, silent: false };
+  if (problem === LOGIN_EXPIRED || (!problem && isExpired(state))) return { ...held, state: { kind: 'failed', message: LOGIN_EXPIRED, login: true } };
   if (problem || (state.phase === 'ready' && !rows)) {
     return { ...held, state: { kind: 'failed', message: problem ?? 'Could not be verified' } };
   }
@@ -32,8 +57,7 @@ export function snapshotOf(state: DataState, rows: readonly ReleaseRow[] | undef
     default: {
       // The host keeps the code of a failure and not its text. A list of releases has one reason for this code.
       if (state.error?.code === 'UNSUPPORTED') return { ...held, state: { kind: 'failed', message: storedElsewhere } };
-      const told = detailStateOf(state);
-      return { ...held, state: { kind: 'failed', message: ('message' in told && told.message) || 'Could not be read' } };
+      return { ...held, state: { kind: 'failed', message: whyOf(state, 'The releases') } };
     }
   }
 }
@@ -87,7 +111,7 @@ function useAnswer(binding: ReleaseBinding | undefined, fields: BindingProjectio
   const held = generation > 0 && !gone && (lost?.key !== key || generation > lost.generation);
   const answer = held ? data : undefined;
   if (gone ? last : binding && answer && state.phase === 'ready' && (last?.data !== answer || last.key !== key)) setLast(gone ? undefined : { key, data: answer! });
-  const waits = reach === 'away' || state.phase === 'loading' || state.phase === 'idle';
+  const waits = reach === 'away' || state.phase === 'loading' || state.phase === 'idle' || state.phase === 'failed' || state.phase === 'unavailable';
   return { records: waits && !answer?.length && !gone && last?.key === key ? last.data : answer, state, refresh };
 }
 
@@ -115,14 +139,14 @@ const placesOf = (binding: ReleaseBinding | undefined): string => {
 /** The first of these reads that is not refused. A read that follows is refused as a whole where only the watch is, so the same one is asked for once before a narrower one. */
 export function useAllowed(wide: ReleaseBinding | undefined, instead: readonly string[], fields: BindingProjection | undefined, reach: Reach) {
   const first = useAnswer(wide, fields, reach);
-  const refused = first.state.phase === 'denied';
+  const refused = first.state.phase === 'denied' && !isExpired(first.state);
   const again = useMemo(() => wide && refused && follows(wide) ? once(wide) : undefined, [wide, refused]);
   const second = useAnswer(again, fields, reach);
-  const none = refused && (!again || second.state.phase === 'denied');
+  const none = refused && (!again || (second.state.phase === 'denied' && !isExpired(second.state)));
   const narrow = none && wide?.scope[0].match === 'any' && instead.length ? instead : undefined;
   const own = useMemo(() => wide && narrow ? inNamespaces(wide, narrow) : undefined, [wide, narrow]);
   const third = useAnswer(own, fields, reach);
-  const ownRefused = third.state.phase === 'denied';
+  const ownRefused = third.state.phase === 'denied' && !isExpired(third.state);
   const ownAgain = useMemo(() => own && ownRefused && follows(own) ? once(own) : undefined, [own, ownRefused]);
   const fourth = useAnswer(ownAgain, fields, reach);
   return ownAgain ? { ...fourth, binding: ownAgain, narrow } : own ? { ...third, binding: own, narrow } : again ? { ...second, binding: again, narrow } : { ...first, binding: wide, narrow };
@@ -144,6 +168,13 @@ function useLost(broken: boolean, answered: boolean, key: string): string | unde
   const [lost, setLost] = useState<{ readonly key: string; readonly since: string }>();
   if (broken ? lost?.key !== key : sound && lost) setLost(broken ? { key, since: moment() } : undefined);
   return lost?.key === key && !sound ? lost.since : undefined;
+}
+
+/** When the host stopped following what it followed until then. Undefined while it does, and where it never did. */
+function useLeft(live: boolean, key: string): string | undefined {
+  const [seen, see] = useState<{ readonly key: string; readonly until?: string }>(), own = seen?.key === key ? seen : undefined;
+  if (live ? !own || own.until !== undefined : own && own.until === undefined) see(live ? { key } : { key, until: moment() });
+  return live ? undefined : own?.until;
 }
 
 /** The connection that a page reads: its key, and its name for a person. `home`: the namespace of its context. */
@@ -176,13 +207,14 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   // It is followed again. Whether it is whole comes with the next read of all of it.
   useEffect(() => { if (awake) void refreshView().catch(() => undefined); }, [awake, refreshView]);
 
-  // The binding and readiness share a check. Rechecking a disconnected route does
-  // not start it again.
-  const { refresh, asking, failed } = useRefresh(readiness.phase === 'connected' ? refreshView : readiness.retry);
+  // A check of a connection that is not there starts nothing, and a person who asks again wants it there.
+  const { connect } = readiness, expired = phase === 'unauthorized' || isExpired(state), start = useCallback(async () => { await connect(); await refreshView(); }, [connect, refreshView]);
+  const { refresh, asking, failed } = useRefresh(expired || phase !== 'connected' ? start : refreshView);
   let problem: string | undefined;
   if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';
   else if (reach === 'away' && phase === 'disconnected') problem = 'Disconnected';
-  else if (reach !== 'there') problem = 'Connection unavailable';
+  else if (expired) problem = LOGIN_EXPIRED;
+  else if (reach !== 'there') problem = readiness.message || 'Connection unavailable';
   else if (failed) problem = 'Refresh failed';
 
   const needs = `list secrets in ${placesOf(wide)}`;
@@ -192,8 +224,10 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   const now = useNow(newest);
   // The clock of the page can be behind the answer that just came, and behind the moment that the source was lost.
   const latest = [now, lost ?? '', state.asOf ? new Date(state.asOf).toISOString() : ''].sort().at(-1)!;
-  const at = state.asOf ? new Date(state.asOf).toISOString() : latest;
   const live = state.phase === 'ready' && state.freshness === 'live' && !!binding && follows(binding);
+  // What was followed until a moment ago is known up to then, and not only up to the read that began it.
+  const left = useLeft(live, JSON.stringify(binding) ?? '');
+  const at = state.asOf ? [new Date(state.asOf).toISOString(), left ?? ''].sort().at(-1)! : latest;
   const watch = binding && wide && follows(wide) && !follows(binding) ? `watch secrets in ${placesOf(binding)}` : undefined;
   const reading = useMemo(() => readingOf(snapshot, { now: latest, at, lost, live, needs: watch }), [snapshot, latest, at, lost, live, watch]);
   const id = connection ?? '';
@@ -203,6 +237,15 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
     refresh: binding ? refresh : undefined,
     refreshing: asking || (snapshot.rows.length > 0 && state.phase === 'loading'),
   };
+}
+
+/** Has a health that was refused asked for again: when the list is opened, and at a press. The backend knows by a read of one such release that somebody looks. Undefined: nothing is refused. */
+export function useRefused(binding: ReleaseBinding | undefined, rows: readonly ReleaseRow[]): (() => void) | undefined {
+  const refused = rows.find(row => row.refused || row.health.state === 'denied'), key = JSON.stringify(binding) ?? '';
+  const [asked, ask] = useState<{ readonly key: string; readonly of: ReleaseBinding }>();
+  if (binding && refused && asked?.key !== key) ask({ key, of: once(oneIn(binding, refused)) });
+  const { refresh } = useBinding(asked?.key === key ? asked.of : undefined);
+  return refused && (() => { void refresh().catch(() => undefined); });
 }
 
 /** One press of Refresh: whether it is on its way, and whether the host refused it. */
@@ -248,14 +291,16 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
     const at = oldestRead(records?.[0]?.record.body);
     setDoubted(at !== undefined && Date.now() - Date.parse(at) >= RECENT);
   }, [wanted, rows, records, key]);
-  const { refresh: revive, state: revival } = useAnswer(useMemo(() => (reviving || doubted) && binding ? once(binding) : undefined, [reviving, doubted, binding]), undefined, reach);
+  useBinding(useMemo(() => doubted && binding ? openingOf(binding) : undefined, [doubted, binding]));
+  const [pressed, setPressed] = useState(false);
+  const { refresh: revive, state: revival } = useAnswer(useMemo(() => (reviving || pressed) && binding ? once(binding) : undefined, [reviving, pressed, binding]), undefined, reach);
   const resting = lapsed && (quiet !== undefined || !(awake || (reviving && revival.phase === 'ready')));
   const broken = failed || reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (wanted && state.phase === 'ready' && (state.freshness === 'stale' || resting));
   const lost = useLost(broken, state.phase === 'ready', key);
   const answer = useMemo((): Known<unknown> => {
-    const told = detailStateOf(state);
-    const why = ('message' in told && told.message ? told.message : 'The live state could not be read').replace(/\.$/, '');
+    const why = whyOf(state, 'The live state');
     if (rows?.length) { const { body } = records![0].record; return broken || lost ? { state: 'stale', value: body, since: lost ?? '' } : known(body); }
+    if (isExpired(state)) return { ...unknown('The cluster did not accept the login'), word: LOGIN_EXPIRED };
     if (state.phase === 'denied') return denied('read access to the objects of the release');
     return broken ? unknown(why) : { ...unknown('The state of the workloads is not read yet'), word: 'Loading' };
   }, [rows, records, state, broken, lost]);
@@ -276,26 +321,26 @@ export function useLive(binding: ReleaseBinding | undefined, reach: Reach) {
     document.addEventListener('visibilitychange', look);
     return () => { window.removeEventListener('focus', look); document.removeEventListener('visibilitychange', look); };
   }, [old, asOf, refresh]);
-  return { answer, followed: wanted && live && !resting, refresh, refreshing: asking || (rows !== undefined && rows.length > 0 && state.phase === 'loading') };
+  // What is followed comes by itself. A right that was refused does not, so a press asks for that.
+  const lookAgain = useCallback(() => { setPressed(true); void revive().catch(() => undefined); }, [revive]), followed = wanted && live && !resting;
+  return { answer, followed, refresh: followed ? lookAgain : refresh, refreshing: asking || (rows !== undefined && rows.length > 0 && state.phase === 'loading') };
 }
 
 /** One question that a person asked. `read` finds the answer, and says when it is about something else. */
 export const useAsked = <T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): Asked<T> => useAskedAgain(binding, needs, read).answer;
 /** The same, for an answer that can be another one a moment later. */
-export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown) => Known<T> | undefined): { readonly answer: Asked<T>; readonly again: () => void } {
+export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string, read: (body: unknown, at?: string) => Known<T> | undefined): { readonly answer: Asked<T>; readonly again: () => void } {
   const { data, state, refresh } = useBinding(binding);
   const again = useCallback(() => { void refresh().catch(() => undefined); }, [refresh]);
   const answer = useMemo((): Asked<T> => {
     switch (state.phase) {
       case 'idle': case 'loading': return { state: 'reading' };
-      case 'ready': return data === undefined ? { state: 'reading' } : read(valueToJSON(data)) ?? unknown('The answer could not be verified');
-      case 'denied': return denied(needs);
+      case 'ready': return data === undefined ? { state: 'reading' } : read(valueToJSON(data), state.asOf ? new Date(state.asOf).toISOString() : undefined) ?? unknown('The answer could not be verified');
+      case 'denied': return isExpired(state) ? unknown(LOGIN_EXPIRED) : denied(needs);
       case 'not-found': return { state: 'absent', reason: 'Helm no longer stores it' };
       default: {
         const { code } = state.error ?? {};
-        const told = detailStateOf(state);
-        return unknown(code === 'UNSUPPORTED' ? 'The stored record cannot be read' : code === 'RESOURCE_LIMIT' ? 'The stored record is too large to look into'
-          : ('message' in told && told.message ? told.message : 'It could not be read').replace(/\.$/, ''));
+        return unknown(code === 'UNSUPPORTED' ? 'The stored record cannot be read' : code === 'RESOURCE_LIMIT' ? 'The stored record is too large to look into' : whyOf(state, 'The stored record'));
       }
     }
   }, [data, state, needs, read]);
@@ -315,10 +360,10 @@ export function useRun(binding: ReleaseBinding | undefined, reach: Reach) {
   const broken = reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (state.phase === 'ready' && (state.freshness === 'stale' || (record !== undefined && !read)));
   const since = useLost(broken, state.phase === 'ready', JSON.stringify(binding) ?? '');
   const reading = useMemo((): RunReading => {
+    if (isExpired(state)) return { state: 'lost', since, reason: LOGIN_EXPIRED };
     if (state.phase === 'denied') return { state: 'denied' };
     if (broken || since) {
-      const told = detailStateOf(state);
-      return { state: 'lost', since, reason: reach !== 'there' ? 'The connection is not open' : record && !read ? 'The answer about the run could not be verified' : 'message' in told && told.message ? told.message.replace(/\.$/, '') : 'The run is not followed now' };
+      return { state: 'lost', since, reason: reach !== 'there' ? 'The connection is not open' : record && !read ? 'The answer about the run could not be verified' : faultOf(state) ? whyOf(state, 'The run') : 'The run is not followed now' };
     }
     return { state: state.phase !== 'ready' && !read ? 'reading' : read ? 'live' : 'none' };
   }, [state, broken, since, reach, record, read]);

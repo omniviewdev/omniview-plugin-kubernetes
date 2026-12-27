@@ -47,15 +47,18 @@ const POD_MOCK_LABELS: Readonly<Record<string, string>> = {
   QoS: 'QoS class',
 };
 
+/** The mock names this kind in its sidebar and defines no list for it. */
+const UNDEFINED_IN_MOCK = 'k8s:certificates.k8s.io/certificatesigningrequests';
+
 describe('every kind sorts as the mock says', () => {
-  it('lists the 44 kinds the plugin has, and the mock has each of them', () => {
-    expect(KINDS).toHaveLength(44);
+  it('lists the 45 kinds the plugin has, and the mock defines each of them but one', () => {
+    expect(KINDS).toHaveLength(45);
     expect(
       KINDS.filter((kind) => mocked(kind.type) === undefined).map((kind) => kind.type),
-    ).toEqual([]);
+    ).toEqual([UNDEFINED_IN_MOCK]);
   });
 
-  describe.each(KINDS.map((kind) => [kind.kind, kind] as const))('%s', (_name, kind) => {
+  describe.each(KINDS.filter((kind) => kind.type !== UNDEFINED_IN_MOCK).map((kind) => [kind.kind, kind] as const))('%s', (_name, kind) => {
     const reference = mocked(kind.type);
     const list = listDefinition(kind, detailTarget);
 

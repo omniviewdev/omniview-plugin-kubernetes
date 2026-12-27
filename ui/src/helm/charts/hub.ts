@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { refusalOf, requestFor } from '../operate';
 
 import type { Charts } from './ask';
-import { hubPageOf, isHub, type CatalogChart } from './model';
+import { hubPageOf, isHub, isRegistry, type CatalogChart } from './model';
 
 // Artifact Hub is asked only for what a person pressed: Enter, a category, Browse, or a chart. An address can name such a question too, as when a tab is opened again. It is no yes: `sent` lives five minutes or as long as somebody looks, and what it does not have is not asked.
 
@@ -55,6 +55,14 @@ export const isAllowed = (source: string, name: string) => !isHub(source) || sen
 export function useAllowed(source: string, name: string) {
   useEnd(isHub(source) ? chartKey(source, name) : undefined);
   return useSyncExternalStore(subscribe, () => isAllowed(source, name));
+}
+
+/** Which of several charts a person sent for. One of a registry is among them, because an address can name any: `useMayAsk` lets those of the sources pass. */
+export function useAllAllowed(charts: readonly { readonly source: string; readonly name: string }[]): readonly boolean[] {
+  const keys = useMemo(() => charts.map(({ source, name }) => isHub(source) || isRegistry(source) ? chartKey(source, name) : ''), [charts]), [came, come] = useState<readonly string[]>();
+  if (keys !== came) { come(keys); for (const key of keys) if (key && !came?.includes(key)) endOld(key); }
+  const allowed = useSyncExternalStore(subscribe, () => keys.map(key => !key || sent.has(key) ? '1' : '0').join(''));
+  return useMemo(() => [...allowed].map(one => one === '1'), [allowed]);
 }
 
 export type Hub = {

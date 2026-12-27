@@ -256,6 +256,14 @@ describe('useKindSource: the read chain on its own', () => {
     expect([readiness.mock.lastCall, resourceTypes.mock.lastCall, resolvedTarget.mock.lastCall, bindings.mock.lastCall]).toEqual(listCalls);
   });
 
+  it('gives whole objects to a reader that names only the type', () => {
+    answer({ types: [{ type: 'k8s:/pods', operations: ['enumerate', 'sourceUpdates'] }] });
+
+    renderHook(() => useKindSource({ type: 'k8s:/pods' }, { connectionID: 'kind-a' }));
+
+    expect(bindings).toHaveBeenLastCalledWith(binding, { displayName: true });
+  });
+
   it('says what it read, and never connects, retries or refetches by itself', () => {
     answer({ collection: [pod('a')], viewGeneration: 'G0', live: true });
 

@@ -78,6 +78,8 @@ type kustomization struct {
 type work struct {
 	files *files
 	known map[string]*kustomization
+	// whole says that the digests of names are wanted too.
+	whole bool
 }
 
 func (k *kustomization) refuse(code refusal, field string, index int, name string) *Problem {

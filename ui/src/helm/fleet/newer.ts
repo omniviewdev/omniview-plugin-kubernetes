@@ -156,6 +156,13 @@ export function newerIn(sources: readonly Source[]) {
   };
 }
 
+/** The source of a release with the chart and the version that run, under the same rule as `newerIn`, also where that one has nothing newer. */
+export function sourceIn(row: Asked, sources: readonly Source[], chosen: string | undefined): (ChartRef & { readonly version: string }) | undefined {
+  if (!row.chart || !row.version || (!chosen && sources.some(({ state }) => state === 'failed' || state === 'none'))) return undefined;
+  const { from } = updateOf(row, sources, chosen);
+  return from && (from.has || from.listed) ? { source: from.source, mark: from.mark, name: row.chart, version: row.version } : undefined;
+}
+
 export type UpdateRow = FleetRow & Update;
 /** The source that a person chose for a release, as `choiceId` names it, else the one that Omniview took it from (`tookId`). */
 export type ChosenFor = (row: Pick<FleetRow, 'cluster' | 'namespace' | 'name' | 'chart' | 'firstDeployed' | 'origin'> & { readonly revision?: number | undefined }) => string | undefined;

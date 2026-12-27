@@ -32,7 +32,12 @@ type Object struct {
 	Generated  bool   `json:"generated,omitempty"`
 	// File is where the object comes from: its own file, or the kustomization with its generator.
 	File string `json:"file,omitempty"`
+	// At is which one it is, from 1, of those that one file has under this name. A name that is hidden can be the one of more.
+	At int `json:"at,omitempty"`
 }
+
+// masker says what the page is told. The files are of a person, who writes labels to find objects by.
+var masker = manifests.Masker{Labels: true}
 
 // built is one object with its content. It goes from one process of a task to the next, and to nobody else.
 type built struct {
@@ -44,6 +49,15 @@ type built struct {
 	// Hashed says that Kustomize put a digest behind the name.
 	Hashed bool
 	Fields map[string]any
+	// Full is the name with the digest that was cut from it. A cluster is asked for this one, and no page gets it.
+	Full string
+	// Whole are the fields with the digests, where a task asked for them and there are any. Only they are compared with a cluster.
+	Whole map[string]any `json:",omitempty"`
+}
+
+// is says whether the page means this object.
+func (b built) is(wanted Object) bool {
+	return b.id() == wanted.id() && (wanted.File == "" || b.File == wanted.File) && (wanted.At == 0 || b.At == wanted.At)
 }
 
 func (b built) entry() manifests.Entry { return manifests.Entry{Object: b.id(), Fields: b.Fields} }
@@ -93,15 +107,36 @@ func (w *work) build(dir string, marks []marked) ([]built, error) {
 		out = append(out, built{Object: Object{APIVersion: e.APIVersion, Kind: e.Kind, Namespace: e.Namespace, Name: e.Name}, Raw: e.Body[:], Fields: e.Fields})
 	}
 	assign(out, marks)
-	hideDigests(out)
+	hideDigests(out, w.whole)
+	number(out)
 	return out, nil
+}
+
+// number tells the objects apart that have one name for the page and come from one file.
+func number(objects []built) {
+	type said struct {
+		manifests.Object
+		file string
+	}
+	of := map[said][]int{}
+	for i, b := range objects {
+		key := said{b.id(), b.File}
+		of[key] = append(of[key], i)
+	}
+	for _, those := range of {
+		for n, i := range those {
+			if len(those) > 1 {
+				objects[i].At = n + 1
+			}
+		}
+	}
 }
 
 // digested is a name with a digest at its end as Kustomize makes them.
 var digested = regexp.MustCompile(`^(.+)-([2456789bcdfghkmt]{10})$`)
 
-// hideDigests takes the digests out of the names, and out of whatever names those objects.
-func hideDigests(objects []built) {
+// hideDigests takes the digests out of the names, and out of whatever names those objects. With whole the fields are kept as they were too.
+func hideDigests(objects []built, whole bool) {
 	var pairs []string
 	for i := range objects {
 		b := &objects[i]
@@ -120,13 +155,16 @@ func hideDigests(objects []built) {
 			continue
 		}
 		pairs = append(pairs, b.Name, name)
-		b.Name = name
+		b.Full, b.Name = b.Name, name
 	}
 	if len(pairs) == 0 {
 		return
 	}
 	names := strings.NewReplacer(longestFirst(pairs)...)
 	for i := range objects {
+		if whole {
+			objects[i].Whole = objects[i].Fields
+		}
 		objects[i].Fields, _ = renamed(names, objects[i].Fields).(map[string]any)
 	}
 }
@@ -138,18 +176,23 @@ func longestFirst(pairs []string) []string {
 	return slices.Concat(chunks...)
 }
 
+// renamed answers a copy with other names.
 func renamed(names *strings.Replacer, value any) any {
 	switch v := value.(type) {
 	case string:
 		return names.Replace(v)
 	case []any:
+		out := make([]any, len(v))
 		for i := range v {
-			v[i] = renamed(names, v[i])
+			out[i] = renamed(names, v[i])
 		}
+		return out
 	case map[string]any:
+		out := make(map[string]any, len(v))
 		for name := range v {
-			v[name] = renamed(names, v[name])
+			out[name] = renamed(names, v[name])
 		}
+		return out
 	}
 	return value
 }

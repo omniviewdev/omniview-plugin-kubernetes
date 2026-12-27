@@ -1,6 +1,8 @@
 import { useBinding, useConnectionReadiness, type CountsAnswer, type CountsBinding } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
+import { useForgetWhenStopped } from '../overview/useForgetWhenStopped';
+
 import { scopeConstraint, scopeKey, scopeOfKey, type NamespaceScope } from './scope';
 
 export type TypeCountsInput = {
@@ -27,6 +29,8 @@ export function useTypeCounts({ plugin, connection, types, scope }: TypeCountsIn
   }, [plugin, connection, types, choice]);
   const { data } = useBinding(binding);
   const { phase } = useConnectionReadiness({ pluginID: plugin, connectionID: connection ?? '', enabled: connection !== undefined });
+  // The sidebar stands while the overview does not: a connection that stops then takes what the overview holds of it too.
+  useForgetWhenStopped(connection, phase);
   const [held, hold] = useState<{ readonly binding: CountsBinding | undefined; readonly data: CountsAnswer } | undefined>(undefined);
   if (data !== undefined && (held?.data !== data || held.binding !== binding)) {
     hold({ binding, data });

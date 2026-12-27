@@ -212,6 +212,9 @@ type revisions struct {
 // errUnsure says that nobody could find out whether a record was written.
 var errUnsure = errors.New("nobody knows whether the record was stored")
 
+// errOtherRecord says, beside errUnsure, that the record was read and holds something else than what was sent.
+var errOtherRecord = errors.New("the record under this name holds something else")
+
 func (r *revisions) saw(m metav1.Object) {
 	if _, known := r.seen[m.GetName()]; !known {
 		r.seen[m.GetName()] = m.GetResourceVersion()
@@ -283,6 +286,25 @@ func decided(err error) bool {
 	}
 }
 
+// clientError says that the API server answered a write with a client error, so that nothing was written by that try.
+func clientError(err error) bool {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false
+	}
+	code := status.Status().Code
+	return code >= 400 && code < 500 && code != http.StatusRequestTimeout
+}
+
+// refusedAfter is the refusal of a try of a write. Once an earlier try ended without an answer, it does not say whether
+// the record was written; its class is left out, so that nobody reads one from it.
+func refusedAfter(unanswered bool, err error) error {
+	if !unanswered {
+		return err
+	}
+	return fmt.Errorf("%w: %s", errUnsure, err)
+}
+
 // createRecord stores a new record. The same name is given once only, so sending it again is safe.
 func createRecord[T metav1.Object](ctx context.Context, r *revisions, api recordAPI[T], object T, body func(T) []byte) (T, error) {
 	var none T
@@ -290,6 +312,7 @@ func createRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 	sum := r.sends(name, body(object))
 	var out T
 	var err error
+	unanswered := false
 	for n := 1; ; n++ {
 		if n == 1 || r.halted == nil || !r.halted() { // After a stop it is only looked for.
 			out, err = api.Create(ctx, object, metav1.CreateOptions{})
@@ -299,13 +322,17 @@ func createRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 			return out, nil
 		}
 		if decided(err) || !r.patient {
-			return none, err
+			return none, refusedAfter(unanswered, err)
 		}
+		unanswered = unanswered || !clientError(err)
 		held, failed := look(ctx, api, name)
 		if failed == nil {
 			if sha256.Sum256(body(held)) == sum {
 				r.wrote(held)
 				return held, nil
+			}
+			if unanswered {
+				return none, fmt.Errorf("%w: %w", errUnsure, errOtherRecord)
 			}
 			return none, apierrors.NewAlreadyExists(schema.GroupResource{}, name)
 		}
@@ -320,6 +347,7 @@ func updateRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 	var none T
 	name := object.GetName()
 	sum := r.sends(name, body(object))
+	unanswered := false
 	for n := 1; ; n++ {
 		object.SetResourceVersion(r.seen[name])
 		out, err := api.Update(ctx, object, metav1.UpdateOptions{})
@@ -328,8 +356,9 @@ func updateRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 			return out, nil
 		}
 		if decided(err) {
-			return none, err
+			return none, refusedAfter(unanswered, err)
 		}
+		unanswered = unanswered || !clientError(err)
 		held, failed := look(ctx, api, name)
 		switch {
 		case failed == nil && sha256.Sum256(body(held)) == sum:
@@ -339,10 +368,11 @@ func updateRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 			if r.lost != nil {
 				r.lost(name)
 			}
-			return none, apierrors.NewConflict(schema.GroupResource{}, name, errors.New("another client changed it"))
+			return none, refusedAfter(unanswered, apierrors.NewConflict(schema.GroupResource{}, name, errors.New("another client changed it")))
 		case failed == nil: // It is ours, and this write is not there yet.
 			r.seen[name] = held.GetResourceVersion()
-			err = fmt.Errorf("the record is not written: %w", err)
+			// A lost try may still land: the last refusal does not say that nothing was written.
+			err = refusedAfter(unanswered, fmt.Errorf("the record is not written: %w", err))
 		default:
 			err = fmt.Errorf("%w: %w", errUnsure, err)
 		}

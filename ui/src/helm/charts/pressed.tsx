@@ -13,7 +13,7 @@ const pressed = new Set<string>(), MOST = 200;
 const keyOf = (reference: string, version: string) => `${reference} ${version}`;
 /** A person goes on with this version of a chart. */
 export function pressChart({ source, name, version }: ChartRef) {
-  if (isHub(source)) allowChart(source, name);
+  if (isHub(source) || isRegistry(source)) allowChart(source, name);
   if (!isRegistry(source) || !version) return;
   const key = keyOf(installTarget({ source, name }).params.reference, version);
   pressed.delete(key);

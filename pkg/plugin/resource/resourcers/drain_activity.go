@@ -3,11 +3,12 @@ package resourcers
 import (
 	"cmp"
 	"errors"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -147,7 +148,7 @@ func (d *drainRun) refused(pod *corev1.Pod, err error, uncertain bool) {
 		name, says := budgetSays(err)
 		d.set(pod, resource.ActivityBlocked, string(policyv1.DisruptionBudgetCause), says)
 		d.byUID[string(pod.UID)].budget = name
-	case saysTwoBudgets(err):
+	case writeoutcome.TwoBudgets(err):
 		d.set(pod, resource.ActivityFailed, "", "More than one disruption budget selects this Pod, and Kubernetes evicts none of those.")
 	default:
 		d.set(pod, resource.ActivityFailed, refusalWord(err), "")
@@ -207,11 +208,6 @@ func budgetSays(err error) (name, says string) {
 		}
 	}
 	return "", "A disruption budget allows no eviction now."
-}
-
-func saysTwoBudgets(err error) bool {
-	var status apierrors.APIStatus
-	return errors.As(err, &status) && status.Status().Code == http.StatusInternalServerError && strings.HasPrefix(status.Status().Message, "This pod has more than one PodDisruptionBudget")
 }
 
 // refusalWord answers the reasons that Kubernetes defines, and nothing for another one: a server can write any text there.

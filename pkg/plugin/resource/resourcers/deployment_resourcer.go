@@ -65,14 +65,14 @@ func (d *DeploymentResourcer) GetActions(
 		{
 			ID:           "rollout-restart",
 			Keywords:     []string{"restart", "redeploy"},
-			Label:        "Restart without waiting",
+			Label:        "Restart",
 			Description:  "Restart all pods via a rolling update and return immediately; read the object to follow the rollout.",
 			Icon:         "refresh",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
 			Group:        "rollout",
 			Order:        20,
-			Presentation: &sdkaction.Presentation{Primary: false, Palette: new(false), Agent: nil},
+			Presentation: &sdkaction.Presentation{Palette: new(false), AgentOnly: true},
 			Confirmation: rolloutRestartConfirmation(),
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Preview:      sdkaction.PreviewDryRun,
@@ -104,6 +104,7 @@ func (d *DeploymentResourcer) GetActions(
 			Icon:         "pause",
 			Scope:        sdkaction.ScopeInstance,
 			Effect:       sdkaction.EffectWrite,
+			ReversedBy:   "resume",
 			Group:        "rollout",
 			Order:        30,
 			Availability: specFlagAvailability("kubernetes.object.v1/apps/v1", "paused", sdkaction.ConditionNotEquals, "The rollout is already paused."),
@@ -180,7 +181,9 @@ func (d *DeploymentResourcer) PreviewAction(
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
 	return previewPatch(ctx, client.KubeClient.AppsV1().Deployments(namespace), d.GroupVersionResource(),
-		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch, func(before *appsv1.Deployment) []string {
+			return rolloutWarnings(ctx, client.KubeClient, input.Action, before)
+		})
 }
 
 func (d *DeploymentResourcer) StreamAction(

@@ -9,6 +9,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+
+	"github.com/omniview/kubernetes/pkg/diag"
 )
 
 func said(t *testing.T, err error) *resourcev2.ResourceOperationError {
@@ -43,7 +45,6 @@ func TestOnlyARefusalOfARightIsSaidToBeOne(t *testing.T) {
 
 	for message, sentence := range map[string]string{
 		protected:       "The cluster says: " + protected,
-		overQuota:       "The cluster says: " + overQuota,
 		overLimit:       "The cluster says: " + overLimit,
 		closingSpace:    "The cluster says: " + closingSpace,
 		belowPodSecured: `The cluster says: pods "web" is forbidden: violates PodSecurity "restricted:latest"`,
@@ -60,6 +61,21 @@ func TestOnlyARefusalOfARightIsSaidToBeOne(t *testing.T) {
 	}
 }
 
+// A quota that is used up is a limit that was reached, not a request that is not valid. A rule of a quota about what a request must say is one.
+func TestAQuotaThatIsUsedUpIsALimit(t *testing.T) {
+	for message, sentence := range map[string]string{
+		overQuota: "The cluster says: " + overQuota,
+		`pods "web" is forbidden: exceeded quota: compute, requested: the value hunter2`: "A quota does not allow this.",
+	} {
+		refused := said(t, k8sStatusError(403, message))
+		require.Equal(t, "RESOURCE_LIMIT", refused.Code, message)
+		require.Equal(t, "Quota exceeded", refused.Title, message)
+		require.Equal(t, sentence, refused.Message, message)
+	}
+
+	require.Equal(t, "INVALID_REQUEST", said(t, k8sStatusError(403, `pods "web" is forbidden: failed quota: compute: must specify cpu`)).Code)
+}
+
 func TestAConflictSaysWhatTheAPIServerSays(t *testing.T) {
 	const fixed = "The resource operation conflicts with the current cluster state."
 	for message, sentence := range map[string]string{
@@ -73,6 +89,47 @@ func TestAConflictSaysWhatTheAPIServerSays(t *testing.T) {
 		require.Equal(t, "CONFLICT", refused.Code, message)
 		require.Equal(t, sentence, refused.Message, message)
 	}
+}
+
+// The cause of a CustomResourceDefinition's rule names the object the rule stands on; the field stands in the rule's words. The causes are a kube-apiserver 1.34's.
+func TestARefusalOfARuleSaysTheRulesWords(t *testing.T) {
+	const rejected = "The cluster rejected the resource request: "
+	rule := func(field, message string) metav1.StatusCause {
+		return metav1.StatusCause{Type: metav1.CauseTypeFieldValueInvalid, Field: field, Message: message}
+	}
+	of := func(group, kind string, causes ...metav1.StatusCause) string {
+		status := invalidAt(causes...)
+		status.Details.Group, status.Details.Kind = group, kind
+		return said(t, k8sStatus(status)).Message
+	}
+	thing := func(causes ...metav1.StatusCause) string { return of("probe.io", "Thing", causes...) }
+
+	require.Equal(t, rejected+"spec: max must be at least min.", thing(rule("spec", `Invalid value: "object": max must be at least min`)))
+	require.Equal(t, rejected+"spec: failed rule: self.min <= self.max.", thing(rule("spec", `Invalid value: "object": failed rule: self.min <= self.max`)))
+	require.Equal(t, rejected+"spec.ports: ports must differ.", thing(rule("spec.ports", `Invalid value: "array": ports must differ.`)))
+	// oneOf: the server names no field of its own cause, and nothing is said of it.
+	require.Equal(t, rejected+"spec.one: required.", thing(
+		rule("<nil>", `Invalid value: "": "spec" must validate one and only one schema (oneOf). Found none valid`),
+		metav1.StatusCause{Type: metav1.CauseTypeFieldValueRequired, Field: "spec.one", Message: "Required value"}))
+
+	// A value the server quotes, a schema's own refusal, and the core group, whose kinds hold values: the place alone.
+	require.Equal(t, rejected+"spec.name: not valid.", thing(rule("spec.name", `Invalid value: "hunter2": must not be that`)))
+	require.Equal(t, rejected+"spec: not valid.", thing(metav1.StatusCause{Type: metav1.CauseTypeTypeInvalid, Field: "spec", Message: `Invalid value: "object": hunter2`}))
+	require.Equal(t, rejected+"spec: not valid.", of("", "Secret", rule("spec", `Invalid value: "object": hunter2`)))
+	// Neither is anything said of a kind or a place named for a secret.
+	require.Equal(t, rejected+"spec: not valid.", of("probe.io", "ApiToken", rule("spec", `Invalid value: "object": hunter2`)))
+	require.Equal(t, rejected+"spec.credentials: not valid.", thing(rule("spec.credentials", `Invalid value: "object": hunter2`)))
+	// Or of words that name one, wherever in them the name stands: a rule that is composed of the object can quote its value.
+	require.Equal(t, rejected+"spec: not valid.", thing(rule("spec", `Invalid value: "object": failed rule: self.password == self.confirm`)))
+	require.Equal(t, rejected+"spec: not valid.", thing(rule("spec", `Invalid value: "object": `+strings.Repeat("a ", 200)+"token hunter2")))
+
+	// A rule composes what it likes: one line, bounded, without what turns text about.
+	long := thing(rule("spec", "Invalid value: \"object\": first\n\u202esecond "+strings.Repeat("a", 500)))
+	require.LessOrEqual(t, len(long), diag.MaxServerSentence)
+	require.Contains(t, long, "spec: first ")
+	require.NotContains(t, long, "\n")
+	require.NotContains(t, long, "\u202e")
+	require.True(t, strings.HasSuffix(long, "…."), long)
 }
 
 func invalidAt(causes ...metav1.StatusCause) metav1.Status {
@@ -109,7 +166,7 @@ func TestAnInvalidObjectIsToldByItsPlaces(t *testing.T) {
 	for i := range 200 {
 		many = append(many, metav1.StatusCause{Type: metav1.CauseTypeFieldValueRequired, Field: "spec.containers[" + strings.Repeat("1", 1+i%9) + "].image"})
 	}
-	require.LessOrEqual(t, len(said(t, k8sStatus(invalidAt(many...))).Message), maxServerSentence)
+	require.LessOrEqual(t, len(said(t, k8sStatus(invalidAt(many...))).Message), diag.MaxServerSentence)
 }
 
 // What a webhook, a policy, a plugin of the API server or a proxy writes can quote what was sent, in forms that no list of words finds.

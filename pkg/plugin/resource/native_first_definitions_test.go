@@ -176,7 +176,7 @@ func TestNativeCatalogWatchPublishesTheFirstDefinitionsBeforeAThrottledRefresh(t
 		calls, done := make(chan time.Time, 8), make(chan struct{})
 		go func() {
 			defer close(done)
-			runNativeCatalogWatch(ctx, changes, first, func() nativeRefreshWait {
+			runNativeCatalogWatch(ctx, changes, first, nil, func() nativeRefreshWait {
 				calls <- time.Now()
 				return nativeRefreshWait{delay: nativeCatalogRefreshInterval}
 			})

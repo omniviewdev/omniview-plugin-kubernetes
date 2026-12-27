@@ -1,7 +1,10 @@
 package resourcers
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -84,6 +87,46 @@ func TestTheNodeShellStartReachesItsTerminalOnce(t *testing.T) {
 	terminalTakes(closed, false)
 	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
 	assert.Equal(t, "CONFLICT", resource.ErrorCode(err), "a yes that the terminal could not use started nothing")
+
+	said, ok := nodewait.Expect(key)
+	require.True(t, ok)
+	defer said.Release()
+	go func() {
+		<-said.Answer()
+		said.Refused()
+	}()
+	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
+	assert.Equal(t, "CONFLICT", resource.ErrorCode(err))
+	assert.ErrorContains(t, err, "The terminal says why.", "the page reads this and adds nothing (ui/src/kinds/nodes/shell.tsx)")
+}
+
+// A yes that ran out, or whose Pod nobody knows of, is answered while the action still runs: at its deadline the host stops listening.
+func TestTheNodeShellStartAnswersBeforeItsDeadline(t *testing.T) {
+	params := map[string]any{"terminal": "slow", "image": "busybox:1.37.0", "namespace": "kube-system"}
+	wait, ok := nodewait.Expect(nodewait.Key{Connection: "kind", Node: "worker-1", UID: "node-uid", Terminal: "slow"})
+	require.True(t, ok)
+	defer wait.Release()
+	ctx, cancel := context.WithTimeout(t.Context(), nodeShellAnswer+10*time.Millisecond)
+	defer cancel()
+
+	_, err := newTestNodeResourcer().ExecuteAction(ctx, nil, nodeShellStart(t, params))
+	require.Error(t, err)
+	require.NoError(t, ctx.Err())
+	var unknown interface{ ActionOutcomeUnknown() bool }
+	assert.False(t, errors.As(err, &unknown))
+	assert.Error(t, (<-wait.Answer()).Asked.Err(), "the terminal makes no Pod for it any more")
+
+	wait.Release()
+	lost, ok := nodewait.Expect(nodewait.Key{Connection: "kind", Node: "worker-1", UID: "node-uid", Terminal: "slow"})
+	require.True(t, ok)
+	defer lost.Release()
+	go func() {
+		<-lost.Answer()
+		lost.Unsure()
+	}()
+	_, err = newTestNodeResourcer().ExecuteAction(t.Context(), nil, nodeShellStart(t, params))
+	require.ErrorAs(t, err, &unknown)
+	assert.True(t, unknown.ActionOutcomeUnknown())
 }
 
 // terminalTakes stands in for the terminal that waits: it takes the answer and says whether a Pod came of it.

@@ -7,6 +7,7 @@ import { podReferences } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, podRule } from '../verdicts';
 import { podRowMenu } from '../rowActions';
 import { POD_ROW_ACTIONS } from '../rowItems';
 
@@ -116,6 +117,9 @@ const filters = resourceFilters(
       paths: ['/status/podIP', '/status/podIPs'],
       read: (row) => row.ip,
     },
+    problemFilter<PodRow>(podRule, statePaths),
+    // The word the Pods by state of the overview counts a Pod under.
+    { id: 'reason', label: 'Status reason', aliases: ['Reason'], visual: { icon: 'activity', tone: 'purple' }, description: 'Match the exact status word of the Pod.', kind: 'string', suggest: 'observed', paths: statePaths, read: ({ status }) => status?.word ?? 'Unknown' },
   ],
   {
     primary: 'state',
@@ -157,6 +161,20 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     '/status/containerStatuses/*/name',
     '/status/containerStatuses/*/started',
     '/status/containerStatuses/*/restartCount',
+    // Logs, Shell and Debug of a row's menu.
+    '/spec/hostPID',
+    '/spec/hostNetwork',
+    '/spec/ephemeralContainers/*/name',
+    '/status/containerStatuses/*/containerID',
+    '/status/containerStatuses/*/lastState/terminated/exitCode',
+    '/status/initContainerStatuses/*/lastState/terminated/exitCode',
+    '/status/ephemeralContainerStatuses/*/name',
+    '/status/ephemeralContainerStatuses/*/state/running',
+    '/status/ephemeralContainerStatuses/*/state/waiting/reason',
+    '/status/ephemeralContainerStatuses/*/state/terminated/reason',
+    '/status/ephemeralContainerStatuses/*/state/terminated/signal',
+    '/status/ephemeralContainerStatuses/*/state/terminated/exitCode',
+    '/status/ephemeralContainerStatuses/*/lastState/terminated/exitCode',
   ],
   metrics: { before: 'age', references: (row, resource) => podReferences(podRecord(row), resource) },
   columns: [

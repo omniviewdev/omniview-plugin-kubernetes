@@ -130,6 +130,7 @@ func TestNodeResourcer_GetActions(t *testing.T) {
 		"remove-taint":     {"scheduling", 40, sdkaction.EffectDestructive, "all taints with the selected key"},
 		"get-conditions":   {"inspection", 10, sdkaction.EffectRead, ""},
 		"node-shell-start": {"maintenance", 20, sdkaction.EffectWrite, "root on the node"},
+		"drain-state":      {"maintenance", 20, sdkaction.EffectRead, ""},
 	}
 	require.Len(t, actions, len(want))
 	require.NoError(t, sdkaction.ValidateCatalog(actions))

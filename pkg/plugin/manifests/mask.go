@@ -1,6 +1,7 @@
 package manifests
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
@@ -14,8 +15,10 @@ import (
 //
 //  1. A value is told only from a typed field of a built-in kind (rules.go), and only when it has
 //     the shape of that field: an image, a count, a port, a quantity, a word of the Kubernetes API.
+//     Of a kind that is not listed there only numbers, switches and empty values are told, and which object a reference means. The
+//     labels of the object itself are told where Masker.Labels says so.
 //  2. Everything else says only that it changed: Secret data, ConfigMap data, environment values,
-//     arguments, annotations, everything of a custom resource, and every value without a type.
+//     arguments, annotations, and every value without a type.
 //  3. The name of a field that a template or a person chose is told where Kubernetes makes names public
 //     (keys of data, labels and annotations, variables), and not when it looks random.
 //  4. No value is compared with a known secret. A field that is hidden because it equals one would
@@ -24,13 +27,68 @@ import (
 //  5. When a document could not be judged, no value of what it came with is told.
 const (
 	HiddenText = "<hidden>"
-	Withheld   = "Details withheld."
+	// ByContent is the end of a name that a tool made of the content of its object, and ByOther that of one that is made of another content.
+	// A digest is never told, since a guess can be tried against it. No name of Kubernetes has such an end.
+	ByContent, ByOther = "-<digest>", "-<other digest>"
+	Withheld           = "Details withheld."
 
 	maxName = 253
 )
 
+// ByContentOf is the end of a name where the files have more than one content for it.
+func ByContentOf(n int) string { return fmt.Sprintf("-<digest %d>", n) }
+
+var contentMark = regexp.MustCompile(`-<(?:other )?digest(?: [0-9]+)?>`)
+
 // Masker applies the rules. A closed one tells no value.
-type Masker struct{ Closed bool }
+type Masker struct {
+	Closed bool
+	// Labels tells the value of every label whose name does not speak of a secret and that does not look random. Without it that is
+	// so for the standard ones alone. It is for manifests that a person wrote: a chart puts values into its labels.
+	Labels bool
+}
+
+// anyLabel is the rule of a label that nobody defined.
+var anyLabel = &rule{show: func(value any) (string, bool) {
+	text, ok := labelRule.show(value)
+	return text, ok && Tellable(text)
+}}
+
+// field is the rule of a named place.
+func (m Masker) field(r *rule, name string) *rule {
+	own := r.field(name)
+	if own == nil && r != nil && r.rest != nil {
+		if refName.MatchString(name) {
+			return refRule
+		}
+		if SecretName(name) || slices.Contains(closedNames, PlainName(name)) {
+			return untold
+		}
+		if name == "labels" || name == "matchLabels" || name == "nodeSelector" {
+			return innerLabels
+		}
+		return r.rest
+	}
+	if own != nil || !m.Labels || r != labelsRule && r != ownLabels || SecretName(name) {
+		return own
+	}
+	return anyLabel
+}
+
+// inside is the rule of a group, which its own name can narrow: a text beside `name: password` is one.
+func (m Masker) inside(r *rule, groups ...map[string]any) *rule {
+	if r != openRule {
+		return r
+	}
+	for _, group := range groups {
+		for _, by := range []string{"name", "key", "id", "field", "property"} {
+			if name, _ := group[by].(string); name != "" && SecretName(name) {
+				return besideSecret
+			}
+		}
+	}
+	return r
+}
 
 var plainName = regexp.MustCompile(`^[/._]{0,2}[A-Za-z0-9]([A-Za-z0-9._/-]*[A-Za-z0-9])?$`)
 
@@ -52,6 +110,12 @@ func (m Masker) show(r *rule, value any) (string, bool) {
 	}
 	if r == nil || m.Closed {
 		return "", false
+	}
+	if text, ok := value.(string); ok && strings.Contains(text, "digest") {
+		if name := contentMark.ReplaceAllString(text, ""); name != text {
+			_, ok = m.show(r, name)
+			return text, ok
+		}
 	}
 	if r.show != nil {
 		return r.show(value)
@@ -89,6 +153,7 @@ func (m Masker) mask(r *rule, value any, hidden *int) any {
 	switch v := value.(type) {
 	case map[string]any:
 		if len(v) != 0 && r != nil && (r.fields != nil || r.free) {
+			r = m.inside(r, v)
 			out := make(map[string]any, len(v))
 			unnamed := 0
 			for _, name := range SortedNames(v) {
@@ -98,7 +163,7 @@ func (m Masker) mask(r *rule, value any, hidden *int) any {
 					*hidden++
 					label = "<hidden name " + strconv.Itoa(unnamed) + ">"
 				}
-				out[label] = m.mask(r.fields[name], v[name], hidden)
+				out[label] = m.mask(m.field(r, name), v[name], hidden)
 			}
 			return out
 		}

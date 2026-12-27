@@ -1,12 +1,13 @@
 import { Button, ListRows, Notice, Sheet, Stack, Status, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useState } from 'react';
 
+import { emptyState } from '../grasp';
 import { Word } from '../views/parts';
 import { age, face, plural, when, type Face } from '../views/words';
 
 import type { Fleet } from './clusters';
 import type { Holds } from './holds';
-import { standOf, type Cluster, type Stand } from './rows';
+import { graspIn, standOf, type Cluster, type Stand } from './rows';
 
 // What the pages of all clusters share: which clusters are in them, and the way to connect the others.
 
@@ -18,7 +19,7 @@ export function HoldNotice({ holds: { fault, retry }, refused }: { readonly hold
   </>;
 }
 
-const faces: Record<Stand, Face> = {
+export const faces: Record<Stand, Face> = {
   live: face('healthy', 'Live'), reading: { role: 'progress', label: 'Reading', motion: 'auto' }, notLive: face('attention', 'Not live'), incomplete: face('attention', 'Incomplete'), noAccess: face('attention', 'No access'), signIn: face('attention', 'Needs sign-in'),
   lost: face('error', 'Lost contact'), noAnswer: face('error', 'No answer'), notConnected: face('stopped', 'Not connected'),
 };
@@ -30,7 +31,7 @@ function lineOf(cluster: Cluster, now: string, connect: (id: string) => void): L
   return {
     id, title: label, tip: at && when(at, now), meta: busy ? <Status role={connection.role}>{connection.word}</Status> : <Word face={{ ...faces[stand], label: standWord(cluster, now) }} />,
     detail: [rows.length > 0 && plural(rows.length, 'release'), at && stand === 'notConnected' && `${age(at, now)} ago`, only && `${only} only`, partial && !only && 'Not every namespace', why].filter(Boolean).join(' · ') || undefined,
-    ...(state === 'away' ? { aside: <Button size="row" disabledReason={busy ? connection.word : undefined} onClick={() => { connect(id); }}>Connect</Button> } : {}),
+    ...(state === 'away' || stand === 'signIn' ? { aside: <Button size="row" disabledReason={busy ? connection.word : undefined} onClick={() => { connect(id); }}>Connect</Button> } : {}),
   };
 }
 function ClustersSheet({ fleet: { clusters, now, connect }, close }: { readonly fleet: Fleet; readonly close: () => void }) {
@@ -72,14 +73,14 @@ export function emptyOf({ state, clusters, refresh }: Fleet, { show, connected }
   if (state === 'failed') return { kind: 'error', message: 'Connections not read', onRetry: refresh };
   if (!clusters.length) return { kind: 'empty', title: 'No clusters' };
   if (!connected) return { kind: 'empty', title: 'No connected clusters', action: { label: 'Connect…', onSelect: show } };
-  if (clusters.some(cluster => cluster.state === 'reading')) return { kind: 'loading' };
-  const silent = clusters.filter(cluster => cluster.state === 'failed' || cluster.state === 'denied').length;
-  return silent ? { kind: 'empty', title: silent < connected ? 'Incomplete answer' : clusters.every(cluster => cluster.state === 'away' || cluster.state === 'denied') ? 'No access' : 'No answer', action: { label: 'Clusters', onSelect: show } } : { kind: 'empty', title };
+  return emptyState(graspIn(clusters), { kind: 'empty', title }, { label: 'Clusters', onSelect: show });
 }
+/** What is known of the releases that the page counts. */
+export const graspOfFleet = ({ state, clusters }: Fleet) => state === 'reading' ? 'reading' : state === 'failed' ? 'unread' : graspIn(clusters);
 /** The state of the whole page for its header. It is live only when every cluster is that it shows or should show. */
 export function factsOf({ clusters }: Fleet): readonly { readonly text: string; readonly icon?: 'server' }[] {
   const shown = clusters.filter(({ state, rows }) => state !== 'away' || rows.length > 0).map(standOf), reading = shown.filter(stand => stand === 'reading').length, live = shown.filter(stand => stand === 'live').length;
   return [{ text: plural(shown.length, 'cluster'), icon: 'server' }, ...(!shown.length ? [] : reading ? [{ text: `Reading ${reading}` }] : [{ text: live === shown.length ? 'Live' : `${live} of ${shown.length} live` }])];
 }
 /** Whether every release of the connected clusters is in the rows. */
-export const isWhole = ({ clusters }: Fleet) => clusters.every(cluster => cluster.state === 'away' || (cluster.state !== 'reading' && !cluster.old && !cluster.partial && !cluster.only));
+export const isWhole = (fleet: Fleet) => graspOfFleet(fleet) === 'known';

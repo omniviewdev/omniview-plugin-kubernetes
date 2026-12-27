@@ -1,15 +1,17 @@
 import { callAction, jsonToValue, runAction, valueToJSON } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
-import { textOf, members } from '../fields';
-import { OF_PLUGIN, refusalOf, requestFor } from '../operate';
+import { count, textOf, members } from '../fields';
+import { OF_PLUGIN, refusalOf, requestFor, type Subject } from '../operate';
+
+import { plural } from '../views/words';
 
 import { addressesIn, progressIn, sourcesIn, type Progress, type Source } from './facts';
 
 // How the page asks for the sources and changes them. A typed login goes through `ask` alone, the quiet call whose input the host neither records nor shows. What is recorded or asked about has a word that stands for it.
 // A source belongs to this machine, so everything is asked of the plugin itself, and no question of the host names a cluster.
 
-type Input = Readonly<Record<string, string | boolean | readonly string[]>>;
+type Input = Readonly<Record<string, string | number | boolean | readonly string[]>>;
 /** Why something did not work, with the field that is wrong. */
 export type Fault = { readonly text: string; readonly field?: string | undefined };
 export type Said<T> = { readonly value: T; readonly fault?: undefined; readonly declined?: undefined } | { readonly fault: Fault; readonly value?: undefined; readonly declined?: undefined } | { readonly fault?: undefined; readonly value?: undefined; /** The person said no. */ readonly declined?: boolean };
@@ -28,10 +30,10 @@ export function onSources(listener: () => void) {
 }
 
 const plain = (text: string) => text.replace(/\.$/, '');
-/** A quiet read. */
-export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
+/** A quiet read, of the plugin itself or of a type in a cluster. */
+export async function ask<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal, subject: Subject = OF_PLUGIN): Promise<Said<T>> {
   try {
-    const value = read(valueToJSON(await callAction({ ...requestFor(plugin, OF_PLUGIN, action, jsonToValue(input)), ...(signal ? { signal } : {}) })));
+    const value = read(valueToJSON(await callAction({ ...requestFor(plugin, subject, action, jsonToValue(input)), ...(signal ? { signal } : {}) })));
     return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };
   } catch (error) {
     if (signal?.aborted) return {};
@@ -43,15 +45,17 @@ export async function ask<T>(plugin: string, action: string, input: Input, read:
 export async function change<T>(plugin: string, action: string, input: Input, read: (body: unknown) => T | undefined, signal?: AbortSignal): Promise<Said<T>> {
   const outcome = await runAction({ ...requestFor(plugin, OF_PLUGIN, action, jsonToValue(input)), ...(signal ? { signal } : {}) });
   if (outcome.status === 'cancelled') return {};
+  if (outcome.status !== 'denied') tellSources(); // One that failed can have changed something too.
   // Nobody was asked: the person said no to the same, or to three like it, a moment ago.
   if (outcome.status === 'denied') return outcome.retryAfterSeconds ? { fault: { text: `Paused for ${outcome.retryAfterSeconds} s` } } : { declined: true };
   if (outcome.status === 'error') { const [field, text] = Object.entries(outcome.fields ?? {})[0] ?? []; return { fault: { text: plain(text ?? outcome.message), field: field?.slice(1) } }; }
-  tellSources();
   const value = read(valueToJSON(outcome.value));
   return value === undefined ? { fault: { text: 'Answer not verified' } } : { value };
 }
 export const idIn = (body: unknown) => textOf(members(body)?.id);
 export const done = (body: unknown) => members(body) ? true : undefined;
+/** How many sources a refresh was about, and of how many it read nothing. */
+const cameIn = (body: unknown) => { const fields = members(body); return fields ? { total: count(fields.total), failed: count(fields.failed) } : undefined; };
 /** Whether a login stayed after its source was removed. */
 export const keptIn = (body: unknown) => { const fields = members(body); return fields ? { kept: fields.loginKept === true } : undefined; };
 export const causeIn = (body: unknown) => { const cause = members(body)?.cause; return typeof cause === 'string' ? { cause } : undefined; };
@@ -112,10 +116,10 @@ export function useRefreshing(plugin: string) {
     const controller = new AbortController();
     hold(controller);
     blame(undefined);
-    const { fault: why } = await change(plugin, 'helm.source.refresh', sources.length ? { sources } : {}, done, controller.signal);
+    const { fault: why, value: came } = await change(plugin, 'helm.source.refresh', sources.length ? { sources } : {}, cameIn, controller.signal);
     hold(undefined);
     watch(true);
-    if (why) blame(why.text);
+    if (why) blame(why.text); else if (came?.failed) blame(`${came.failed} of ${plural(came.total, 'source')} not read`);
   }, [plugin]);
   return { progress, busy: own !== undefined || progress !== undefined, fault, refresh, stop: own && (() => { own.abort(); }) };
 }

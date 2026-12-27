@@ -384,8 +384,8 @@ type FiniteExecExecutor struct {
 	used     atomic.Bool
 }
 
-// StreamWithContext streams under a tied context. On error it reports whether the request may have reached the server without a definite
-// refusal. The caller must still handle an explicit exit status or its own cancellation.
+// StreamWithContext streams under a tied context. It reports whether the command may have run: false only when the request did not reach
+// the server, or was refused there. The caller must still handle an explicit exit status or its own cancellation.
 func (e *FiniteExecExecutor) StreamWithContext(ctx context.Context, options remotecommand.StreamOptions) (bool, error) {
 	if err := requireTied(ctx); err != nil {
 		return false, err
@@ -406,7 +406,7 @@ func (e *FiniteExecExecutor) StreamWithContext(ctx context.Context, options remo
 	// Client-go can log the request URL at debug verbosity, including its command arguments.
 	err := e.executor.StreamWithContext(klog.NewContext(ctx, klog.Logger{}), options)
 	if err == nil {
-		return false, nil
+		return true, nil
 	}
 	if upgrade.requestErr != nil {
 		// client-go formats HTTP transport errors without wrapping them. Recover the original auth or transport failure.

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -243,7 +244,15 @@ func (p *PodResourcer) executeExec(ctx context.Context, client *clients.ClientSe
 	stdout := &cappedWriter{limit: podExecOutputLimit}
 	stderr := &cappedWriter{limit: podExecOutputLimit}
 	telemetry.stage, telemetry.operation = "execution", "stream"
+	// The stream has a connection of its own, which no client of the plugin sees.
+	back, err := writeoutcome.Sending(ctx)
+	if err != nil {
+		return resource.Value{}, err
+	}
 	mayHaveRun, streamErr := executor.StreamWithContext(timeoutCtx, remotecommand.StreamOptions{Stdout: stdout, Stderr: stderr})
+	if !mayHaveRun {
+		back()
+	}
 	ctxErr := timeoutCtx.Err()
 	streamFailure = streamErr
 	if ctxErr != nil {

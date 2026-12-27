@@ -14,11 +14,22 @@ const HELM_NAME = 'meta.helm.sh/release-name';
 const HELM_NAMESPACE = 'meta.helm.sh/release-namespace';
 const HELM_CHART = 'helm.sh/chart';
 
-/** The owner that controls the object, or else the first it names, as a reference to it: the namespace of the object is the owner's (an owner of a namespaced object lives in the same namespace). Nothing for an object that has no owner. */
+/** The row of an owner, as a reference to it: the namespace of the object is the owner's (an owner of a namespaced object lives in the same namespace). */
+function ownerRow(owner: ReturnType<typeof controllerOf>, meta: DetailMeta, resolve: Resolve | undefined): DetailKvRow | undefined {
+  // The group of its `apiVersion` (`apps/v1`; `v1` is the core group's): another group can have a kind of the same name.
+  const group = owner?.apiVersion === undefined ? undefined : owner.apiVersion.slice(0, Math.max(owner.apiVersion.indexOf('/'), 0));
+  return refFact('owner', 'Owner', owner === undefined ? undefined : { ...(group === undefined ? {} : { group }), kind: owner.kind, name: owner.name, ...(meta.namespace === undefined ? {} : { namespace: meta.namespace }) }, { resolve });
+}
+
+/** The owner that controls the object, or nothing: for a kind whose page says who runs it. */
+export const controllerFact = (meta: DetailMeta, resolve: Resolve | undefined): DetailKvRow | undefined => ownerRow(controllerOf(meta.ownerReferences), meta, resolve);
+
+/** The owner that controls the object, or else the first it names. Nothing for an object that has no owner. */
 export function ownerFact(meta: DetailMeta, resolve: Resolve | undefined): DetailKvRow | undefined {
-  const controller = controllerOf(meta.ownerReferences);
-  const owner = controller ?? meta.ownerReferences.flatMap((reference) => (reference.kind !== undefined && reference.name !== undefined ? [{ kind: reference.kind, name: reference.name }] : []))[0];
-  return refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, ...(meta.namespace === undefined ? {} : { namespace: meta.namespace }) }, { resolve });
+  return (
+    controllerFact(meta, resolve) ??
+    ownerRow(meta.ownerReferences.flatMap((reference) => (reference.kind !== undefined && reference.name !== undefined ? [{ ...reference, kind: reference.kind, name: reference.name }] : []))[0], meta, resolve)
+  );
 }
 
 /** The tool that says it manages the object (`Helm`, `kustomize`), as it writes itself. */

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -105,9 +104,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "pod port-forward: setup failed", class.LogFields()...)
 		}
-		if !resourceclients.Refused(resultErr) {
-			resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
-		}
+		resultErr = refused("pod port-forward setup", resultErr)
 	}()
 
 	log.Info(ctx, "pod port-forward: starting",
@@ -135,13 +132,10 @@ func (f *PodResourceForwarder) ForwardResource(
 		logging.String("namespace", namespace),
 	)
 
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", namespace, name)
-	regexURLScheme := regexp.MustCompile(`(?i)^https?://`)
-	hostIP := regexURLScheme.ReplaceAllString(clients.RestConfig.Host, "")
-
+	target := tunnelURL(clients.Clientset, namespace, name)
 	log.Debug(ctx, "pod port-forward: dialing API server",
-		logging.String("host", hostIP),
-		logging.String("path", path),
+		logging.String("host", target.Host),
+		logging.String("path", target.Path),
 	)
 
 	// The forward runs as the identity of the kubeconfig file, so it ends, and stops listening, when the connection stops signing in as that identity.
@@ -160,7 +154,7 @@ func (f *PodResourceForwarder) ForwardResource(
 	fw, err := utils.NewPortForwarder(
 		ctx,
 		clients.RestConfig,
-		&url.URL{Scheme: "https", Path: path, Host: hostIP},
+		target,
 		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", opts.Options.LocalPort, opts.Options.RemotePort)},
 		stopCh,
@@ -198,10 +192,11 @@ func (f *PodResourceForwarder) ForwardResource(
 			diag.PortForward("failed")
 			log.Debugw(ctx, "pod port-forward: ForwardPorts returned error", "resource_id", name, "resource_namespace", namespace)
 			log.Errorw(ctx, "pod port-forward: ForwardPorts returned error", fields...)
+			raw := err
 			if !errors.As(err, new(*podGoneError)) {
 				err = remoteerr.Sanitize("port-forward tunnel", err)
 			}
-			errCh <- err
+			errCh <- ended(err, raw)
 		} else {
 			diag.PortForward("ended")
 			log.Infow(ctx, "pod port-forward: ForwardPorts exited cleanly", append(fields, "resource_id", name, "resource_namespace", namespace)...)
@@ -234,9 +229,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "workload port-forward: setup failed", class.LogFields()...)
 		}
-		if !resourceclients.Refused(resultErr) {
-			resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
-		}
+		resultErr = refused("workload port-forward setup", resultErr)
 	}()
 
 	log.Info(ctx, "workload port-forward: starting",
@@ -268,28 +261,30 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	)
 
 	// For Services, resolve the target port through spec.ports[].targetPort. A named one is a number only on a pod, so it waits for the pod.
-	target := containerPort{number: opts.Options.RemotePort}
-	if resourceKey == "k8s:/services" {
-		if spec, ok := utils.TaggedField(opts.Resource.ResourceData, "spec"); ok && spec.Kind == "map" {
-			if ports, ok := spec.Map["ports"]; ok && ports.Kind == "list" {
-				target = resolveServiceTargetPort(ports.List, opts.Options.RemotePort)
-				if target.name != "" {
-					log.Info(ctx, "workload port-forward: service targetPort is named",
-						logging.Int("service_port", int(opts.Options.RemotePort)),
-						logging.String("target_port", target.name),
-					)
-				} else if target.number != opts.Options.RemotePort {
-					log.Info(ctx, "workload port-forward: resolved service targetPort",
-						logging.Int("service_port", int(opts.Options.RemotePort)),
-						logging.Int("target_port", int(target.number)),
-					)
-				}
-			}
-		}
+	target := targetOf(resourceKey, opts.Resource.ResourceData, opts.Options.RemotePort)
+	if target.name != "" {
+		log.Info(ctx, "workload port-forward: service targetPort is named",
+			logging.Int("service_port", int(opts.Options.RemotePort)),
+			logging.String("target_port", target.name),
+		)
+	} else if target.number != opts.Options.RemotePort {
+		log.Info(ctx, "workload port-forward: resolved service targetPort",
+			logging.Int("service_port", int(opts.Options.RemotePort)),
+			logging.Int("target_port", int(target.number)),
+		)
 	}
 
 	// Resolve the initial backing pod.
+	owner := workloadOf(clients.Dynamic, resourceKey, namespace, name, selector, opts.Options.RemotePort, opts.Resource.ResourceData)
 	podName, err := resolveBackingPod(ctx, clients.Clientset, namespace, selector)
+	if errors.Is(err, errNoRunningPod) {
+		// What the host kept can be old. The workload as it is now may have a pod, or says why it has none: it is scaled to 0, or gone.
+		again, now := owner.pod(ctx, clients.Clientset, namespace)
+		if errors.As(now, new(forwardEnd)) || errors.Is(now, errNoRunningPod) {
+			now = fmt.Errorf("%w: %w", now, err)
+		}
+		podName, target, err = again, owner.target, now
+	}
 	if err != nil {
 		log.Debugw(ctx, "workload port-forward: failed to resolve backing pod", "resource_namespace", namespace)
 		log.Errorw(ctx, "workload port-forward: failed to resolve backing pod", diag.ClassifyError(err, false).LogFields()...)
@@ -316,27 +311,40 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	}
 	ctx = session
 
-	owner := workloadOf(clients.Dynamic, resourceKey, namespace, name, selector)
 	loop := workloadLoop(log, pctx.Connection, resourceKey, namespace,
 		func(ctx context.Context) (string, error) {
-			return owner.pod(ctx, clients.Clientset, namespace)
+			var podName string
+			err := logins.pass(ctx, pctx.Connection.ID, time.Now, func() (err error) {
+				podName, err = owner.pod(ctx, clients.Clientset, namespace)
+				return err
+			})
+			return podName, err
 		},
 		func(ctx context.Context, podName string, ready chan struct{}) error {
-			remotePort, err := reconnectPort(ctx, clients.Clientset, namespace, podName, target)
+			remotePort, err := reconnectPort(ctx, clients.Clientset, namespace, podName, owner.target)
 			if err != nil {
 				log.Debugw(ctx, "workload port-forward: failed to resolve target port on backing pod", "pod", podName)
 				log.Errorw(ctx, "workload port-forward: failed to resolve target port on backing pod",
-					append([]any{"target_port", target.name}, diag.ClassifyError(err, false).LogFields()...)...)
+					append([]any{"target_port", owner.target.name}, diag.ClassifyError(err, false).LogFields()...)...)
 				return err
 			}
 			return f.forwardToPod(ctx, log, clients, pctx.Connection, namespace, podName, opts.Options.LocalPort, remotePort, ready)
 		})
+	loop.reach = func(ctx context.Context) bool { return kubeauth.Reachable(ctx, clients.RestConfig) }
+	loop.signsIn = kubeauth.RunsLoginCommand(clients.RestConfig)
+	// The pod was found, so the login works.
+	logins.worked(pctx.Connection.ID)
 	return loop.start(ctx, podName), nil
 }
 
+// tunnelURL is where the API server opens the tunnels of a pod. The client builds it: the server of a kubeconfig can be on http, or behind a path.
+func tunnelURL(clientset kubernetes.Interface, namespace, pod string) *url.URL {
+	return clientset.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("portforward").URL()
+}
+
 // reconnectPort is resolvePodPort for a tunnel the reconnect loop opens: the loop found podName a moment ago, so any failed read of
-// that pod (gone by now, a timeout, a throttled call) is a lost connection to try again, and not an end to the forward. Only a pod
-// that answers without the named port ends it.
+// that pod (gone by now, a timeout, a throttled call) is a lost connection to try again, and not an end to the forward. So is a pod
+// without the named port: in the middle of a rollout the next one may have it.
 func reconnectPort(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, target containerPort) (int32, error) {
 	if target.name == "" {
 		return target.number, nil
@@ -345,7 +353,11 @@ func reconnectPort(ctx context.Context, clientset kubernetes.Interface, namespac
 	if err != nil {
 		return 0, fmt.Errorf("read pod %s: %w: %w", podName, err, portforward.ErrLostConnectionToPod)
 	}
-	return portOnPod(pod, target)
+	port, err := portOnPod(pod, target)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w: %w", errPortNotOnPod, err, portforward.ErrLostConnectionToPod)
+	}
+	return port, nil
 }
 
 // workloadLoop is the reconnect loop of a workload forward: every search for the backing pod and every tunnel it opens first asks
@@ -398,13 +410,10 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	localPort, remotePort int32,
 	readyCh chan struct{},
 ) error {
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", namespace, podName)
-	regexURLScheme := regexp.MustCompile(`(?i)^https?://`)
-	hostIP := regexURLScheme.ReplaceAllString(clients.RestConfig.Host, "")
-
+	target := tunnelURL(clients.Clientset, namespace, podName)
 	log.Debug(ctx, "forwardToPod: dialing API server",
-		logging.String("host", hostIP),
-		logging.String("path", path),
+		logging.String("host", target.Host),
+		logging.String("path", target.Path),
 		logging.String("pod", podName),
 	)
 
@@ -414,7 +423,7 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	fw, err := utils.NewPortForwarder(
 		ctx,
 		clients.RestConfig,
-		&url.URL{Scheme: "https", Path: path, Host: hostIP},
+		target,
 		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", localPort, remotePort)},
 		stopCh,

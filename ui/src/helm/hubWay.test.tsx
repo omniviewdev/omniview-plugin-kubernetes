@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost, type LinkTarget } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, PageTileProvider, type LinkTarget } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
@@ -41,6 +41,8 @@ vi.mock('./host', async original => ({ ...await original<typeof import('./host')
 
 const encoded = (value: unknown) => jsonToValue(JSON.parse(JSON.stringify(value)) as Parameters<typeof jsonToValue>[0]);
 const refused = (code: string) => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x' });
+/** What the page says to tell its tab from another of the same title. */
+const tabSays: (string | undefined)[] = [];
 const settle = (time = 600) => act(async () => { await vi.advanceTimersByTimeAsync(time); });
 const said = () => document.body.textContent.replaceAll('\u00a0', ' ');
 const named = (selector: string, name: string) => [...document.querySelectorAll<HTMLElement>(selector)].find(item => item.getAttribute('aria-label') === name || item.textContent === name || item.textContent.startsWith(name));
@@ -71,7 +73,7 @@ function openTab(first: Place) {
   const draw = () => {
     const { page, params } = at, { Body, scope } = pages[page], ofPlugin = scope === 'plugin';
     fake.scope = scope;
-    return <LinkProvider handler={{ hrefOf: () => '#', onOpen: go, resources: { hrefOf: () => '#', onOpen: resource => { go({ resource } as unknown as LinkTarget); } } }}><MenuHost><Body key={page} context={{ plugin: 'kubernetes', connections, route: { page, params, ...(ofPlugin ? {} : { connection: 'work' }) }, openPage: go, setParams: (next: Place['params']) => { at = { page, params: next }; drawn.rerender(draw()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
+    return <LinkProvider handler={{ hrefOf: () => '#', onOpen: go, resources: { hrefOf: () => '#', onOpen: resource => { go({ resource } as unknown as LinkTarget); } } }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays.push(word); }}><Body key={page} context={{ plugin: 'kubernetes', connections, route: { page, params, ...(ofPlugin ? {} : { connection: 'work' }) }, openPage: go, setParams: (next: Place['params']) => { at = { page, params: next }; drawn.rerender(draw()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
   };
   const drawn = render(draw());
   return { go: async (next: Place) => { act(() => { go(next); }); await settle(); }, at: () => at };
@@ -121,6 +123,7 @@ it.each(([
   const another = row('helm:repositories', 'mine', { name: 'mine', url: 'https://mine.test', mark: 'mark-of-mine', type: 'default' });
   await tell('helm-native-v1', another);
 
+  tabSays.length = 0;
   const tab = openTab({ page: own.catalog, params: {} });
   await settle();
   fireEvent.change(document.querySelector('input[type="search"]')!, { target: { value: 'web' } });
@@ -128,6 +131,7 @@ it.each(([
   await press('Search Artifact Hub');
   await press('web', '[aria-label="Artifact Hub"] a');
   expect(tab.at()).toEqual({ page: own.chart, params: { source: 'hub:org', name: 'web' } });
+  expect(tabSays.at(-1)).toBe(`org · ${hub.host}`);
   await press('Versions', '[role="tab"]');
   await press(OLD, 'a');
   const chart = tab.at();
@@ -149,6 +153,7 @@ it.each(([
   expect(tab.at()).toEqual({ page: 'helm-install', params: { hub: 'org', chart: 'web', version: OLD, digest } });
 
   // The chart is chosen, so the values are next.
+  expect(tabSays.at(-1)).toBe(`org · ${hub.host}`);
   expect(said()).toContain(`org · ${hub.host}`);
   expect(document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Chart defaults"]')?.value).toBe('replicas: 7\n');
   fireEvent.change([...document.querySelectorAll('label')].find(item => item.textContent.startsWith('Namespace'))!.control!, { target: { value: release.namespace } });
@@ -173,6 +178,9 @@ it.each(([
 
   await tab.go({ page: own.chart, params: { source: home.id, name: 'web', ...(home.mark ? { mark: home.mark } : {}) } });
   if (named('button', 'Use source')) await press('Use source');
+  expect(tabSays.at(-1)).toBe(home.kind === 'repository' ? `org · ${hub.host}` : home.label);
+  // No page said half of its words while it was reading: a tab beside it would read as one of another source.
+  expect(new Set(tabSays.filter(word => word !== undefined))).toEqual(new Set([`org · ${hub.host}`, ...(home.kind === 'repository' ? [] : [home.label])]));
   await press('Upgrade', '[aria-label="Installed in"] a');
   expect(tab.at()).toMatchObject({ page: 'helm-upgrade', params: { ...release, source: home.id, chart: 'web', version: NEW } });
   await press('Review');

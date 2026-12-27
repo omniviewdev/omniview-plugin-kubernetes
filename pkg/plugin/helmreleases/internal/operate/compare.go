@@ -164,8 +164,8 @@ func (w *work) comparable() ([]*compared, error) {
 		return nil, err
 	}
 	stated, entries := idsOf(w.target.Manifest, w.key.Namespace)
-	if len(entries) > manifests.MaxObjects {
-		return nil, sdk.NewError("RESOURCE_LIMIT", "The revision has more than "+strconv.Itoa(manifests.MaxObjects)+" objects. Use the Helm client.")
+	if err := fits("revision", len(entries)); err != nil {
+		return nil, err
 	}
 	infos, unserved, err := w.served(mapper, entries, w.To)
 	if err != nil {
@@ -219,7 +219,7 @@ func (w *work) served(mapper meta.RESTMapper, entries []manifests.Entry, revisio
 
 // stated is an object as Helm stored it: a manifest leaves out what Helm and the cluster always add.
 func (w *work) stated(info *resource.Info, fields map[string]any) map[string]any {
-	out := w.own(info, normal(fields))
+	out := w.own(info, manifests.Normal(fields))
 	metadata := metadataIn(out)
 	if info.Namespace != "" {
 		metadata["namespace"] = info.Namespace
@@ -613,23 +613,6 @@ func (c *compared) byCluster(path string) bool {
 	return ok && strings.HasPrefix(c.Kind, "PersistentVolume") && slices.Contains(writtenThere, strings.TrimSuffix(name, "]"))
 }
 
-// writersOf reads who wrote which fields of an object.
-func writersOf(live map[string]any) (out []manifests.Writer) {
-	metadata, _ := live["metadata"].(map[string]any)
-	all, _ := metadata["managedFields"].([]any)
-	for _, it := range all {
-		entry, _ := it.(map[string]any)
-		name, _ := entry["manager"].(string)
-		fields, _ := entry["fieldsV1"].(map[string]any)
-		text, _ := entry["time"].(string)
-		at, _ := time.Parse(time.RFC3339, text)
-		if name = manifests.Clip(manifests.Plain(name), 128); name != "" && fields != nil {
-			out = append(out, manifests.Writer{Name: name, At: at, Fields: fields})
-		}
-	}
-	return out
-}
-
 func liveAnswer(all []*compared, revision int) map[string]any {
 	left := maxLiveFields
 	cluster := []any{}
@@ -642,7 +625,7 @@ func liveAnswer(all []*compared, revision int) map[string]any {
 			c.fields = manifests.NewThreeList(maxLiveOf, &left)
 			c.fields.ByCluster = gathered
 			c.settle()
-			is, writers := c.now, writersOf(c.is)
+			is, writers := c.now, manifests.WritersOf(c.is)
 			manifests.Masker{}.CompareLive(&c.fields, c.Object, c.stated, is, c.after, writers, c.byCluster)
 			manifests.Masker{}.CompareAdded(&c.fields, &c.fields, c.Object, c.stated, is, c.alone, writers, c.byCluster)
 			byCluster += len(c.fields.ByCluster)

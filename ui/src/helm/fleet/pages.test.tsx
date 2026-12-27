@@ -1,4 +1,4 @@
-import { LinkProvider, MenuHost, type LinkTarget } from '@omniviewdev/kit';
+import { LinkProvider, Matrix, MenuHost, type LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionsHostV1, ConnectionsViewV1, ConnectionV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState } from '@omniviewdev/runtime/ui/v2';
@@ -18,7 +18,7 @@ import { useNewer, useOwnHolds } from './ownNewer';
 type Row = Readonly<Record<string, unknown>>;
 type Asked = { readonly connection: string; readonly type: string; readonly representation: string };
 const host = vi.hoisted(() => ({
-  asked: [] as Asked[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
+  asked: [] as Asked[], reread: [] as string[], scopes: [] as string[], calls: [] as { action: string; charts: unknown; connection: string }[], runs: [] as string[], health: {} as Record<string, unknown>, uids: {} as Record<string, string | null>, storePhase: {} as Record<string, string>,
   /** What is saved under other keys than that of the sources. */ held: {} as Record<string, unknown>, stores: {} as Record<string, unknown>,
   /** Who reads the rows, for an answer that comes while the page is open. */ readers: new Set<() => void>(),
   rows: {} as Record<string, Row[]>, phase: {} as Record<string, Partial<DataState>>, sources: [] as Row[], saved: undefined as unknown, revision: 0, store: undefined as unknown, snapshot: { phase: 'ready', value: undefined as unknown, revision: '0' }, kube: {} as Record<string, string>, savedBy: new Set<() => void>(), refreshing: false, records: new Map<string, unknown>(),
@@ -42,7 +42,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
       const metadata = body.metadata as { name: string; namespace: string } | undefined, id = metadata?.name ?? String(body.name);
       return { key: `${connection}/${id}`, addressKey: id, targetId: 'one', route: { connection }, record: { reference: { address: { provider: 'kubernetes', authority: 'a', type, id, scope: [metadata ? { dimension: 'namespace', value: metadata.namespace } : { dimension: 'domain', value: 'helm-client' }] } }, ...tellBody(jsonToValue(body as never)) } };
     }));
-    return { data: host.records.get(key), generation: 1, refresh: async () => undefined, state: { phase: 'ready', coverage: 'complete', freshness: 'live', asOf: Date.parse(now), ...(type === 'helm:releases' ? host.phase[connection] : {}) } };
+    return { data: host.records.get(key), generation: 1, refresh: async () => { host.reread.push(connection); }, state: { phase: 'ready', coverage: 'complete', freshness: 'live', asOf: Date.parse(now), ...(type === 'helm:releases' ? host.phase[connection] : {}) } };
   },
   // The plugin's own saved data, as one window holds it.
   pluginData: ({ key }: { key: string }) => key !== 'helm-sources.v1' ? host.stores[key] ??= heldStore(key) : host.store ??= {
@@ -55,7 +55,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   },
   useConnections: () => ({ connections: { data: [], isPending: false } }),
   useConnectionReadiness: () => { throw new Error('a page of all clusters watches no single connection'); },
-  useResolvedResourceTarget: ({ route, type, enabled }: { route: { connection: string }; type: string; enabled: boolean }) => {
+  useResolvedResourceTarget: ({ route, type, scope, enabled }: { route: { connection: string }; type: string; scope?: unknown; enabled: boolean }) => {
+    if (enabled) host.scopes.push(`${type} ${route.connection} ${JSON.stringify(scope)}`);
     const key = `target ${route.connection} ${type}`;
     if (!host.records.has(key)) host.records.set(key, { targetId: 'one', target: { route, provider: 'kubernetes', authority: 'a', type, scope: [], representation: '' } });
     return { data: enabled ? host.records.get(key) : undefined, error: null };
@@ -66,6 +67,13 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
       host.runs.push(`${action} ${route.connection}`);
       signal?.addEventListener('abort', () => { host.runs.push(`stopped ${route.connection}`); });
       return host.health[route.connection] === undefined ? new Promise(() => undefined) : jsonToValue(host.health[route.connection] as never);
+    }
+    if (action === 'helm.release.lend' || action === 'helm.release.compare-with') {
+      const asked = `${action.split('.').at(-1)} ${route.connection} ${JSON.stringify(valueToJSON(input))}`;
+      host.runs.push(asked);
+      const answer = host.health[action];
+      if (answer instanceof Error) throw answer;
+      return answer === undefined ? new Promise(() => undefined) : jsonToValue(answer as never);
     }
     host.calls.push({ action, connection: route.connection, charts: (valueToJSON(input) as { charts: unknown }).charts });
     return jsonToValue({ sources: host.sources } as never);
@@ -107,6 +115,7 @@ const releasesAsked = () => host.asked.filter(({ type }) => type === 'helm:relea
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  Element.prototype.scrollIntoView = () => undefined;
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   HTMLDialogElement.prototype.close = function close() { this.open = false; };
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
@@ -497,6 +506,18 @@ it('reads a cluster that was lost during the check only at another press', async
   expect(said()).not.toContain('Checking');
 });
 
+it('names the environment with its cluster where the host draws no headings above columns', async () => {
+  host.held['identities.v1'] = { version: 1, entries: { eu: { environment: 'production' } } };
+  const had = Reflect.getOwnPropertyDescriptor(Matrix, 'supportsColumnGroups')!;
+  Reflect.deleteProperty(Matrix, 'supportsColumnGroups');
+  try {
+    open('helm-versions', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { by: 'apps' });
+    await answers();
+    expect(screen.getByRole('columnheader', { name: 'Production / eu' })).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'No environment' })).toBeNull();
+  } finally { Reflect.defineProperty(Matrix, 'supportsColumnGroups', had); }
+});
+
 it('stands the clusters in the way of their environments, and folds them into those', async () => {
   host.held['identities.v1'] = { version: 1, entries: { eu: { environment: 'production' }, us: { environment: 'staging' } } };
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
@@ -504,7 +525,9 @@ it('stands the clusters in the way of their environments, and folds them into th
   const heads = (...names: string[]) => names.map(name => screen.getAllByRole('columnheader').indexOf(screen.getByRole('columnheader', { name })));
   const page = open('helm-versions', connections.handle, { by: 'apps' });
   await answers();
-  expect(heads('Staging / us', 'Production / eu')).toEqual([1, 2]);
+  // The environments stand above their clusters.
+  const [staging, production, us, eu] = heads('Staging', 'Production', 'us', 'eu');
+  expect([staging! < production!, production! < us!, us! < eu!, staging! >= 0]).toEqual([true, true, true, true]);
   page.with({ by: 'apps', place: '1' });
   expect(heads('Staging 1', 'Production 1')).toEqual([1, 2]);
 });
@@ -695,7 +718,7 @@ it('tells the page of a release and the list of nothing newer for one that is he
   const one = [{ namespace: 'shop', name: 'checkout', chart: 'web', version: '1.0.0', app: '7', revision: 3, status: 'Deployed' as const, firstDeployed: '2026-12-01T08:00:00.000Z' }];
   const newerNow = async () => {
     host.stores = {};
-    const { result, unmount } = renderHook(() => useNewer('kubernetes', 'eu', one));
+    const { result, unmount } = renderHook(() => useNewer('kubernetes', 'eu', one).newerOf);
     await answers();
     const told = result.current(one[0])?.version;
     unmount();
@@ -778,4 +801,233 @@ it('ends a hold by the newest revision that is deployed, also where a failed one
   const r4 = [ownOf({ revision: 4, version: '1.1.0' })];
   await ownHolds(r4[0], r4);
   expect(host.held['helm-holds.v1']).toEqual({ version: 1, entries: {} });
+});
+
+const sides = { cluster: 'eu', namespace: 'shop', name: 'checkout', toCluster: 'us', toNamespace: 'shop', toName: 'checkout' };
+const compared = (more: Row = {}) => ({
+  metadata: { namespace: 'shop', name: 'checkout' }, with: { namespace: 'shop', name: 'checkout' }, ownNames: { count: 1, objects: [{ change: 'differs', hook: false, apiVersion: 'v1', kind: 'Service', namespace: '', name: 'prod-web', was: 'stg-web', fields: [{ path: 'metadata.name', change: 'differs', hidden: false, from: 'stg-web', to: 'prod-web' }], moreFields: 0 }] }, withheld: '',
+  from: { revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z' }, to: { revision: 2, status: 'deployed', chart: 'web', chartVersion: '0.9.0', appVersion: '6', updated: '2026-12-20T10:00:00Z' },
+  values: { state: 'known', value: { fields: [{ path: 'replicaCount', change: 'differs', hidden: true }], moreFields: 0 } },
+  manifest: { state: 'known', value: { added: 1, removed: 0, differs: 1, unidentified: false, moreObjects: 0, objects: [
+    { change: 'added', hook: false, apiVersion: 'v1', kind: 'Service', namespace: '', name: 'only', fields: [], moreFields: 0 },
+    { change: 'differs', hook: false, apiVersion: 'apps/v1', kind: 'Deployment', namespace: '', name: 'checkout', fields: [{ path: 'spec.replicas', change: 'differs', hidden: false, from: '2', to: '6' }], moreFields: 0 },
+  ] } }, ...more,
+});
+
+it('puts two releases of two clusters side by side, by a ticket that the first one gives', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.rows.us = [release('checkout', { status: 'failed', revision: 3, chartVersion: '1.1.0' })];
+  Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared() });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  // The page hands on a ticket and nothing of the release.
+  expect(host.runs.filter(run => !run.startsWith('helm.'))).toEqual(['lend eu {"connection":"us","namespace":"shop","name":"checkout"}', 'compare-with us {"ticket":"T"}']);
+  // The versions are those of the revision that runs, and not of the one that failed.
+  expect(lines().slice(0, 2)).toEqual(['Chartweb 1.0.0web 0.9.0', 'App76']);
+  expect(said()).toMatch(/Service only.*Missing.*Present.*Deployment checkout.*spec\.replicas.*2.*6/);
+  expect(said()).toContain('Values 1 · Objects 2');
+  // What is only a name is out of the way, and there at a press.
+  expect(said()).not.toContain('stg-web');
+  fireEvent.click(screen.getByRole('button', { name: '1 own name' }));
+  // One table and one head, with a quiet line between.
+  expect(screen.getAllByRole('columnheader', { name: 'Object and field' })).toHaveLength(1);
+  expect(lines().filter(line => line === 'Own names 1')).toHaveLength(1);
+  expect(document.activeElement?.textContent).toBe('Own names 1');
+  expect(said()).toMatch(/Own names 1.*Service stg-web \/ prod-web.*metadata\.name.*stg-web.*prod-web/);
+  expect(said()).not.toContain('Same');
+  expect(connections.connected).toEqual([]);
+});
+
+it('says Same only where all of both was compared', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')), same = { values: { state: 'known', value: { fields: [], moreFields: 0 } }, manifest: { state: 'known', value: { added: 0, removed: 0, differs: 0, unidentified: false, objects: [], moreObjects: 0 } } };
+  const read = async (more: Row) => { cleanup(); Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared({ to: { ...compared().to, revision: 3, chartVersion: '1.0.0', appVersion: '7' }, ...same, ...more }) }); open('helm-compare', connections.handle, sides); await answers(); settle(); await answers(); return said(); };
+  expect(await read({})).toContain('Same');
+  for (const more of [{ values: { state: 'unknown', reason: 'Too large.' } }, { manifest: { state: 'unknown', reason: 'Too large.' } }, { withheld: 'Part of it.' }, { manifest: { ...same.manifest, value: { ...same.manifest.value, unidentified: true } } }]) expect(await read(more)).not.toContain('Same');
+  // An answer about another release is none.
+  expect(await read({ with: { namespace: 'shop', name: 'other' } })).toContain('Answer not verified');
+});
+
+it('says that it reads until there is an answer or none will come', () => {
+  // As the host tells a source before its first answer.
+  host.phase = { eu: { phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf: undefined }, us: { phase: 'loading', freshness: 'stale', coverage: 'unknown', asOf: undefined } };
+  host.rows = { eu: [], us: [] };
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-compare', connections.handle, sides);
+  expect(said()).not.toMatch(/No answer|Unknown|Not found|Lost contact/);
+  expect(said()).toContain('Reading');
+  host.phase = { eu: { phase: 'failed', freshness: 'stale', coverage: 'unknown', asOf: undefined } };
+  act(() => { host.rows = { ...host.rows }; for (const told of host.readers) told(); });
+  settle();
+  expect(said()).toContain('No answer');
+});
+
+it('says of a cluster whose login expired that it needs one, and not that a right is missing', async () => {
+  host.phase.us = { phase: 'denied', freshness: 'stale', error: { code: 'UNAUTHORIZED', class: 'denied', message: 'x' } };
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-all-releases', connections.handle);
+  expect(said()).not.toContain('No access');
+  fireEvent.click(screen.getByRole('button', { name: '1 needs sign-in' }));
+  host.reread = [];
+  // The connection itself still stands, so the host has nothing to connect: the cluster is read again.
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+  await answers();
+  expect(connections.connected).toEqual(['us']);
+  expect(new Set(host.reread)).toEqual(new Set(['us']));
+});
+
+it('says which side is not read, and compares nothing with a cluster that is away', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'disconnected'));
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  expect(said()).toContain('us / shopNot connectedConnect');
+  expect(host.runs.filter(run => !run.startsWith('helm.'))).toEqual([]);
+  expect(connections.connected).toEqual([]);
+});
+
+it('asks for the other release, those of the same chart first', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.rows = { eu: [release('checkout'), release('zeta', { chart: 'other' })], us: [release('alpha', { chart: 'other' }), release('web')] };
+  const page = open('helm-compare', connections.handle, { cluster: 'eu', namespace: 'shop', name: 'checkout' });
+  await answers();
+  expect(lines()).toHaveLength(3);
+  expect(lines()[0]).toContain('web');
+  fireEvent.click(screen.getByRole('button', { name: 'web' }));
+  expect(page.setParams).toHaveBeenCalledWith({ cluster: 'eu', namespace: 'shop', name: 'checkout', toCluster: 'us', toNamespace: 'shop', toName: 'web', pair: 'checkout / web' }, { history: 'push' });
+});
+
+it('names the tab by its pair, and makes the swap a step for Back', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')), page = open('helm-compare', connections.handle, sides);
+  await answers();
+  expect(fleetPages['helm-compare'].definition.identity.name).toBe('pair');
+  expect(page.setParams.mock.calls).toEqual([[{ ...sides, pair: 'checkout: eu / us' }]]);
+  page.with({ ...sides, pair: 'checkout: eu / us' });
+  fireEvent.click(screen.getByRole('button', { name: 'Swap' }));
+  expect(page.setParams).toHaveBeenLastCalledWith({ cluster: 'us', namespace: 'shop', name: 'checkout', toCluster: 'eu', toNamespace: 'shop', toName: 'checkout', pair: 'checkout: us / eu' }, { history: 'push' });
+});
+
+it('says each reason why a release is not there by its own word', async () => {
+  const read = async (more: Record<string, string>, rows?: Row[]) => { cleanup(); if (rows) host.rows.us = rows; open('helm-compare', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle, { ...sides, ...more }); await answers(); settle(); return said(); };
+  expect(await read({ toCluster: 'gone' })).toContain('gone / shopUnknown connection');
+  expect(await read({ toName: 'nobody' })).toContain('us / shopNot found');
+  expect(host.runs.filter(run => !run.startsWith('helm.'))).toEqual([]);
+  host.phase.us = { truncated: true } as never;
+  expect(await read({ toName: 'nobody' })).toContain('us / shopNot read');
+});
+
+it('keeps the last result with its age when a cluster goes away, and says when a release was removed', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared() });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  expect(said()).toContain('Values 1 · Objects 2');
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  await answers(); settle();
+  expect(said()).toContain('us / shopNot connectedConnect');
+  expect(said()).toMatch(/ s ago · Values 1 · Objects 2/);
+  expect(screen.queryByRole('button', { name: 'Compare again' })).toBeNull();
+  expect(connections.connected).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+  await answers();
+  expect(connections.connected).toEqual(['us']);
+  expect(said()).toContain('No route to host');
+  // It is back. Until it answers, the result is still the old one.
+  delete host.health['helm.release.compare-with'];
+  connections.tell(connection('eu', 'connected'), connection('us', 'connected'));
+  await answers(); settle(); await answers();
+  expect(said()).toMatch(/Comparing.* ago · Values 1|ago · Values 1.*Comparing/);
+  connections.tell(connection('eu', 'connected'), connection('us', 'disconnected'));
+  // It is back, and the release is not.
+  host.rows.us = [release('other')];
+  connections.tell(connection('eu', 'connected'), connection('us', 'connected'));
+  await answers(); settle(); await answers();
+  expect(said()).toContain('us / shopRemoved');
+  expect(said()).toContain('Values 1 · Objects 2');
+  // The login is gone, and with it what it read.
+  connections.tell(connection('eu', 'connected'), connection('us', 'unauthorized'));
+  await answers(); settle();
+  expect(said()).toContain('us / shopNeeds sign-in');
+  expect(said()).not.toContain('Values 1');
+});
+
+it('waits for no comparison without an end, and keeps the last one', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  Object.assign(host.health, { 'helm.release.lend': { ticket: 'T' }, 'helm.release.compare-with': compared() });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  delete host.health['helm.release.compare-with'];
+  fireEvent.click(screen.getByRole('button', { name: 'Compare again' }));
+  await answers();
+  expect(said()).toContain('Values 1 · Objects 2');
+  act(() => { vi.advanceTimersByTime(61_000); });
+  await answers();
+  expect(said()).toContain('No answerRetry');
+  expect(said()).toMatch(/(1 min|\d+ s) ago · Values 1 · Objects 2/);
+});
+
+it('asks for the health of the two releases, and of no other one', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  host.scopes = [];
+  open('helm-compare', connections.handle, sides);
+  await answers();
+  // The two sides are resolved by their namespace alone, without a name dimension: they lend and compare.
+  const asked = [...new Set(host.scopes)].filter(scope => scope.includes('"name"'));
+  const only = JSON.stringify([{ dimension: 'namespace', match: 'oneOf', values: ['shop'] }, { dimension: 'name', match: 'oneOf', values: ['checkout'] }]);
+  expect(asked).toEqual([`helm:releases eu ${only}`, `helm:releases us ${only}`]);
+});
+
+it('reads the health again for another revision', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers();
+  const checks = () => host.runs.filter(run => run === 'helm.releases.health us').length, before = checks();
+  expect(before).toBe(1);
+  host.rows = { ...host.rows, us: [release('checkout', { revision: 9 })] };
+  act(() => { for (const reader of host.readers) reader(); });
+  await answers(); settle(); await answers();
+  expect(checks()).toBe(2);
+});
+
+it('looks again at an upgrade that goes on, and not for ever', async () => {
+  const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected')), healthy = (word: string, revision: number) => ({ at: now, silent: [], missed: '', releases: [{ namespace: 'shop', name: 'checkout', revision, health: { state: 'known', value: { word } } }] });
+  host.rows.us = [release('checkout', { revision: 9 })];
+  Object.assign(host.health, { eu: healthy('ready', 3), us: healthy('progressing', 9) });
+  open('helm-compare', connections.handle, sides);
+  await answers(); settle(); await answers(); settle(); await answers();
+  const checks = () => host.runs.filter(run => run === 'helm.releases.health us').length;
+  expect(said()).toContain('Progressing');
+  for (let turn = 0; turn < 20; turn += 1) { act(() => { vi.advanceTimersByTime(10_000); }); await answers(); settle(); await answers(); settle(); }
+  expect(checks()).toBe(13);
+});
+
+describe('a cluster that is not read', () => {
+  const ways = {
+    'was lost before it answered': { phase: { phase: 'stale' } }, 'gave no answer': { phase: { phase: 'failed' } }, 'refuses the read': { phase: { phase: 'denied' } },
+    'answered in part': { phase: { coverage: 'partial', message: 'Part' } }, 'is still read': { phase: { phase: 'loading' } },
+  };
+  const pages = ['helm-all-releases', 'helm-versions', 'helm-updates', 'helm-compare'] as const;
+  const none = /\b0 (releases|updates)|No (Helm )?releases|Up to date|Nothing/;
+  it.each(Object.entries(ways).flatMap(([way, { phase }]) => pages.map(page => [page, way, phase] as const)))('is not told as an empty one: %s, where it %s', async (page, _, phase) => {
+    host.rows.eu = [];
+    host.phase.eu = phase;
+    open(page, connectionsOf(connection('eu', 'connected')).handle);
+    await answers();
+    expect(said()).not.toMatch(none);
+  });
+  it.each([['are still read', { loaded: false, failed: false }], ['could not be read', { loaded: true, failed: true }], ['are not there', { loaded: true, failed: false }]])('counts nothing where the connections %s', (_, stands) => {
+    for (const page of ['helm-all-releases', 'helm-versions'] as const) {
+      const { handle } = connectionsOf(), view = { ...handle.getSnapshot(), ...stands };
+      open(page, { ...handle, getSnapshot: () => view } as ConnectionsHostV1);
+      expect(said()).not.toMatch(/0 releases(?! loaded)/);
+      expect(said()).toContain(stands.loaded ? 'Not known' : 'Loading…');
+      cleanup();
+    }
+    open('helm-all-releases', connectionsOf(connection('dev', 'disconnected')).handle);
+    expect(said()).not.toMatch(/0 releases(?! loaded)/);
+  });
+  it('leaves the number of the others as what is known', () => {
+    host.phase.us = { phase: 'stale' };
+    host.rows.us = [];
+    open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+    expect(said()).toContain('1 release known');
+  });
 });

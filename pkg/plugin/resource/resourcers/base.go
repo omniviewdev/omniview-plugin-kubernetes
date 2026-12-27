@@ -19,6 +19,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -104,19 +105,30 @@ func watchErrorCode(err error) string {
 func classifyWatchError(err error) watchErrorClassification {
 	var status *k8serrors.StatusError
 	if errors.As(err, &status) {
-		switch status.ErrStatus.Code {
-		case 403:
+		switch code := diag.ClassifyError(status, false).ResourceCode(); {
+		case diag.Unserved(status):
+			return watchErrorClassification{code: "UNSUPPORTED", message: diag.UnservedKind}
+		case status.ErrStatus.Code == 403:
 			return watchErrorClassification{code: "FORBIDDEN", message: "Access denied"}
-		case 401:
-			return watchErrorClassification{code: "UNAUTHORIZED", message: "Authentication failed"}
-		case 404:
-			return watchErrorClassification{code: "NOT_FOUND", message: "Resource type not found"}
-		case 405:
-			return watchErrorClassification{code: "UNSUPPORTED", message: "Resource does not support this method"}
+		case code == "FORBIDDEN":
+			return watchErrorClassification{code: code, message: "The cluster takes the login and refuses this resource"}
+		case code == "UNAUTHORIZED":
+			return watchErrorClassification{code: code, message: "Authentication failed"}
+		case code == "NOT_FOUND":
+			return watchErrorClassification{code: code, message: "Resource type not found"}
+		case code == "UNSUPPORTED":
+			return watchErrorClassification{code: code, message: "Resource does not support this method"}
+		case code == "TIMEOUT":
+			return watchErrorClassification{code: code, message: "Kubernetes API server did not respond in time"}
+		case status.ErrStatus.Code == http.StatusTooManyRequests || status.ErrStatus.Code >= http.StatusInternalServerError:
+			return watchErrorClassification{code: "UNAVAILABLE", message: "Kubernetes API server is temporarily unavailable"}
 		}
 	}
+	if errors.Is(err, kubeauth.ErrLoggingIn) {
+		return watchErrorClassification{code: "UNAVAILABLE", message: "Logging in"}
+	}
 	code := watchErrorCode(err)
-	if code == "PROVIDER_ERROR" {
+	if code == "PROVIDER_ERROR" && status == nil { // A server that answered was reached.
 		if transient, ok := classifyTransientWatchError(err); ok {
 			return transient
 		}
@@ -124,21 +136,11 @@ func classifyWatchError(err error) watchErrorClassification {
 	return watchErrorClassification{code: code, message: err.Error()}
 }
 
-// classifyTransientWatchError maps API server and transport failures that clear
+// classifyTransientWatchError maps the transport failures that clear
 // without user action to the codes the host reopens a source on: UNAVAILABLE,
 // CONNECTION_ERROR and TIMEOUT. Any other code is terminal for the host.
 // Certificate failures do not clear by retrying and keep their own code.
 func classifyTransientWatchError(err error) (watchErrorClassification, bool) {
-	var status *k8serrors.StatusError
-	if errors.As(err, &status) {
-		switch code := status.ErrStatus.Code; {
-		case code == http.StatusRequestTimeout || code == http.StatusGatewayTimeout:
-			return watchErrorClassification{code: "TIMEOUT", message: "Kubernetes API server did not respond in time"}, true
-		case code == http.StatusTooManyRequests || code >= http.StatusInternalServerError:
-			return watchErrorClassification{code: "UNAVAILABLE", message: "Kubernetes API server is temporarily unavailable"}, true
-		}
-		return watchErrorClassification{}, false
-	}
 	var (
 		unknownAuthority x509.UnknownAuthorityError
 		invalid          x509.CertificateInvalidError
@@ -351,6 +353,11 @@ func (a *initialAdds) take() map[string]*unstructured.Unstructured {
 	return objects
 }
 
+func leavingLong(u *unstructured.Unstructured) bool {
+	asked, _, _ := unstructured.NestedString(u.Object, "metadata", "deletionTimestamp")
+	return facts.LeavingLong(asked)
+}
+
 func makeSourceHandler(ctx context.Context, queue *sourceQueue) cache.ResourceEventHandlerFuncs {
 	enqueue := func(obj interface{}, kind string) {
 		// Events after cancellation are intentionally dropped: the session is ending.
@@ -389,7 +396,9 @@ func makeSourceHandler(ctx context.Context, queue *sourceQueue) cache.ResourceEv
 					u.GetName() == old.GetName() &&
 					u.GetNamespace() == old.GetNamespace() &&
 					u.GetAPIVersion() == old.GetAPIVersion() &&
-					u.GetKind() == old.GetKind() {
+					u.GetKind() == old.GetKind() &&
+					// Nothing in an object changes when its deletion has taken long: the resync has it read again, and its role turns into a warning.
+					!leavingLong(u) {
 					return
 				}
 			}
@@ -580,7 +589,9 @@ func acquireSourceHealth(ctx context.Context, client *clients.ClientSet, watched
 
 // observeWatches returns the current resource version of every watched informer
 // and whether any informer already present in previous has moved since.
-// Informers seen for the first time only establish a baseline.
+// Informers seen for the first time only establish a baseline, and so does the
+// first version of one that had none: an informer can report itself synced a
+// moment before it publishes the version of its first list.
 func (m *sourceHealthMonitor) observeWatches(previous map[watchProgress]string) (map[watchProgress]string, bool) {
 	sourceHealthMonitors.Lock()
 	informers := make([]watchProgress, 0, len(m.watched))
@@ -593,11 +604,33 @@ func (m *sourceHealthMonitor) observeWatches(previous map[watchProgress]string) 
 	for _, informer := range informers {
 		version := informer.LastSyncResourceVersion()
 		current[informer] = version
-		if before, known := previous[informer]; known && before != version {
+		if before := previous[informer]; before != "" && before != version {
 			progressed = true
 		}
 	}
 	return current, progressed
+}
+
+// firstRefusal answers the refusal that one of leases meets first, until stop is called.
+func firstRefusal(leases []*clients.InformerLease) (<-chan error, func()) {
+	refused, done := make(chan error, 1), make(chan struct{})
+	for _, lease := range leases {
+		failed := lease.Failed()
+		go func() {
+			select {
+			case <-failed:
+				// A read that succeeded since ended the refusal, and there is none to tell.
+				if failure := lease.Failure(); failure != nil {
+					select {
+					case refused <- failure:
+					default:
+					}
+				}
+			case <-done:
+			}
+		}()
+	}
+	return refused, func() { close(done) }
 }
 
 func runSourceHealth(ctx context.Context, client *clients.ClientSet, monitor *sourceHealthMonitor, interval time.Duration) {
@@ -835,11 +868,9 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 	}
 	syncCtx, stopSync := context.WithTimeout(ctx, 30*time.Second)
 	defer stopSync()
-	// A point informer that meets a refusal while it recovers stops, and tells its leases: the follow ends with the refusal.
-	var refused <-chan struct{}
-	if request.Point != nil && len(leases) == 1 {
-		refused = leases[0].Failed()
-	}
+	// A read that is refused after the follow began ends it with the refusal: a point informer stops, and a list's informer would ask for ever and tell nobody.
+	refused, stopWaiting := firstRefusal(leases)
+	defer stopWaiting()
 	for _, lease := range leases {
 		if !lease.WaitForSync(syncCtx) {
 			if failure := lease.Failure(); failure != nil {
@@ -931,8 +962,8 @@ func (s *KubernetesResourcerBase[T]) Source(ctx context.Context, client *clients
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-refused:
-			return classify(leases[0].Failure())
+		case failure := <-refused:
+			return classify(failure)
 		case <-unhealthy:
 			snapshotSpan.AddEvent("source.continuity_lost")
 			sourceLog.Warnw("source continuity lost; Kubernetes API health probes failed repeatedly", "reason", "health_probe_failed")

@@ -24,7 +24,7 @@ export function ClusterSheet({ title, connections, to, close }: { readonly title
   const rowOf = (connection: ConnectionV1): ListRow => {
     const { key, description, role, word, state, busy } = connection, name = connectionName(connection, all);
     const cells = (does: string, what: string, more: string | undefined) => ({
-      id: key, title: <><span className={styles.unseen}>{does}</span> {name}</>, detail: <span className={styles.stand}><Status role={role}>{word}</Status>{more && <span>{more}</span>}</span>,
+      id: key, title: <><span className={styles.unseen}>{`${does} `}</span>{name}</>, detail: <span className={styles.stand}><Status role={role}>{word}</Status>{more && <span>{more}</span>}</span>,
       meta: <span className={styles.next} aria-hidden>{what}<Icon name="arrow-right" /></span>,
     });
     if (state === 'connected') return { ...cells('Install in', 'Install here', description), to: to(key) };

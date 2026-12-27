@@ -3,13 +3,17 @@ package manifests
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/health"
@@ -18,8 +22,8 @@ import (
 const (
 	maxObjectReads = 8
 	objectTimeout  = 10 * time.Second
-	// MaxObjects bounds the objects of one Set.
-	MaxObjects = 500
+	// MaxObjects bounds the objects of one Set, and of one change. Of 2,000 a run would tell half a megabyte at each step.
+	MaxObjects = 1000
 )
 
 // Set is what somebody wants in a cluster: the objects of some manifests, and what is known of them beside the
@@ -168,6 +172,8 @@ type State struct {
 	Unmarked int
 	// Around is what else serves the objects. It is nil when this read does not follow it.
 	Around *Around
+	// refused is when a kind that is followed for this was refused, and zero where none was. The refusal can stand inside an object that is read.
+	refused time.Time
 }
 
 func at(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
@@ -182,6 +188,9 @@ func (l State) Fields() map[string]any {
 	out["health"] = l.HealthFields()
 	out["at"], out["objects"], out["notJudged"], out["needsSharedReads"] = at(l.At), objects, List(l.NotJudged), List(needsSharedReads)
 	out["moreObjects"], out["skipped"], out["manifestCut"] = l.Set.More, l.Set.Skipped, l.Set.Cut
+	if !l.refused.IsZero() {
+		out["refusedAt"] = at(l.refused)
+	}
 	l.Around.write(out)
 	return out
 }
@@ -347,22 +356,114 @@ func locate(ctx context.Context, from cluster.Kinds, set Set) State {
 	return out
 }
 
+// A list costs one request for each page. It pays where many objects of one kind are wanted, and not where a namespace holds
+// a multitude of others beside them.
+const (
+	fewByName    = 20
+	namesForPage = 50 // so many reads by name are as good as one more page
+)
+
 func readObjects(ctx context.Context, from cluster.Reader, owner Ownership, objects []*LiveObject) {
-	next := make(chan *LiveObject)
+	kinds := make(map[cluster.Query][]*LiveObject)
+	for _, o := range objects {
+		q := cluster.Query{Kind: o.served.Kind, Namespace: o.Namespace}
+		kinds[q] = append(kinds[q], o)
+	}
+	var lists []func()
+	left := make([][]*LiveObject, 0, len(kinds))
+	for q, wanted := range kinds {
+		// Of a kind whose body is read a list would bring every body, and what is held costs nothing.
+		if len(wanted) <= fewByName || q.Whole() || from.Holds(q) {
+			left = append(left, wanted)
+			continue
+		}
+		at := len(left)
+		left = append(left, nil)
+		lists = append(lists, func() { left[at] = inLists(ctx, from, owner, q, wanted) })
+	}
+	together(lists)
+	var reads []func()
+	for _, some := range left {
+		for _, o := range some {
+			reads = append(reads, func() { o.read(ctx, from, owner) })
+		}
+	}
+	together(reads)
+}
+
+// together does the work some at a time.
+func together(work []func()) {
+	next := make(chan func())
 	var workers sync.WaitGroup
-	for range min(maxObjectReads, len(objects)) {
+	for range min(maxObjectReads, len(work)) {
 		workers.Go(func() {
-			for o := range next {
-				o.read(ctx, from, owner)
+			for do := range next {
+				do()
 			}
 		})
 	}
-	for _, o := range objects {
-		next <- o // A worker always takes it: a read ends with its context.
+	for _, do := range work {
+		next <- do // A worker always takes it: a read ends with its context.
 	}
 	close(next)
 	workers.Wait()
 }
+
+// inLists finds the objects in lists of their kind, and answers those that have to be read by name after all.
+func inLists(ctx context.Context, from cluster.Reader, owner Ownership, q cluster.Query, wanted []*LiveObject) []*LiveObject {
+	missing := make(map[string]*LiveObject, len(wanted))
+	var again []*LiveObject // the same name twice
+	for _, o := range wanted {
+		if missing[o.Name] != nil {
+			again = append(again, o)
+			continue
+		}
+		missing[o.Name] = o
+	}
+	after := ""
+	for range 1 + len(wanted)/namesForPage {
+		page, next, err := func() ([]metav1.PartialObjectMetadata, string, error) {
+			ctx, cancel := context.WithTimeout(ctx, objectTimeout)
+			defer cancel()
+			page, next, err := from.Heads(ctx, q, after)
+			if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				err = context.DeadlineExceeded
+			}
+			return page, next, err
+		}()
+		if apierrors.IsForbidden(err) || apierrors.IsResourceExpired(err) || apierrors.IsGone(err) {
+			break // A person can be allowed to read one object by name, and not the list.
+		}
+		if err != nil {
+			for _, o := range missing { // Each of them would hear the same.
+				o.answered(nil, err, owner)
+			}
+			return again
+		}
+		for i := range page {
+			o := missing[page[i].Name]
+			if o == nil {
+				continue
+			}
+			found, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&page[i])
+			o.answered(&unstructured.Unstructured{Object: found}, err, owner)
+			delete(missing, o.Name)
+		}
+		if after = next; after == "" {
+			for _, o := range missing {
+				o.answered(nil, errNotListed, owner)
+			}
+			return again
+		}
+		if len(missing) == 0 {
+			return again
+		}
+	}
+	return slices.AppendSeq(again, maps.Values(missing))
+}
+
+// errNotListed says that a whole list does not have an object.
+var errNotListed = apierrors.NewNotFound(schema.GroupResource{}, "")
 
 func (o *LiveObject) resolve(ctx context.Context, from cluster.Kinds, namespace string) {
 	ctx, cancel := context.WithTimeout(ctx, objectTimeout)
@@ -371,7 +472,7 @@ func (o *LiveObject) resolve(ctx context.Context, from cluster.Kinds, namespace 
 	switch {
 	case errors.Is(err, cluster.ErrNotServed):
 		o.State, o.At, o.Reason = NotServed, time.Now(), "The cluster does not serve "+o.APIVersion+" "+o.Kind+"."
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		o.State, o.At, o.Reason = Unauthenticated, time.Now(), "The cluster did not accept the login."
 	case err != nil:
 		o.State, o.At, o.Reason = Unknown, time.Now(), "Could not read what kinds the cluster serves."
@@ -387,13 +488,21 @@ func (o *LiveObject) read(ctx context.Context, from cluster.Reader, owner Owners
 	ctx, cancel := context.WithTimeout(ctx, objectTimeout)
 	defer cancel()
 	found, err := from.Get(ctx, o.ref())
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = context.DeadlineExceeded
+	}
+	o.answered(found, err, owner)
+}
+
+// answered takes over what the cluster said of an object.
+func (o *LiveObject) answered(found *unstructured.Unstructured, err error, owner Ownership) {
 	o.At, o.Reason, o.Needs = time.Now(), "", ""
 	switch {
 	case err == nil:
 		o.observe(found, owner)
 	case apierrors.IsNotFound(err):
 		o.State = Absent
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		o.State, o.Reason = Unauthenticated, "The cluster did not accept the login."
 	case apierrors.IsForbidden(err):
 		o.State, o.Needs = Denied, "get "+o.served.String()+"/"+o.Name
@@ -402,7 +511,7 @@ func (o *LiveObject) read(ctx context.Context, from cluster.Reader, owner Owners
 		}
 	case errors.Is(err, cluster.ErrNotServed):
 		o.State, o.Reason = NotServed, "The cluster does not serve "+o.APIVersion+" "+o.Kind+" any more."
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded):
 		o.State, o.Reason = Unknown, "The cluster did not answer in time."
 	default:
 		o.State, o.Reason = Unknown, "The cluster gave no usable answer."

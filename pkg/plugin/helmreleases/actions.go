@@ -20,11 +20,12 @@ const (
 	compareAction  = "helm.release.compare"
 	manifestAction = "helm.release.manifest"
 	healthAction   = "helm.releases.health"
+	gapsAction     = "helm.releases.gaps"
 )
 
 // IsAction says that the module answers an action, and not the code that it replaces.
 func IsAction(id string) bool {
-	return id == compareAction || id == manifestAction || id == liveAction || id == affectedAction || id == healthAction || id == outsideAction || isChange(id)
+	return id == compareAction || id == manifestAction || id == liveAction || id == choicesAction || id == affectedAction || id == healthAction || id == gapsAction || id == outsideAction || id == lendAction || id == besideAction || isChange(id)
 }
 
 // readActions answer questions that need more than an address: which revisions, and which object.
@@ -38,7 +39,7 @@ func readActions() []sdkaction.Descriptor {
 	text := func(description string) sdkaction.SchemaProperty {
 		return sdkaction.SchemaProperty{Type: sdkaction.SchemaString, Description: description}
 	}
-	return []sdkaction.Descriptor{compareLive(), outsideWrites(), {
+	return append(besideDescriptors(), []sdkaction.Descriptor{choicesOf(), compareLive(), outsideWrites(), {
 		ID: compareAction, Group: "inspection", Order: 90, Label: "Compare revisions", Description: "Compare two stored revisions field by field. Values that can be secret are hidden.",
 		Scope: sdkaction.ScopeInstance, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
@@ -65,7 +66,12 @@ func readActions() []sdkaction.Descriptor {
 		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
 		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
 		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
-	}}
+	}, {
+		ID: gapsAction, Group: "inspection", Order: 220, Label: "Read what a list lacks", Description: "Say which storages of releases are refused or give no answer.",
+		Scope: sdkaction.ScopeType, Effect: sdkaction.EffectRead, Idempotent: true, DeadlineSeconds: 60,
+		Presentation: &sdkaction.Presentation{Agent: &never, Palette: &never},
+		ParamsSchema: sdkaction.Schema{Properties: map[string]sdkaction.SchemaProperty{}, AdditionalProperties: &never}.Ptr(),
+	}}...)
 }
 
 // checkHealth reads the workloads of the releases in a scope once, for a page of many clusters that follows none.
@@ -97,6 +103,29 @@ func checkHealth(ctx context.Context, c *Client, target *resource.TypeActionTarg
 	return resource.ValueFromNative(map[string]any{"at": time.Now().UTC().Format(time.RFC3339), "releases": items, "missed": denied, "silent": manifests.List(silent)})
 }
 
+// readGaps says what a list of the releases in a scope lacks: the coverage that a window hears of a list has no reason.
+func readGaps(ctx context.Context, c *Client, target *resource.TypeActionTarget) (resource.Value, error) {
+	if target == nil {
+		return resource.Value{}, resource.NewError("INVALID_REQUEST", "This action is about all releases.")
+	}
+	if err := resource.ValidateScope(target.Scope); err != nil {
+		return resource.Value{}, err
+	}
+	scopes, err := scopesOf(target.Scope)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	gaps, err := c.reader.Gaps(ctx, scopes)
+	if err != nil {
+		return resource.Value{}, err
+	}
+	items := make([]any, len(gaps))
+	for i, gap := range gaps {
+		items[i] = map[string]any{"namespace": gap.Namespace, "resource": gap.Resource, "refused": gap.Refused}
+	}
+	return resource.ValueFromNative(map[string]any{"gaps": items})
+}
+
 // namespaceOf answers the one namespace that a type action names.
 func namespaceOf(target *resource.TypeActionTarget) (string, error) {
 	if err := resource.ValidateScope(target.Scope); err != nil {
@@ -122,7 +151,7 @@ var errOneNamespace = resource.NewError("INVALID_REQUEST", "Choose one namespace
 
 // targetOf answers the release of an action, or for an install its namespace alone.
 func targetOf(req resource.ActionRequest) (releases.Key, error) {
-	if (req.TypeTarget != nil) != isInstall(req.Action) {
+	if (req.TypeTarget != nil) != isOfType(req.Action) {
 		return releases.Key{}, resource.NewError("INVALID_REQUEST", "This action has another target.")
 	}
 	if req.TypeTarget != nil {
@@ -157,13 +186,23 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 	if req.Action == healthAction {
 		return checkHealth(ctx, c, req.TypeTarget)
 	}
+	if req.Action == gapsAction {
+		return readGaps(ctx, c, req.TypeTarget)
+	}
 	k, err := targetOf(req)
 	if err != nil {
 		return resource.Value{}, err
 	}
 	namespace, address := k.Namespace, req.Reference.Address
+	if req.Action == choicesAction {
+		answer, err := c.operations.Choices(ctx, c.from, namespace)
+		if err != nil {
+			return resource.Value{}, err
+		}
+		return resource.ValueFromNative(answer)
+	}
 	if req.TypeTarget != nil {
-		answer, err := planOfInstall(ctx, c, namespace, req.Input)
+		answer, err := planOfInstall(ctx, c, req.Route.Connection, namespace, req.Action, req.Input)
 		if err != nil {
 			return resource.Value{}, err
 		}
@@ -176,7 +215,7 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 		}
 		return resource.ValueFromNative(answer)
 	}
-	c.reader.Touch(namespace, address.ID)
+	c.reader.Touch(namespace, address.ID, manifests.Glanced)
 	// The controller checked the input against the schema of the action.
 	number := func(name string) int {
 		value := req.Input.Map[name]
@@ -214,6 +253,16 @@ func runAction(ctx context.Context, c *Client, req resource.ActionRequest) (reso
 			return resource.Value{}, err
 		}
 		answer = masked.Fields()
+	case lendAction, besideAction:
+		var err error
+		if req.Action == lendAction {
+			answer, err = c.lend(ctx, req.Route.Connection, k, req.Input.Map)
+		} else {
+			answer, err = c.compareWith(ctx, req.Route.Connection, k, req.Input.Map["ticket"].String)
+		}
+		if err != nil {
+			return resource.Value{}, err
+		}
 	case affectedAction:
 		var err error
 		if answer, err = c.operations.Affected(ctx, c.from, k, req.Input.Map["plan"].String); err != nil {

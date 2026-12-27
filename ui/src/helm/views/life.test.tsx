@@ -43,3 +43,20 @@ it('says why a part is missing, and never that nothing changed', () => {
   expect(document.body.textContent).toContain('2 not read');
   expect(document.body.textContent).toContain('No trace since r7 · 1 missing');
 });
+
+it('says when it looked for changes from outside, and reads that again beside the comparison', () => {
+  render(<LifeCard life={life({ outside: known({ writes: [], more: 0, missing: 0, stored: new Map(), unread: 0, needs: [], read: at('14:39:12') }) })} facts={facts} act={act()} />);
+  const time = new Date(at('14:39:12')).toLocaleTimeString('en-GB');
+  expect(document.body.textContent).toContain(`No trace since r7 · read ${time}`);
+  expect(document.body.textContent).toContain(`No trace · ${time}`);
+});
+
+it('shows the Pods of a workload that nobody sees now as they were', () => {
+  const live = { state: 'stale', since: at('14:39:00'), value: { state: { label: 'Ready', role: 'healthy' }, replicas: { ready: 3, desired: 3 } } }, member = { ...checkout, live } as unknown as Member;
+  const isGreen = () => [...document.querySelectorAll('*')].some(item => [...item.attributes].some(({ value }) => value === 'healthy'));
+  const { rerender } = render(<LifeCard life={life()} facts={{ ...facts, members: [{ ...member, live: known(live.value) } as unknown as Member] }} act={act()} />);
+  expect(isGreen()).toBe(true);
+  rerender(<LifeCard life={life()} facts={{ ...facts, members: [member] }} act={act()} />);
+  expect(document.body.textContent).toContain('Was 3/3');
+  expect(isGreen()).toBe(false);
+});

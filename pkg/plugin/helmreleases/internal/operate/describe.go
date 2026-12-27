@@ -34,13 +34,15 @@ const (
 	maxPackageTexts = 24 << 20
 	maxFields       = 2000
 	maxSchemaDepth  = 24
-	maxSchemaSteps  = 20_000
-	maxImages       = 200
-	maxOthers       = 256
-	maxFieldTexts   = 2 << 20
-	maxChanged      = 500
-	maxShownValue   = 200
-	maxFieldAbout   = 600
+	// maxPath is the longest path of a value that is told, and maxEnum how many of its choices.
+	maxPath, maxEnum = 512, 50
+	maxSchemaSteps   = 20_000
+	maxImages        = 200
+	maxOthers        = 256
+	maxFieldTexts    = 2 << 20
+	maxChanged       = 500
+	maxShownValue    = 200
+	maxFieldAbout    = 600
 )
 
 // Package is what a chart says of itself, and what is in it.
@@ -54,6 +56,9 @@ type Package struct {
 	CRDs                                                                  []BroughtDefinition
 	Images                                                                []Image
 	Fields                                                                []Field
+	// Closed are the paths of the objects that take no other names than those of their fields. The root is the empty one.
+	// It is empty where the list of fields was cut, because then nobody can say which names are left.
+	Closed []string
 	// RemoteSchema says that the schema refers to another file or address, which nobody followed.
 	RemoteSchema bool
 	Files        []File
@@ -88,6 +93,10 @@ type Field struct {
 	Path, Type, Description, Default string
 	Enum                             []string
 	Required                         bool
+	// Typed says that Helm refuses every other type here. Else the type is a guess, or nobody can say it surely.
+	Typed bool
+	// Only says that Helm refuses everything that is not in Enum.
+	Only bool
 	// Line is that of the default values, or 0.
 	Line int
 	// From is "schema" or "values".
@@ -385,12 +394,17 @@ func text(value any) string {
 
 func childPath(at, name string) string {
 	switch {
-	case at == "":
-		return name
 	case strings.ContainsAny(name, "./"):
 		return at + "[" + name + "]"
+	case at == "":
+		return name
 	}
 	return at + "." + name
+}
+
+// namable says that a path can name a value. One with a bracket of its own, one without a name and one that is too long cannot.
+func namable(at, name string) bool {
+	return name != "" && !strings.ContainsAny(name, "[]") && len(childPath(at, name)) <= maxPath
 }
 
 // walkValues visits maps and lists in the order of their names. visit answers whether to go into a value.
@@ -418,7 +432,7 @@ func (p *Package) fields(c *chart.Chart) {
 	known, order := make(map[string]*Field), []string(nil)
 	keep := func(f Field) {
 		if old := known[f.Path]; old != nil {
-			old.Type, old.Description, old.Enum, old.Required, old.From = cmp.Or(f.Type, old.Type), cmp.Or(f.Description, old.Description), f.Enum, f.Required, f.From
+			old.Type, old.Description, old.Enum, old.Required, old.Typed, old.Only, old.From = cmp.Or(f.Type, old.Type), cmp.Or(f.Description, old.Description), f.Enum, f.Required, f.Typed, f.Only, f.From
 			return
 		}
 		if len(order) == maxFields {
@@ -435,7 +449,7 @@ func (p *Package) fields(c *chart.Chart) {
 			fieldsOfValues(doc.Content[0], "", documented(text), keep)
 		}
 	}
-	p.RemoteSchema = fieldsOfSchema(c.Schema, keep)
+	p.Closed, p.RemoteSchema = fieldsOfSchema(c.Schema, keep)
 	left := maxFieldTexts
 	for _, at := range order {
 		f := known[at]
@@ -447,6 +461,9 @@ func (p *Package) fields(c *chart.Chart) {
 			continue
 		}
 		p.Fields = append(p.Fields, *f)
+	}
+	if p.More["fields"] != 0 {
+		p.Closed = nil
 	}
 }
 
@@ -467,7 +484,10 @@ func fieldsOfValues(node *yaml.Node, at string, told map[string]string, keep fun
 	}
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key, value := node.Content[i], node.Content[i+1]
-		f := Field{Path: manifests.Clip(childPath(at, key.Value), 512), Line: key.Line, From: "values", Description: about(cmp.Or(told[childPath(at, key.Value)], commentOf(key.HeadComment), commentOf(value.LineComment)))}
+		if !namable(at, key.Value) {
+			continue
+		}
+		f := Field{Path: childPath(at, key.Value), Line: key.Line, From: "values", Description: about(cmp.Or(told[childPath(at, key.Value)], commentOf(key.HeadComment), commentOf(value.LineComment)))}
 		switch value.Kind {
 		case yaml.MappingNode:
 			f.Type = "object"
@@ -531,31 +551,44 @@ type schemaWalk struct {
 	remote bool
 	// inside are the references that lead to where the walk is. One that leads to itself is entered once.
 	inside []string
+	closed []string
+	// unsure is how many schemas around the walk are read in another way by some validators, so nothing in them forbids surely.
+	unsure int
 }
 
-func fieldsOfSchema(data []byte, keep func(Field)) (remote bool) {
+func fieldsOfSchema(data []byte, keep func(Field)) (closed []string, remote bool) {
 	if len(data) == 0 || len(data) > maxContent {
-		return false
+		return nil, false
 	}
 	w := &schemaWalk{keep: keep}
 	if json.Unmarshal(data, &w.root) != nil {
-		return false
+		return nil, false
 	}
 	w.walk(w.root, "", 0)
-	return w.remote
+	if w.steps > maxSchemaSteps {
+		return nil, w.remote
+	}
+	return w.closed, w.remote
 }
 
-// resolve follows a reference inside of the schema. One that leads out of it is never followed.
-func (w *schemaWalk) resolve(schema map[string]any) map[string]any {
+// harmless are the words of a schema that forbid nothing.
+var harmless = []string{"$ref", "title", "description", "default", "examples", "$comment", "deprecated", "readOnly", "writeOnly"}
+
+// resolve follows a reference inside of the schema. One that leads out of it is never followed. unsure says that something beside
+// a reference forbids: up to draft 7 only the reference counts there, and after it both do.
+func (w *schemaWalk) resolve(schema map[string]any) (found map[string]any, unsure bool) {
 	for range maxSchemaDepth {
 		to, _ := schema["$ref"].(string)
 		if to == "" {
-			return schema
+			return schema, unsure
+		}
+		for name := range schema {
+			unsure = unsure || !slices.Contains(harmless, name)
 		}
 		rest, inside := strings.CutPrefix(to, "#")
 		if !inside {
 			w.remote = true
-			return schema
+			return schema, true
 		}
 		var at any = w.root
 		for name := range strings.SplitSeq(strings.TrimPrefix(rest, "/"), "/") {
@@ -567,7 +600,7 @@ func (w *schemaWalk) resolve(schema map[string]any) map[string]any {
 		}
 		target, ok := at.(map[string]any)
 		if !ok {
-			return schema
+			return schema, true
 		}
 		// What stands beside the reference is said of this place.
 		if len(schema) > 1 {
@@ -580,27 +613,41 @@ func (w *schemaWalk) resolve(schema map[string]any) map[string]any {
 		}
 		schema = target
 	}
-	return schema
+	return schema, true
 }
 
 func (w *schemaWalk) walk(schema map[string]any, at string, depth int) {
 	if w.steps++; w.steps > maxSchemaSteps || depth > maxSchemaDepth {
 		return
 	}
-	schema = w.resolve(schema)
+	schema, unsure := w.resolve(schema)
+	if unsure {
+		w.unsure++
+		defer func() { w.unsure-- }()
+	}
 	required, _ := schema["required"].([]any)
 	properties, _ := schema["properties"].(map[string]any)
+	if w.closes(schema, at) {
+		w.closed = append(w.closed, at)
+	}
 	for _, name := range slices.Sorted(maps.Keys(properties)) {
+		if !namable(at, name) {
+			continue
+		}
 		inner, ok := properties[name].(map[string]any)
 		if !ok {
+			if properties[name] == any(true) { // It takes anything.
+				w.keep(Field{Path: childPath(at, name), From: "schema", Required: slices.Contains(required, any(name))})
+			}
 			continue
 		}
 		if w.steps++; w.steps > maxSchemaSteps {
 			return
 		}
 		to, _ := inner["$ref"].(string)
-		inner = w.resolve(inner)
-		f := Field{Path: manifests.Clip(childPath(at, name), 512), Type: schemaType(inner), From: "schema", Required: slices.Contains(required, any(name))}
+		inner, unsure := w.resolve(inner)
+		sure := !unsure && w.unsure == 0
+		f := Field{Path: childPath(at, name), Type: schemaType(inner), From: "schema", Required: slices.Contains(required, any(name)), Typed: sure && inner["type"] != nil}
 		description, _ := inner["description"].(string)
 		title, _ := inner["title"].(string)
 		f.Description = about(cmp.Or(description, title))
@@ -608,8 +655,13 @@ func (w *schemaWalk) walk(schema map[string]any, at string, depth int) {
 			f.Default = shownValue(value)
 		}
 		choices, _ := inner["enum"].([]any)
-		for _, value := range choices[:min(len(choices), 50)] {
-			f.Enum = append(f.Enum, shownValue(value))
+		f.Only = sure && len(choices) != 0 && len(choices) <= maxEnum
+		for _, value := range choices[:min(len(choices), maxEnum)] {
+			shown := shownValue(value)
+			f.Enum = append(f.Enum, shown)
+			// A number and a truth can be written in more ways than an editor knows, and a text can be told with less space than it has.
+			var same string
+			f.Only = f.Only && json.Unmarshal([]byte(shown), &same) == nil && any(same) == value
 		}
 		again := to != "" && slices.Contains(w.inside, to)
 		if inside, _ := inner["properties"].(map[string]any); again || len(inside) == 0 || f.Description != "" || f.Required {
@@ -619,7 +671,13 @@ func (w *schemaWalk) walk(schema map[string]any, at string, depth int) {
 			continue
 		}
 		w.inside = append(w.inside, to)
+		if unsure {
+			w.unsure++
+		}
 		w.walk(inner, childPath(at, name), depth+1)
+		if unsure {
+			w.unsure--
+		}
 		w.inside = w.inside[:len(w.inside)-1]
 	}
 	if items, ok := schema["items"].(map[string]any); ok && at != "" {
@@ -631,6 +689,25 @@ func (w *schemaWalk) walk(schema map[string]any, at string, depth int) {
 			w.walk(inner, at, depth+1)
 		}
 	}
+}
+
+// closes says that a schema takes only the names that it lists itself. Where another part of it can add some, it says nothing.
+func (w *schemaWalk) closes(schema map[string]any, at string) bool {
+	if w.unsure != 0 || schema["additionalProperties"] != any(false) || slices.Contains(w.closed, at) || len(w.closed) == maxFields {
+		return false
+	}
+	for _, other := range []string{"patternProperties", "allOf", "anyOf", "oneOf", "if", "$ref", "$dynamicRef"} {
+		if schema[other] != nil {
+			return false
+		}
+	}
+	properties, _ := schema["properties"].(map[string]any)
+	for name := range properties {
+		if !namable(at, name) {
+			return false
+		}
+	}
+	return true
 }
 
 func schemaType(schema map[string]any) string {

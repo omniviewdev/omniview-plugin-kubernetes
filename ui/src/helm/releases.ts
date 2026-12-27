@@ -4,9 +4,9 @@ import { PROVIDER } from './host';
 import { rowOf } from './record';
 import { apiVersionOf, type ReleaseRow, type StoredObject } from './views/facts';
 
-export const RELEASES_PAGE = 'helm-releases', RELEASE_PAGE = 'helm-release', ROLLBACK_PAGE = 'helm-rollback', UPGRADE_PAGE = 'helm-upgrade', INSTALL_PAGE = 'helm-install', UNINSTALL_PAGE = 'helm-uninstall', RUN_PAGE = 'helm-run', RECOVERY_PAGE = 'helm-recovery';
+export const RELEASES_PAGE = 'helm-releases', RELEASE_PAGE = 'helm-release', ROLLBACK_PAGE = 'helm-rollback', UPGRADE_PAGE = 'helm-upgrade', INSTALL_PAGE = 'helm-install', COPY_PAGE = 'helm-copy', UNINSTALL_PAGE = 'helm-uninstall', RUN_PAGE = 'helm-run', RECOVERY_PAGE = 'helm-recovery';
 /** The pages of all clusters. They are read in no connection, as those of charts are. */
-export const ALL_RELEASES_PAGE = 'helm-all-releases', UPDATES_PAGE = 'helm-updates', VERSIONS_PAGE = 'helm-versions';
+export const ALL_RELEASES_PAGE = 'helm-all-releases', UPDATES_PAGE = 'helm-updates', VERSIONS_PAGE = 'helm-versions', COMPARE_PAGE = 'helm-compare';
 /** The pages that are about one release. */
 export const releasePages: readonly string[] = [RELEASE_PAGE, ROLLBACK_PAGE, UPGRADE_PAGE, UNINSTALL_PAGE, RUN_PAGE, RECOVERY_PAGE];
 /** The name that the plugin's catalog gives the type. */
@@ -57,6 +57,10 @@ export const manifestOf = (plugin: string, release: HostRecord, revision: number
 });
 /** What the change of a plan touches beside the objects that it writes. */
 export const affectedOf = (plugin: string, release: HostRecord, plan: string) => read(plugin, release, 'helm.release.affected', { plan });
+/** What a page of a release reads when it opens. The backend looks again then at what no watch tells about. */
+export const openingOf = (live: ReleaseBinding): ReleaseBinding => once({ ...live, representation: DETAIL });
+/** One release of a list. */
+export const oneIn = (binding: ReleaseBinding, { namespace, name }: { readonly namespace: string; readonly name: string }): ReleaseBinding => ({ ...binding, scope: [oneOf('namespace', [namespace]), oneOf('name', [name])] });
 export const inNamespaces = (binding: ReleaseBinding, namespaces: readonly string[]): ReleaseBinding => ({ ...binding, scope: [oneOf('namespace', namespaces), binding.scope[1]] });
 
 const allows = (constraint: ScopeConstraint, value: string) => constraint.match !== 'oneOf' || constraint.values.includes(value);

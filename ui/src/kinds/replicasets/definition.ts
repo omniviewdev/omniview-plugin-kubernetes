@@ -1,5 +1,6 @@
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
+import { DELETION_PATH } from '../leaving';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
@@ -60,7 +61,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
       {
         ...workloadStateFilter,
         options: replicaSetStateOptions,
-        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas'],
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', DELETION_PATH],
       },
       {
         id: 'controller',

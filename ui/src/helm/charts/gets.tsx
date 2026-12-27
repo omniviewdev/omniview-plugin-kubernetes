@@ -79,9 +79,11 @@ function Gets({ outline, asking: { chart, version }, objectVisual }: { readonly 
 /** The state of a chart that is not rendered. */
 export const whyNot = ({ state, limit }: Outline) => state === 'needsValues' ? 'Needs values' : limit === 'size' ? 'Too large to render' : limit === 'time' ? 'Took too long' : 'Not rendered';
 
+/** It names the Kubernetes that it is for, so it holds without a cluster too. */
+const itself = (outline: Outline) => outline;
 /** What one version makes. `from`: for a release that has this version, and what the upgrade does. `release`: that one, where it is known. */
 export function useOutline({ plugin, charts, chart: { source, mark, name }, version, digest }: Asking, from?: string, release?: ReleaseName) {
-  return useAnswer(plugin, charts, 'helm.charts.render', useMemo(() => ({ source, name, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}), ...(from ? { from } : {}), ...(release ? { release: release.name, namespace: release.namespace } : {}) }), [source, name, version, mark, digest, from, release?.name, release?.namespace]), outlineOf);
+  return useAnswer(plugin, charts, 'helm.charts.render', useMemo(() => ({ source, name, version, ...(mark ? { mark } : {}), ...(digest ? { digest } : {}), ...(from ? { from } : {}), ...(release ? { release: release.name, namespace: release.namespace } : {}) }), [source, name, version, mark, digest, from, release?.name, release?.namespace]), outlineOf, itself);
 }
 
 /** The card of a chart above its readme. Nothing waits for it. */
@@ -89,7 +91,7 @@ export function WhatYouGet({ asking, objectVisual }: { readonly asking: Asking; 
   const { chart, version } = asking, { source } = chart, { answer, again } = useOutline(asking);
   const outline = answer?.state === 'ready' ? answer.value : undefined, retry = <IconButton icon="refresh" size="row" label="Render again" onClick={again} />;
   const at = outline?.where && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: outline.where })}>{outline.where}</Link>;
-  return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
+  return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}${asking.charts.kube || asking.charts.about === undefined ? '' : ', cluster not known'}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
     {answer?.state === 'failed' ? <Fault refused={answer.refused} source={source} retry={again} />
       : !outline ? <LoadingBody label="What you get" columns={2} />
       : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectVisual={objectVisual} />

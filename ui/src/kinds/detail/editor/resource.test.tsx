@@ -24,6 +24,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importOriginal) => ({
   callAction: hostSupport.callAction,
 }));
 vi.mock('../useKindObject', () => ({ useKindObject: vi.fn() }));
+// The page of a Deployment lists its Pods: none here.
+vi.mock('../useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('@omniviewdev/kit', async (importOriginal) => ({
   ...await importOriginal<typeof kit>(),
   CodeEditor: ({ accessibleLabel, value, onChange, readOnly }: kit.CodeEditorProps) => (

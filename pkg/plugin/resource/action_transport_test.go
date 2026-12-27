@@ -178,7 +178,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		"k8s:apps/daemonsets":   {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
 		"k8s:apps/deployments":  {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
 		"k8s:apps/statefulsets": {"restart": sdkaction.EffectWrite, "rollout-restart": sdkaction.EffectWrite},
-		"k8s:certificates.k8s.io/certificatesigningrequests": {"kubernetes.csr-approval.v1": sdkaction.EffectWrite},
+		"k8s:certificates.k8s.io/certificatesigningrequests": {"kubernetes.certificate-request-approve.v1": sdkaction.EffectWrite, "kubernetes.certificate-request-deny.v1": sdkaction.EffectWrite},
 		"k8s:cert-manager.io/certificates":                   {"kubernetes.cert-manager.v1": sdkaction.EffectWrite},
 		"k8s:pkg.crossplane.io/providerrevisions":            {"kubernetes.crossplane-apply.v1": sdkaction.EffectDestructive},
 	} {
@@ -203,10 +203,8 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		immediate := discoveredAction(t, byType[typ], "rollout-restart")
 		require.False(t, immediate.Streaming)
 		require.False(t, immediate.Bulk)
-		require.Equal(t, "Restart without waiting", immediate.Label)
-		require.NotNil(t, immediate.Presentation)
-		require.NotNil(t, immediate.Presentation.Palette)
-		require.False(t, *immediate.Presentation.Palette)
+		require.Equal(t, "Restart", immediate.Label)
+		require.False(t, immediate.PersonEligible(), "a person has one restart: the one that is followed")
 		require.True(t, immediate.AgentEligible(), "the finite variant still serves MCP")
 
 		if typ == "k8s:apps/deployments" {
@@ -243,7 +241,7 @@ func TestKubernetesActionRegistrationThroughGRPC(t *testing.T) {
 		scaleUpdate,
 		discoveredAction(t, byType["k8s:/pods"], "kubernetes.pod-eviction.v1"),
 		discoveredAction(t, byType["k8s:/serviceaccounts"], "kubernetes.service-account-token.v1"),
-		discoveredAction(t, byType["k8s:certificates.k8s.io/certificatesigningrequests"], "kubernetes.csr-approval.v1"),
+		discoveredAction(t, byType["k8s:certificates.k8s.io/certificatesigningrequests"], "kubernetes.certificate-request-approve.v1"),
 		discoveredAction(t, byType["k8s:cert-manager.io/certificates"], "kubernetes.cert-manager.v1"),
 		discoveredAction(t, byType["k8s:metrics.k8s.io/pods"], "kubernetes.metrics.v1"),
 		discoveredAction(t, deploymentActions, "kubernetes.references.v1"),
@@ -883,4 +881,96 @@ func testNativeRestartTerminationThroughGRPC(t *testing.T, closeWatch bool) {
 		require.NoError(t, err)
 		require.False(t, found, "terminal operation must no longer be cancellable")
 	}
+}
+
+// The cordon is the first write of a drain. Where it was refused, or not sent, nothing was changed, whatever the class of the error is.
+func TestADrainThatChangedNothingHasAKnownEndThroughGRPC(t *testing.T) {
+	for code, want := range map[int]struct{ class, says string }{
+		http.StatusForbidden:          {"FORBIDDEN", "Could not cordon the node: Forbidden."},
+		http.StatusTooManyRequests:    {"RESOURCE_LIMIT", "Could not cordon the node: TooManyRequests."},
+		http.StatusServiceUnavailable: {"UNAVAILABLE", "Pods could not be read: ServiceUnavailable. Nothing was changed."},
+	} {
+		t.Run(strconv.Itoa(code), func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.URL.Path == "/api/v1/nodes/worker" && r.Method == http.MethodPatch:
+					w.Header().Set("Retry-After", "1")
+					w.WriteHeader(code)
+					_, _ = fmt.Fprintf(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":%q,"message":"no","code":%d}`, map[int]string{403: "Forbidden", 429: "TooManyRequests"}[code], code)
+				case r.URL.Path == "/api/v1/nodes/worker":
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid","resourceVersion":"1"}}`)
+				case r.URL.Path == "/api/v1/pods" && code == http.StatusServiceUnavailable:
+					w.WriteHeader(code)
+					_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"ServiceUnavailable","message":"no","code":503}`)
+				case r.URL.Path == "/api/v1/pods":
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[]}`)
+				default:
+					return false
+				}
+				return true
+			})
+			client.Announce(resourcev2.FeatureActivityRun, resourcev2.FeatureStreamWriteProof)
+			ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+			uid := "worker-uid"
+			request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+				Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
+				Incarnation: &uid,
+			}, "drain")
+			events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 20)
+			err := client.StreamAction(ctx, request, events)
+			close(events)
+			var last sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
+			says := ""
+			for event := range events {
+				last = event
+				if event.Activity != nil {
+					says = event.Activity.Message // a host shows the last one
+				}
+			}
+			require.NoError(t, err, "the last event has the outcome")
+			require.Equal(t, sdkaction.EventError, last.Type)
+			require.Equal(t, want.class, last.Error.Code)
+			require.True(t, resourcev2.IsWriteRefused(last.Error), "a rate limit alone says nothing of a write")
+			require.Equal(t, want.says, says)
+		})
+	}
+}
+
+// A drain that refuses by itself, before it has changed anything, has the proof on its last event, whatever its class is.
+func TestADrainThatRefusesByItselfCarriesTheProofThroughGRPC(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	client, route, catalog := startActionTransport(t, ctx, func(w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/nodes/worker":
+			assert.Equal(t, http.MethodGet, r.Method, "nothing is written")
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Node","metadata":{"name":"worker","uid":"worker-uid","resourceVersion":"1"}}`)
+		case "/api/v1/pods":
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","items":[{"metadata":{"name":"debug","namespace":"shop","uid":"u"},"spec":{"nodeName":"worker"},"status":{"phase":"Running"}}]}`)
+		default:
+			return false
+		}
+		return true
+	})
+	client.Announce(resourcev2.FeatureActivityRun, resourcev2.FeatureStreamWriteProof)
+	ctx = resourcev2.WithCatalogRevisionForRoute(ctx, catalog.Provider, route, catalog.Revision)
+	uid := "worker-uid"
+	request := discoveredStreamRequest(t, ctx, client, route, resourcev2.ResourceReference{
+		Address:     resourcev2.ResourceAddress{Provider: catalog.Provider, Authority: "fixture-authority", Type: "k8s:/nodes", ID: "worker"},
+		Incarnation: &uid,
+	}, "drain")
+	events := make(chan sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation], 20)
+	require.NoError(t, client.StreamAction(ctx, request, events))
+	close(events)
+	var last sdkaction.Event[resourcev2.Value, resourcev2.ResourceOperationError, resourcev2.ActivityPresentation]
+	for event := range events {
+		last = event
+	}
+	require.Equal(t, sdkaction.EventError, last.Type)
+	require.Contains(t, last.Error.Message, "debug has no owner")
+	require.True(t, resourcev2.IsWriteRefused(last.Error))
 }

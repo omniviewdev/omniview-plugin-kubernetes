@@ -1,5 +1,5 @@
 import { Badge, Button, EmptyState, Field, Icon, IconButton, ListRows, LoadingBody, Notice, NumberInput, SectionCard, SegmentedControl, Select, Sheet, Stack, Text, TextInput, ViewFrame, type SelectOption } from '@omniviewdev/kit';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 
 import { useBegun } from '../press';
 import { Affected } from './affected';
@@ -9,7 +9,7 @@ import type { AskedText } from './compared';
 import type { ChangeFacts, Known } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
-import { acceptedIn, blockers, capital, isActive, leftBy, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
+import { acceptedIn, blockers, capital, emptyLine, isActive, isSecretName, leftBy, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
 import { ChangeHeader, ChecksCard, PlanNotices, RoomCard, startOn, type ChangeAct } from './planned';
 import { Reach, reachIndex } from './reach';
 import { chartLine } from './standing';
@@ -21,7 +21,7 @@ import { rev } from './words';
 /** A change that deletes stands among the header's dangerous commands. */
 const deletes = (noun: Operation) => noun === 'uninstall';
 /** The words of a review that differ between the changes. */
-type Words = { readonly noun: Operation; readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'trash'; readonly start: string; /** The step in the header, and over the changes, where these are not from one revision to the next. */ readonly step?: string; readonly between?: string };
+type Words = { readonly noun: Operation; readonly title: string; readonly crumb: string; readonly icon: 'undo' | 'arrow-up' | 'plus' | 'copy' | 'trash'; readonly start: string; /** The step in the header, and over the changes, where these are not from one revision to the next. */ readonly step?: string; readonly between?: string };
 
 // ---- Hooks and options ----
 
@@ -35,15 +35,11 @@ function Hooks({ plan, act, loss }: { readonly plan: ChangePlan; readonly act: R
   return <SectionCard title="Hooks" count={hooks.length + later.length}><ListRows label="Hooks" rows={[...hooks.map(hook => row(hook, false)), ...later.map(hook => row(hook, true))]} /></SectionCard>;
 }
 
-function OptionsCard({ options, note, failures, change, children }: { readonly note: NoteField | undefined; readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
-  // A limit of the plan that is no whole number of minutes stands in seconds, and is right as it came.
-  const size = options.timeout % 60 ? 1 : 60, given = String(options.timeout / size), least = 60 / size, most = 3600 / size;
-  const [typed, setTyped] = useState(given);
-  const valid = typed === given || /^\d+$/.test(typed) && Number(typed) >= least && Number(typed) <= most;
-  const commit = () => { if (valid && typed !== given) change({ timeout: Number(typed) * size }); };
+function OptionsCard({ options, note, limit: { text, type, unit, least, most, seconds }, failures, change, children }: { readonly note: NoteField | undefined; readonly limit: LimitField; readonly options: Options; /** Absent for a change that waits for one thing alone, and that nothing takes back. */ readonly failures: readonly SelectOption[] | undefined; readonly change: (next: Partial<Options>) => void; readonly children?: ReactNode }) {
+  const commit = () => { if (seconds !== undefined && seconds !== options.timeout) change({ timeout: seconds }); };
   const write = () => { if (note && note.line !== (options.note ?? '')) change({ note: note.line }); };
-  const limit = <Field label="Timeout" layout="stacked" info="For each hook and for the wait" message={valid ? undefined : { kind: 'error', text: `${least} to ${most}` }}>
-    <NumberInput value={typed} min={Math.min(least, options.timeout / size)} max={most} unit={size === 1 ? 's' : 'min'} invalid={!valid} onValueChange={setTyped} onCommit={commit} onBlur={commit} /></Field>;
+  const limit = <Field label="Timeout" layout="stacked" info="For each hook and for the wait" message={seconds === undefined ? { kind: 'error', text: `${least} to ${most}` } : undefined}>
+    <NumberInput value={text} min={least} max={most} unit={unit} invalid={seconds === undefined} onValueChange={type} onCommit={commit} onBlur={commit} /></Field>;
   return <SectionCard title="Options" pad>
     <Stack gap={12}>
       {!failures ? limit : <><div className={styles.policy}>
@@ -61,7 +57,10 @@ function OptionsCard({ options, note, failures, change, children }: { readonly n
 
 /** The note as a person types it. `line`: what of it is stored. */
 type NoteField = { readonly text: string; readonly line: string; readonly type: (next: string) => void };
+/** The limit of each wait as a person types it. `seconds`: what is sent, and undefined while the text is wrong. */
+type LimitField = { readonly text: string; readonly type: (next: string) => void; readonly unit: 's' | 'min'; readonly least: number; readonly most: number; readonly seconds: number | undefined };
 export type ReviewAct = ChangeAct & TickAct & {
+  readonly limit: LimitField;
   /** Absent for a change that takes none. */
   readonly note?: NoteField | undefined;
   readonly change: (next: Partial<Options>) => void;
@@ -71,6 +70,8 @@ export type ReviewAct = ChangeAct & TickAct & {
 };
 export type ReviewProps<T> = {
   readonly facts: ChangeFacts; readonly options: Options; readonly standing: Standing<T>; readonly act: ReviewAct;
+  /** Tells its tab from another of the same title. */
+  readonly qualifier?: string | undefined;
   readonly asked?: AskedText | undefined; readonly texts?: Texts | undefined;
   /** The other view of the plan. It is asked for when a person opens it. */
   readonly affected?: AffectedView | undefined;
@@ -98,25 +99,28 @@ type FrameProps = ReviewProps<ChangePlan> & {
 /** Warnings that the page draws elsewhere: in the changes, at the chart, among the hooks and definitions, in the options, or as the loss that a person accepts. */
 const drawn = new Set(['crds', 'definitions', 'definitionsSkipped', 'definitionsDiffer', 'clusterWide', 'wideRights', 'otherNamespaces', 'notJudged', 'notOurs', 'stays', 'hooksSkipped', 'hookObjects', 'hooks', 'noWait', LOSS, 'rollbackDeletesData', 'uninstallDeletesData', 'renders', 'deprecated', 'downgrade', 'otherChart']);
 /** The review of a change that makes a new revision: what stops it, what it does, what happens if it fails, and one way to start it. */
-export function ChangeReview({ facts, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more, affected }: FrameProps) {
+export function ChangeReview({ facts, qualifier, options, standing, act, asked, texts = {}, words, failures, bare = false, charts, steps, children, instead, fix, about, more, affected }: FrameProps) {
   const { plan, run, news, making } = standing;
   const { noun, title } = words;
   const { release } = facts;
   const loss = useMemo(() => plan && lossIn(plan), [plan]), lost = loss?.objects.map(titleIn) ?? [], later = [...new Set([...loss?.later.map(titleIn) ?? [], ...(plan && 'fallback' in plan && loss && !loss.sure ? plan.fallback?.open.map(name => name.replace('/', ' ')) ?? [] : [])])].filter(name => !lost.includes(name)), [first] = plan ? blockers(plan.checks) : [];
   const fresh = useMemo(() => new Set(news && plan ? newIn(news.from, plan).map(({ id }) => id) : []), [news, plan]);
+  // The text of a password is hidden in the changes, so nothing else says that it is not the person's.
+  const emptySecrets = plan && 'values' in plan ? plan.values?.issues.filter(({ id, path }) => id === 'empty' && isSecretName(path.split('.'))) ?? [] : [];
   const lifted = plan ? acceptedIn(plan) : [];
   const named = [...lost, ...later], undo = undoOf(noun), what = capital(later.length ? lost.length && noun !== undo ? `${noun} or ${undo}` : undo : noun);
   const losing = loss && `${what} ${loss.sure ? 'deletes' : 'may delete'} ${some(named, 1) || 'data'}`;
-  const policy = plan && !making ? plan.options : options;
+  // The limit goes with the start and not with the plan.
+  const policy = plan && !making ? { ...plan.options, timeout: options.timeout } : options;
   const stop = stopOf(standing), mine = run?.source === 'live' && plan !== undefined && run.plan === plan.id;
   const other = !mine && isActive(run);
   const pending = plan?.checks.some(({ id, state }) => id === 'pending' && state === 'fail');
   const { holds, field, later: afterwards } = useTypedName(standing, act);
   const begin = useBegun(plan?.id, act.start);
-  const start = { id: 'start', label: startOn(words.start, facts), icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason ?? holds, onSelect: begin } as const;
+  const start = { id: 'start', label: startOn(words.start, facts), icon: words.icon, disabledReason: mine ? 'Plan already used' : other ? 'Another run in progress' : stop?.reason ?? holds ?? (act.limit.seconds === undefined ? 'Correct the timeout' : undefined), onSelect: begin } as const;
   const openRun = <Button size="compact" icon="activity" onClick={act.openRun}>Open run</Button>;
   return <>
-    <ViewFrame label={title} header={<><ChangeHeader title={title} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
+    <ViewFrame label={title} header={<><ChangeHeader title={title} qualifier={qualifier} crumb={words.crumb} icon={words.icon} facts={facts} act={act} {...(deletes(noun) ? { danger: start } : { primary: start })}
       state={mine ? { role: 'info', label: 'Started' } : other ? { role: 'attention', label: 'Blocked' } : stop ? stop.face : { role: 'info', label: 'Ready' }}
       lines={[...(charts ? [{ text: charts }] : []), ...(plan ? [{ text: words.step ?? revStep(plan.from?.revision, plan.result) }] : facts.head ? [{ text: rev(facts.head.number) }] : [])]} />{steps}</>}>
       <div className={styles.change}><Stack gap={16}>
@@ -124,6 +128,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
           : other ? <Notice tone="warning" live="status" title="Another run in progress" actions={openRun} />
           : <PlanNotices noun={noun} facts={facts} act={act} standing={standing} instead={instead} told={plan?.checks.filter(isTick).map(({ id }) => id)} loss={losing} about={about}>
             {pending && act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : first && fix?.(first.anew ? 'values' : first.id)}</PlanNotices>}
+        {!mine && !other && emptySecrets.length > 0 && <Notice tone="warning" title={some(emptySecrets.map(emptyLine), 3)} />}
         {!mine && !other && <Ticks standing={standing} act={act} field={field} />}
         {!mine && !other && afterwards}
         {plan && !bare && affected && <Stack direction="row"><SegmentedControl label="View" value={affected.open ? 'affected' : 'changes'} onValueChange={next => { affected.show(next === 'affected'); }} options={[{ value: 'changes', label: 'Changes', icon: 'file-diff' }, { value: 'affected', label: 'Affected', icon: 'waypoints' }]} /></Stack>}
@@ -132,7 +137,7 @@ export function ChangeReview({ facts, options, standing, act, asked, texts = {},
             {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} openObject={act.openObject} step={words.between} />}<Hooks plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
-            {!bare && <OptionsCard key={policy.timeout} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
+            {!bare && <OptionsCard limit={act.limit} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
             {/* The signature is a mark of the chart, and what the notice says is not said twice. */}
             {plan && <ChecksCard checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
             {plan && 'room' in plan && plan.room && <RoomCard room={plan.room} now={standing.now} />}

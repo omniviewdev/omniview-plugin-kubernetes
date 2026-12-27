@@ -5,23 +5,26 @@ export type KindStatus = {
   readonly word: string;
   /** Undefined when the table has no role for the word: it is drawn as plain text. */
   readonly role: StatusRole | undefined;
+  /** For `Deleting` (`leaving.ts`): when the object was asked to go. */
+  readonly since?: number | undefined;
 };
 
 // The platform's own words, one role each: the words of the mock's table (MOCK k8s-resource-definitions.js STATES, K61.3) that the kinds of this plugin can say. The table is ONE for
 // every kind (a word has one role wherever it is said, and the mock has no second table): a kind that can say a word the table lacks adds it here, in the role K61.3 gives it. A word that
 // is not here has no role and is drawn as plain text: it is never guessed from its spelling (SR1).
 const WORDS: Readonly<Record<StatusRole, readonly string[]>> = {
-  healthy: ['Succeeded', 'Completed', 'Available', 'Complete', 'Ready', 'Active', 'Bound', 'Scaling active', 'Healthy'],
+  healthy: ['Issued', 'Succeeded', 'Completed', 'Available', 'Complete', 'Ready', 'Active', 'Bound', 'Scaling active', 'Healthy'],
   running: ['Running'],
-  progress: ['Pending', 'ContainerCreating', 'PodInitializing', 'Terminating', 'Progressing'],
+  progress: ['Issuing', 'Pending', 'ContainerCreating', 'PodInitializing', 'Terminating', 'Progressing'],
   attention: ['Unknown', 'Partially ready', 'Released', 'Limited'],
   error: [
     'CrashLoopBackOff', 'Error', 'Failed', 'ImagePullBackOff', 'ErrImagePull', 'ErrImageNeverPull', 'OOMKilled', 'Evicted', 'NotReady',
     'CreateContainerConfigError', 'CreateContainerError', 'RunContainerError', 'InvalidImageName', 'ContainerCannotRun', 'DeadlineExceeded', 'Unavailable',
-    'Lost', 'Unable to scale', 'Unhealthy',
+    'Lost', 'Unable to scale', 'Unhealthy', 'Expired',
   ],
-  stopped: ['Terminated', 'Suspended', 'Scaled to zero', 'Paused', 'Scheduling disabled'],
-  info: [],
+  stopped: ['Denied', 'Terminated', 'Suspended', 'Scaled to zero', 'Paused', 'Scheduling disabled'],
+  // Approved and not yet signed is a fact and not work under way: its signer may never come.
+  info: ['Approved'],
 };
 
 const ROLE_OF = new Map<string, StatusRole>(Object.entries(WORDS).flatMap(([role, words]) => words.map((word): [string, StatusRole] => [word, role as StatusRole])));

@@ -155,7 +155,7 @@ export type Edge = {
   readonly fault?: string | undefined;
 };
 /** A part that has no answer. `namespace` is set where others of its kind have one. */
-export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered };
+export type Gap = { readonly namespace?: string | undefined; readonly why: Unanswered; /** What nobody knows, where that is one kind. */ readonly kind?: string | undefined };
 /** An object that the release does not bring, and that leads to one of its own or is needed by one. */
 export type Neighbour = MemberBase & { readonly relation: 'neighbour'; /** The release that it belongs to, where its marks name one. */ readonly of?: string | undefined };
 
@@ -278,8 +278,10 @@ export type ReleaseFacts = {
   /** The key of this release's own visual in the window's store. */
   readonly visual?: string | undefined;
   readonly now: string; readonly reading: Reading;
-  /** When the live state of the objects was read, where that is not followed as the record is. */
+  /** When the live state of the objects was read, where that is not followed as the record is, or when a right to some of it was last refused. */
   readonly observedAt?: string | undefined;
+  /** A part of the live state is refused, and says so itself. The rest is of now. */
+  readonly partRefused?: boolean | undefined;
   /** The newest stored revision, and the last one that Helm records as deployed. They differ during and after a failed attempt. */
   readonly head: Revision; readonly deployed?: Revision | undefined;
   /** Newest first. `missing` are ranges that storage no longer holds, `omitted` counts older records that were not read. */
@@ -374,6 +376,10 @@ export type ReleaseAct = {
   readonly recover?: (() => void) | undefined;
   readonly install?: (() => void) | undefined;
   readonly uninstall?: (() => void) | undefined;
+  /** Puts another release beside this one. */
+  readonly compareWith?: (() => void) | undefined;
+  /** Makes a new release after this one, here or in another cluster. */
+  readonly copyTo?: (() => void) | undefined;
   /** Shows the stored text of one object of the newest manifest. With `changed`, of both revisions that the history compares. */
   readonly openManifest?: ((id: ObjectId, changed?: boolean) => void) | undefined;
 };
@@ -384,6 +390,8 @@ export type ReleaseViewProps = { readonly facts: ReleaseFacts; readonly act: Rel
 /** Another release under the same name and namespace, in the other kind of object that Helm can store releases in. */
 export type Twin = { readonly storage: string; readonly revision: number; readonly status: HelmStatus };
 export type ReleaseRow = ReleaseName & Origins & {
+  /** Something of it was refused, also where its health is known. */
+  readonly refused?: boolean | undefined;
   readonly storage?: string | undefined; readonly also?: Twin | undefined;
   readonly key: string; readonly visual?: string | undefined;
   readonly revision: number; readonly status: HelmStatus; readonly note?: string | undefined; readonly updated?: string | undefined;
@@ -408,7 +416,7 @@ export type ReleaseRow = ReleaseName & Origins & {
 export type ReleaseListFacts = {
   readonly connection: Connection; readonly now: string; readonly storage: string;
   /** `failed` with rows means that they are the last ones read. */
-  readonly state: { readonly kind: 'loading' | 'ready' } | { readonly kind: 'failed'; readonly message: string } | { readonly kind: 'denied'; readonly needs: string; readonly message: string };
+  readonly state: { readonly kind: 'loading' | 'ready' } | { readonly kind: 'failed'; readonly message: string; /** Only a new login helps. */ readonly login?: true | undefined } | { readonly kind: 'denied'; readonly needs: string; readonly message: string };
   readonly reading?: Reading | undefined;
   readonly rows: readonly ReleaseRow[];
   /** False while more releases may exist than `rows` holds. */
@@ -418,8 +426,8 @@ export type ReleaseListFacts = {
     readonly listed?: readonly string[] | undefined;
     /** The one namespace that was read instead of all of them, and the permission that all of them need. */
     readonly narrowed?: { readonly to: string; readonly needs: string } | undefined;
-    /** Not every namespace that was asked for has answered, and nobody said which. `silent` are the chosen ones that gave no release. */
-    readonly gaps?: { readonly silent: readonly string[]; readonly needs: string } | undefined;
+    /** Something that was asked for has not answered. What it was is not known at once: the rights that are missing, and what gave no answer. */
+    readonly gaps?: { readonly silent: readonly string[]; readonly needs: readonly string[] } | undefined;
     readonly limited: readonly { readonly name: string; readonly access: 'by-name' | 'denied'; readonly needs: string }[];
   };
 };

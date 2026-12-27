@@ -1,7 +1,7 @@
 import { FormActions, Sheet, Text, type MenuItem } from '@omniviewdev/kit';
 import type { ConnectionSettingsV1, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { extensionRootOf, type HostRecord } from '@omniviewdev/runtime/ui/v2';
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 
 import { NO_PANEL } from '../logs/command';
 import { cronJobLogsCommand, workloadLogsCommand } from '../logs/workload/command';
@@ -11,6 +11,8 @@ import { podLogsCommand } from '../pod/logs/command';
 import { NO_RUNNING, NO_TERMINAL, NO_WITNESS, SHELL_FAILED, SHELL_GROUP, shellEntry, shellRequest } from '../pod/terminal/command';
 import { shellContainers } from '../pod/terminal/containers';
 
+import { APPROVE, DENY, decide, mayDecide } from './certificates/approval';
+import { requestState } from './certificates/status';
 import { rowTarget, type KindDefinition, type KindRow } from './definition';
 import { DEBUG, LOGS, NODE_SHELL, SHELL } from './rowItems';
 import { nodeShellReason, startNodeShell } from './nodes/shell';
@@ -31,7 +33,7 @@ export type ListPage = {
   readonly current: (key: string) => { readonly record: HostRecord | undefined } | undefined;
 };
 
-type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string };
+type SaidAsk = { readonly kind: 'said'; readonly title: string; readonly text: string; readonly until?: Promise<void> | undefined };
 type DebugAsk = { readonly kind: 'debug'; readonly key: string; readonly name: string; readonly opened: HostRecord };
 type Ask = DebugAsk | SaidAsk;
 
@@ -218,6 +220,27 @@ export function logsRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, li
 }
 
 /** The Node shell of a Node's row: the Node page's start, which the host asks about. A host that draws no layer on a list has nowhere to say what did not start, and then there is no item. */
+/** Approve and Deny of a certificate request that waits for a decision, as its page has them. */
+export function certificateRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
+  const row = rowOf(kind, listed);
+  if (row === undefined || requestState(row.record.record.body) !== 'Pending' || !mayDecide(row.holder.page.plugin, row.record)) {
+    return [];
+  }
+
+  const { holder, name } = row;
+  return [APPROVE, DENY].map((item): MenuItem => ({
+    kind: 'action',
+    ...item,
+    onSelect: () => {
+      row.act((latest) => {
+        void decide(holder.page.plugin, latest, item.id).then((answer) => {
+          if (answer !== undefined) holder.ask?.({ kind: 'said', title: name, text: answer.words, until: answer.until });
+        });
+      });
+    },
+  }));
+}
+
 export function nodeRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, listed: TRow): readonly MenuItem[] {
   const row = rowOf(kind, listed);
   const route = row && pageRoute(kind, row);
@@ -276,6 +299,14 @@ function RowDialogs({ holder, page }: { readonly holder: Holder; readonly page: 
       holder.listen(undefined);
     };
   }, [holder]);
+  // Words that hold only while a question is open, or a pause lasts, go with it.
+  useEffect(() => {
+    if (asked?.of.kind === 'said') {
+      void asked.of.until?.then(() => {
+        setAsked((current) => (current === asked ? undefined : current));
+      });
+    }
+  }, [asked]);
   if (asked === undefined) {
     return null;
   }

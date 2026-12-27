@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, WizardSteps } from '@omniviewdev/kit';
+import { Button, ConfirmDialog, Notice, WizardSteps } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import type { Draft } from './drafts';
@@ -72,6 +72,7 @@ export function useWizard({ noun, icon, params, setParams, choice, lacks, holds,
     /** Asks before it goes away from a text that was not sent. */
     guard: (sent: boolean) => (go: () => void) => () => { if (text.trim() !== '' && !sent) leave({ go }); else go(); },
     line: <div className={styles.line}><WizardSteps label={`${noun === 'upgrade' ? 'Upgrade' : 'Install'} steps`} steps={steps} current={step} reach={step === 'chart' && lacks ? 'done' : 'all'} onSelect={next => { open(next as Step); }} /></div>,
+    unkept: params.gone && !draft && text === '' && <Notice tone="warning" title="Values not kept" />,
     question: leaving && <ConfirmDialog title="Discard your values" icon={icon} tone="danger" confirmLabel="Discard" message="Your values are not saved" onCancel={() => { leave(undefined); }} onConfirm={() => { leave(undefined); leaving.go(); }} />,
   };
 }

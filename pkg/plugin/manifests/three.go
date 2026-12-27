@@ -35,6 +35,10 @@ type ThreeField struct {
 	At time.Time
 	// Root is the whole item of a list that was added, or the place itself.
 	Root string
+	// Lacks says that nothing is live there.
+	Lacks bool
+	// Unsure says of a field that only the cluster has: nobody can say whether an apply takes it away.
+	Unsure bool
 	// Whole says that this is a group of fields of which nothing but the difference is told.
 	Whole bool
 }
@@ -132,6 +136,8 @@ type Writer struct {
 	Name   string
 	At     time.Time
 	Fields map[string]any
+	// Applies is who applies folders under this name, for whom the server keeps what was applied. It is empty for every other writer.
+	Applies string
 }
 
 // Explains says whether the cluster itself writes a place of an object. It goes by the place, and never by the name of the
@@ -203,6 +209,7 @@ func (w addedWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 	}
 	if depth < maxDepth && r != nil {
 		if groups, ok := all(v, asMap); ok && (r.fields != nil || r.free) && len(groups[live])+len(groups[stored]) != 0 {
+			r = w.inside(r, groups[:]...)
 			for _, name := range hiddenLast(unionNames(groups[live], groups[stored]), r.names) {
 				if name == "name" && w.root == path && path != "" && len(groups[live]) > 1 {
 					continue // The path says it.
@@ -214,11 +221,11 @@ func (w addedWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 				if !r.names(name) {
 					label = hiddenName
 				}
-				w.compare(join(path, label), r.field(name), [sides]any{member(groups[stored], name), member(groups[live], name), member(groups[after], name)}, w.member(by, name), depth+1)
+				w.compare(join(path, label), w.field(r, name), [sides]any{member(groups[stored], name), member(groups[live], name), member(groups[after], name)}, w.member(by, name), depth+1)
 			}
 			return
 		}
-		if lists, ok := all(v, asList); ok && r.items != nil && r.items.show == nil && slices.ContainsFunc(lists[live], isObject) && w.items(path, r, lists, by, depth) {
+		if lists, ok := all(v, asList); ok && r.hasGroups() && slices.ContainsFunc(lists[live], isObject) && w.items(path, r, lists, by, depth) {
 			return
 		}
 	}
@@ -364,6 +371,7 @@ func (w threeWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 	}
 	if depth < maxDepth && r != nil {
 		if groups, ok := all(v, asMap); ok && (r.fields != nil || r.free) && len(groups[stored])+len(groups[live])+len(groups[after]) != 0 {
+			r = w.inside(r, groups[:]...)
 			names := unionNames(groups[stored], groups[live])
 			for name := range groups[after] {
 				if !slices.Contains(names, name) {
@@ -381,11 +389,11 @@ func (w threeWalk) compare(path string, r *rule, v [sides]any, by []authored, de
 				if goes && next[stored] == any(missing{}) {
 					continue // A default of the cluster goes with the part that it was made for.
 				}
-				w.compare(join(path, label), r.field(name), next, w.member(by, name), depth+1)
+				w.compare(join(path, label), w.field(r, name), next, w.member(by, name), depth+1)
 			}
 			return
 		}
-		if lists, ok := all(v, asList); ok && r.items != nil && r.items.show == nil && slices.ContainsFunc(slices.Concat(lists[:]...), isObject) {
+		if lists, ok := all(v, asList); ok && r.hasGroups() && slices.ContainsFunc(slices.Concat(lists[:]...), isObject) {
 			w.compareItems(path, r, lists, by, depth)
 			return
 		}
@@ -414,7 +422,7 @@ func all[T any](v [sides]any, as func(any) (T, bool)) (out [sides]T, ok bool) {
 }
 
 func (w threeWalk) told(path string, r *rule, v [sides]any, changes bool, by Writer) ThreeField {
-	f := ThreeField{Path: path, Change: Drift, By: by.Name, At: by.At}
+	f := ThreeField{Path: path, Change: Drift, By: by.Name, At: by.At, Lacks: v[live] == any(missing{})}
 	if changes {
 		f.Change = Changes
 	}

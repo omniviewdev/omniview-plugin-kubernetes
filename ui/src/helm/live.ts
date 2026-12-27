@@ -318,6 +318,7 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
   if (unlooked) unread.push({ why: unknown(`${plural(unlooked, 'address', 'addresses')} not looked for`) });
   const unnamed = [silent > 0 && `${plural(silent, 'workload')} not read`, claims > 0 && `${plural(claims, 'claim')} not known`].filter(Boolean).join(' · ');
   if (unnamed) needs.push({ why: unknown(unnamed) });
+  for (const [kind, field] of [['Disruption budgets', body.budgets], ['Autoscalers', body.autoscalers]] as const) for (const gap of gapsIn(field)) if (gap.why.state === 'denied') needs.push({ ...gap, kind });
   for (const item of valueOf(items(body.budgets)) ?? []) {
     const id = find('PodDisruptionBudget', item);
     if (id) add(id, { state: face('info', `${count(item.allowed)} may stop now`), keeps: `${count(item.desired)}`, facts: [{ label: 'Healthy Pods', value: `${count(item.healthy)} of ${count(item.expected)}` }] });
@@ -367,8 +368,15 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
   return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), access: accessOf(fields, release, answered), ...rest };
 }
 
-/** Since when nobody looked again at some object, of those that no watch tells about. */
-export const oldestRead = (body: unknown): string | undefined => [...each(members(body)?.objects, object => object.state === 'observed' && object.followed === false ? instant(object.at) : undefined)].sort()[0];
+const refused = ({ state }: Fields) => state === 'denied' || state === 'unauthenticated';
+/** When a kind was last refused that only tells something of an object, as the Pods of a workload. */
+export const partRefusedAt = (body: unknown): string | undefined => instant(members(body)?.refusedAt);
+const oldest = (body: unknown, of: (object: Fields) => boolean) => [...each(members(body)?.objects, object => of(object) ? instant(object.at) : undefined)].sort()[0];
+/** Since when nobody looked again at some object, of those that no watch tells about. A login that was refused is asked again only at a press: the question can start a program. */
+export const oldestRead = (body: unknown): string | undefined =>
+  [partRefusedAt(body), oldest(body, object => object.state === 'denied' || (object.state === 'observed' && object.followed === false))].filter(at => at !== undefined).sort()[0];
+/** Since when nobody asked again for an object that was refused. */
+export const refusedAt = (body: unknown): string | undefined => oldest(body, refused);
 
 /** The moments of an answer that a page tells an age of. */
 export function momentsOf(body: unknown): readonly (string | undefined)[] {

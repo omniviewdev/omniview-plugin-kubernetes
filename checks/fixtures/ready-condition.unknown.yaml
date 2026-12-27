@@ -1,0 +1,80 @@
+# One that never reported a Ready condition: whether it is ready is not known.
+types:
+- type: "k8s:cert-manager.io/certificates"
+  displayName: Certificate
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:external-secrets.io/externalsecrets"
+  displayName: ExternalSecret
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  displayName: HelmRelease
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  displayName: Kustomization
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+- type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  displayName: GitRepository
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: readyCondition, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: cert-manager-never-reported
+  type: "k8s:cert-manager.io/certificates"
+  provider: kubernetes
+  address: {id: cert-manager-never-reported, scope: {namespace: shop}}
+  facts: {}
+- id: external-secrets-never-reported
+  type: "k8s:external-secrets.io/externalsecrets"
+  provider: kubernetes
+  address: {id: external-secrets-never-reported, scope: {namespace: shop}}
+  facts: {}
+- id: flux-helm-never-reported
+  type: "k8s:helm.toolkit.fluxcd.io/helmreleases"
+  provider: kubernetes
+  address: {id: flux-helm-never-reported, scope: {namespace: shop}}
+  facts: {}
+- id: flux-kustomize-never-reported
+  type: "k8s:kustomize.toolkit.fluxcd.io/kustomizations"
+  provider: kubernetes
+  address: {id: flux-kustomize-never-reported, scope: {namespace: shop}}
+  facts: {}
+- id: flux-source-never-reported
+  type: "k8s:source.toolkit.fluxcd.io/gitrepositories"
+  provider: kubernetes
+  address: {id: flux-source-never-reported, scope: {namespace: shop}}
+  facts: {}
+expect:
+- {subject: cert-manager-never-reported, check: kubernetes/cert-manager.not-ready, outcome: unknown}
+- {subject: external-secrets-never-reported, check: kubernetes/external-secrets.not-ready, outcome: unknown}
+- {subject: flux-helm-never-reported, check: kubernetes/flux-helm.not-ready, outcome: unknown}
+- {subject: flux-kustomize-never-reported, check: kubernetes/flux-kustomize.not-ready, outcome: unknown}
+- {subject: flux-source-never-reported, check: kubernetes/flux-source.not-ready, outcome: unknown}

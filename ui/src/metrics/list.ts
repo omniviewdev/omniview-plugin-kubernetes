@@ -3,13 +3,11 @@ import { useEffect, useMemo, useRef, useSyncExternalStore, type RefObject } from
 
 import type { KindDefinition, KindRow } from '../kinds/definition';
 
-import { currentRead, lastRead, OFF, SIGNALS, UNREAD, type MetricRead } from './words';
+import { currentRead, lastRead, OFF, NOW_INTERVAL_MS, SIGNALS, UNREAD, type MetricRead } from './words';
 
 // The CPU and memory of a list's rows. The host draws the table, so the list's page asks the host for the rows on screen (the runtime's table signal demand) and makes the
 // answers known to the cells by row, not by React context.
 
-/** The host asks again this often. A current value has no window. */
-const INTERVAL_MS = 30_000;
 const NONE: readonly string[] = [];
 
 const PENDING: MetricRead = { kind: 'pending' };
@@ -49,7 +47,7 @@ export function useListMetrics<TRow extends KindRow>(kind: KindDefinition<TRow>,
     resourceKey: kind.type,
     signalIDs: measured ? SIGNALS : NONE,
     recordsByBody,
-    intervalMs: INTERVAL_MS,
+    intervalMs: NOW_INTERVAL_MS,
     enabled: measured && connectionID !== undefined,
   });
   const latest = useRef<TableSignalDemand | undefined>(undefined);

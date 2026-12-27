@@ -9,10 +9,12 @@ import { problemsNow, type PodProblems } from '../../pod/overview/problems';
 import { useDue } from '../../pod/overview/usePodProblems';
 import type { KindSections, KindSectionsInput, Resolve } from '../definition';
 import { count, member, objects, text } from '../object';
+import { reportOf } from '../leaving';
+import type { KindStatus } from '../status';
 import { podDefinition } from '../pods/definition';
 import { authorityIssue, useKindSource } from '../useKindRows';
 
-import { conditionRows, type ConditionInput } from './conditions';
+import { conditionRows, type ConditionInput, notOk, type ConditionRow } from './conditions';
 import { conditionInputs } from './object';
 import { CONDITION_HEADINGS, conditionProblems, latestOf, problemSection, type Problem } from './problemSection';
 
@@ -28,6 +30,8 @@ export type WorkloadShape = {
   readonly wanted: (spec: unknown, status: unknown) => number;
   /** Whether some of them are not there or not right. */
   readonly broken: (spec: unknown, status: unknown) => boolean;
+  /** The row its list shows of it: whether its state word is a fault is known before its Pods are read. */
+  readonly row: (host: HostRecord) => { readonly status: KindStatus | undefined; readonly reported?: KindStatus | undefined; readonly leaving?: number | undefined };
   /** The conditions of the object that may be faults. */
   readonly faults: (conditions: readonly ConditionInput[] | undefined) => readonly ConditionInput[] | undefined;
 };
@@ -152,28 +156,35 @@ const refusal = (message: string | undefined): string | undefined => message?.sl
 
 type Read<T> = { readonly of: string; readonly read: (of: string, value: T) => void };
 
+/** Whole Pods: a Pod tells its problems by more than its list shows (`podProblems`). */
+const PODS = { type: podDefinition.type };
+
 /** The Pods of the namespace, or that they may not be listed. */
 type Pods = readonly HostRecord[] | 'denied';
 
 function PodsRead({ pluginID, connection, namespace, of, read }: Read<Pods> & { readonly pluginID: string; readonly connection: string; readonly namespace: string }) {
   const scope = useMemo(() => ({ kind: 'oneOf' as const, namespaces: [namespace] }), [namespace]);
-  const { target, collection } = useKindSource(podDefinition, { pluginID, connectionID: connection, scope });
+  const { target, collection } = useKindSource(PODS, { pluginID, connectionID: connection, scope });
   const { data, state } = collection;
   const denied = authorityIssue(target.error) === 'denied' || (state.phase === 'denied' && state.error?.code !== 'UNAUTHORIZED');
+  // A list that is empty while it loads says nothing yet.
+  const unread = data?.length === 0 && (state.phase === 'loading' || state.phase === 'idle');
   useEffect(() => {
-    const said = denied ? 'denied' : data;
+    const said = denied ? 'denied' : unread ? undefined : data;
     if (said !== undefined) {
       read(of, said);
     }
-  }, [denied, data, of, read]);
+  }, [denied, unread, data, of, read]);
   return null;
 }
 
 function EventsRead({ pluginID, record, of, read }: Read<readonly SignalEventRow[]> & { readonly pluginID: string; readonly record: HostRecord }) {
-  const { events } = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events', enabled: true });
+  const { events, phase } = useSignalEvents({ subject: { pluginId: pluginID, route: record.route, reference: record.record.reference }, signal: 'events', enabled: true });
   useEffect(() => {
-    read(of, events);
-  }, [events, of, read]);
+    if (phase !== 'loading' && phase !== 'idle') {
+      read(of, events);
+    }
+  }, [events, phase, of, read]);
   return null;
 }
 
@@ -214,8 +225,43 @@ function useReads<T>(): readonly [ReadonlyMap<string, T>, (of: string, value: T)
   return [all, read];
 }
 
+/** A new object is not all there as it should be: within its first minute. */
+function beingMade(metadata: unknown, now: number): boolean {
+  return now - Date.parse(text(member(metadata, 'creationTimestamp')) ?? '') < 60_000;
+}
+
+/** How many rows of Pods a workload whose state word is a fault will have, as far as its status says: none while some of its Pods are still of the template before. */
+function rowsToCome(role: KindStatus['role'] | undefined, wanted: number, status: unknown): number {
+  // Where the cluster refused to make any, there is no Pod to have a row: the refusal is the one row.
+  const refused = objects(member(status, 'conditions'))?.some((condition) => condition.type === 'ReplicaFailure' && condition.status === 'True') === true;
+  if (refused && (count(member(status, 'replicas')) ?? 0) === 0) {
+    return Math.min(wanted, 1);
+  }
+
+  const updated = count(member(status, 'updatedReplicas')) ?? count(member(status, 'updatedNumberScheduled')) ?? wanted;
+  if ((role !== 'error' && role !== 'attention') || updated < wanted) {
+    return 0;
+  }
+
+  // A Job counts what failed; the others, what is not ready.
+  const absent = count(member(status, 'failed')) ?? wanted - (count(member(status, 'readyReplicas')) ?? count(member(status, 'numberReady')) ?? 0);
+  return Math.min(Math.max(absent, 1), SHOWN) + (absent > SHOWN ? 1 : 0);
+}
+
+/** The check that says of a Deployment or a Job what a condition's row says. */
+const CHECKS: Readonly<Record<string, string>> = {
+  ReplicaFailure: 'kubernetes/deployment.cannot-create-pods',
+  Progressing: 'kubernetes/deployment.rollout-stuck',
+  Failed: 'kubernetes/job.failed',
+};
+
+/** The checks that the rows of the page say: by the conditions it shows, and by the refusal the events told. */
+const coveredChecks = (rows: readonly ConditionRow[], refused: boolean): readonly string[] => [
+  ...new Set([...(refused ? ['kubernetes/deployment.cannot-create-pods'] : []), ...rows.filter(notOk).flatMap(({ type }) => (Object.hasOwn(CHECKS, type) ? [CHECKS[type]] : []))]),
+];
+
 /** The `useSections` of a kind that makes Pods: the table of what is wrong, first on the page. */
-export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape): (input: KindSectionsInput) => KindSections {
+export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadShape): (input: KindSectionsInput) => KindSections {
   return function useWorkloadProblem({ pluginID, shown, resolve }) {
     const body = shown?.record.body;
     const metadata = member(body, 'metadata');
@@ -286,6 +332,8 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     const probes = useMemo(() => shownPods.filter((pod) => probed(pod.record, pod.found) !== undefined), [shownPods]);
     const [kubelet, readKubelet] = useReads<Problem | undefined>();
 
+    const places = unwell && !beingMade(metadata, now) ? rowsToCome(reportOf(row(shown))?.role, wanted(spec, status), status) : 0;
+
     // A Pod that was not made has no words of its own.
     const denied = unwell && answer === 'denied';
     const missing = denied || (unwell && pods !== undefined && failing.length === 0 && pods.length < wanted(spec, status));
@@ -294,7 +342,9 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
     const sections = useMemo(() => {
       const refused = missing && events !== undefined ? latestOf(events.filter(({ severity, reason }) => severity === 'warning' && reason === 'FailedCreate')) : undefined;
       const conditions = faults(conditionInputs(member(status, 'conditions')));
-      const explained = failing.length > 0 || refused !== undefined || conditions?.some(({ type, status: is }) => type === 'ReplicaFailure' && is === 'True') === true;
+      // Until the Pods (and, where there are none, the events) are read, the rows to come hold their places: nothing moves when they arrive.
+      const reading = places > 0 && (answer === undefined || (missing && events === undefined));
+      const explained = reading || failing.length > 0 || refused !== undefined || conditions?.some(({ type, status: is }) => type === 'ReplicaFailure' && is === 'True') === true;
       const rest_ = failing.length > SHOWN ? [rest(failing.slice(SHOWN))] : [];
       const problems: Problem[] = [
         ...(denied ? [{ key: 'denied', word: 'Forbidden', role: 'attention' as const, subject: podDefinition.nouns.other, detail: 'You may not list Pods in this namespace.' }] : []),
@@ -303,12 +353,16 @@ export function workloadProblem({ kind, wanted, broken, faults }: WorkloadShape)
         ...(refused === undefined ? [] : [{ key: 'refused', word: refused.reason, role: 'error' as const, subject: kind, detail: refusal(refused.message), note: refused.message, at: refused.at }]),
         ...conditionProblems(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions)).map((problem) => (problem.word === 'FailedCreate' ? { ...problem, detail: refusal(problem.detail) } : problem)),
       ];
+      for (let at = problems.length; reading && at < places; at += 1) {
+        problems.push({ key: `reading:${String(at)}`, word: 'Reading', role: 'progress', subject: '' });
+      }
+
       // A Pod's name is told apart by its end.
-      const headings = failing.length > 0 ? { of: problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit', ofWidth: 300 }
+      const headings = failing.length > 0 || reading ? { of: reading || problems.length === shownPods.length + rest_.length ? 'Pod' : 'Pod or condition', figure: 'Last exit', ofWidth: 300 }
         : refused === undefined && !denied ? CONDITION_HEADINGS : { of: 'Object', figure: 'Since' };
-      const section = problemSection(problems, headings);
+      const section = problemSection(problems, headings, undefined, coveredChecks(conditionRows(explained ? conditions?.filter((condition) => !follows(condition)) : conditions), refused !== undefined));
       return section === undefined ? [] : [section];
-    }, [denied, missing, events, status, failing, shownPods, namespace, words, kubelet, resolve]);
+    }, [denied, missing, places, answer, events, status, failing, shownPods, namespace, words, kubelet, resolve]);
     const layer = !asking || shown === undefined ? undefined : createElement(
       Fragment,
       null,

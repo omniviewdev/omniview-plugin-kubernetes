@@ -25,7 +25,7 @@ const KEPT = 'Login kept', NOT_STORED = 'Login not stored';
 export function Sources({ context }: { readonly context: CustomPageContextV1 }) {
   const { plugin, route: { params }, setParams, openPage } = context;
   const { progress, busy, fault, refresh, stop } = useRefreshing(plugin);
-  const { rows: told, fault: unread, read } = useList(plugin, progress), rows = useClear(plugin, told);
+  const { rows: told, fault: unread, read } = useList(plugin, useMemo(() => ({ progress, busy }), [progress, busy])), rows = useClear(plugin, told);
   const [form, show] = useState<Open>(), [notice, tell] = useState<string>(), [testing, setTesting] = useState<ReadonlySet<string>>(new Set()), [suggestions, suggest] = useState<readonly Suggestion[]>([]);
   const newest = useMemo(() => rows?.flatMap(({ fetched, checked }) => [fetched, checked].filter(at => at !== undefined)).sort().at(-1), [rows]), now = useNow(newest);
   const adding = form?.form === 'add';

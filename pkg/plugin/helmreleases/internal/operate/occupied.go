@@ -2,6 +2,7 @@ package operate
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,8 @@ const (
 	maxRoomPages = 10
 	// seenFor is how long the plans of a connection share one read. Each choice of a person makes another plan.
 	seenFor = 30 * time.Second
+	// tooManyFor is how long a cluster that is too large for that is not read again.
+	tooManyFor = 10 * time.Minute
 )
 
 // occupied is what the plans of a connection read of all its nodes and Pods. No watch keeps it: it is let go of after seenFor.
@@ -47,6 +50,7 @@ type lent[T any] struct {
 	session string
 	at      time.Time
 	is      *T
+	tooMany bool // The last read ended with errTooMany.
 }
 
 // of answers what was read less than seenFor ago, or reads it. Who leaves takes a read along, and the next one reads again.
@@ -56,6 +60,11 @@ func (h *lent[T]) of(ctx context.Context, session string, read func() (T, error)
 		if h.is != nil && h.session == session && time.Since(h.at) < seenFor {
 			defer h.mu.Unlock()
 			return *h.is, h.at, nil
+		}
+		if h.tooMany && h.session == session && time.Since(h.at) < tooManyFor {
+			defer h.mu.Unlock()
+			var none T
+			return none, time.Time{}, errTooMany
 		}
 		if other := h.reading; other != nil {
 			h.mu.Unlock()
@@ -68,7 +77,7 @@ func (h *lent[T]) of(ctx context.Context, session string, read func() (T, error)
 			}
 		}
 		mine := make(chan struct{})
-		h.reading, h.is = mine, nil
+		h.reading, h.is, h.tooMany = mine, nil, false
 		h.mu.Unlock()
 		return h.read(session, mine, read)
 	}
@@ -90,6 +99,9 @@ func (h *lent[T]) read(session string, mine chan struct{}, read func() (T, error
 					h.is = nil
 				}
 			})
+		}
+		if errors.Is(err, errTooMany) {
+			h.session, h.at, h.tooMany = session, at, true
 		}
 		close(mine)
 	}()

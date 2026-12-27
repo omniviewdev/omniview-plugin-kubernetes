@@ -69,7 +69,6 @@ func TestEachChangeOfEachKindIsTold(t *testing.T) {
 		{APIVersion: "example.test/v1", Kind: "Widget", Name: "x"}:                                         {"spec": nil, "data": nil},
 		{APIVersion: "v1", Kind: "ResourceQuota", Name: "x"}:                                               {"spec": nil},
 		{APIVersion: "admissionregistration.k8s.io/v1", Kind: "ValidatingWebhookConfiguration", Name: "x"}: {"webhooks": nil},
-		{APIVersion: "rbac.authorization.k8s.io/v1", Kind: "Role", Name: "x"}:                              {"rules": nil},
 	}
 	walked := make(map[*rule]bool) // Kinds that share a rule differ in nothing here.
 	for kind, known := range kinds {

@@ -143,8 +143,9 @@ describe('Debug container: the form', () => {
     expect(name).toMatch(/^debugger-[0-9a-f]{8}$/u);
     const params = { container: name, containerID: 'pending', containerRestart: '0' };
     expect(request).toEqual({ record, route: { page: 'pod', params: { namespace: 'checkout', name: 'cart-api', ...params } }, params, title: `cart-api/${name}` });
+    // "Start debugging" is the yes: the host asks nothing more.
     expect(runAction).toHaveBeenCalledWith({
-      pluginID: 'kubernetes',
+      pluginID: 'kubernetes', reviewed: true,
       request: { route: record?.route, reference: record?.record.reference, action: 'debug-start', input: jsonToValue({ name, image: 'nicolaka/netshoot:v0.14', targetContainerName: 'app' }) },
     });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
@@ -165,6 +166,7 @@ describe('Debug container: the form', () => {
     [{ status: 'error', code: 'NOT_FOUND', message: 'x' }, 'The Pod no longer exists.'],
     [{ status: 'error', code: 'INVALID_REQUEST', message: 'x' }, 'The cluster refused the debug container. Check the image name and the target container.'],
     [{ status: 'error', code: 'PROVIDER_ERROR', message: 'x' }, 'The debug container may not have been added. Check the Pod before you try again.'],
+    [{ status: 'error', code: 'INVALID_INPUT', message: 'Admission webhook "no-debug" denied the request.' }, 'Admission webhook "no-debug" denied the request.'],
     [{ status: 'denied' }, 'The debug container was not added: it was not approved.'],
   ] as const)('says in plain words that %o added nothing it could confirm', async (outcome, words) => {
     runAction.mockResolvedValue(outcome as ActionOutcome);

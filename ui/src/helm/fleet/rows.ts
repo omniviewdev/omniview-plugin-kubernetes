@@ -1,6 +1,7 @@
 import type { ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { connectionName } from '../host';
+import { graspOf, type Grasp } from '../grasp';
 import type { ReleaseRow } from '../views/facts';
 import { chartOf, markStuck, standing } from '../views/listing';
 import { attentionRank, isPending, rev } from '../views/words';
@@ -16,6 +17,8 @@ export type Reading = {
   readonly rows: readonly ReleaseRow[];
   /** When the rows were read as a whole. */
   readonly at?: string | undefined;
+  /** It was refused for its login, and not for a right. */
+  readonly login?: boolean | undefined;
   /** Why there are none, or none that are of now. */
   readonly why?: string | undefined;
   /** The one namespace that was read, because all of them are refused. */
@@ -47,11 +50,11 @@ export function clustersOf(connections: readonly ConnectionV1[], readings: Reado
 const compareText = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
 /** How a cluster stands. Each word asks for something else: a login, a right, a look at the network, or a press on Connect. */
 export type Stand = 'live' | 'reading' | 'notLive' | 'incomplete' | 'noAccess' | 'signIn' | 'lost' | 'noAnswer' | 'notConnected';
-export function standOf({ state, at, only, partial, connection }: Pick<Cluster, 'state' | 'at' | 'only' | 'partial' | 'connection'>): Stand {
+export function standOf({ state, at, login, only, partial, connection }: Pick<Cluster, 'state' | 'at' | 'login' | 'only' | 'partial' | 'connection'>): Stand {
   // Only a cluster that answered before can be lost.
   const silent = at === undefined ? 'noAnswer' : 'lost';
   if (state === 'away') return connection.state === 'forbidden' ? 'noAccess' : connection.state === 'unauthorized' ? 'signIn' : connection.state === 'disconnected' || connection.state === 'connecting' || connection.state === 'connected' ? 'notConnected' : silent;
-  if (state === 'denied') return 'noAccess';
+  if (state === 'denied') return login ? 'signIn' : 'noAccess';
   if (state === 'failed' || state === 'stale') return silent;
   return state === 'reading' ? state : only !== undefined || partial === true ? 'incomplete' : state === 'read' ? 'notLive' : 'live';
 }
@@ -59,6 +62,10 @@ export function standOf({ state, at, only, partial, connection }: Pick<Cluster, 
 /** Whether a cluster was read as a whole and nothing of it is old. Only then is a release that is not there not installed. */
 export const isKnown = ({ state, old, partial, only }: Pick<Cluster, 'state' | 'old' | 'partial' | 'only'>, namespace?: string) =>
   !old && (state === 'live' || state === 'read') && !partial && (only === undefined || (namespace !== undefined && only.split(', ').includes(namespace)));
+
+/** What is known of the releases of the clusters that are connected. One that is not is no part of the answer, and the page says so. */
+export const graspIn = (clusters: readonly Pick<Cluster, 'state' | 'login' | 'old' | 'partial' | 'only' | 'rows'>[]): Grasp => graspOf(clusters.filter(({ state }) => state !== 'away').map((cluster): Grasp =>
+  cluster.state === 'denied' ? cluster.login ? 'unread' : 'denied' : cluster.state === 'reading' ? 'reading' : isKnown(cluster) ? 'known' : cluster.rows.length > 0 || cluster.state === 'live' || cluster.state === 'read' ? 'partly' : 'unread'));
 
 export type FleetRow = ReleaseRow & Pick<Reading, 'identity' | 'identified'> & {
   /** The Kubernetes of its cluster. */

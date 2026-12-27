@@ -27,6 +27,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
@@ -302,7 +303,11 @@ func (m *Manager) fetchIndex(ctx context.Context, source configured, client *htt
 			return errFiles
 		}
 		to, ok := cacheFiles(source.entry.Name)
-		if !ok || os.Rename(charts, to.charts) != nil || os.Rename(staged, to.index) != nil {
+		if !ok || os.Rename(charts, to.charts) != nil {
+			return errFiles
+		}
+		writeoutcome.Elsewhere()
+		if os.Rename(staged, to.index) != nil {
 			return errFiles
 		}
 		return nil

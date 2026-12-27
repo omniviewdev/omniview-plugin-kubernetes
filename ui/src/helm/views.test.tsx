@@ -2,7 +2,7 @@ import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
-import { act, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -14,11 +14,15 @@ import { helmPages } from './contribution';
 import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
-import { useNow } from './source';
+import { snapshotOf, useNow } from './source';
+import { act, endLast } from './testing';
 import { absent, denied, known, noPods, text, unknown, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
 import { Overview } from './views/overview';
+import { reviewTarget } from './fleet/links';
+import { COMPARE_LIVE } from './operations';
+import { countReleases } from './views/listing';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
 import { Topology } from './views/topology';
@@ -27,7 +31,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], targets: {} as Record<string, unknown>, connection: 'connected', started: 0,
+const host = vi.hoisted(() => ({ gaps: undefined as unknown, answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', why: undefined as string | undefined, started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -43,8 +47,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   // One answer for each connection, as the host keeps it.
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
   // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
-  callAction: ({ request }: { request: unknown }) => { host.called.push(request); return new Promise(() => undefined); },
-  useConnectionReadiness: () => ({ phase: host.connection, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
+  callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); if (host.refused === request.action) return Promise.reject(new Error('refused')); if (host.gaps && request.action === 'helm.releases.gaps') return Promise.resolve(jsonToValue({ gaps: host.gaps } as never)); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
+  useConnectionReadiness: () => ({ phase: host.connection, message: host.why, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
 // The plugin's own answers to which connection a page reads. The rest of the plugin is not needed for it.
@@ -58,21 +62,34 @@ const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';
-let root: Root, box: HTMLElement;
+let root: Root | undefined, box: HTMLElement;
+const { navigator: navigatorOfWindow } = globalThis;
 beforeAll(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   HTMLDialogElement.prototype.close = function close() { this.open = false; };
   // The table draws the rows that fit, and in a document without a layout none would.
   Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
-beforeEach(() => { box = document.body.appendChild(document.createElement('div')); root = createRoot(box); host.asked = []; host.refreshed = []; host.connection = 'connected'; host.started = 0; });
-afterEach(() => { act(() => { root.unmount(); }); document.body.replaceChildren(); });
-const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
+const leave = () => { act(() => { root?.unmount(); }); root = undefined; document.body.replaceChildren(); };
+// All that a test can leave behind goes before the next one, and not at its own end: one that is cut off never comes there.
+beforeEach(async () => {
+  await endLast();
+  leave();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+  vi.stubGlobal('navigator', navigatorOfWindow);
+  vi.stubGlobal('ClipboardItem', undefined);
+  box = document.body.appendChild(document.createElement('div')); root = createRoot(box);
+  Object.assign(host, { gaps: undefined, asked: [], refreshed: [], called: [], newer: undefined, refused: '', connection: 'connected', why: undefined, started: 0 });
+  tasks.length = 0; opened.length = 0;
+});
+afterEach(leave);
+const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined, resources: { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined } };
 function show(view: ReactNode): string {
-  act(() => { root.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
+  act(() => { root!.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
   return said();
 }
 const said = () => (document.body.textContent ?? '').replaceAll('\u00a0', ' ');
@@ -349,9 +366,62 @@ describe('the list', () => {
     expect(page).toContain('shop only');
     host.asked = [];
     // The binding that stood in for all of them ends here.
-    expect(pageOf(releases, { read: 'payments' })).toContain('No Helm releases');
+    expect(pageOf(releases, { read: 'payments' })).toContain('No releases in payments');
     expect(host.asked.map(namespacesIn)).toContainEqual(['payments']);
     expect(host.asked.map(namespacesIn)).not.toContain('any');
+  });
+
+  it('says of nothing found where it looked, however it came to look there', () => {
+    const only = (...allowed: string[]) => { answers(asked => asked === 'any' || asked.some(name => !allowed.includes(name)) ? { state: { phase: 'denied' } } : { state: { phase: 'ready' }, data: [] }); };
+    const look = (params: Params) => { const page = pageOf(releases, params); expect(page).not.toContain('No Helm releases'); return page; };
+    // `shop` is the namespace of the context. Nobody chose it, and the rest is refused.
+    only('shop');
+    const page = look({});
+    expect(page).toContain('No releases in shop');
+    expect(page).toContain('shop only');
+    expect(page).toContain('Partial coverage');
+    expect(page).toContain('Not known');
+    only('payments');
+    expect(look({ read: 'payments' })).toContain('No releases in payments');
+    only('shop', 'payments');
+    expect(look({ read: 'shop,payments' })).toContain('No releases in 2 namespaces');
+    // A new login brings the page back to the same question.
+    host.connection = 'connecting';
+    look({});
+    host.connection = 'connected';
+    only('shop');
+    expect(look({})).toContain('No releases in shop');
+    // The right to all of them came back, and the cluster answered anew.
+    answers(() => ({ state: { phase: 'ready' }, data: [], generation: 2 }));
+    expect(pageOf(releases, {})).toContain('No Helm releases');
+  });
+
+  it('does not say of a cluster that went quiet that it has no release', () => {
+    answers(() => ({ state: { phase: 'ready', coverage: 'unknown' }, data: [] }));
+    for (const params of [{}, { read: 'shop' }]) {
+      const page = pageOf(releases, params);
+      expect(page).not.toContain('No Helm releases');
+      expect(page).not.toContain('No releases');
+      expect(page).toContain('Not known');
+    }
+  });
+
+  it('offers to read an incomplete answer again, also where it is followed', () => {
+    answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: [] }));
+    expect(pageOf(releases, { read: 'shop' })).toContain('Incomplete answer');
+    press('Retry');
+    expect(host.refreshed.map(namespacesIn)).toEqual([['shop']]);
+  });
+
+  it.each(['error', 'disconnected'])('starts a connection that is not there at Retry (%s)', connection => {
+    answers(() => ({ state: { phase: 'idle' } }));
+    host.connection = 'connecting';
+    pageOf(releases, {});
+    host.connection = connection;
+    pageOf(releases, {});
+    const before = host.started;
+    press('Retry');
+    expect(host.started).toBe(before + 1);
   });
 
   it('says in which storages the releases of the list are, and why there is none when Helm keeps them in a database', () => {
@@ -366,12 +436,20 @@ describe('the list', () => {
     expect(page).not.toContain('No Helm releases');
   });
 
-  it('does not say that a namespace was listed when the answer had gaps', () => {
+  it('names what did not answer, and the right that is missing', async () => {
     answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: rows }));
     const page = pageOf(releases, { read: 'shop,payments' });
     expect(page).toContain('Incomplete');
     press('Partial coverage');
-    expect(said()).toContain('Not answeredpaymentsNeeds list secrets in payments');
+    expect(said()).not.toContain('Needs list');
+    host.gaps = [{ namespace: 'shop', resource: 'configmaps', refused: true }, { namespace: 'payments', resource: 'configmaps', refused: true }, { namespace: 'payments', resource: 'secrets', refused: false }];
+    leave();
+    box = document.body.appendChild(document.createElement('div')); root = createRoot(box);
+    pageOf(releases, { read: 'shop,payments' });
+    press('Partial coverage');
+    await vi.waitFor(() => { act(() => undefined); expect(said()).toContain('Needs list configmaps in shop, payments'); });
+    expect(said()).toContain('Not answeredSecrets in payments');
+    expect(said()).not.toContain('list secrets');
     answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: [] }));
     pageOf(releases, { read: 'shop,payments' });
     expect(said()).toContain('Incomplete answer');
@@ -389,6 +467,29 @@ describe('the list', () => {
     expect(document.querySelector('[aria-label="Refresh releases"]')).toBeNull();
   });
 
+  it('has a health that was refused asked for again at an opening and at a press, by one release alone', async () => {
+    const reads = (asked: readonly unknown[]) => asked.filter(item => (item as ReleaseBinding).updates === 'none').map(item => (item as ReleaseBinding).scope.map(scope => scope.match === 'oneOf' ? scope.values : 'any'));
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, {});
+    expect(reads(host.asked)).toEqual([]);
+    expect(document.querySelector('[aria-label="Refresh releases"]')).toBeNull();
+    const refused = ['storefront', 'checkout'].map(name => stored('shop', name, { health: { state: 'denied', needs: 'list deployments.apps', unobserved: [] } }));
+    answers(() => ({ state: { phase: 'ready' }, data: refused }));
+    pageOf(releases, { read: 'shop' });
+    expect(new Set(reads(host.asked).map(item => JSON.stringify(item))).size).toBe(1);
+    expect(reads(host.asked)[0]).toEqual([['shop'], [expect.stringMatching(/storefront|checkout/)]]);
+    // Its Pods alone can be refused. The row has a health then.
+    show(<i />);
+    host.asked = [];
+    answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'storefront', { health: { state: 'known', value: { word: 'degraded' }, refused: true } })] }));
+    pageOf(releases, { read: 'shop' });
+    expect(reads(host.asked)[0]).toEqual([['shop'], ['storefront']]);
+    host.refreshed = [];
+    await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh releases"]')!.click(); });
+    expect(reads(host.refreshed)).toHaveLength(1);
+    expect(host.refreshed).toHaveLength(1);
+  });
+
   it('keeps the rows of a read that failed and says that they are old', () => {
     answers(() => ({ state: { phase: 'failed' }, data: rows }));
     const page = pageOf(releases, {});
@@ -400,30 +501,30 @@ describe('the list', () => {
 
   it('reads a source again by itself after it failed, with growing pauses, and not one that can only fail again', async () => {
     vi.useFakeTimers();
-    try {
-      // The page draws after each step, and a pause starts then.
-      const wait = async (ms: number) => {
-        for (let left = ms; left > 0; left -= 1000) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, 1000)); });
-        return host.refreshed.length;
-      };
-      answers(() => ({ state: { phase: 'failed', error: { code: 'INTERNAL', class: 'internal' as never, message: 'x' } }, data: rows }));
-      pageOf(releases, {});
-      expect(await wait(1900)).toBe(0);
-      expect(await wait(200)).toBe(1);
-      expect(await wait(3800)).toBe(1);
-      expect(await wait(300)).toBe(2);
-      // It never gives up, and asks at most once a minute then.
-      expect(await wait(600_000)).toBeGreaterThan(10);
-      const asked = host.refreshed.length;
-      expect(await wait(600_000) - asked).toBeLessThanOrEqual(10);
-      answers(() => ({ state: { phase: 'ready' }, data: rows }));
-      pageOf(releases, {});
-      const healthy = host.refreshed.length;
-      expect(await wait(300_000)).toBe(healthy);
-      answers(() => ({ state: { phase: 'failed', error: { code: 'UNSUPPORTED', class: 'unsupported' as never, message: 'x' } }, data: rows }));
-      pageOf(releases, {});
-      expect(await wait(300_000)).toBe(healthy);
-    } finally { vi.useRealTimers(); }
+    // The page draws after each step, and a pause starts then.
+    const wait = async (ms: number, step = 1000) => {
+      for (let left = ms; left > 0; left -= step) await act(async () => { await vi.advanceTimersByTimeAsync(Math.min(left, step)); });
+      return host.refreshed.length;
+    };
+    const long = (ms: number) => wait(ms, 10_000);
+    answers(() => ({ state: { phase: 'failed', error: { code: 'INTERNAL', class: 'internal' as never, message: 'x' } }, data: rows }));
+    pageOf(releases, {});
+    expect(await wait(1900)).toBe(0);
+    expect(await wait(200)).toBe(1);
+    expect(await wait(3800)).toBe(1);
+    expect(await wait(300)).toBe(2);
+    // It never gives up, and asks once a minute then.
+    const asked = await long(150_000);
+    const more = await long(240_000) - asked;
+    expect(more).toBeGreaterThanOrEqual(3);
+    expect(more).toBeLessThanOrEqual(4);
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, {});
+    const healthy = host.refreshed.length;
+    expect(await long(150_000)).toBe(healthy);
+    answers(() => ({ state: { phase: 'failed', error: { code: 'UNSUPPORTED', class: 'unsupported' as never, message: 'x' } }, data: rows }));
+    pageOf(releases, {});
+    expect(await long(150_000)).toBe(healthy);
   });
 
   it('keeps the last rows of a connection that went away, says so, and forgets them with the login', () => {
@@ -477,6 +578,52 @@ describe('the list', () => {
     expect(said()).toContain(clock('2026-12-23T19:10:00Z', true));
   });
 
+  it('is known up to the moment that it was no longer followed, and not only up to the read that began it', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-23T19:27:00Z'), toFake: ['Date'] });
+    try {
+      answers(() => ({ state: { phase: 'ready', freshness: 'live' }, data: rows }));
+      pageOf(releases, {});
+      expect(said()).toContain('Live');
+      answers(() => ({ state: { phase: 'ready', freshness: 'stale' }, data: rows }));
+      pageOf(releases, {});
+      expect(said()).toContain(clock('2026-12-23T19:27:00Z'));
+    } finally { vi.useRealTimers(); }
+  });
+
+  // What the host says of an answer 401, before and after it ended the connection.
+  const expired: readonly [string, string, Answer][] = [
+    ['while the connection still stands', 'connected', { state: { phase: 'denied', error: { code: 'UNAUTHORIZED', class: 'denied', message: 'x' } }, data: rows }],
+    ['after the connection ended', 'unauthorized', { state: { phase: 'idle' }, data: [] }],
+  ];
+  it.each(expired)('says that the login expired and leads to a new one, %s', (_, phase, answer) => {
+    host.connection = phase;
+    host.answer = () => answer;
+    const page = pageOf(releases, { read: 'shop' });
+    expect(page).toContain('Login expiredSign in');
+    expect(page).not.toMatch(/No access|Needs list|\d+ releases?|storefront/);
+    press('Sign in');
+    expect(host.started).toBe(1);
+  });
+  it.each(expired)('says it on the page of a release too, %s', (_, phase, answer) => {
+    host.connection = phase;
+    host.answer = () => answer;
+    const page = pageOf(release, { namespace: 'shop', name: 'storefront' });
+    expect(page).toContain('Login expired');
+    expect(page).not.toMatch(/No access|Needs|not found/);
+    press('Sign in');
+    expect(host.started).toBe(1);
+    // A login that is gone is gone for a narrower read too.
+    expect(host.asked.filter(item => (item as ReleaseBinding).updates === 'none')).toEqual([]);
+  });
+
+  it('says why a connection did not start again', () => {
+    host.connection = 'error';
+    host.why = 'The kubeconfig has another login now. Disconnect, then connect.';
+    host.answer = () => ({ state: { phase: 'idle' }, data: [] });
+    expect(pageOf(releases, {})).toContain('The kubeconfig has another login now. Disconnect, then connect');
+    expect(pageOf(release, { namespace: 'shop', name: 'storefront' })).toContain('The kubeconfig has another login now. Disconnect, then connect');
+  });
+
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {
     answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'later', { payload: 'pending' })] }));
     pageOf(releases, {});
@@ -510,6 +657,20 @@ describe('the list', () => {
       over('pointerout', document.querySelector('tbody td')!, document.body);
       expect(names()).toEqual(['new', 'third', 'back']);
     }
+  });
+
+  it.each([
+    ['a cluster that stopped answering', { phase: 'unavailable', error: { code: 'UNAVAILABLE', class: 'offline' } }, 'Cluster not responding'],
+    ['a read that ran out of time', { phase: 'unavailable', error: { code: 'TIMEOUT', class: 'offline' } }, 'Cluster not responding'],
+    ['a certificate that is not trusted', { phase: 'unavailable', error: { code: 'CERTIFICATE_ERROR', class: 'offline' } }, 'The server certificate could not be verified. Check the certificate and connection settings'],
+    ['a plugin that does not run', { phase: 'unavailable', error: { code: 'OWNER_UNAVAILABLE', class: 'offline' } }, 'Plugin not running'],
+    ['a failure with no reason', { phase: 'failed', error: { code: 'INTERNAL', class: 'internal' } }, 'The releases could not be read'],
+  ])('says what failed of %s, and keeps the rows', (_, state, words) => {
+    expect(snapshotOf(state as DataState, undefined, 'list secrets').state).toEqual({ kind: 'failed', message: words });
+    answers(() => ({ state: { phase: 'ready' }, data: rows }));
+    pageOf(releases, { read: 'shop' });
+    answers(() => ({ state: state as Answer['state'], data: undefined }));
+    expect(pageOf(releases, { read: 'shop' })).toContain('storefront');
   });
 
   it('withdraws every row of a denial, also under the pointer', () => {
@@ -611,6 +772,54 @@ describe('the page of a release', () => {
     expect(page).toContain('Live');
     expect(page).toMatch(/Pods.{0,40}Unknown/);
     expect(document.querySelector('[aria-label="Refresh release"]')).toBeNull();
+  });
+
+  it('does not call an answer about a missing right live, has it asked for again at an opening, and asks for it at a press', async () => {
+    const { live } = brokenAnswer, objects = live.objects as Record<string, unknown>[], old = '2026-12-23T19:00:00Z';
+    const refusedAs = (state: string) => { host.answer = answering({ ...brokenAnswer, live: { ...live, objects: [...objects.filter(({ kind }) => kind !== 'Service'), { apiVersion: 'v1', kind: 'Service', name: 'pull-broken', namespace: 'shop', id: '/Service//pull-broken', state, needs: 'get services/pull-broken in shop', reason: 'The cluster did not accept the login.', at: old }] } } as never); };
+    const of = { namespace: 'shop', name: 'pull-broken' }, once = (asked: readonly unknown[]) => [...new Set(asked.filter(item => (item as ReleaseBinding).updates === 'none').map(item => (item as ReleaseBinding).representation))];
+    refusedAs('denied');
+    const page = pageOf(release, of);
+    expect(page).not.toContain('Live');
+    expect(page).toContain(clock(old));
+    // What is followed beside it is still of now.
+    expect(page).toContain('Degraded 0/1');
+    expect(page).not.toContain('Was Degraded');
+    // The record is what a page reads that opens. The live state is what a person asks for.
+    expect(once(host.asked)).toEqual(['helm.release.detail']);
+    const refresh = async () => { host.asked = []; host.refreshed = []; await act(async () => { document.querySelector<HTMLElement>('[aria-label="Refresh release"]')!.click(); }); };
+    await refresh();
+    expect(once(host.asked)).toContain('helm.release.live');
+    await refresh();
+    expect(once(host.refreshed)).toEqual(['helm.release.live']);
+    // A right can be missing for the Pods of a workload alone. Every object is followed then, and still nobody tells when the right comes back.
+    show(<i />);
+    host.asked = [];
+    host.answer = answering({ ...brokenAnswer, live: { ...live, refusedAt: old } } as never);
+    const pods = pageOf(release, of);
+    expect(once(host.asked)).toEqual(['helm.release.detail']);
+    // What the page shows is of now. The part that is refused says so itself, and a moment alone in the header would tell nobody what is missing.
+    expect(pods).toContain('Live');
+    expect(pods).not.toContain(clock(old));
+    await refresh();
+    expect(once(host.asked)).toContain('helm.release.live');
+    // A role that reads all of the release often lacks these two, and nothing else on the page is Unknown then.
+    const lacks = (kind: string) => ({ state: 'denied', needs: `list and watch ${kind} in shop` });
+    host.answer = answering({ ...brokenAnswer, live: { ...live, refusedAt: old, budgets: lacks('poddisruptionbudgets.policy'), autoscalers: lacks('horizontalpodautoscalers.autoscaling') } } as never);
+    show(<i />);
+    const map = pageOf(release, { ...of, tab: 'topology', lens: 'path' });
+    expect(map).toContain('Disruption budgetsNeeds list and watch poddisruptionbudgets.policy in shop');
+    expect(map).toContain('AutoscalersNeeds list and watch horizontalpodautoscalers.autoscaling in shop');
+    // A question with a login that was refused can start a program, so no opening asks it.
+    refusedAs('unauthenticated');
+    host.asked = [];
+    expect(pageOf(release, { ...of, tab: 'resources' })).toContain('Login not accepted');
+    act(() => { root.unmount(); });
+    root = createRoot(box);
+    host.asked = [];
+    pageOf(release, of);
+    expect(once(host.asked)).toEqual([]);
+    expect(document.querySelector('[aria-label="Refresh release"]')).not.toBeNull();
   });
 
   it('asks for the objects as it may ask for the record, and only for a release that is there', () => {
@@ -1015,7 +1224,6 @@ describe('a release that others were opened after', () => {
     host.answer = binding => { const told = answering(brokenAnswer)(binding); return !isRead(binding) && live(binding) && (binding as ReleaseBinding).updates !== 'none' ? { ...told, state: { ...told.state, coverage: 'unknown' } } : told; };
     expect(pageOf(release, { namespace: 'shop', name: 'pull-broken' })).toContain('Was Degraded 0/1');
     await vi.waitFor(() => { expect(host.asked.filter(binding => !isRead(binding) && live(binding) && (binding as ReleaseBinding).updates === 'none').length).toBeGreaterThan(0); });
-    vi.restoreAllMocks();
   });
 });
 
@@ -1091,7 +1299,6 @@ describe('the card of the addresses', () => {
     await act(async () => { (tasks.at(-1) as { found: (paths: readonly string[]) => void }).found(['/a', '/b']); tasks.at(-1)!.done(); });
     await expect(several).resolves.toBeInstanceOf(Error);
     expect(said()).toContain('https://shop.example/a');
-    vi.unstubAllGlobals();
   });
 
   it('is not there without an address, and names the right that is missing', () => {
@@ -1115,4 +1322,86 @@ it('asks for a newer chart by way of the connection of the page, once, and not o
   expect(host.called).toMatchObject([{ action: 'helm.charts.newer', route: { connection: 'work' }, typeTarget: { type: 'helm:charts' } }]);
   await at({ ...storefront, status: 'uninstalled' });
   expect(host.called).toEqual([]);
+});
+
+it('copies with the source that an upgrade would take, where nobody stored the one of the release', async () => {
+  const chart = 'web', chartVersion = '1.0.0', view = { loaded: true, failed: false, connections: [{ key: 'other', name: 'other', labels: {}, state: 'connected', word: 'Connected', role: 'healthy' }] };
+  host.newer = jsonToValue({ sources: [{ id: 'repo:lab', label: 'lab', mark: 'm', address: '', state: 'ready', installed: [{ at: 0, name: chart, version: chartVersion, newest: '99.0.0', step: 'major', has: true, listed: true }] }] });
+  host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : [] });
+  show(<release.Body context={{ plugin: 'kubernetes', connections: { subscribe: () => () => undefined, getSnapshot: () => view }, route: { connection: 'work', params: { namespace: 'shop', name: 'storefront' } }, setParams() {}, openPage() {} } as never} />);
+  await act(async () => undefined);
+  await act(async () => undefined);
+  host.newer = undefined;
+  act(() => { document.querySelector<HTMLElement>('header [aria-haspopup="menu"]')!.click(); });
+  act(() => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent.includes('Copy to…'))!.click(); });
+  const way = decodeURIComponent(document.querySelector('[aria-label="Connected"] a')!.getAttribute('href')!);
+  // The window asks the plugin which page this address is. One that it does not know opens nothing.
+  expect(reviewTarget((JSON.parse(way.slice(1)) as { readonly reference: { readonly address: Parameters<typeof reviewTarget>[0] } }).reference.address)).toMatchObject({ page: 'helm-copy', params: { fromName: 'storefront', ran: `${chart} ${chartVersion}` } });
+  // The version that runs goes over, and not the newer one.
+  for (const part of ['"repository","value":"lab"', `"chart","value":"${chart}"`, `"version","value":"${chartVersion}"`]) expect(way).toContain(part);
+  expect(way).not.toContain('99.0.0');
+});
+
+describe('a release whose cluster is lost', () => {
+  const page = (tab: string, freshness: 'live' | 'stale') => {
+    host.answer = answeringOf(freshness);
+    return show(<release.Body key={`${tab} ${freshness}`} context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab } }, setParams() {}, openPage() {} } as never} />);
+  };
+  const answeringOf = (freshness: 'live' | 'stale') => (binding: unknown): Answer => {
+    const { representation } = binding as ReleaseBinding;
+    return { state: { phase: 'ready', freshness }, data: representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : representation === 'helm.release.live' ? [stored('shop', 'storefront', storefrontAnswer.live)] : [] };
+  };
+  const green = () => [...document.querySelectorAll('*')].some(item => [...item.attributes].some(({ value }) => value === 'healthy' || value === 'success'));
+  it.each(['overview', 'resources', 'topology', 'history'])('has nothing green on the tab %s, and says of no healthy object that it needs attention', tab => {
+    page(tab, 'live');
+    expect(green()).toBe(true);
+    const old = page(tab, 'stale');
+    expect(green()).toBe(false);
+    expect(old).toContain('Was Ready');
+    expect(old).not.toMatch(/needs? attention|All ready|no problems(?! when last seen)/);
+  });
+  it('counts what was wrong when it was last seen as that', () => {
+    const facts = factsFrom(storefront), bad: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'error', label: 'Degraded' } } }, well: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'healthy', label: 'Ready' } } };
+    const draw = (at: number) => show(<Resources facts={{ ...facts, members: facts.members.map((item, index) => ({ ...item, live: index === at ? bad : well })) }} act={way} params={{}} />);
+    expect(draw(0)).toContain('1 needed attention');
+    const first = () => document.querySelectorAll('tbody tr, [role="row"]')[0]?.textContent, before = first();
+    draw(facts.members.length);
+    expect(said()).not.toContain('needed attention');
+    expect(before).toBeDefined();
+  });
+  it('says the problem of a Pod that was in error when it was last seen, also where nothing told why', () => {
+    const old: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'error', label: 'Error' } } }, facts = factsFrom(storefront);
+    const page = topology({ ...facts, pods: known(noPods), members: [...facts.members, { ...pod, live: old }] }, 'placement');
+    expect(page).toContain('Was Error');
+    expect(page).toContain('1 problem when last seen');
+  });
+  it('shows the Pods behind an address and the claims as they were', () => {
+    const ways = [{ id: '1', address: 'web:80', to: 'ClusterIP', state: { role: 'healthy' as const, label: '2/2' } }], items = [{ ref: { group: '', kind: 'PersistentVolumeClaim', name: 'data' }, state: { role: 'healthy' as const, label: 'Bound' } }];
+    const draw = (state: 'known' | 'stale') => show(<Overview facts={{ ...factsFrom(storefront), access: { state, value: { ways, more: 0 }, since: now }, volumes: { state, value: { items, more: 0, gaps: [] }, since: now } } as unknown as ReleaseFacts} act={way} params={{}} />);
+    draw('known');
+    expect(green()).toBe(true);
+    expect(draw('stale')).toMatch(/Was 2\/2.*Was Bound/);
+    expect(green()).toBe(false);
+  });
+});
+
+it('looks for changes from outside again with each comparison with the cluster', async () => {
+  host.answer = binding => ({ state: { phase: 'ready' }, data: (binding as ReleaseBinding).representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : [] });
+  host.refused = COMPARE_LIVE;
+  show(<release.Body context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab: 'history' } }, setParams() {}, openPage() {} } as never} />);
+  const looks = () => host.refreshed.filter(binding => (binding as ReadBinding).action === 'helm.release.outside').length, before = looks();
+  await act(async () => { press('Compare r6 with live'); });
+  await act(async () => undefined);
+  await act(async () => { press('Compare again'); });
+  expect(looks()).toBeGreaterThan(before);
+});
+
+it('asks for no look at what is being read for the first time', () => {
+  const page = show(<Resources facts={lived(factsFrom(storefront), { ...unknown('The state is not read yet'), word: 'Loading' })} act={way} params={{}} />);
+  expect(page).toContain('Loading');
+  expect(page).not.toContain('attention');
+  expect(document.querySelector('[data-ov-role="attention"], [data-ov-status="attention"]')).toBeNull();
+  const row = rowOf({ ...storefront, health: undefined }, { key: 'a' })!;
+  expect(countReleases([row]).unobserved).toBe(0);
+  expect(countReleases([{ ...row, health: unknown('No answer') }]).unobserved).toBe(1);
 });

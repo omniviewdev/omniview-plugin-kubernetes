@@ -85,9 +85,19 @@ func change(before, after any) string {
 	return Differs
 }
 
+// saidAt is what is shown of a document. It differs from documentAt only where another text stands in for the comparison.
+func saidAt(documents []Entry, i int) any {
+	if i < len(documents) && documents[i].Said != nil {
+		return documents[i].Said
+	}
+	return documentAt(documents, i)
+}
+
 type manifestWalk struct {
 	Masker
 	out *FieldList
+	// own gets the places that are equal for the comparison, and where the first version says something else. It can be missing.
+	own *FieldList
 }
 
 func join(path, name string) string {
@@ -100,31 +110,70 @@ func join(path, name string) string {
 	return path + "." + name
 }
 
-func (w manifestWalk) compare(path string, r *rule, before, after any, depth int) {
+// compare goes through two versions. said is what is shown of the first one: before only answers whether both are equal.
+func (w manifestWalk) compare(path string, r *rule, before, said, after any, depth int) {
 	if reflect.DeepEqual(before, after) {
+		if w.own != nil {
+			w.stand(path, said, after)
+		}
 		return
 	}
 	if depth < maxDepth && r != nil {
 		a, isMap := asMap(before)
 		b, alsoMap := asMap(after)
 		if isMap && alsoMap && len(a)+len(b) != 0 && (r.fields != nil || r.free) {
+			told, _ := asMap(said)
+			r = w.inside(r, a, b, told)
 			for _, name := range hiddenLast(unionNames(a, b), r.names) {
 				label := name
 				if !r.names(name) {
 					label = hiddenName
 				}
-				w.compare(join(path, label), r.field(name), member(a, name), member(b, name), depth+1)
+				w.compare(join(path, label), w.field(r, name), member(a, name), member(told, name), member(b, name), depth+1)
 			}
 			return
 		}
 		c, isList := asList(before)
 		d, alsoList := asList(after)
-		if isList && alsoList && r.items != nil && r.items.show == nil && (slices.ContainsFunc(c, isObject) || slices.ContainsFunc(d, isObject)) {
-			w.compareItems(path, r, c, d, depth)
+		if isList && alsoList && r.hasGroups() && (slices.ContainsFunc(c, isObject) || slices.ContainsFunc(d, isObject)) {
+			told, _ := asList(said)
+			w.compareItems(path, r, c, told, d, depth)
 			return
 		}
 	}
-	w.leaf(path, r, before, after)
+	w.leaf(path, r, said, after)
+}
+
+// stand adds the places of a part that is equal for the comparison, where the first version says something else. Whoever compares let
+// only texts there stand for others that anybody may read, at fields that Kubernetes names. So they are told, whatever the rules
+// hide elsewhere.
+func (w manifestWalk) stand(path string, said, after any) {
+	switch b := after.(type) {
+	case string:
+		if a, ok := said.(string); ok && a != b {
+			f := Field{Path: path, Change: Differs, From: a, To: b}
+			if w.Closed {
+				f = Field{Path: path, Change: Differs, Hidden: true}
+			}
+			w.own.add(f)
+		}
+	case map[string]any:
+		a, _ := said.(map[string]any)
+		for _, name := range SortedNames(b) {
+			w.stand(join(path, name), a[name], b[name])
+		}
+	case []any:
+		a, _ := said.([]any)
+		for i, item := range b {
+			label := strconv.Itoa(i)
+			if fields, _ := item.(map[string]any); fields != nil {
+				if name, _ := fields["name"].(string); name != "" {
+					label = name
+				}
+			}
+			w.stand(path+"["+label+"]", itemAt(a, i), item)
+		}
+	}
 }
 
 func (w manifestWalk) leaf(path string, r *rule, before, after any) {
@@ -143,7 +192,7 @@ func (w manifestWalk) leaf(path string, r *rule, before, after any) {
 }
 
 // compareItems joins the items of two lists by what identifies them, or by their place when something does not.
-func (w manifestWalk) compareItems(path string, r *rule, before, after []any, depth int) {
+func (w manifestWalk) compareItems(path string, r *rule, before, said, after []any, depth int) {
 	keys := []string{"name"}
 	if r != nil && len(r.keys) != 0 {
 		keys = r.keys
@@ -152,9 +201,14 @@ func (w manifestWalk) compareItems(path string, r *rule, before, after []any, de
 	b, bKeyed := keyed(after, keys)
 	if !aKeyed || !bKeyed {
 		for i := range max(len(before), len(after)) {
-			w.compare(path+"["+strconv.Itoa(i)+"]", r.item(), itemAt(before, i), itemAt(after, i), depth+1)
+			w.compare(path+"["+strconv.Itoa(i)+"]", r.item(), itemAt(before, i), itemAt(said, i), itemAt(after, i), depth+1)
 		}
 		return
+	}
+	shown := make(map[string]any, len(said))
+	for i, item := range before {
+		key, _ := identityOf(item, keys)
+		shown[key] = itemAt(said, i)
 	}
 	found := len(w.out.Fields) + w.out.More
 	told := func(key string) bool { return w.identifies(r.items, keys, a[key], b[key]) }
@@ -163,7 +217,7 @@ func (w manifestWalk) compareItems(path string, r *rule, before, after []any, de
 		if told(key) {
 			label = strings.TrimSuffix(key, "/")
 		}
-		w.compare(path+"["+label+"]", r.item(), member(a, key), member(b, key), depth+1)
+		w.compare(path+"["+label+"]", r.item(), member(a, key), member(shown, key), member(b, key), depth+1)
 	}
 	if len(w.out.Fields)+w.out.More == found {
 		w.out.add(Field{Path: path, Change: changedOrder})
@@ -176,7 +230,7 @@ func (w manifestWalk) identifies(r *rule, keys []string, items ...any) bool {
 		fields, _ := item.(map[string]any)
 		for _, key := range keys {
 			if value, ok := fields[key]; ok {
-				if _, ok := w.show(r.field(key), value); !ok {
+				if _, ok := w.show(w.field(r, key), value); !ok {
 					return false
 				}
 			}
@@ -317,9 +371,14 @@ func compareNames(out *FieldList, told func(string, int) bool, path string, dept
 
 // Compare adds the places where two versions of one object differ. An object can be there more than once.
 func (m Masker) Compare(out *FieldList, object Object, before, after []Entry) {
-	walk := manifestWalk{m, out}
+	m.CompareSaid(out, nil, object, before, after)
+}
+
+// CompareSaid is Compare, and adds to own the places where what the first version says only stands for what the second one does.
+func (m Masker) CompareSaid(out, own *FieldList, object Object, before, after []Entry) {
+	walk := manifestWalk{m, out, own}
 	for i := range max(len(before), len(after)) {
-		walk.compare("", ruleFor(object), documentAt(before, i), documentAt(after, i), 0)
+		walk.compare("", ruleFor(object), documentAt(before, i), saidAt(before, i), documentAt(after, i), 0)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/networker"
 	"github.com/stretchr/testify/assert"
@@ -110,17 +112,24 @@ func follow(t *testing.T, reads ...read) (*fakeClock, int, error) {
 func TestAPodThatIsGoneEndsItsLife(t *testing.T) {
 	running := livePod("web", "one", corev1.PodRunning)
 	gone := apierrors.NewNotFound(pods, "web")
+	// Its containers end before the pod is gone.
+	stopped := livePod("web", "one", corev1.PodSucceeded)
+	stopped.DeletionTimestamp = &metav1.Time{Time: time.Unix(1, 0)}
+	killed := livePod("web", "one", corev1.PodFailed)
+	killed.DeletionTimestamp = stopped.DeletionTimestamp
 	for name, c := range map[string]struct {
 		reads []read
 		why   string
 	}{
-		"deleted while it is watched":    {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: running}, {Type: watch.Deleted, Object: running}}}}, "Pod deleted"},
-		"finished while it is watched":   {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodSucceeded)}}}}, "Pod finished"},
-		"failed while it is watched":     {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodFailed)}}}}, "Pod finished"},
-		"finished before it was watched": {[]read{{pod: livePod("web", "one", corev1.PodSucceeded)}}, "Pod finished"},
-		"deleted while the watch broke":  {[]read{{pod: running}, {err: gone}}, "Pod deleted"},
-		"replaced while the watch broke": {[]read{{pod: running}, {pod: livePod("web", "two", corev1.PodRunning)}}, "Pod deleted"},
-		"replaced while it is watched":   {[]read{{pod: running, watched: []watch.Event{{Type: watch.Added, Object: livePod("web", "two", corev1.PodRunning)}}}}, "Pod deleted"},
+		"deleted while it is watched":        {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: running}, {Type: watch.Deleted, Object: running}}}}, "Pod deleted"},
+		"finished while it is watched":       {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodSucceeded)}}}}, "Pod finished"},
+		"failed while it is watched":         {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: livePod("web", "one", corev1.PodFailed)}}}}, "Pod finished"},
+		"finished before it was watched":     {[]read{{pod: livePod("web", "one", corev1.PodSucceeded)}}, "Pod finished"},
+		"deleted, and its containers ended":  {[]read{{pod: running, watched: []watch.Event{{Type: watch.Modified, Object: stopped}}}}, "Pod deleted"},
+		"deleted, and its containers failed": {[]read{{pod: killed}}, "Pod deleted"},
+		"deleted while the watch broke":      {[]read{{pod: running}, {err: gone}}, "Pod deleted"},
+		"replaced while the watch broke":     {[]read{{pod: running}, {pod: livePod("web", "two", corev1.PodRunning)}}, "Pod deleted"},
+		"replaced while it is watched":       {[]read{{pod: running, watched: []watch.Event{{Type: watch.Added, Object: livePod("web", "two", corev1.PodRunning)}}}}, "Pod deleted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, _, err := follow(t, c.reads...)
@@ -161,6 +170,7 @@ func TestAPodThatMayNotBeSeenIsNotFollowed(t *testing.T) {
 	for name, only := range map[string]read{
 		"no right to read":  {err: forbidden},
 		"no right to watch": {pod: livePod("web", "one", corev1.PodRunning), refused: forbidden},
+		"its path refused":  {err: apierrors.NewUnauthorized(diag.PathRefused)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			clock, _, err := follow(t, only, read{err: apierrors.NewNotFound(pods, "web")})
@@ -208,9 +218,25 @@ type cluster struct {
 	cut chan struct{}
 	// expired: the login is refused, but for tunnels.
 	expired bool
-	reads   int
+	// noTunnels: a good login is refused each tunnel, as by a proxy, and is good for all else.
+	noTunnels bool
+	// replicas is what the Deployment "web" wants now; nil where there is none.
+	replicas *int64
+	// ports are those of the Service "web" now.
+	ports []any
+	// listsRefused says that the pods may be listed once, and not again.
+	listsRefused bool
+	lists        int
+	reads        int
 	// selector is the one that the service has now.
 	selector map[string]string
+	// login is the login command of the kubeconfig, in the place of a token, and token the only one that is taken then.
+	login *clientcmdapi.ExecConfig
+	token string
+	// kubeconfig is that of the connection, which all of its forwards share.
+	kubeconfig string
+	// path is what the server of the kubeconfig has behind its host, as behind a gateway.
+	path string
 }
 
 func newCluster(t *testing.T, names ...string) *cluster {
@@ -246,8 +272,17 @@ func refuse(w http.ResponseWriter, err *apierrors.StatusError) {
 }
 
 func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !strings.HasPrefix(r.URL.Path, c.path+"/api") {
+		http.NotFound(w, r)
+		return
+	}
 	_, name, _ := strings.Cut(r.URL.Path, "/pods/")
 	if name, tunnel := strings.CutSuffix(name, "/portforward"); tunnel {
+		if c.noTunnels {
+			w.Header().Set("Content-Type", "application/json")
+			refuse(w, apierrors.NewUnauthorized("no"))
+			return
+		}
 		if _, err := httpstream.Handshake(r, w, []string{"portforward.k8s.io"}); err != nil {
 			return
 		}
@@ -263,6 +298,19 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	c.mu.Lock()
+	refused := c.login != nil && r.Header.Get("Authorization") != "Bearer "+c.token ||
+		c.expired && strings.HasSuffix(r.URL.Path, "/selfsubjectreviews") // The question of the connection, whether the login is good.
+	c.mu.Unlock()
+	if c.noTunnels && strings.HasSuffix(r.URL.Path, "/selfsubjectreviews") {
+		w.WriteHeader(http.StatusCreated)
+		_, _ = io.WriteString(w, `{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1","status":{"userInfo":{"username":"somebody"}}}`)
+		return
+	}
+	if refused {
+		refuse(w, apierrors.NewUnauthorized("expired"))
+		return
+	}
 	if r.URL.Query().Get("watch") != "" {
 		name = strings.TrimPrefix(r.URL.Query().Get("fieldSelector"), "metadata.name=")
 		stream := make(chan watch.Event, 1)
@@ -290,10 +338,22 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(w, apierrors.NewNotFound(schema.GroupResource{Resource: "services"}, "web"))
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Service", "apiVersion": "v1", "metadata": map[string]any{"name": "web", "namespace": "ns"}, "spec": map[string]any{"selector": c.selector}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Service", "apiVersion": "v1", "metadata": map[string]any{"name": "web", "namespace": "ns"}, "spec": map[string]any{"selector": c.selector, "ports": c.ports}})
+		return
+	}
+	if strings.HasSuffix(r.URL.Path, "/deployments/web") {
+		if c.replicas == nil {
+			refuse(w, apierrors.NewNotFound(schema.GroupResource{Group: "apps", Resource: "deployments"}, "web"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(deployment(*c.replicas))
 		return
 	}
 	if name == "" {
+		if c.lists++; c.listsRefused && c.lists > 1 {
+			refuse(w, apierrors.NewForbidden(pods, "", errors.New("no")))
+			return
+		}
 		list := corev1.PodList{TypeMeta: metav1.TypeMeta{Kind: "PodList", APIVersion: "v1"}}
 		wanted, err := labels.Parse(r.URL.Query().Get("labelSelector"))
 		for _, pod := range c.pods {
@@ -321,14 +381,36 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // forward opens a forward of the target on a free local port, and is its result and that port.
 func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker.ResourceForwarder, key, name string, data map[string]any) (*networker.ForwarderResult, string) {
 	t.Helper()
+	result, address, err := c.start(t, ctx, forwarder, key, name, data)
+	require.NoError(t, err)
+	return heard(t, result), address
+}
+
+func deployment(replicas int64) map[string]any {
+	return map[string]any{
+		"kind": "Deployment", "apiVersion": "apps/v1", "metadata": map[string]any{"name": "web", "namespace": "ns"},
+		"spec": map[string]any{"replicas": replicas, "selector": map[string]any{"matchLabels": map[string]any{"app": "web"}}},
+	}
+}
+
+func (c *cluster) start(t *testing.T, ctx context.Context, forwarder networker.ResourceForwarder, key, name string, data map[string]any) (*networker.ForwarderResult, string, error) {
+	t.Helper()
 	config := clientcmdapi.NewConfig()
-	config.Clusters["c"] = &clientcmdapi.Cluster{Server: c.URL, CertificateAuthorityData: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Certificate().Raw})}
+	config.Clusters["c"] = &clientcmdapi.Cluster{Server: c.URL + c.path}
+	if certificate := c.Certificate(); certificate != nil {
+		config.Clusters["c"].CertificateAuthorityData = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Raw})
+	}
 	config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Token: "t"}
+	if c.login != nil {
+		config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Exec: c.login}
+	}
 	config.Contexts["x"] = &clientcmdapi.Context{Cluster: "c", AuthInfo: "u"}
 	config.CurrentContext = "x"
-	path := filepath.Join(t.TempDir(), "config")
-	require.NoError(t, clientcmd.WriteToFile(*config, path))
-	connection := &types.Connection{ID: "x", Name: "x", Data: map[string]any{"kubeconfig": path, connid.DataKeyContext: "x"}}
+	if c.kubeconfig == "" {
+		c.kubeconfig = filepath.Join(t.TempDir(), "config")
+		require.NoError(t, clientcmd.WriteToFile(*config, c.kubeconfig))
+	}
+	connection := &types.Connection{ID: "x", Name: "x", Data: map[string]any{"kubeconfig": c.kubeconfig, connid.DataKeyContext: "x"}}
 
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -343,8 +425,7 @@ func (c *cluster) forward(t *testing.T, ctx context.Context, forwarder networker
 		Resource: networker.PortForwardResourceConnection{ConnectionID: "x", ResourceKey: key, ResourceID: name, ResourceData: taggedFixture(data)},
 		Options:  networker.PortForwardSessionOptions{LocalPort: int32(port), RemotePort: 8080},
 	})
-	require.NoError(t, err)
-	return result, address
+	return result, address, err
 }
 
 func next(t *testing.T, from <-chan string) string {
@@ -376,6 +457,32 @@ func TestAnIdleForwardOfAPodEndsWithIt(t *testing.T) {
 	require.EqualError(t, drain(t, result.ErrCh), "Pod deleted")
 	require.False(t, listens(address), "nothing listens on its port")
 	require.Equal(t, "web", next(t, c.left), "and nothing is watched")
+}
+
+func TestAForwardGoesToTheServerOfTheKubeconfig(t *testing.T) {
+	service := map[string]any{"spec": map[string]any{"selector": map[string]any{"app": "web"}}}
+	for name, target := range map[string]struct {
+		forwarder networker.ResourceForwarder
+		key       string
+		data      map[string]any
+	}{
+		"a pod":     {&PodResourceForwarder{}, "k8s:/pods", map[string]any{}},
+		"a service": {&WorkloadResourceForwarder{}, "k8s:/services", service},
+	} {
+		t.Run(name+" over http", func(t *testing.T) {
+			c := newCluster(t, "web")
+			c.Close()
+			c.Server = httptest.NewServer(c)
+			c.forward(t, t.Context(), target.forwarder, target.key, "web", target.data)
+			require.Equal(t, "web", next(t, c.tunnels))
+		})
+		t.Run(name+" behind a path", func(t *testing.T) {
+			c := newCluster(t, "web")
+			c.path = "/k8s/clusters/one"
+			c.forward(t, t.Context(), target.forwarder, target.key, "web", target.data)
+			require.Equal(t, "web", next(t, c.tunnels))
+		})
+	}
 }
 
 func TestAnIdleForwardOfAServiceGoesOnToTheNextPod(t *testing.T) {

@@ -5,17 +5,20 @@ import { deploymentMenu, deploymentPlacement } from '../../extensions/details';
 import { rowMenu } from '../../extensions/row';
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
+import { DELETION_PATH } from '../leaving';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, countCell, statusCell, watchedRatioCell } from '../display';
 import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
 import { pausedStateOption, workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { deploymentFaults, deploymentOverview, deploymentPodCounts } from './detail';
+import { workloadSections } from '../detail/useWorkloadSections';
 import {
   deploymentRecord,
   deploymentRow,
@@ -52,6 +55,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     '/spec/paused',
     '/spec/strategy/type',
     '/status/observedGeneration',
+    '/status/replicas',
     '/status/readyReplicas',
     '/status/availableReplicas',
     '/status/updatedReplicas',
@@ -73,7 +77,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
       {
         ...workloadStateFilter,
         options: [...workloadStateFilter.options, pausedStateOption],
-        paths: ['/spec/replicas', '/spec/paused', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
+        paths: ['/spec/replicas', '/spec/paused', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas', DELETION_PATH],
       },
       {
         id: 'strategy',
@@ -89,6 +93,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         paths: ['/spec/strategy/type'],
         read: (_, body) => text(member(member(body.spec, 'strategy'), 'type')),
       },
+      problemFilter<DeploymentRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
     ], { legacy: workloadStateLegacy }),
     // The menu of a Deployment's row: the `deployment-actions` point and the facts of the row's own Deployment, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Deployment).
     rowOutlet: (row) => rowMenu(deploymentRecord(row), row, deploymentDefinition, deploymentMenu),
@@ -131,13 +136,14 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
     // Logs reads the pods the Deployment controls, through the host's Logs tool: the page's own command, which a Deployment with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
-    useSections: workloadProblem({
+    useSections: workloadSections('Deployment', workloadProblem({
       kind: 'Deployment',
+      row: deploymentRow,
       wanted: replicasWanted,
       // Also a rollout that is stuck beside old Pods that are ready.
       broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec) || (count(member(status, 'unavailableReplicas')) ?? 0) > 0,
       faults: deploymentFaults,
-    }),
+    })),
     useSessions: workloadSessions({ kind: () => deploymentDefinition, podCounts: deploymentPodCounts, running: deploymentPodCounts, template: readTemplate }),
     placeExtensions: deploymentPlacement,
     tabPoints: [deploymentTabs.id],
