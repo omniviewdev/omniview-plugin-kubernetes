@@ -18,6 +18,24 @@ types:
   acquireOnConnect: false
   environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
   facts: [{name: rollout, kind: stringMap, track: none}]
+- type: "k8s:apps/statefulsets"
+  displayName: StatefulSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: shortOfPods, kind: stringMap, track: none}]
+- type: "k8s:apps/daemonsets"
+  displayName: DaemonSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: shortOfPods, kind: stringMap, track: none}]
 - type: "k8s:batch/jobs"
   displayName: Job
   identityDimensions: [{name: namespace, allowEmpty: false}]
@@ -52,12 +70,26 @@ subjects:
   type: "k8s:batch/jobs"
   provider: kubernetes
   address: {id: job, scope: {namespace: shop}}
-  facts: {"outcome": {"reason": "x"}}
+  facts: {"outcome": {"reason": "x", "byHand": "true"}}
 - id: cronjob
   type: "k8s:batch/cronjobs"
   provider: kubernetes
   address: {id: cronjob, scope: {namespace: shop}}
   facts: {"lastRun": {}}
+- id: sts
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {status: unavailable}
+- id: ds
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {status: unavailable}
 expect:
 - {subject: pod, check: kubernetes/pod.stuck-creating, outcome: unknown}
 - {subject: pod, check: kubernetes/pod.stuck-terminating, outcome: unknown}
@@ -66,3 +98,5 @@ expect:
 - {subject: deployment, check: kubernetes/deployment.rollout-stuck, outcome: unknown}
 - {subject: job, check: kubernetes/job.failed, outcome: unknown}
 - {subject: cronjob, check: kubernetes/cronjob.failing, outcome: unknown}
+- {subject: sts, check: kubernetes/statefulset.cannot-create-pods, outcome: unknown}
+- {subject: ds, check: kubernetes/daemonset.cannot-create-pods, outcome: unknown}

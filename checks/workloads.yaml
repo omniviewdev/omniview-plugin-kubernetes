@@ -420,6 +420,62 @@ checks:
       fires: [fixtures/workload-problems.fires.yaml]
       clears: [fixtures/workload-problems.clears.yaml]
       unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/statefulset.cannot-create-pods
+    version: 1.0.0
+    title: A StatefulSet cannot make its Pods
+    description: The StatefulSet has fewer Pods than it wants and the cluster refused one in the last hour, for a quota, an admission rule, a ServiceAccount or a claim.
+    category: availability
+    class: workloads.statefulset.cannot-create-pods
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apps/statefulsets"
+    clock: 1m
+    bind:
+      refusals: { events: { reasons: [FailedCreate], severities: [warning, error], window: 1h } }
+    when: has(self.facts.shortOfPods) && size(refusals) > 0
+    evidence:
+      by: >-
+        refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'
+        : refusals.exists(e, e.message.contains('error looking up service account')) ? ' for a ServiceAccount'
+        : refusals.exists(e, e.message.contains('exceeded quota') || e.message.contains('failed quota')) ? ' by a quota'
+        : refusals.exists(e, e.message.contains('admission webhook') || e.message.contains('violates PodSecurity')) ? ' by admission'
+        : ''
+      refusal: refusals[0].message
+    message: 'New Pods are refused{evidence.by}'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
+  - id: kubernetes/daemonset.cannot-create-pods
+    version: 1.0.0
+    title: A DaemonSet cannot make its Pods
+    description: Fewer nodes run a Pod of the DaemonSet than it wants and the cluster refused one in the last hour, for a quota, an admission rule or a ServiceAccount.
+    category: availability
+    class: workloads.daemonset.cannot-create-pods
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apps/daemonsets"
+    clock: 1m
+    bind:
+      refusals: { events: { reasons: [FailedCreate], severities: [warning, error], window: 1h } }
+    when: has(self.facts.shortOfPods) && size(refusals) > 0
+    evidence:
+      by: >-
+        refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'
+        : refusals.exists(e, e.message.contains('error looking up service account')) ? ' for a ServiceAccount'
+        : refusals.exists(e, e.message.contains('exceeded quota') || e.message.contains('failed quota')) ? ' by a quota'
+        : refusals.exists(e, e.message.contains('admission webhook') || e.message.contains('violates PodSecurity')) ? ' by admission'
+        : ''
+      refusal: refusals[0].message
+    message: 'New Pods are refused{evidence.by}'
+    tests:
+      fires: [fixtures/workload-problems.fires.yaml]
+      clears: [fixtures/workload-problems.clears.yaml]
+      unknown: [fixtures/workload-problems.unknown.yaml]
   - id: kubernetes/deployment.rollout-stuck
     version: 1.0.0
     title: A rollout does not end
@@ -439,9 +495,9 @@ checks:
       clears: [fixtures/workload-problems.clears.yaml]
       unknown: [fixtures/workload-problems.unknown.yaml]
   - id: kubernetes/job.failed
-    version: 1.0.0
+    version: 1.1.0
     title: A Job failed
-    description: The Job gave up within the window. A Job of a CronJob is left to the CronJob, unless a person ran it by hand.
+    description: The Job gave up. A Job of a CronJob is left to the CronJob, unless a person ran it by hand; such a run is told for the window.
     category: reliability
     class: workloads.job.failed
     severity: warning
@@ -455,7 +511,7 @@ checks:
         schema: { type: string }
         default: 24h
     when: >-
-      has(self.facts.outcome) && now - timestamp(self.facts.outcome.since) <= duration(params.window)
+      has(self.facts.outcome) && (!has(self.facts.outcome.byHand) || now - timestamp(self.facts.outcome.since) <= duration(params.window))
     evidence:
       reason: self.facts.outcome.reason
     message: 'It gave up ({evidence.reason}).'

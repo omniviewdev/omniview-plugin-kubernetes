@@ -27,7 +27,9 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `pod.failed` | the last `Ready` or `DisruptionTarget` change or container end, else `status.startTime`; a window of a day |
 | `deployment.cannot-create-pods` | `ReplicaFailure` turned `True` |
 | `deployment.rollout-stuck` | no time: the deadline has passed already |
-| `job.failed` | `Failed` turned `True`; a window of a day |
+| `statefulset.cannot-create-pods` | no wait: fewer Pods than wanted, and a `FailedCreate` event of the last hour |
+| `daemonset.cannot-create-pods` | the same |
+| `job.failed` | no wait, as long as the Job is there; a run by hand of a CronJob: a window of a day from `Failed` |
 | `cronjob.failing` | the first run `spec.schedule` had due after `lastSuccessfulTime`, or after it was made; `lastScheduleTime` where the schedule says none before it |
 | `cert-manager.not-ready` | `Ready` turned `False`; when it was made, for one that never reported |
 | `external-secrets.not-ready` | the same |
@@ -64,6 +66,7 @@ Where the object states no such time the fact has none, and the check is **unkno
 Known limits:
 
 - `cronjob.failing` can show for a healthy CronJob after its cluster was off (a sleeping laptop), while the first run after the gap goes: at a period under half an hour, with `startingDeadlineSeconds` (the late run is skipped), or where that run still goes when the next is due. A run that succeeds ends it.
+- `statefulset.cannot-create-pods` and `daemonset.cannot-create-pods` can show for up to an hour after a refusal ended, while the set is short of a Pod for another cause, such as a rollout. They give no time of when it began.
 - `autoscaler.cannot-scale` says nothing while the metrics API does not answer.
 - `autoscaler.at-limit` of an autoscaler whose minimum is its maximum never scales, so it can be told as soon as it wants more, not fifteen minutes later.
 - `budget.blocks-drain` also tells a budget that its owner made to let nothing go, such as an operator's budget of 1 for its one Pod. The note stays while the budget does. A budget that has allowed nothing for five minutes because Pods were down is told as soon as they are healthy again, and can flash when its workload is then deleted or scaled to zero.

@@ -2,6 +2,7 @@ package facts
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -14,6 +15,7 @@ const (
 	StuckTerminating = "stuckTerminating"
 	FailedPod        = "failedPod"
 	Rollout          = "rollout"
+	ShortOfPods      = "shortOfPods"
 	Outcome          = "outcome"
 	LastRun          = "lastRun"
 )
@@ -165,6 +167,31 @@ func deploymentProblems(object, metadata map[string]any, facts map[string]resour
 	putProblem(facts, Rollout, values)
 }
 
+// statefulSetPods and daemonSetPods say that a set has fewer Pods than it wants. Why is in its events alone.
+func statefulSetPods(object, metadata map[string]any, facts map[string]resource.FactValue) {
+	spec, _ := object["spec"].(map[string]any)
+	status, _ := object["status"].(map[string]any)
+	wanted, _ := count(spec, "replicas")
+	if _, stated := spec["replicas"]; !stated {
+		wanted = 1
+	}
+	made, _ := count(status, "replicas")
+	shortOfPods(metadata, wanted, made, facts)
+}
+
+func daemonSetPods(object, metadata map[string]any, facts map[string]resource.FactValue) {
+	status, _ := object["status"].(map[string]any)
+	wanted, _ := count(status, "desiredNumberScheduled")
+	made, _ := count(status, "currentNumberScheduled")
+	shortOfPods(metadata, wanted, made, facts)
+}
+
+func shortOfPods(metadata map[string]any, wanted, made int64, facts map[string]resource.FactValue) {
+	if metadata["deletionTimestamp"] == nil && made < wanted {
+		putProblem(facts, ShortOfPods, map[string]string{"wanted": strconv.FormatInt(wanted, 10), "made": strconv.FormatInt(made, 10)})
+	}
+}
+
 // refusal is the cluster's words of why it refused a Pod, without the Pod's name, which is new at each try.
 func refusal(object map[string]any, kind string) string {
 	status, _ := object["status"].(map[string]any)
@@ -187,10 +214,15 @@ func refusal(object map[string]any, kind string) string {
 func jobProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	// The Job of a CronJob is the CronJob's to say, but one that a person ran by hand, of which the CronJob's times say nothing.
 	annotations, _ := metadata["annotations"].(map[string]any)
-	if metadata["deletionTimestamp"] != nil || controllerKind(metadata) == "CronJob" && annotations["cronjob.kubernetes.io/instantiate"] != "manual" {
+	ofCronJob := controllerKind(metadata) == "CronJob"
+	if metadata["deletionTimestamp"] != nil || ofCronJob && annotations["cronjob.kubernetes.io/instantiate"] != "manual" {
 		return
 	}
 	if failed, ok := conditionSaid(object, "Failed"); ok && failed.status == "True" {
-		putProblem(facts, Outcome, map[string]string{"reason": reasonOf(failed), "since": failed.since})
+		values := map[string]string{"reason": reasonOf(failed), "since": failed.since}
+		if ofCronJob {
+			values["byHand"] = "true"
+		}
+		putProblem(facts, Outcome, values)
 	}
 }
