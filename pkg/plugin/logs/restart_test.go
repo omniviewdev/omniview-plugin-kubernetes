@@ -2,6 +2,8 @@ package logs
 
 import (
 	"io"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,11 +46,14 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	require.Equal(t, "reconnecting", logtest.StateName(state), "the source keeps its slot: it is not the end of the source")
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "and the waiting pod is not promoted into it")
 
-	// The back-off ends and the container is still not there: the source tries again, and keeps its slot.
-	r.h.Advance(time.Second)
-	r.h.WaitUntil("the second attempt to end", func() bool {
-		return len(r.reads("web-1")) == 2 && r.h.State(id) == logsv2.StateReconnecting
-	})
+	// The back-off goes on: the source keeps trying and keeps its slot. The watch may be late, so a try asks the Pod who has the name, once: the tries that
+	// follow bring nothing new and are not made until the back-off of that is over.
+	calls := len(r.api.calls())
+	for range 8 {
+		r.h.Advance(30 * time.Second)
+		r.h.WaitState(id, logsv2.StateReconnecting)
+	}
+	assert.LessOrEqual(t, len(r.api.calls()), calls+1)
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting))
 
 	// The kubelet starts the new container: a new log and a new ID, and the status says why the old one ended.
@@ -57,15 +62,14 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	pods.Modify(webPod("web-1", restarted("app", 2, "OOMKilled", 137), scheduled("node-3")))
 	r.shows(id, "node-3")
 
-	// The retry that came before the new container opened the log of the dead one, and gave no line the
-	// session did not have: the SDK writes "resumed" only before a line a resumed stream delivers, so none here.
 	assert.Equal(t, []string{
 		"first 000001", "first 000002", "restarted: OOMKilled (exit code 137)", "second 000001", "second 000002",
 	}, r.deliver(id, 5), "the new container opens as a restart of the same source, with its marker")
 	assert.Equal(t, logsv2.StateStreaming, r.h.State(id))
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "the waiting pod never took the slot")
 	assert.Empty(t, r.reads("web-2"), "and was never opened")
-	assert.NotContains(t, r.api.calls(), "get pods", "the catalog knew the pod: it was not read")
+	// The pod is read by the streams, to know whose log the name stands for, and a bounded number of times.
+	assert.LessOrEqual(t, len(slices.DeleteFunc(r.api.calls(), func(call string) bool { return call != "get pods" })), 6)
 }
 
 func TestAContainerOfACompletedJobPodEndsAndFreesItsSlot(t *testing.T) {
@@ -106,13 +110,12 @@ func TestAStreamThatIsCutWhileItsContainerRunsIsResumedWithoutDuplicateLines(t *
 	require.Len(t, r.deliver(id, 3), 3)
 
 	// A proxy between the API server and the client cuts the stream. It ends cleanly while the container
-	// runs on and writes more.
+	// runs on and writes more. The same stream of the source reads on: nothing is missing, so nothing is said.
 	c.current.end()
-	state := r.settles(id, logsv2.StateReconnecting, logsv2.StateEnded)
-	require.Equal(t, "reconnecting", logtest.StateName(state), "the container still runs: the end of its stream is not the end of the source")
+	r.advances("the log to be read again", func() bool { return len(r.reads("web-1")) == 2 })
 	r.kubelet.writeNumbered(c, "line", 4, 2)
 
-	want := []string{"line 000001", "line 000002", "line 000003", "resumed", "line 000004", "line 000005"}
+	want := []string{"line 000001", "line 000002", "line 000003", "line 000004", "line 000005"}
 	assert.Equal(t, want, r.deliver(id, len(want)))
 	r.h.Advance(time.Minute)
 	assert.Equal(t, want, r.h.Texts(id), "every line once, and in order")
@@ -140,6 +143,7 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 		{"it exited with 0 and the pod restarts its containers whatever they exit with", testPod("web-1", exited("app", 0)), "app", true},
 		{"it waits to be started again in a back-off", testPod("web-1", crashLooping("app", "Error", 1)), "app", true},
 		{"a new container has replaced it", testPod("web-1", restarted("app", 2, "Error", 1)), "app", true},
+		{"a new container has replaced it and the log of the one before is gone: the gap is said", testPod("web-1", restarted("app", 2, "Error", 1)), "app", false},
 		{"it failed and the pod restarts the containers that fail", testPod("web-1", onFailure, exited("app", 1)), "app", true},
 		{"it succeeded and the pod restarts the containers that fail", testPod("web-1", onFailure, exited("app", 0)), "app", false},
 		{"it failed and the pod never restarts its containers", testPod("web-1", never, exited("app", 1)), "app", false},
@@ -160,12 +164,18 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 			r := newKindRig(t)
 			c := r.kubelet.container("ns", "web-1", tc.container)
 			r.kubelet.writeNumbered(c, "line", 1, 2)
+			stream, err := r.open(r.request("web-1", tc.container))
+			require.NoError(t, err)
+			// The stream was opened while the container ran: what the API server says of the Pod is what became of it.
 			if tc.pod != nil {
 				r.kubelet.setPod(tc.pod)
 			}
-			stream, err := r.open(r.request("web-1", tc.container))
-			require.NoError(t, err)
-			c.current.exit()
+			followed := c.current
+			// A container that has another under its name has a previous log, unless the case says it is gone.
+			if tc.name == "a new container has replaced it" {
+				r.kubelet.rotate(c)
+			}
+			followed.exit()
 
 			body, err := io.ReadAll(stream)
 
@@ -178,8 +188,11 @@ func TestTheEndOfAFollowStreamIsTheEndOfTheSourceOnlyWhenItsContainerWillNotRun(
 				assert.Empty(t, coded.Message, "it carries its class and no text")
 			} else {
 				require.NoError(t, err, "the end of the stream is the end of the source")
+				if strings.HasSuffix(tc.name, "the gap is said") {
+					assert.Contains(t, string(body), lostText)
+				}
 			}
-			assert.Equal(t, []string{"ns/web-1"}, r.kubelet.Gets(), "the pod is read once, as nothing else knows it")
+			assert.LessOrEqual(t, len(r.kubelet.Gets()), 8, "the pod is read a bounded number of times")
 			require.NoError(t, stream.Close())
 			assert.Zero(t, r.leases.held.Load())
 		})

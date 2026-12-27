@@ -2,7 +2,10 @@ import { sidebarTools } from '@omniviewdev/kubernetes-extension-points';
 import type { ContributionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { helmPages, helmPane } from './helm';
+import { kustomizePages, kustomizePane } from './kustomize';
 import { KIND_PALETTE, kindPages, objectTarget, objectVisual, sidebarNodes } from './kinds';
+import { SecretKeys } from './kinds/secrets/SecretKeys';
+import { ObjectTask } from './kinds/objectTask';
 import { LANDING_PAGE } from './landing/entry';
 import { recorded, recordedEach } from './landing/organization/recent';
 import { landingPages } from './landing/pages';
@@ -10,6 +13,7 @@ import { logsCard } from './logs/card';
 import { OVERVIEW_PAGE } from './overview/entry';
 import { overviewPage } from './overview/page';
 import { podPage } from './pod';
+import { PodEvidence } from './pod/logs/evidence';
 import { usePodTerminalMenu } from './pod/terminal/menu';
 import { NAMESPACE_SCOPE } from './sidebar/scope';
 import { useSidebarFacts } from './sidebar/useSidebarFacts';
@@ -51,10 +55,10 @@ export const contributionV1 = {
     pluginScope: { title: 'Connections', label: 'Kubernetes connections' },
     nodes: sidebarNodes(),
     useNodes: useSidebarNodes,
-    panes: [helmPane],
+    panes: [helmPane, kustomizePane],
     useOutletContext: useSidebarFacts,
   },
-  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual), ...landingPages },
+  pages: { [OVERVIEW_PAGE]: recorded(overviewPage), ...recordedEach(kindPages()), pod: recorded(podPage), ...helmPages(objectTarget, objectVisual, PodEvidence, ObjectTask, SecretKeys), ...kustomizePages, ...landingPages },
   home: OVERVIEW_PAGE,
   landing: LANDING_PAGE,
   palette: KIND_PALETTE,

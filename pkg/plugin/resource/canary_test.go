@@ -245,8 +245,9 @@ func TestCanaryResourceLane(t *testing.T) {
 		id        string
 		input     any
 	}{
-		{"reveal", secretRef, secretValueAction, map[string]any{"key": canary.SecretKey}},
-		{"reveal missing key", secretRef, secretValueAction, map[string]any{"key": "missing-" + canary.SecretKey}},
+		{"reveal", secretRef, secretValueAction, map[string]any{"namespace": canary.Namespace, "key": canary.SecretKey}},
+		{"copy", secretRef, secretCopyAction, map[string]any{"namespace": canary.Namespace, "key": canary.SecretKey}},
+		{"reveal missing key", secretRef, secretValueAction, map[string]any{"namespace": canary.Namespace, "key": "missing-" + canary.SecretKey}},
 		{"inspect secret", secretRef, "kubernetes.data-inspect.v1", map[string]any{}},
 		{"inspect configmap", configRef, "kubernetes.data-inspect.v1", map[string]any{}},
 		{"update secret", secretRef, "kubernetes.data-update.v1", map[string]any{"resourceVersion": "7", "changes": []any{map[string]any{"op": "set", "key": canary.SecretKey, "value": "bmV3LWNhbmFyeQ==", "encoding": "base64"}}}},
@@ -298,9 +299,21 @@ func TestCanaryResourceLane(t *testing.T) {
 	releaseAddress := addressOf("helm:releases", canary.Release)
 	_, err = client.Get(ctx, resourcev2.GetRequest{Route: route, Reference: resourcev2.ResourceReference{Address: releaseAddress}, Representation: representationOf("helm:releases")})
 	note("get helm release", err)
-	for _, action := range []string{"get-values", "get-history", "get-manifest", "rollback"} {
+	for _, action := range []string{"get-values", "get-history", "get-manifest"} {
 		_, err = client.Action(ctx, resourcev2.ActionRequest{Route: route, Reference: resourcev2.ResourceReference{Address: releaseAddress}, Action: action, Input: editorTestValue(t, map[string]any{"revision": 1})})
 		note("helm release "+action, err)
+	}
+	for action, input := range map[string]map[string]any{"helm.release.rollback.plan": {"to": 1}, "helm.release.recovery.plan": {}} {
+		_, err = client.Action(ctx, resourcev2.ActionRequest{Route: route, Reference: resourcev2.ResourceReference{Address: releaseAddress}, Action: action, Input: editorTestValue(t, input)})
+		note("helm release "+action, err)
+	}
+	for _, input := range []map[string]any{
+		{"source": "release", "values": "password: " + canary.SecretVal},
+		{"source": "repository", "repository": canary.HelmRepo, "chart": "web", "version": "1.0.0", "values": "a: b: " + canary.SecretVal},
+		{"source": "oci", "reference": "oci://127.0.0.1:1/" + canary.HelmRepo, "version": "1.0.0"},
+	} {
+		_, err = client.Action(ctx, resourcev2.ActionRequest{Route: route, Reference: resourcev2.ResourceReference{Address: releaseAddress}, Action: "helm.release.upgrade.plan", Input: editorTestValue(t, input)})
+		note("helm release upgrade plan", err)
 	}
 
 	stats := recorder.Assert(t)

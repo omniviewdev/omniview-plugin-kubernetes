@@ -88,6 +88,9 @@ type borrowedReader struct {
 	done   chan struct{}
 	once   sync.Once
 	err    error
+	// mu keeps a new body from being attached to a stream that is closed.
+	mu     sync.Mutex
+	closed bool
 	ctx    context.Context
 	log    logging.Logger
 	// goesOn, when set, says whether the clean end of the stream is not the end of its source. The end
@@ -109,17 +112,39 @@ func (r *borrowedReader) Read(p []byte) (int, error) {
 		err = resourcev2.NewError("UNAVAILABLE", "")
 	case errors.Is(err, errLogGone):
 		r.log.Debugw(r.ctx, "native log of the container is gone")
+	case errors.Is(err, errAnotherContainer):
+		r.log.Debugw(r.ctx, "native log stream ended while its container goes on")
 	case err != io.EOF:
 		err = safeLogError(r.ctx, r.log, "read", err)
 	}
 	return n, err
 }
 
-func (r *borrowedReader) Close() error {
+// attach puts another body of the same source in the place of the one that is read, and refuses one once the stream is closed.
+func (r *borrowedReader) attach(body io.ReadCloser) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		_ = body.Close()
+		return false
+	}
+	_ = r.body.Close()
+	r.body = body
+	return true
+}
+
+func (r *borrowedReader) shut() {
 	r.once.Do(func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.closed = true
 		r.err = r.body.Close()
 		close(r.stop)
 	})
+}
+
+func (r *borrowedReader) Close() error {
+	r.shut()
 	<-r.done
 	return safeLogError(r.ctx, r.log, "close", r.err)
 }

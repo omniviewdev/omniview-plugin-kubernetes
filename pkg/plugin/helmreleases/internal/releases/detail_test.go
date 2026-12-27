@@ -22,9 +22,9 @@ func serve(t *testing.T, items ...v1.Secret) *Reader {
 	return reader
 }
 
-func connected(t *testing.T, host string) *helmtest.Connection {
+func connected(t *testing.T, config *rest.Config) *helmtest.Connection {
 	t.Helper()
-	from, err := helmtest.Connect(&rest.Config{Host: host, QPS: -1})
+	from, err := helmtest.Connect(config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,9 +33,9 @@ func connected(t *testing.T, host string) *helmtest.Connection {
 
 func serving(t *testing.T, items ...v1.Secret) (*Reader, *kubetest.Server) {
 	t.Helper()
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	server.Put(items...)
-	reader := New(connected(t, server.URL), inSecrets)
+	reader := New(connected(t, server.Config), inSecrets)
 	reader.pause = func(int) time.Duration { return time.Millisecond }
 	return reader, server
 }
@@ -112,6 +112,7 @@ func TestDescribeBoundsHistory(t *testing.T) {
 }
 
 func TestDescribeStopsAtTheSharedBudget(t *testing.T) {
+	t.Parallel()
 	items := []v1.Secret{stored(t, 9, nil)}
 	for i := range 5 {
 		items = append(items, stored(t, i+1, map[string]any{"manifest": strings.Repeat("a", maxExpanded-4096)}))

@@ -1,3 +1,4 @@
+import { addressKey, resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -13,12 +14,13 @@ import { GENERIC_TILE, typeOf } from './definition';
 import { listDefinition } from './list';
 import { hostRecord, type Capture } from './testing';
 
-import {
+import { objectVisual,
   ACCESS,
   ADMISSION,
   CLUSTER,
   CONFIG,
   KINDS,
+  PAGED_KINDS,
   NETWORK,
   SIDEBAR_GROUPS,
   STORAGE,
@@ -55,6 +57,7 @@ const CLUSTER_SCOPED = new Set([
   'IngressClass',
   'ClusterRole',
   'ClusterRoleBinding',
+  'CertificateSigningRequest',
   'FlowSchema',
   'PriorityLevelConfiguration',
   'ComponentStatus',
@@ -170,13 +173,14 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
     ]);
   });
 
-  it('lists ServiceAccounts, Roles, ClusterRoles, RoleBindings and ClusterRoleBindings in Access control (CertificateSigningRequests are not built yet)', () => {
+  it('lists ServiceAccounts, Roles, ClusterRoles, RoleBindings, ClusterRoleBindings and CertificateSigningRequests in Access control', () => {
     expect(nounsOf(ACCESS)).toEqual([
       'ServiceAccounts',
       'Roles',
       'ClusterRoles',
       'RoleBindings',
       'ClusterRoleBindings',
+      'CertificateSigningRequests',
     ]);
     expect(ACCESS.map((kind) => kind.page)).toEqual([
       'serviceaccounts',
@@ -184,6 +188,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       'clusterroles',
       'rolebindings',
       'clusterrolebindings',
+      'certificatesigningrequests',
     ]);
   });
 
@@ -240,12 +245,14 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
 
   it('has a list page for each kind, by the id of its sidebar entry, and a detail page of its own for each kind that has an overview', () => {
     const pages = kindPages();
-    const detailed = KINDS.filter((kind) => kind.detail?.overview !== undefined);
+    const detailed = PAGED_KINDS.filter((kind) => kind.detail?.overview !== undefined);
     expect(Object.keys(pages)).toEqual([
-      ...KINDS.map((kind) => kind.page),
+      ...PAGED_KINDS.map((kind) => kind.page),
       ...detailed.map((kind) => kind.detail?.page),
     ]);
-    for (const kind of KINDS) {
+    // cert-manager's requests have pages and no place among the kinds of the sidebar.
+    expect(PAGED_KINDS.filter((kind) => !KINDS.includes(kind)).map((kind) => kind.kind)).toEqual(['Certificate', 'CertificateRequest']);
+    for (const kind of PAGED_KINDS) {
       expect(pages[kind.page]?.kind, kind.page).toBe('filter-list');
     }
     for (const kind of detailed) {
@@ -599,6 +606,7 @@ const MOCK_KIND_GLYPHS: ReadonlyArray<readonly [kind: string, mock: string, kit:
   ['ClusterRole', 'LuBadgeCheck', 'badge-check'],
   ['RoleBinding', 'LuLink2', null],
   ['ClusterRoleBinding', 'LuMerge', null],
+  ['CertificateSigningRequest', 'LuFileBadge', null],
   ['ReplicationController', 'LuRepeat', 'repeat'],
   ['Lease', 'LuHourglass', 'hourglass'],
   ['FlowSchema', 'LuWorkflow', 'workflow'],
@@ -708,6 +716,7 @@ describe('the registry as a whole', () => {
       'Role',
       'RoleBinding',
       'ClusterRoleBinding',
+      'CertificateSigningRequest',
     ]);
     expect(isIconName(GENERIC_TILE.icon)).toBe(true);
     expect(GENERIC_TILE.tone).toBe('blue');
@@ -842,6 +851,7 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
       clusterroles: ['ClusterRole'],
       rolebindings: ['RoleBinding'],
       clusterrolebindings: ['ClusterRoleBinding'],
+      certificatesigningrequests: ['CertificateSigningRequest', 'csr'],
       replicationcontrollers: ['ReplicationController', 'rc'],
       leases: ['Lease'],
       flowschemas: ['FlowSchema'],
@@ -904,4 +914,11 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
       entries.map((entry) => [entry.id, entry.keywords]),
     );
   });
+});
+
+it('gives one object the key that the host gives its record, and none to a kind without a page', () => {
+  const one = { authority: 'uid-1', namespace: 'shop', name: 'web' };
+  const key = resourceVisualKey(addressKey({ provider: 'kubernetes', authority: 'uid-1', type: 'k8s:apps/deployments', scope: [{ dimension: 'namespace', value: 'shop' }], id: 'web' })!);
+  expect(objectVisual({ group: 'apps', kind: 'Deployment' }, one)).toBe(key);
+  expect(objectVisual({ group: 'example.com', kind: 'Widget' }, one)).toBeUndefined();
 });

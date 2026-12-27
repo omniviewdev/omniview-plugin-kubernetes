@@ -11,9 +11,9 @@ import { usePermissionFrame, usePermissionMetadata } from './usePermissionFrame'
 import { groupID, type ReadWindow } from './usePermissionWindow';
 
 const noGroups: ReadonlySet<string> = new Set();
-const declared = { value: 'declared', label: 'Declared', tip: 'Resource patterns named in these rules, including wildcards.' } as const;
-const namespacedOptions = [declared, { value: 'all', label: 'Discovered', tip: 'All namespaced resources and subresources advertised by the API server, including those not granted by this Role.' }] as const;
-const clusterOptions = [declared, { value: 'all', label: 'Discovered', tip: 'All resources and subresources advertised by the API server, including those not granted by this ClusterRole.' }] as const;
+const declared = { value: 'declared', label: 'Declared' } as const;
+const namespacedOptions = [declared, { value: 'all', label: 'Discovered' }] as const;
+const clusterOptions = [declared, { value: 'all', label: 'Discovered' }] as const;
 
 interface Props {
   readonly pluginID: string;
@@ -94,7 +94,7 @@ function Scoped({ pluginID, record, target, version }: Props & { readonly versio
 }
 
 export function Permissions({ pluginID, target, record }: Props) {
-  if (Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true || Matrix.notApplicable !== 'not-applicable') return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
+  if (Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true || Matrix.notApplicable !== 'not-applicable') return <EmptyState compact icon="shield" title="Update Omniview" />;
   const version = record.record.sourceRevision;
   if (!version || !record.record.reference.incarnation) return <EmptyState compact icon="shield" title="Rules unavailable" />;
   const key = JSON.stringify([pluginID, record.route.connection, record.addressKey, record.record.reference.incarnation]);

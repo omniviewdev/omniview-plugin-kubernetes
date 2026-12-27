@@ -86,7 +86,7 @@ describe('a StatefulSet that states every optional row of the Details card (deta
 
   it('spans the whole width for the selector only, and says the revision as an identifier', () => {
     const { details } = statefulSetOverview(record(object));
-    expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Selector']);
+    expect(details.filter((fact) => fact.wide === true).map((fact) => fact.label)).toEqual(['Update strategy', 'Selector']);
     expect(details.find((fact) => fact.label === 'Revision')?.cell).toMatchObject({ kind: 'text', mono: true });
   });
 
@@ -148,15 +148,15 @@ describe('a status that describes an older spec: the StatefulSet was changed and
     expect(replicas(object)).toBe('2/2 ready · up to date');
   });
 
-  it('says the update is not observed yet, and not up to date, while the spec is ahead of what the controller has seen', () => {
+  it('says it is updating, and not up to date, while the spec is ahead of what the controller has seen', () => {
     // Both Pods are of the older template (updatedReplicas 2 of 2 wanted): the count alone would say `up to date`.
-    expect(replicas({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toBe('2/2 ready · update not observed yet');
-    expect(replicas({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toBe('2/2 ready · update not observed yet');
+    expect(replicas({ ...object, metadata: { ...object.metadata, generation: generation + 1 } })).toBe('2/2 ready · updating');
+    expect(replicas({ ...object, metadata: { ...object.metadata, generation: generation + 7 } })).toBe('2/2 ready · updating');
   });
 
   it('says it of a status that has no observed generation at all: the controller has seen nothing yet', () => {
     const { observedGeneration: _, ...unobserved } = object.status;
-    expect(replicas({ ...object, status: unobserved })).toBe('2/2 ready · update not observed yet');
+    expect(replicas({ ...object, status: unobserved })).toBe('2/2 ready · updating');
   });
 
   it('is up to date again when the controller has seen the change, and says the Pods behind once it has', () => {

@@ -25,6 +25,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
 )
 
 // The two storages of Helm in a cluster, by the plural of their kind.
@@ -82,7 +83,7 @@ func fetchReleaseMetadata(ctx context.Context, c *clients.ClientSet, storage, na
 	if c == nil || c.RESTConfig == nil || c.HTTPClient == nil || c.HTTPClient.Transport == nil {
 		return page, resource.NewError("UNAVAILABLE", "Helm metadata requires the existing auth-aware bounded Kubernetes HTTP client")
 	}
-	u, err := url.Parse(c.RESTConfig.Host)
+	u, _, err := rest.DefaultServerUrlFor(c.RESTConfig)
 	if err != nil {
 		return page, err
 	}

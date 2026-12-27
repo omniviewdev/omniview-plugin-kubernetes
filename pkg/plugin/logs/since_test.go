@@ -62,7 +62,7 @@ func TestASessionWithATailAndASinceStillCountsItsReplay(t *testing.T) {
 
 	r.start(resourceDeployments, "web", logtest.WithSince(sinceSession), logtest.WithTail(100), logtest.WithReplayMarkers())
 
-	r.h.FlushLines(idOf("web-a", "app"), 100)
+	r.flushLines(idOf("web-a", "app"), 100)
 	r.h.WaitEvent(logsv2.EventSourceCaughtUp, 1)
 	reads := r.reads("web-a")
 	require.Len(t, reads, 2, "a bounded read is counted: one read to count and one to stream")
@@ -82,9 +82,9 @@ func TestAResumeOfASinceSessionAsksForItsOwnBoundsAndNotTheSessionsSinceTime(t *
 
 	// A proxy cuts the stream while the container runs on.
 	c.current.end()
-	r.settles(id, logsv2.StateReconnecting)
+	r.advances("the log to be read again", func() bool { return len(r.reads("web-1")) == 2 })
 	r.kubelet.writeNumbered(c, "line", 4, 2)
-	want := []string{"line 000001", "line 000002", "line 000003", "resumed", "line 000004", "line 000005"}
+	want := []string{"line 000001", "line 000002", "line 000003", "line 000004", "line 000005"}
 	assert.Equal(t, want, r.deliver(id, len(want)))
 
 	reads := r.reads("web-1")

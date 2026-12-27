@@ -38,6 +38,8 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 	if len(containers) > 0 && (countContainers || state.readContainers) {
 		wanted, _ := spec["containers"].([]any)
 		allReady := len(containers) >= len(wanted)
+		// A sum of some containers' restarts is not the Pod's. A container that is made again keeps its status, and its count with it.
+		reported := allReady
 		var restarts int64
 		// kubectl reads in reverse: the first container has the last word.
 		for i := len(containers) - 1; i >= 0; i-- {
@@ -45,7 +47,9 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 			ready, _ := container["ready"].(bool)
 			if countContainers {
 				allReady = allReady && ready
-				n, _ := count(container, "restartCount")
+				n, ok := count(container, "restartCount")
+				_, said := container["restartCount"]
+				reported = reported && said && ok
 				restarts += n
 			}
 			if state.readContainers {
@@ -53,7 +57,9 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 			}
 		}
 		if countContainers {
-			facts[Restarts] = numberFact(restarts)
+			if reported {
+				facts[Restarts] = numberFact(restarts)
+			}
 			if allReady {
 				facts[Ready] = readyFact
 			} else {

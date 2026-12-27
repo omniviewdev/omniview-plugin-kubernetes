@@ -31,6 +31,8 @@ func nativeTestProvider(t *testing.T, transport nativeTestTransport) *nativeProv
 	t.Helper()
 	provider := newNativeProvider()
 	t.Cleanup(provider.cache.Stop)
+	// The tests of the reads of namespaces hold them at any count; the list of all namespaces has tests of its own.
+	provider.clusterAbove = math.MaxInt
 	// Client-side throttling would make tests that issue hundreds of requests wait on the wall clock.
 	clientset, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "https://owned.invalid", QPS: -1}, &http.Client{Transport: transport})
 	if err != nil {

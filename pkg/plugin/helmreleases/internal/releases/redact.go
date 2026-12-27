@@ -133,7 +133,7 @@ func redactValues(values map[string]any, depth int) map[string]any {
 	unnamed := 0
 	for _, name := range manifests.SortedNames(values) {
 		label := name
-		if !valueTold(name, depth) {
+		if !ValueTold(name, depth) {
 			unnamed++
 			label = "<hidden name " + strconv.Itoa(unnamed) + ">"
 		}
@@ -146,9 +146,9 @@ func redactValues(values map[string]any, depth int) map[string]any {
 	return out
 }
 
-// valueTold answers whether the name of a supplied value is told. Names below the top can come from a
+// ValueTold answers whether the name of a supplied value is told. Names below the top can come from a
 // person: see valueName.
-func valueTold(name string, depth int) bool {
+func ValueTold(name string, depth int) bool {
 	return manifests.Tellable(name) && (depth == 0 && valueName.MatchString(name) || valueNames[name])
 }
 

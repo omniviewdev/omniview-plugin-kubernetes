@@ -2,6 +2,8 @@ import { CellView, Link, MiddleEllipsis, ResourceGlyph } from '@omniviewdev/kit'
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import styles from './cells.module.css';
+import { statusCell } from './display';
+import type { KindStatus } from './status';
 import {
   rowTarget,
   type KindField,
@@ -40,6 +42,8 @@ export function IdentityCell<TRow extends KindRow>({
       <div className={styles.name}>
         {target === undefined ? name : <Link to={target}>{name}</Link>}
       </div>
+      {/* A list with no status column says it here, or nowhere. */}
+      {row.leaving === undefined || kind.columns.some((column) => column.id === 'status') ? null : <CellView cell={statusCell((row as { readonly status?: KindStatus }).status, '')} />}
     </div>
   );
 }

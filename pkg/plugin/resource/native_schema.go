@@ -373,6 +373,9 @@ func fetchNativeSchema(ctx context.Context, client rest.Interface, gv schema.Gro
 	if err != nil {
 		return nativeSchemaDocument{}, nil, err
 	}
+	if data, err = coverNativeNodeClasses(data); err != nil {
+		return nativeSchemaDocument{}, nil, err
+	}
 	if err := ctx.Err(); err != nil {
 		return nativeSchemaDocument{}, nil, err
 	}

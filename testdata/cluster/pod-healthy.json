@@ -1,0 +1,346 @@
+{
+ "apiVersion": "v1",
+ "kind": "Pod",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:24:04Z",
+  "generateName": "coredns-66bc5c9577-",
+  "generation": 1,
+  "labels": {
+   "k8s-app": "kube-dns",
+   "pod-template-hash": "66bc5c9577"
+  },
+  "name": "coredns-66bc5c9577-lh8vg",
+  "namespace": "kube-system",
+  "ownerReferences": [
+   {
+    "apiVersion": "apps/v1",
+    "blockOwnerDeletion": true,
+    "controller": true,
+    "kind": "ReplicaSet",
+    "name": "coredns-66bc5c9577",
+    "uid": "7dce6697-86c0-43d2-9d0c-da06dd528236"
+   }
+  ],
+  "resourceVersion": "573",
+  "uid": "ed6bf53e-a663-404b-9efb-5ef1c021a8d2"
+ },
+ "spec": {
+  "affinity": {
+   "podAntiAffinity": {
+    "preferredDuringSchedulingIgnoredDuringExecution": [
+     {
+      "podAffinityTerm": {
+       "labelSelector": {
+        "matchExpressions": [
+         {
+          "key": "k8s-app",
+          "operator": "In",
+          "values": [
+           "kube-dns"
+          ]
+         }
+        ]
+       },
+       "topologyKey": "kubernetes.io/hostname"
+      },
+      "weight": 100
+     }
+    ]
+   }
+  },
+  "containers": [
+   {
+    "args": [
+     "-conf",
+     "/etc/coredns/Corefile"
+    ],
+    "image": "registry.k8s.io/coredns/coredns:v1.12.1",
+    "imagePullPolicy": "IfNotPresent",
+    "livenessProbe": {
+     "failureThreshold": 5,
+     "httpGet": {
+      "path": "/health",
+      "port": "liveness-probe",
+      "scheme": "HTTP"
+     },
+     "initialDelaySeconds": 60,
+     "periodSeconds": 10,
+     "successThreshold": 1,
+     "timeoutSeconds": 5
+    },
+    "name": "coredns",
+    "ports": [
+     {
+      "containerPort": 53,
+      "name": "dns",
+      "protocol": "UDP"
+     },
+     {
+      "containerPort": 53,
+      "name": "dns-tcp",
+      "protocol": "TCP"
+     },
+     {
+      "containerPort": 9153,
+      "name": "metrics",
+      "protocol": "TCP"
+     },
+     {
+      "containerPort": 8080,
+      "name": "liveness-probe",
+      "protocol": "TCP"
+     },
+     {
+      "containerPort": 8181,
+      "name": "readiness-probe",
+      "protocol": "TCP"
+     }
+    ],
+    "readinessProbe": {
+     "failureThreshold": 3,
+     "httpGet": {
+      "path": "/ready",
+      "port": "readiness-probe",
+      "scheme": "HTTP"
+     },
+     "periodSeconds": 10,
+     "successThreshold": 1,
+     "timeoutSeconds": 1
+    },
+    "resources": {
+     "limits": {
+      "memory": "170Mi"
+     },
+     "requests": {
+      "cpu": "100m",
+      "memory": "70Mi"
+     }
+    },
+    "securityContext": {
+     "allowPrivilegeEscalation": false,
+     "capabilities": {
+      "add": [
+       "NET_BIND_SERVICE"
+      ],
+      "drop": [
+       "ALL"
+      ]
+     },
+     "readOnlyRootFilesystem": true
+    },
+    "terminationMessagePath": "/dev/termination-log",
+    "terminationMessagePolicy": "File",
+    "volumeMounts": [
+     {
+      "mountPath": "/etc/coredns",
+      "name": "config-volume",
+      "readOnly": true
+     },
+     {
+      "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+      "name": "kube-api-access-tqnb2",
+      "readOnly": true
+     }
+    ]
+   }
+  ],
+  "dnsPolicy": "Default",
+  "enableServiceLinks": true,
+  "nodeName": "ksm-real-control-plane",
+  "nodeSelector": {
+   "kubernetes.io/os": "linux"
+  },
+  "preemptionPolicy": "PreemptLowerPriority",
+  "priority": 2000000000,
+  "priorityClassName": "system-cluster-critical",
+  "restartPolicy": "Always",
+  "schedulerName": "default-scheduler",
+  "securityContext": {},
+  "serviceAccount": "coredns",
+  "serviceAccountName": "coredns",
+  "terminationGracePeriodSeconds": 30,
+  "tolerations": [
+   {
+    "key": "CriticalAddonsOnly",
+    "operator": "Exists"
+   },
+   {
+    "effect": "NoSchedule",
+    "key": "node-role.kubernetes.io/control-plane"
+   },
+   {
+    "effect": "NoExecute",
+    "key": "node.kubernetes.io/not-ready",
+    "operator": "Exists",
+    "tolerationSeconds": 300
+   },
+   {
+    "effect": "NoExecute",
+    "key": "node.kubernetes.io/unreachable",
+    "operator": "Exists",
+    "tolerationSeconds": 300
+   }
+  ],
+  "volumes": [
+   {
+    "configMap": {
+     "defaultMode": 420,
+     "items": [
+      {
+       "key": "Corefile",
+       "path": "Corefile"
+      }
+     ],
+     "name": "coredns"
+    },
+    "name": "config-volume"
+   },
+   {
+    "name": "kube-api-access-tqnb2",
+    "projected": {
+     "defaultMode": 420,
+     "sources": [
+      {
+       "serviceAccountToken": {
+        "expirationSeconds": 3607,
+        "path": "token"
+       }
+      },
+      {
+       "configMap": {
+        "items": [
+         {
+          "key": "ca.crt",
+          "path": "ca.crt"
+         }
+        ],
+        "name": "kube-root-ca.crt"
+       }
+      },
+      {
+       "downwardAPI": {
+        "items": [
+         {
+          "fieldRef": {
+           "apiVersion": "v1",
+           "fieldPath": "metadata.namespace"
+          },
+          "path": "namespace"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "status": {
+  "conditions": [
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:21Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "PodReadyToStartContainers"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:17Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "Initialized"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:21Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "Ready"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:21Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "ContainersReady"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:17Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "PodScheduled"
+   }
+  ],
+  "containerStatuses": [
+   {
+    "allocatedResources": {
+     "cpu": "100m",
+     "memory": "70Mi"
+    },
+    "containerID": "containerd://1a70d285f50fb7d087da44a527c1f76716b3b413c8d7ee8b0ea33ebc19c40fed",
+    "image": "registry.k8s.io/coredns/coredns:v1.12.1",
+    "imageID": "sha256:138784d87c9c50f8e59412544da4cf4928d61ccbaf93b9f5898a3ba406871bfc",
+    "lastState": {},
+    "name": "coredns",
+    "ready": true,
+    "resources": {
+     "limits": {
+      "memory": "170Mi"
+     },
+     "requests": {
+      "cpu": "100m",
+      "memory": "70Mi"
+     }
+    },
+    "restartCount": 0,
+    "started": true,
+    "state": {
+     "running": {
+      "startedAt": "2026-12-27T02:24:19Z"
+     }
+    },
+    "user": {
+     "linux": {
+      "gid": 65532,
+      "supplementalGroups": [
+       65532
+      ],
+      "uid": 65532
+     }
+    },
+    "volumeMounts": [
+     {
+      "mountPath": "/etc/coredns",
+      "name": "config-volume",
+      "readOnly": true,
+      "recursiveReadOnly": "Disabled"
+     },
+     {
+      "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+      "name": "kube-api-access-tqnb2",
+      "readOnly": true,
+      "recursiveReadOnly": "Disabled"
+     }
+    ]
+   }
+  ],
+  "hostIP": "172.18.0.4",
+  "hostIPs": [
+   {
+    "ip": "172.18.0.4"
+   }
+  ],
+  "observedGeneration": 1,
+  "phase": "Running",
+  "podIP": "10.244.0.4",
+  "podIPs": [
+   {
+    "ip": "10.244.0.4"
+   }
+  ],
+  "qosClass": "Burstable",
+  "startTime": "2026-12-27T02:24:17Z"
+ }
+}

@@ -23,7 +23,7 @@ const NO_PORTS: readonly ForwardPort[] = [];
 const none = (): void => undefined;
 
 /** The reason a forward of the Service cannot start, or nothing when it can: the first of the reasons in the order the person can act on them. */
-function whyNot(kind: string, panel: PanelHostV1 | undefined, record: HostRecord | undefined, declared: readonly ForwardPort[]): string | undefined {
+export function whyNoForward(kind: string, panel: PanelHostV1 | undefined, record: HostRecord | undefined, declared: readonly ForwardPort[]): string | undefined {
   if (panel?.ports === undefined) {
     return NO_FORWARDING;
   }
@@ -64,7 +64,7 @@ function commandOf(reason: string | undefined, entries: readonly PageHeaderMenuI
 function useServiceSessions(kind: () => ServiceKind, { plugin, panel, record, name }: KindSessionInput): KindSessions {
   const found = kind();
   const ports = record === undefined ? NO_PORTS : servicePorts(record);
-  const reason = whyNot(found.kind, panel, record, ports);
+  const reason = whyNoForward(found.kind, panel, record, ports);
   const forward = useForward({ plugin, panel, record, name, resourceKey: found.type, declared: reason === undefined ? ports : NO_PORTS, resourceData: forwardBody });
   return {
     commands: { primary: { id: 'forward-port', label: 'Forward port…', ...commandOf(reason, forward.entries) } },

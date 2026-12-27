@@ -2,7 +2,10 @@ package diag
 
 import (
 	"errors"
+	"net"
+	"strings"
 
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/telemetry/errclass"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,4 +42,12 @@ func classifyAPIStatus(err error) (errclass.Class, bool) {
 	default:
 		return errclass.OfType(errclass.TypeUnknown), true
 	}
+}
+
+// LoginFailed says that a request failed for want of a login: none could be had, or the server refused what was offered in the handshake (a TLS alert). Such a
+// request is often never sent, and reaches its caller like one that got no answer.
+func LoginFailed(err error) bool {
+	var alert *net.OpError
+	return resource.ErrorCode(err) == "UNAUTHORIZED" || errors.As(err, &alert) && alert.Op == "remote error" ||
+		strings.Contains(err.Error(), "getting credentials") || strings.Contains(err.Error(), "failed to generate EKS token")
 }

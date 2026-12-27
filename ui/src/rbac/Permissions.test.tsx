@@ -128,8 +128,8 @@ it('rejects an empty name limit rather than presenting it as unrestricted access
 
 it.each([
   ['FORBIDDEN', 403, 'Permission to read rules denied'],
-  ['RESOURCE_LIMIT', 429, 'Permission grid exceeds the result limit'],
-  ['UNAUTHORIZED', 401, 'Sign in to this connection'],
+  ['RESOURCE_LIMIT', 429, 'Too many to show'],
+  ['UNAUTHORIZED', 401, 'Sign-in needed'],
   ['NOT_FOUND', 404, 'Resource no longer found'],
   ['CONFLICT', 409, 'Rules changed'],
 ] as const)('never retries unchanged evidence on %s', async (code, status, title) => {
@@ -146,7 +146,7 @@ it.each(['notApplicable', 'supportsViewport', 'supportsActivity', 'supportsFillV
   Reflect.deleteProperty(Matrix, flag);
   try {
     render(subject('1'));
-    expect(screen.getByText('Update Omniview to view permissions')).toBeTruthy();
+    expect(screen.getByText('Update Omniview')).toBeTruthy();
     expect(call).not.toHaveBeenCalled();
   } finally {
     Object.defineProperty(Matrix, flag, saved);

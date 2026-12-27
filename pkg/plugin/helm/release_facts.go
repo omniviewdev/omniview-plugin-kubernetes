@@ -49,8 +49,7 @@ func keepFacts(rel *release.Release, objects []manifests.Entry) *KeptFacts {
 		return nil
 	}
 	meta := rel.Chart.Metadata
-	icon, hasIcon := chartIcon(meta.Icon)
-	sources := chartSources(meta.Sources)
+	icon, sources := facts.IconAddress(meta.Icon), facts.SourceLocations(meta.Sources)
 	entity := make(map[string]resource.FactValue, 4)
 	if chartSegment(meta.Name) && len(meta.Name) <= resource.MaxFactTextBytes {
 		entity[facts.Chart] = resource.StringFact(meta.Name)
@@ -58,7 +57,7 @@ func keepFacts(rel *release.Release, objects []manifests.Entry) *KeptFacts {
 	if meta.Version != "" && len(meta.Version) <= 128 {
 		entity[facts.ChartVersion] = resource.StringFact(meta.Version)
 	}
-	if hasIcon {
+	if icon != "" {
 		entity[facts.ChartIcon] = resource.StringFact(icon)
 	}
 	if len(sources) != 0 {
@@ -174,18 +173,4 @@ func memberChartFacts(membership *releaseMembership, path, icon string) map[stri
 		values[facts.ChartRepository] = resource.StringFact(chart.repository)
 	}
 	return values
-}
-
-// chartSources keeps the public source locations a chart declares, at most eight.
-func chartSources(declared []string) []string {
-	var sources []string
-	for _, source := range declared {
-		if chartLocation(source) {
-			sources = append(sources, source)
-			if len(sources) == membershipChartSources {
-				break
-			}
-		}
-	}
-	return sources
 }

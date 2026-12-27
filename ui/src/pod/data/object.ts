@@ -70,6 +70,7 @@ export type PodDetail = {
   readonly status: {
     readonly phase?: string;
     readonly reason?: string;
+    readonly message?: string;
     readonly podIP?: string;
     readonly podIPs?: ReadonlyArray<{ readonly ip?: string }>;
     readonly hostIP?: string;
@@ -189,6 +190,7 @@ export function toPodDetail(value: unknown): PodDetail {
     status: {
       phase: text(observed.phase),
       reason: text(observed.reason),
+      message: text(observed.message),
       podIP: text(observed.podIP),
       podIPs: objects(observed.podIPs)?.map((address) => ({ ip: text(address.ip) })),
       hostIP: text(observed.hostIP),

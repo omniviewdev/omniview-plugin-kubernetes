@@ -39,7 +39,6 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
         id: 'immutable',
         label: 'Immutable',
         visual: { icon: 'file-cog', tone: 'blue' },
-        description: 'Match the immutable setting reported for the ConfigMap.',
         kind: 'choice',
         options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
         paths: ['/immutable'],
@@ -48,8 +47,8 @@ export const configMapDefinition: KindDefinition<ConfigMapRow> = {
     ], {
       dataKeys: {
         label: 'Data key',
+        description: 'Data key',
         aliases: ['Key', 'Keys', 'Entry'],
-        description: 'Match whether a data key is present or missing. Values are never read.',
       },
     }),
   },

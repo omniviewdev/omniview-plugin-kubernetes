@@ -1,15 +1,19 @@
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETION_PATH } from '../leaving';
 import { templateReader } from '../detail/template';
+import { replicasWanted, workloadProblem } from '../detail/workloadProblem';
 import { ageCell, none, statusCell, watchedRatioCell } from '../display';
-import { member, text } from '../object';
+import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { workloadStateFilter, workloadStateLegacy } from '../workload';
 
 import { statefulSetOverview, statefulSetPodCounts } from './detail';
 import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
+import { workloadSections } from '../detail/useWorkloadSections';
 
 // The StatefulSet definition, as the mock's `PRINTER.StatefulSet` has it (MOCK k8s-resource-definitions.js:759-763; ch17 K60.3): after the name, Status, Ready, Service and Age. The wide set (Images)
 // and the Columns chooser's wait for the list page to have them. The mock keeps no tail on a StatefulSet's name: its Pods carry the ordinals, not it.
@@ -44,13 +48,12 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     filters: resourceFilters<StatefulSetRow>(statefulSetRecord, [
       {
         ...workloadStateFilter,
-        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas', DELETION_PATH],
       },
       {
         id: 'strategy',
         label: 'Rollout strategy',
         visual: { icon: 'repeat', tone: 'blue' },
-        description: 'Match how the StatefulSet replaces its Pods.',
         kind: 'choice',
         options: [
           { value: 'RollingUpdate', label: 'Rolling update' },
@@ -63,12 +66,12 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         id: 'service',
         label: 'Governing Service',
         visual: { icon: 'network', tone: 'blue' },
-        description: 'Match the exact name of the Service governing the StatefulSet.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/serviceName'],
         read: (row) => row.service,
       },
+      problemFilter<StatefulSetRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
     ], { legacy: workloadStateLegacy }),
   },
   fields: [
@@ -111,6 +114,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
     secondaryTab: workloadPermissionsTab,
     hostDelete: true,
     // Logs reads the pods the StatefulSet controls, through the host's Logs tool: the page's own command, which a StatefulSet with no pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of those pods (`../../forward/workload`).
+    useSections: workloadSections('StatefulSet', workloadProblem({ kind: 'StatefulSet', row: statefulSetRow, wanted: replicasWanted, broken: (spec, status) => (count(member(status, 'readyReplicas')) ?? 0) < replicasWanted(spec), faults: () => undefined })),
     useSessions: workloadSessions({ kind: () => statefulSetDefinition, podCounts: statefulSetPodCounts, running: statefulSetPodCounts, template: readTemplate }),
   },
 };

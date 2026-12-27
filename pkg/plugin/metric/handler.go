@@ -256,6 +256,9 @@ func getMetricsClient(qctx *sdkmetric.QueryContext) (metricsclientset.Interface,
 	if err != nil {
 		return nil, fmt.Errorf("failed to get kube clients: %w", err)
 	}
+	if err := refuseMoved(ctx.Context, qctx.Connection.ID); err != nil {
+		return nil, err
+	}
 
 	metricsClient, err := metricsclientset.NewForConfig(clients.RestConfig)
 	if err != nil {

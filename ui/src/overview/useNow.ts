@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 
 /**
- * The instant the overview judges what it holds by: the one it was mounted at, and again at each instant `next` names. The overview calls a claim failing when it has been Pending for more than five minutes, and nothing
- * in the data changes when the five minutes pass, so the page has to look again by itself: `next(now)` says the first instant, after `now`, at which something it holds will turn (`nextStuck`), or nothing when no
+ * The instant a page judges what it holds by: the one it was mounted at, and again at each instant `next` names. An object fails when its deletion has taken five minutes and a certificate when it has run out, and nothing
+ * in the data changes then, so the page has to look again by itself: `next(now)` says the first instant, after `now`, at which something it holds will turn, or nothing when no
  * instant is left, and one timer waits for it. A change in the data that moves that instant moves the timer; a page that goes takes it with it.
  *
  * What is read is never behind the instant it was woken for, so that `next` cannot name the same instant again however the clock it reads (`read`: the system's) is rounded or delayed.

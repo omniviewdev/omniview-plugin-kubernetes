@@ -1,5 +1,6 @@
 import { formatElapsed, type IconName, type TimelineMark, type TimelineRow, type TimelineSpan } from '@omniviewdev/kit';
 
+import { maskedArgs } from './command';
 import type { ContainerPort, ContainerSpec, PodSpecDetail, Probe, ProbeAction } from './object';
 
 // The probes and the hooks of a container as rows on three timelines, Start, Run and Stop, each on its own axis in seconds: what the kubelet does and when, from the numbers of the spec and the platform's defaults, and nothing else. A row
@@ -44,7 +45,7 @@ export function actionText(action: ProbeAction, ports: readonly ContainerPort[])
     case 'grpc':
       return `gRPC ${at(action.port)}${action.service === undefined || action.service === '' ? '' : ` ${action.service}`}`;
     case 'exec':
-      return ['exec', ...action.command].join(' ');
+      return ['exec', ...maskedArgs(action.command)].join(' ');
     case 'sleep':
       return action.seconds === undefined ? 'sleep' : `sleep ${formatElapsed(action.seconds)}`;
   }

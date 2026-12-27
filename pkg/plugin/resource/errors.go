@@ -4,19 +4,15 @@ import (
 	"errors"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	sdkresource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-// clusterRejected is the sentence of a request the cluster did not take.
-const clusterRejected = "The cluster rejected the resource request."
-
 // classifyResourceError inspects a Kubernetes API error and returns a structured
 // ResourceOperationError with an appropriate code, title, and suggestions.
 // Returns nil for errors it cannot classify (the gRPC server falls back to INTERNAL).
-// Public text is fixed; native diagnostics remain available only through Err.
+// Public text is this plugin's own, but for the names, places and known sentences that say why a request was refused (diag/sentence.go); native diagnostics remain available only through Err.
 //
 // A request that produced no API response at all (a timeout, a reset or refused
 // connection, a stream that ended early, a certificate that failed verification)
@@ -28,18 +24,38 @@ func classifyResourceError(err error) error {
 	if errors.As(err, &statusErr) {
 		code := statusErr.ErrStatus.Code
 
+		message := statusErr.ErrStatus.Message
+		// A webhook or a policy refuses with the code it chooses of these: it is named, and nothing else it wrote is read.
+		if said, denied := diag.Refuser(message); denied && (code == 400 || code == 403 || code == 422) {
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: said}
+		}
+
+		kind := diag.ClassifyError(statusErr, false).ResourceCode()
 		switch {
-		case code == 400 || code == 422:
-			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: clusterRejected}
-		case code == 405:
+		case diag.Unserved(statusErr):
+			// The kind is gone and the catalog may not have caught up: a host says a cluster does not serve it, not that a read failed.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Kind not served", Message: diag.UnservedKind}
+		case code == 422:
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.InvalidSentence(statusErr.ErrStatus.Details)}
+		case code == 400:
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: diag.ClusterRejected}
+		case kind == "UNSUPPORTED":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "UNSUPPORTED", Title: "Unsupported operation", Message: "The cluster does not support this resource operation."}
-		case code == 410:
+		case kind == "CONTINUATION_EXPIRED":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "CONTINUATION_EXPIRED", Title: "Source continuation expired", Message: "The resource listing continuation has expired. Start a new listing."}
-		case code == 413 || code == 429:
+		case kind == "RESOURCE_LIMIT":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Resource limit", Message: "The request exceeded a cluster resource or rate limit."}
-		case code == 502 || code == 503:
+		case kind == "UNAVAILABLE":
 			return unavailableError(err)
-		case code == 403:
+		case code == 403 && diag.QuotaExceeded.MatchString(message):
+			// A limit of the namespace, not a request that is not valid: a host says which of the two it was.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Quota exceeded", Message: diag.OwnSentence(message, "A quota does not allow this.", diag.KnownForbidden)}
+		case code == 403 && kind == "INVALID_REQUEST":
+			// Not the class FORBIDDEN: a host words that one itself ("not permitted"), and would show none of the server's sentence.
+			return &sdkresource.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Request refused", Message: diag.OwnSentence(message, diag.RefusedRequest, diag.KnownForbidden, diag.PodSecurityForm)}
+		case kind == "FORBIDDEN" && code == 401:
+			return &sdkresource.ResourceOperationError{Err: err, Code: "FORBIDDEN", Title: "Access denied", Message: "The cluster takes the login and refuses this resource."}
+		case kind == "FORBIDDEN":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "FORBIDDEN",
@@ -50,7 +66,7 @@ func classifyResourceError(err error) error {
 					"Contact your cluster administrator for access",
 				},
 			}
-		case code == 401:
+		case kind == "UNAUTHORIZED":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "UNAUTHORIZED",
@@ -61,7 +77,7 @@ func classifyResourceError(err error) error {
 					"Check your kubeconfig credentials",
 				},
 			}
-		case code == 404:
+		case kind == "NOT_FOUND":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "NOT_FOUND",
@@ -72,20 +88,20 @@ func classifyResourceError(err error) error {
 					"You may not have permission to discover this API group",
 				},
 			}
-		case code == 408 || code == 504 || (code == 500 && statusErr.ErrStatus.Reason == metav1.StatusReasonServerTimeout):
+		case kind == "TIMEOUT":
 			return timeoutError(err)
-		case code == 409:
+		case kind == "CONFLICT":
 			return &sdkresource.ResourceOperationError{
 				Err:     err,
 				Code:    "CONFLICT",
 				Title:   "Resource conflict",
-				Message: "The resource operation conflicts with the current cluster state.",
+				Message: diag.OwnSentence(message, "The resource operation conflicts with the current cluster state.", diag.KnownConflict),
 				Suggestions: []string{
 					"The resource was modified by another process",
 					"Refresh and try again",
 				},
 			}
-		case code >= 500:
+		case kind == "PROVIDER_ERROR":
 			return &sdkresource.ResourceOperationError{Err: err, Code: "PROVIDER_ERROR", Title: "Cluster error", Message: "The cluster could not complete the request."}
 		}
 	}
@@ -154,4 +170,15 @@ func certificateError(err error) error {
 			"Check if the CA bundle is configured correctly",
 		},
 	}
+}
+
+// refusedDelete classes a refusal of a delete so that a host reads it as one: a host takes INVALID_REQUEST for an outcome it does not know, which it is for a save
+// whose reply it could not read, and INVALID_INPUT for the server's answer that nothing was deleted.
+func refusedDelete(err error) error {
+	var said *sdkresource.ResourceOperationError
+	if errors.As(classifyResourceError(err), &said) && said.Code == "INVALID_REQUEST" {
+		said.Code = "INVALID_INPUT"
+		return said
+	}
+	return err
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,7 @@ import (
 type watchedConn struct {
 	net.Conn
 	closed  atomic.Bool
+	gone    chan struct{} // closed with it
 	wrote   atomic.Bool
 	writing atomic.Int32
 	late    *atomic.Int64
@@ -39,7 +41,9 @@ type watchedConn struct {
 
 func (c *watchedConn) Close() error {
 	err := c.Conn.Close()
-	c.closed.Store(true)
+	if !c.closed.Swap(true) {
+		close(c.gone)
+	}
 	return err
 }
 
@@ -116,7 +120,7 @@ func TestEveryConnectionOfAStreamIsClosedWhenItsEndReturns(t *testing.T) {
 					if err != nil {
 						return nil, err
 					}
-					watched := &watchedConn{Conn: conn, late: &late, over: &over}
+					watched := &watchedConn{Conn: conn, gone: make(chan struct{}), late: &late, over: &over}
 					mu.Lock()
 					defer mu.Unlock()
 					conns = append(conns, watched)
@@ -162,10 +166,16 @@ func TestEveryConnectionOfAStreamIsClosedWhenItsEndReturns(t *testing.T) {
 				close(stop)
 				<-done
 				mu.Lock()
-				for _, conn := range conns {
+				made := slices.Clone(conns)
+				mu.Unlock()
+				for _, conn := range made {
+					// Only the WebSocket dials within its stream. The others go by net/http, which leaves a dial that is under way to
+					// itself, and the connection that comes of it is closed right after it.
+					if kind != "websocket" {
+						closes(t, conn)
+					}
 					require.True(t, conn.closed.Load(), "the stream is over with a connection open")
 				}
-				mu.Unlock()
 				api.CloseClientConnections()
 				api.Close()
 			}
@@ -174,6 +184,51 @@ func TestEveryConnectionOfAStreamIsClosedWhenItsEndReturns(t *testing.T) {
 			require.Zero(t, late.Load(), "bytes written after the end")
 		})
 	}
+}
+
+// closes waits for the close of conn.
+func closes(t *testing.T, conn *watchedConn) {
+	t.Helper()
+	select {
+	case <-conn.gone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the stream is over with a connection open")
+	}
+}
+
+// A forward does not wait for a dial that its end overtook. The connection that comes of it is closed, with nothing sent over it.
+func TestAConnectionThatIsDialedAfterTheEndIsClosed(t *testing.T) {
+	api := upgrades(t, false)
+	t.Cleanup(api.Close)
+	dialing, let, dialed := make(chan struct{}), make(chan struct{}), make(chan *watchedConn, 1)
+	var late atomic.Int64
+	var over atomic.Bool
+	config := &rest.Config{Host: api.URL, TLSClientConfig: rest.TLSClientConfig{Insecure: true}, Dial: func(_ context.Context, network, address string) (net.Conn, error) {
+		close(dialing)
+		<-let
+		conn, err := net.Dial(network, address)
+		if err != nil {
+			return nil, err
+		}
+		watched := &watchedConn{Conn: conn, gone: make(chan struct{}), late: &late, over: &over}
+		dialed <- watched
+		return watched, nil
+	}}
+	session, end := endedSession()
+	target, err := url.Parse(api.URL + "/x")
+	require.NoError(t, err)
+	forwarder, err := NewPortForwarder(session, config, target, []string{"127.0.0.1"}, []string{"0:80"}, nil, make(chan struct{}), io.Discard, io.Discard)
+	require.NoError(t, err)
+	forwarded := make(chan error, 1)
+	go func() { forwarded <- forwarder.ForwardPorts() }()
+	<-dialing
+	end()
+	require.Error(t, <-forwarded)
+
+	close(let)
+	conn := <-dialed
+	closes(t, conn)
+	require.False(t, conn.wrote.Load())
 }
 
 func TestAProxyOfTheConfigurationIsTaken(t *testing.T) {

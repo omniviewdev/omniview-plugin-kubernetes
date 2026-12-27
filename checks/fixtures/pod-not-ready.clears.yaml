@@ -1,0 +1,38 @@
+# A Pod that is ready has no fact; one that has been unready for a moment, or is listed by a recent crash or lack of memory, is left alone.
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: notReady, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: healthy
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: healthy, scope: {namespace: shop}}
+  facts: {"restarts": 0}
+- id: rolling-out
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: rolling-out, scope: {namespace: shop}}
+  facts: {"notReady": {"detail": "Container app is not ready.", "since": "2026-11-30T23:58:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: looping
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: looping, scope: {namespace: shop}}
+  facts: {"notReady": {"detail": "Container app is not ready.", "since": "2026-11-30T23:50:00Z"}, "crashLoop": {"container": "app", "since": "2026-11-30T23:58:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: out-of-memory
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: out-of-memory, scope: {namespace: shop}}
+  facts: {"notReady": {"detail": "Container app is not ready.", "since": "2026-11-30T23:50:00Z"}, "oomKilled": {"container": "app", "since": "2026-11-30T23:40:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+expect:
+- {subject: healthy, check: kubernetes/pod.not-ready, outcome: clear}
+- {subject: rolling-out, check: kubernetes/pod.not-ready, outcome: clear}
+- {subject: looping, check: kubernetes/pod.not-ready, outcome: clear}
+- {subject: out-of-memory, check: kubernetes/pod.not-ready, outcome: clear}

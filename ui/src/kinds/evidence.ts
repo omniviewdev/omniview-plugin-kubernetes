@@ -15,8 +15,8 @@ export function matchesNativeIdentity({ address, incarnation }: ResourceReferenc
       !!namespace && address.scope.length === 1 && entry?.dimension === 'namespace' && entry.value === namespace);
 }
 
-/** Read the live witness on demand: the source can revoke it before React paints a change. */
-export function liveActionRecord(host: HostRecord, representation: string, name: string, namespace: string | undefined): HostRecord | undefined {
+/** Read the live witness on demand: the source can revoke it before React paints a change. A read that follows nothing (`followed: false`) publishes none. */
+export function liveActionRecord(host: HostRecord, representation: string, name: string, namespace: string | undefined, followed = true): HostRecord | undefined {
   return host.record.representation.id === representation && matchesNativeIdentity(host.record.reference, name, namespace) &&
-    extensionRootOf(host) !== undefined ? host : undefined;
+    (!followed || extensionRootOf(host) !== undefined) ? host : undefined;
 }

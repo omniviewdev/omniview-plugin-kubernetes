@@ -1,4 +1,5 @@
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETION_PATH, DELETING_CHOICE, deletingOption } from '../leaving';
 import { ageCell, countCell, namesCell, statusCell, textCell } from '../display';
 import { member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
@@ -28,16 +29,17 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match the scaling state reported by the controller.',
     kind: 'choice',
     options: [
       { value: 'scaling-active', label: 'Scaling active', visual: { role: 'healthy' } },
       { value: 'limited', label: 'Limited', visual: { role: 'attention' } },
       { value: 'unable-to-scale', label: 'Unable to scale', visual: { role: 'error' } },
+      deletingOption,
     ],
-    paths: ['/status/conditions/*/type', '/status/conditions/*/status'],
+    paths: ['/status/conditions/*/type', '/status/conditions/*/status', DELETION_PATH],
     read: ({ status }) => {
       switch (status?.word) {
+        case DELETING: return DELETING_CHOICE;
         case 'Scaling active': return 'scaling-active';
         case 'Limited': return 'limited';
         case 'Unable to scale': return 'unable-to-scale';
@@ -49,7 +51,6 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     id: 'target-kind',
     label: 'Target kind',
     visual: { icon: 'target', tone: 'blue' },
-    description: 'Match the exact Kubernetes kind this autoscaler targets.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/spec/scaleTargetRef/kind'],
@@ -59,7 +60,6 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     id: 'current-replicas',
     label: 'Current replicas',
     visual: { icon: 'scaling', tone: 'blue' },
-    description: 'Match the exact current replica count reported by the controller.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/status/currentReplicas'],

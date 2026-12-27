@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -104,7 +105,7 @@ func (p *kubernetesProvider) assembleNativeCatalog(ctx context.Context, connecti
 		helmActions = make(map[string][]sdkaction.Descriptor, len(p.helmTypes))
 		for _, typ := range p.helmTypes {
 			helmActions[typ.Type] = p.helmActions(typ.Type)
-			if typ.Type == helm.ReleaseType {
+			if typ.Type == helm.ReleaseType || typ.Type == helmreleases.RunType {
 				typ.NativeAuthorityHint = identityHint
 				typ.Environment = cloneNativeEnvironment(environment)
 				served := watchScope

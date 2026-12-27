@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -173,8 +174,8 @@ func TestNativeCatalogNameIsForWhatIsStoredInTheCluster(t *testing.T) {
 			}
 		}
 	}
-	require.Len(t, seen, 5, "the four native kinds of the fixture and the releases of Helm, and none of its local types, the audit or the editor's queries")
-	for _, token := range []string{helm.ReleaseType, "k8s:/pods", "k8s:/nodes", "k8s:sample.example/widgets", "k8s:sample.example/clusterwidgets"} {
+	require.Len(t, seen, 6, "the four native kinds of the fixture, the releases of Helm and their runs, and none of its local types, the audit or the editor's queries")
+	for _, token := range []string{helm.ReleaseType, helmreleases.RunType, "k8s:/pods", "k8s:/nodes", "k8s:sample.example/widgets", "k8s:sample.example/clusterwidgets"} {
 		require.True(t, seen[token], token)
 	}
 	for _, descriptor := range snapshot.catalog.Types {

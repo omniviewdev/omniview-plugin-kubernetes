@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -537,32 +538,54 @@ func TestABoundStartThatIsReplacedWhileItBuildsEndsItsHolder(t *testing.T) {
 	c := newSession(t, s)
 	arrived, release := make(chan struct{}), make(chan struct{})
 	var builds atomic.Int32
+	var built *kubeauth.KubeClientBundle // The clients of the start that is replaced.
 	c.provider.connections.build = func(ctx context.Context, connection *types.Connection) (*kubeauth.KubeClientBundle, error) {
-		if builds.Add(1) == 1 { // The first start is the slow one: its build waits until the test lets it go.
-			close(arrived)
-			<-release
+		if builds.Add(1) != 1 {
+			return LoadBoundedResourceClients(ctx, connection)
 		}
-		return LoadBoundedResourceClients(ctx, connection)
+		close(arrived) // The first start is the slow one: its build waits until the test lets it go.
+		<-release
+		bundle, err := LoadBoundedResourceClients(ctx, connection)
+		built = bundle
+		return bundle, err
 	}
 	h := mountBroker(t)
 	bindLease(t, h, leasedSecret)
-	var running atomic.Int32
-	running.Store(-1)
+	var reading int
+	var refused error
 	late := make(chan error, 1)
 	go func() {
 		late <- h.Start(t.Context(), func(hook context.Context) (func(), error) {
 			_, err := c.provider.connections.CreateClient(resourcev2.WithSession(hook, resourcev2.Session{Connection: c.connection}))
-			running.Store(int32(holdersRunning())) // While the context of the start is live.
+			// While the context of the start is live: nothing but the start itself can have ended its holder.
+			reading = watchesReading()
+			if built != nil {
+				_, refused = built.Clientset.Discovery().ServerVersion()
+			}
 			return nil, err
 		})
 	}()
 	<-arrived
 	c.startUnbound(t) // The next start of the connection begins later, and ends first.
-	during := holdersRunning()
-	require.Positive(t, during, "the holder of the start that is building is running")
+	var during int
+	require.Eventually(t, func() bool { during = watchesReading(); return during > 0 }, 10*time.Second, time.Millisecond, "the holder of the start that is building follows the host")
 
 	close(release)
 
 	require.Error(t, awaitErr(t, late, "the replaced start did not end"))
-	assert.EqualValues(t, during-1, running.Load(), "the replaced start ended its holder before it returned")
+	assert.Equal(t, during-1, reading, "the holder of the replaced start stopped following the host before it returned")
+	assert.ErrorContains(t, refused, "The credential of this connection is not available.", "and wiped its token: its clients send nothing")
+}
+
+// watchesReading counts the holders that still follow the host: those whose watch has not left its loop. Close returns once a watch has, which is a moment before
+// the goroutine is gone, so a count of goroutines there is no count of holders.
+func watchesReading() int {
+	buf := make([]byte, 1<<20)
+	reading := 0
+	for _, goroutine := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(goroutine, "credentials.(*Bearer).watch(") && strings.Contains(goroutine, ".Recv(") {
+			reading++
+		}
+	}
+	return reading
 }

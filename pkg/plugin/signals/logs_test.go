@@ -236,6 +236,9 @@ func (c *logCluster) RoundTrip(request *http.Request) (*http.Response, error) {
 	pods := []corev1.Pod{webPodOf("web-1-a"), webPodOf("web-1-b")}
 	list := metav1.ListMeta{ResourceVersion: "1"}
 	switch path := request.URL.Path; {
+	// No container here has been restarted, so none has a previous one. A follow looks for one's last line, which the API server refuses like this.
+	case strings.HasSuffix(path, "/log") && query.Get("previous") == "true" && query.Get("tailLines") == "1":
+		return refused(request, http.StatusBadRequest)
 	case strings.HasSuffix(path, "/log"):
 		c.mu.Lock()
 		c.reads++

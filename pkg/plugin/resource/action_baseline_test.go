@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmcharts"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
@@ -90,6 +93,7 @@ func newActionBaselineProvider(t testing.TB) *kubernetesProvider {
 		helmTypes:     helmResourceTypes(),
 	}
 	provider.helmAncillary = helm.NewHelmAncillary(logger)
+	provider.helmCharts = helmcharts.New(chartRegistries, nil)
 	return provider
 }
 
@@ -158,12 +162,12 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	fixture, err := readActionBaselineCatalog(t.Context(), provider, route)
 	require.NoError(t, err)
 	wantCounts := map[string]int{
-		"k8s:/configmaps": 1, "k8s:/nodes": 7, "k8s:/pods": 10, "k8s:/secrets": 3, "k8s:/serviceaccounts": 3,
-		"k8s:apps/daemonsets": 5, "k8s:apps/deployments": 11, "k8s:apps/statefulsets": 9, "k8s:batch/cronjobs": 5,
+		"k8s:/configmaps": 1, "k8s:/nodes": 11, "k8s:/pods": 10, "k8s:/secrets": 4, "k8s:/serviceaccounts": 3,
+		"k8s:apps/daemonsets": 5, "k8s:apps/deployments": 12, "k8s:apps/statefulsets": 10, "k8s:batch/cronjobs": 5,
 		"k8s:rbac.authorization.k8s.io/roles": 2, "k8s:rbac.authorization.k8s.io/clusterroles": 2,
-		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 2,
+		"k8s:authentication.k8s.io/tokenreviews": 1, "k8s:certificates.k8s.io/certificatesigningrequests": 5,
 		"k8s:cert-manager.io/certificates": 2, "k8s:pkg.crossplane.io/providerrevisions": 3, "k8s:metrics.k8s.io/pods": 2,
-		helm.ReleaseType: 15, helm.RepositoryType: 3, helm.ChartType: 4, auditType: 0,
+		helm.ReleaseType: 27, helmreleases.RunType: 2, helm.RepositoryType: 2, helmsources.Type: 0, helm.ChartType: 12, auditType: 0,
 	}
 	gotCounts := make(map[string]int, len(fixture.Catalog.Types))
 	ids := map[string]struct{}{}
@@ -200,13 +204,13 @@ func TestActionBaselineKubernetesCatalogFixture(t *testing.T) {
 	walk(resourcev2.AccessRoute{}, "", fixture.PluginActions)
 	require.Len(t, fixture.Catalog.Types, len(wantCounts))
 	require.Equal(t, wantCounts, gotCounts)
-	require.Len(t, fixture.Actions, 19)
+	require.Len(t, fixture.Actions, 20)
 	require.Len(t, fixture.ConnectionActions, 4)
-	require.Empty(t, fixture.PluginActions)
-	require.Len(t, ids, 60)
-	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 71, sdkaction.ScopeType: 19, sdkaction.ScopeConnection: 4}, scopes)
-	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 58, sdkaction.EffectWrite: 26, sdkaction.EffectDestructive: 10}, effects)
-	require.Equal(t, 4, streaming)
+	require.Len(t, fixture.PluginActions, 31, "eight about charts, sixteen about their sources and seven about folders of Kustomize")
+	require.Len(t, ids, 113)
+	require.Equal(t, map[sdkaction.Scope]int{sdkaction.ScopeInstance: 91, sdkaction.ScopeType: 30, sdkaction.ScopeConnection: 4, sdkaction.ScopePlugin: 31}, scopes)
+	require.Equal(t, map[sdkaction.Effect]int{sdkaction.EffectRead: 111, sdkaction.EffectWrite: 34, sdkaction.EffectDestructive: 11}, effects)
+	require.Equal(t, 8, streaming)
 
 	for id, types := range map[string][]string{
 		"kubernetes.rbac-permissions.v1": {

@@ -6,7 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { podSpecOf } from '../../podspec/object';
 import type { TemplateSubject } from '../../podspec/subject';
 import type { KindDetail, KindSessionInput, KindSessions } from '../definition';
+import { jobDefinition } from '../jobs/definition';
 import { jobOverview } from '../jobs/detail';
+import { connectionState } from '../state';
+import { identityOf, rowModel } from '../rows';
 import { hostRecord } from '../testing';
 
 import type { KindOverview } from './overview';
@@ -38,6 +41,7 @@ const kindOf = (kind: string, identity: KindDetail['identity']): DetailedKind =>
   tile: { icon: 'rocket', tone: 'blue' },
   page: `${kind.toLowerCase()}s`,
   detail: { page: kind.toLowerCase(), identity, overview: () => EMPTY, hostDelete: true },
+  model: rowModel((host) => identityOf(host, { metadata: { name: 'cart-api', namespace: 'checkout' } }, false), () => []),
 }) as DetailedKind;
 
 const DEPLOYMENT = kindOf('Deployment', ['namespace', 'name']);
@@ -57,6 +61,7 @@ function view(over: Partial<read.KindObjectView> = {}): read.KindObjectView {
     record: RECORD,
     currentRecord: RECORD,
     deleted: false,
+    unfollowed: false,
     live: true,
     refreshing: false,
     connect,
@@ -88,6 +93,23 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe('useKindDetailPage: an object that is being deleted', () => {
+  const leaving = (deletionTimestamp: string) => hostRecord({ metadata: { name: 'cart-api', namespace: 'checkout', deletionTimestamp } });
+  const stateOf = (deletionTimestamp: string) => {
+    const record = leaving(deletionTimestamp);
+    useKindObject.mockReturnValue(view({ record, currentRecord: record }));
+    return mount().result.current.source.view?.state;
+  };
+
+  it('says Deleting in the header over the state of its overview, with for how long', () => {
+    expect(stateOf(new Date(NOW - 2 * 60_000).toISOString())).toEqual({ role: 'info', label: 'Deleting for 2m' });
+  });
+
+  it('is a warning once it has taken long', () => {
+    expect(stateOf(new Date(NOW - 11 * 60_000).toISOString())).toEqual({ role: 'attention', label: 'Deleting for 11m' });
+  });
+});
+
 describe('useKindDetailPage: which object it reads, and where', () => {
   it('reads the object the route names, in the connection the route names when the plugin knows it, through the kind\'s own type', () => {
     know('kind-a', 'kind-b');
@@ -104,7 +126,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
     know('kind-a', 'kind-b');
     const { result } = mount({ connection: 'kind-gone' });
     expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
-    expect(result.current.source).toMatchObject({ state: { kind: 'not-found' }, view: undefined });
+    expect(result.current.source).toMatchObject({ state: { kind: 'not-found', title: 'This connection is not in the kubeconfig any more. Choose another connection.' }, view: undefined });
   });
 
   it('reads the plugin it is installed under: the id the host tells it', () => {
@@ -140,7 +162,7 @@ describe('useKindDetailPage: which object it reads, and where', () => {
 
     know('kind-a', 'kind-b');
     rerender(context());
-    expect(result.current.source.state.kind).toBe('ready');
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
     expect(result.current.record?.()).toBeUndefined();
 
     rerender(context({ connection: idOf('kind-a'), params: { name: 'cart-api', namespace: 'checkout', connection: idOf('kind-b') } }));
@@ -294,7 +316,6 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   it('says the cause itself for a failure the data layer classified, and offers a Retry that asks the read again', () => {
     for (const [kind, message] of [
       ['needs-sign-in', 'The connection needs you to sign in.'],
-      ['unreachable', 'The cluster did not answer.'],
     ] as const) {
       const failed = state({ state: { kind, message: 'raw detail' }, record: undefined });
       expect(failed).toEqual({ kind: 'failed', message, retry: expect.any(Function) });
@@ -303,7 +324,7 @@ describe('detailState: the object\'s page, in the words of the object', () => {
       }
     }
 
-    expect(retry).toHaveBeenCalledTimes(2);
+    expect(retry).toHaveBeenCalledTimes(1);
   });
 
   it('uses the runtime\'s words only for a failure it could not classify', () => {
@@ -317,8 +338,24 @@ describe('detailState: the object\'s page, in the words of the object', () => {
   });
 
   it('keeps the object beside a failure that came after it', () => {
-    const after = state({ failure: { kind: 'unreachable', message: 'raw' } });
+    const after = state({ failure: { kind: 'unreachable' } });
     expect(after).toEqual({ kind: 'failed', message: 'The cluster did not answer.', retry: expect.any(Function) });
+  });
+
+  it('says why a connection did not start, with a Retry', () => {
+    const failed = connectionState('error', 'kubelogin not found.');
+    if (failed === undefined) {
+      throw new Error('a state expected');
+    }
+
+    expect(state({ state: failed, record: undefined })).toEqual({ kind: 'failed', message: 'kubelogin not found.', retry: expect.any(Function) });
+  });
+
+  it('says of a silent server what the list says: the runtime\'s sentence, which names it and says since when', () => {
+    const message = 'dead-east does not answer since 14:05.';
+    const said = { kind: 'failed', message, retry: expect.any(Function) };
+    expect(state({ state: { kind: 'unreachable', message }, record: undefined })).toEqual(said);
+    expect(state({ failure: { kind: 'unreachable', message } })).toEqual(said);
   });
 });
 
@@ -382,7 +419,7 @@ describe('useKindDetailPage: what it hands the host', () => {
 
     know('kind-a', 'kind-b');
     rerender(context(route));
-    expect(result.current.source.view).toBeDefined();
+    expect(result.current.source.view).toBeUndefined();
     expect(result.current.deleteTarget?.()).toBeUndefined();
     expect(result.current.deleteGeneration).toBeUndefined();
   });
@@ -405,8 +442,8 @@ describe('useKindDetailPage: what it hands the host', () => {
 
     know('kind-a', 'kind-b');
     rerender(active);
-    expect(command()?.disabledReason).toBeDefined();
-    command()?.onSelect();
+    expect(result.current.source.state).toMatchObject({ kind: 'not-found', title: 'Choose a connection.' });
+    expect(command()).toBeUndefined();
     expect(deleteResources).not.toHaveBeenCalled();
 
     know('kind-a');
@@ -433,8 +470,8 @@ describe('useKindDetailPage: what it hands the host', () => {
     expect(result.current.resourceReference).toBeUndefined();
   });
 
-  it.each(['Failed', 'Complete'])('preserves the %s Job result while native deletion is in progress', (outcome) => {
-    const kind = { ...DEPLOYMENT, kind: 'Job', detail: { ...DEPLOYMENT.detail, overview: jobOverview } };
+  it.each(['Failed', 'Complete'])('says Deleting over the %s result of a Job while native deletion is in progress', (outcome) => {
+    const kind = { ...DEPLOYMENT, kind: 'Job', model: jobDefinition.model, detail: { ...DEPLOYMENT.detail, overview: jobOverview } };
     const record = hostRecord({
       metadata: { name: 'cart-api', namespace: 'checkout', deletionTimestamp: '2026-11-21T12:00:00Z' },
       spec: { completions: 1 },
@@ -442,7 +479,7 @@ describe('useKindDetailPage: what it hands the host', () => {
     }, 'row:job', 'k8s:batch/jobs');
     useKindObject.mockReturnValue(view({ record }));
     const { source } = mount({}, kind).result.current;
-    expect(source.view?.state?.label).toBe(outcome);
+    expect(source.view?.state?.label).toBe('Deleting for 0s');
     expect(source.view?.operation).toMatchObject({ state: 'running', progress: 'indeterminate' });
   });
 
@@ -530,6 +567,14 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
     expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target, resolve, onRefresh: expect.any(Function) });
   });
 
+  it('draws a section of an id the kind\'s own page has in that section\'s place, once', () => {
+    const overview = () => ({ ...EMPTY, sections: [{ ...section, title: 'As read' }, { ...section, id: 'last' }] });
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    const drawn = mount({}, { ...WITH, detail: { ...WITH.detail, overview } } as DetailedKind).result.current.source.view?.tabs.overview;
+
+    expect(drawn?.kind === 'overview' && drawn.sections.map(({ id, title }) => `${id} ${title}`)).toEqual(['access Access', 'last Access']);
+  });
+
   it('lets the hook hear the person\'s Refresh, before the object is read again: a read that nothing follows is read again with it, and nothing hears it once it has let go', async () => {
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     const { source } = mount({}, WITH).result.current;
@@ -559,5 +604,58 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     const overview = mount().result.current.source.view?.tabs.overview;
     expect(overview?.kind === 'overview' && overview.sections.some(({ id }) => id === 'access')).toBe(false);
+  });
+});
+
+describe('useKindDetailPage: an object that is read and not followed', () => {
+  // The header's operation slot: it stands in the same place on every tab.
+  const said = (over: Partial<read.KindObjectView>) => {
+    useKindObject.mockReturnValue(view({ unfollowed: true, live: false, ...over }));
+    return mount().result.current.source.view?.operation;
+  };
+
+  // The header draws the text alone, cut to its room: it starts with the fact. The reason is the slot's name.
+  it('says in the header that the object is not followed and what reads it again, and why in the name of the slot', () => {
+    expect(said({})).toEqual({ title: 'No list access: Deployments in checkout', state: 'paused', text: 'Not followed. Refresh to read again.' });
+  });
+
+  it('says it once, and on no tab of its own', () => {
+    said({});
+    const overview = mount().result.current.source.view?.tabs.overview;
+    expect(overview?.kind === 'overview' && overview.sections.map(({ id }) => id)).not.toContain('unfollowed');
+  });
+
+  it('says that it is reading, while it does', () => {
+    expect(said({ refreshing: true })).toMatchObject({ state: 'running', text: 'Refreshing…' });
+  });
+
+  it('says that nothing was read by a Refresh the host did not read for', () => {
+    expect(said({ unread: true })).toMatchObject({ text: 'Not read yet. Try again in a few seconds.' });
+  });
+
+  it('leaves the slot to a read that failed', () => {
+    expect(said({ failure: { kind: 'unreachable' } })).toBeUndefined();
+  });
+
+  it('says nothing of it for an object that is followed', () => {
+    expect(said({ unfollowed: false, live: true })).toBeUndefined();
+  });
+});
+
+describe('useKindDetailPage: a route that names a connection which is not in the kubeconfig any more', () => {
+  it('reads nothing and says which one is gone, not that the object is', () => {
+    know('dev', 'kind-a');
+    const { result } = mount({ connection: 'prod-0123456789' });
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'prod is not in the kubeconfig any more. Choose another connection.', message: 'Nothing was read.' });
+  });
+});
+
+describe('useKindDetailPage: a route that names no connection, where there are several', () => {
+  it('reads none and asks for one', () => {
+    know('dev', 'kind-a');
+    const { result } = mount();
+    expect(useKindObject).toHaveBeenLastCalledWith(DEPLOYMENT, expect.objectContaining({ connectionID: undefined }));
+    expect(result.current.source.state).toEqual({ kind: 'not-found', title: 'Choose a connection.', message: 'Nothing was read.' });
   });
 });

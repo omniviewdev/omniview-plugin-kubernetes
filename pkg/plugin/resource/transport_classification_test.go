@@ -179,6 +179,13 @@ func TestClassifyResourceError_AgreesWithDiagResourceCode(t *testing.T) {
 			assert.Equalf(t, codeOf(err), diag.ClassifyError(err, false).ResourceCode(), "status %d reason %q", status, reason)
 		}
 	}
+	// The class of a 403 is in its message: a rule's is not a missing right's.
+	for _, message := range []string{noRight, grantedTooMuch, protected, webhookRefusal, policyRefusal, unknownRule, staleObject, "access denied by the proxy"} {
+		for _, status := range []int32{400, 403, 409, 422} {
+			err := k8sStatusError(status, message)
+			assert.Equalf(t, codeOf(err), diag.ClassifyError(err, false).ResourceCode(), "status %d %q", status, message)
+		}
+	}
 	for _, tc := range transportFailures() {
 		assert.Equalf(t, codeOf(tc.err), diag.ClassifyError(tc.err, false).ResourceCode(), "%s", tc.name)
 		assert.Equalf(t, tc.code, codeOf(tc.err), "%s", tc.name)

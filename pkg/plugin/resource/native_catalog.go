@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/internal/checktrace"
@@ -99,7 +100,7 @@ type nativeSupport struct {
 // Two rules rest on the list. A group version of one of them that does not answer
 // is the API server not being readable, not an extension that is down (the kinds
 // the plugin's own tables name, Pods, workloads, nodes, what relationships bind,
-// live there, but for CRDs, those of the controllers of AWS and of Karpenter,
+// live there, but for CRDs, those of the controllers of AWS, of Karpenter and of the Gateway API,
 // that its relationships and keys read when a cluster serves them), so the start
 // fails. And a refresh
 // never takes a kind of one of them away: a successful answer that lacks a
@@ -249,6 +250,26 @@ func acquireNativeDiscovery(ctx context.Context, client discovery.DiscoveryInter
 	return nativeDiscovery{groups: groups, lists: lists}, unavailable, nil
 }
 
+// nativeDeletesContents reports whether deleting an object of the resource deletes separate things that people put into it: a namespace and what is in it, a
+// definition and its objects. A host asks a person to type a word before such a delete.
+func nativeDeletesContents(group, resource string) bool {
+	return group == "" && resource == "namespaces" || group == "apiextensions.k8s.io" && resource == "customresourcedefinitions"
+}
+
+// nativePlural is more than one of the kind, as the resource name that the cluster serves says it, in the kind's own letters: "NetworkPolicy" served as "networkpolicies" is "NetworkPolicies". A name that
+// is not the kind's own ("nodes" of "NodeMetrics") says nothing, and a host then words the count by its own rule.
+func nativePlural(kind, served string) string {
+	same := 0
+	for same < len(kind) && same < len(served) && unicode.ToLower(rune(kind[same])) == rune(served[same]) {
+		same++
+	}
+	// An ending changes at most two letters of the kind: "Policy", "Index".
+	if same < max(len(kind)-2, 2) {
+		return ""
+	}
+	return kind[:same] + served[same:]
+}
+
 // buildNativeTypes turns what discovery read into the kinds of a catalog.
 func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nativeType, error) {
 	groups, lists := read.groups, read.lists
@@ -332,6 +353,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 				Descriptor: resourcev2.ResourceType{
 					Type:               token,
 					DisplayName:        api.Kind,
+					Plural:             nativePlural(api.Kind, api.Name),
 					IdentityDimensions: dimensions,
 					QueryDimensions:    queryDimensions,
 					Representations:    []resourcev2.Representation{},
@@ -340,6 +362,7 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 					Links:              facts.Links(gv.Group, api.Name),
 					History:            facts.History(gv.Group, api.Name),
 					AgentValues:        facts.AgentValues(gv.Group, api.Name),
+					DeletesContents:    nativeDeletesContents(gv.Group, api.Name),
 				},
 			}
 			if verbSliceContains(api.Verbs, "list") {
@@ -357,6 +380,11 @@ func buildNativeTypes(ctx context.Context, read nativeDiscovery) (map[string]nat
 				result[token] = binding
 			}
 		}
+	}
+	// The API server serves each Event in the core group and in events.k8s.io, as one stored object. One kind is offered for
+	// it, the core one, or a search finds every Event twice.
+	if _, core := result["k8s:/events"]; core {
+		delete(result, "k8s:events.k8s.io/events")
 	}
 	applyNativeSearchWords(result)
 	for token, binding := range result {

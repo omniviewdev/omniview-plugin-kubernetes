@@ -9,6 +9,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"runtime"
+	"strings"
 
 	"github.com/go-logr/logr"
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -122,9 +124,33 @@ type stdWriter struct {
 }
 
 func (w *stdWriter) Write(p []byte) (int, error) {
+	if function := ofHelm(); function != "" {
+		w.resolve().Log(context.Background(), logging.LevelInfo, "Helm wrote a message, which can quote a value and is left out", logging.String("source", "helm"), logging.String("function", function))
+		return len(p), nil
+	}
 	msg := string(bytes.TrimRight(p, "\r\n"))
 	if msg != "" {
 		w.resolve().Log(context.Background(), logging.LevelInfo, msg, logging.String("source", "stdlog"))
 	}
 	return len(p), nil
+}
+
+// ofHelm names the function of Helm that a line comes from, or nothing. Helm quotes values of releases in what it prints
+// with log and with slog, which writes through log. It is recognized by who calls and not by the text, so that another
+// version of Helm cannot say something new. It is asked here, in the last writer, so nothing can be installed past it.
+func ofHelm() string {
+	var callers [32]uintptr
+	frames := runtime.CallersFrames(callers[:runtime.Callers(3, callers[:])])
+	for {
+		frame, more := frames.Next()
+		if !strings.HasPrefix(frame.Function, "log.") && !strings.HasPrefix(frame.Function, "log/slog.") {
+			if name, ok := strings.CutPrefix(frame.Function, "helm.sh/helm/"); ok {
+				return name
+			}
+			return ""
+		}
+		if !more {
+			return ""
+		}
+	}
 }

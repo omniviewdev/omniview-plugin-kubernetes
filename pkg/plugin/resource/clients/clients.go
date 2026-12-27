@@ -2,6 +2,7 @@ package clients
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,31 @@ const DefaultResyncPeriod = 30 * time.Minute
 // until the callback returns. Retirement cancels the callback context.
 type Borrower func(context.Context, resourcev2.AccessRoute, func(context.Context, *ClientSet) error) error
 
+// RefuseMoved says why nothing that is built anew from the kubeconfig may be opened for the connection, and nil while it may. What is built now leads where
+// the file says now, which can be another cluster than the one that the connection's own clients read and a person sees.
+func (borrow Borrower) RefuseMoved(ctx context.Context, connection string) error {
+	if borrow == nil {
+		return resourcev2.NewError("UNAVAILABLE", "The connection is not available.")
+	}
+	return borrow(ctx, resourcev2.AccessRoute{Connection: connection}, func(_ context.Context, client *ClientSet) error {
+		if err := client.RefuseWrite(); err != nil {
+			return refusal{err}
+		}
+		return nil
+	})
+}
+
+// refusal is the connection's own answer that nothing may be started with it.
+type refusal struct{ error }
+
+func (r refusal) Unwrap() error { return r.error }
+
+// Refused says that err is what RefuseMoved answered. Its words are the plugin's own and carry nothing of a server: it goes to the person as it is.
+func Refused(err error) bool {
+	var refused refusal
+	return errors.As(err, &refused)
+}
+
 // CredentialHold is what a ClientSet keeps of the credential broker: the generation's hold on its credential, which
 // ends with the generation.
 type CredentialHold interface {
@@ -47,7 +73,9 @@ type CredentialHold interface {
 
 // ClientSet owns native sources only while consumers hold leases.
 type ClientSet struct {
-	Clientset       *kubernetes.Clientset
+	Clientset *kubernetes.Clientset
+	// StartAgain is kubeauth.KubeClientBundle.StartAgain.
+	StartAgain      func(context.Context) error
 	KubeClient      kubernetes.Interface
 	DiscoveryClient discovery.DiscoveryInterface
 	DynamicClient   dynamic.Interface
@@ -57,6 +85,9 @@ type ClientSet struct {
 	// StreamingClientset borrows the same generation without finite resource budgets.
 	StreamingClientset  *kubernetes.Clientset
 	StreamingHTTPClient *http.Client
+	// WriteRefusal says why the clients may no longer write, and nil while they may. It is nil where nothing can take that away.
+	// The HTTPClient asks before each write of its own. A change that goes out another way asks RefuseWrite before it starts.
+	WriteRefusal func() error
 	// Credential is the generation's hold on the credential broker. It is nil while the broker is off. DestroyClient closes it.
 	Credential CredentialHold
 
@@ -68,6 +99,14 @@ type ClientSet struct {
 	informerStop chan struct{}
 	// counts are the count reads of this connection (CountReads); a shutdown drops them with the sources, so that nothing the old clients were answered outlives them.
 	counts *CountReads
+}
+
+// RefuseWrite says why these clients may not start a change, and nil while they may.
+func (c *ClientSet) RefuseWrite() error {
+	if c.WriteRefusal == nil {
+		return nil
+	}
+	return c.WriteRefusal()
 }
 
 // StreamContext returns the context of a stream that opens an upgraded connection (an exec, attach or shell session) with this
@@ -111,6 +150,8 @@ type informerSource struct {
 	watched watchState
 	// answered says that the API server answered the last LIST or WATCH of the informer. A refusal or a lost connection clears it until the informer recovers.
 	answered atomic.Bool
+	// reads is the refusal that the running informer of a list met after it began.
+	reads readState
 }
 
 // listable says that a new reader needs no probe: these clients listed exactly this selection, and the API server has refused them nothing since. Point sources do not use it.
@@ -190,11 +231,20 @@ func (l *InformerLease) WaitForSync(ctx context.Context) bool {
 	}
 }
 
-// Failed is closed when the informer met a refusal it does not retry; Failure is that refusal.
-func (l *InformerLease) Failed() <-chan struct{} { return l.source.failed }
+// Failed is closed when the informer met a refusal that ends a follow; Failure is that refusal. A point informer does not retry it. The informer of a list goes on for who else
+// holds it, and a read that succeeds ends the refusal.
+func (l *InformerLease) Failed() <-chan struct{} {
+	if !l.key.point {
+		return l.source.reads.signal()
+	}
+	return l.source.failed
+}
 
 // Failure is the refusal that closed Failed, or nil.
 func (l *InformerLease) Failure() error {
+	if !l.key.point {
+		return l.source.reads.failure()
+	}
 	l.client.informersMu.Lock()
 	defer l.client.informersMu.Unlock()
 	return l.source.failure
@@ -202,10 +252,8 @@ func (l *InformerLease) Failure() error {
 
 func (l *InformerLease) Close() error {
 	l.once.Do(func() {
-		l.err = l.Informer.RemoveEventHandler(l.registration)
-		if l.err != nil {
-			informerWarn("informer handler removal failed", l.key, diag.ClassifyError(l.err, false).LogFields()...)
-		}
+		// The source retires before it loses its last handler. client-go can report a handler as synced too early
+		// when it joins an informer that filled its store without any handler.
 		cs := l.client
 		cs.informersMu.Lock()
 		l.source.leases--
@@ -216,6 +264,10 @@ func (l *InformerLease) Close() error {
 			close(l.source.stopCh)
 		}
 		cs.informersMu.Unlock()
+		l.err = l.Informer.RemoveEventHandler(l.registration)
+		if l.err != nil {
+			informerWarn("informer handler removal failed", l.key, diag.ClassifyError(l.err, false).LogFields()...)
+		}
 		informerLog().Debugw("informer lease closed", informerLogFields(l.key, "leases", remaining)...)
 		if last {
 			_, end := retireSpan(context.Background(), l.key, "last_lease", remaining)
@@ -351,7 +403,7 @@ func (cs *ClientSet) AcquireInformer(ctx context.Context, namespace string, gvr 
 		if source == nil {
 			source = &informerSource{key: key, stopCh: make(chan struct{}), done: make(chan struct{}), failed: make(chan struct{})}
 			source.watched.heard = func() { cs.tellWidened(source) }
-			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, &source.watched, trace.SpanContextFromContext(ctx))
+			source.informer = newSourceInformer(cs.DynamicClient, key, selector, initial, &source.answered, &source.watched, &source.reads, trace.SpanContextFromContext(ctx))
 			// Setting a handler replaces the default one, which does the logging and the backoff: keep it, and count what it sees.
 			if err := source.informer.SetWatchErrorHandlerWithContext(func(ctx context.Context, r *cache.Reflector, err error) {
 				diag.WatchError(err)
@@ -403,7 +455,7 @@ type probedListWatch struct{ *cache.ListWatch }
 
 func (*probedListWatch) IsWatchListSemanticsUnSupported() bool { return true }
 
-func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, watched *watchState, parent trace.SpanContext) cache.SharedIndexInformer {
+func newSourceInformer(client dynamic.Interface, key informerKey, selector string, initial *unstructured.UnstructuredList, answered *atomic.Bool, watched *watchState, reads *readState, parent trace.SpanContext) cache.SharedIndexInformer {
 	indexers := cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc}
 	if selector == "" || initial == nil || initial.GetContinue() != "" || initial.GetResourceVersion() == "" || initial.GetResourceVersion() == "0" {
 		initial = nil
@@ -425,6 +477,7 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 			options.FieldSelector = selector
 			list, err := native.List(read(ctx, "list"), options)
 			answered.Store(err == nil)
+			reads.set(err)
 			return list, err
 		},
 		WatchFuncWithContext: func(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
@@ -432,6 +485,14 @@ func newSourceInformer(client dynamic.Interface, key informerKey, selector strin
 			stream, err := native.Watch(read(ctx, "watch"), options)
 			answered.Store(err == nil)
 			watched.set(err)
+			switch {
+			case err == nil:
+				reads.set(nil)
+			case authorizationFailure(err):
+				// One who may list and not watch goes on reading by LIST: it is a refused LIST that ends a follow.
+				_, listed := native.List(read(ctx, "list"), metav1.ListOptions{Limit: 1, FieldSelector: selector})
+				reads.set(listed)
+			}
 			return stream, err
 		},
 	}

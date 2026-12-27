@@ -3,11 +3,15 @@ import type { Cell } from '@omniviewdev/kit';
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETING_CHOICE, deletingOption } from '../leaving';
 import { templateReader } from '../detail/template';
+import { workloadProblem } from '../detail/workloadProblem';
 import { ageCell, mono, none, statusCell } from '../display';
-import { flag, member } from '../object';
+import { count, flag, member, objects } from '../object';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, jobRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 
 import { jobOverview, jobPodCounts, jobRunningCounts } from './detail';
 import { completionsText, jobRecord, jobRow, jobRows, jobSearchText, type JobRow } from './row';
@@ -23,19 +27,20 @@ const filters = resourceFilters(jobRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match the reported state of the Job.',
     kind: 'choice',
     options: [
       { value: 'running', label: 'Running', visual: { role: 'running' } },
       { value: 'complete', label: 'Complete', visual: { role: 'healthy' } },
       { value: 'failed', label: 'Failed', visual: { role: 'error' } },
       { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+      deletingOption,
     ],
     paths: ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status'],
     read: (row) => {
       // The table needs the spec map to exist, but does not use any of its members for State.
       if (jobRecord(row)?.record.coverage.paths.includes('/spec')) return null;
       switch (row.status?.word) {
+        case DELETING: return DELETING_CHOICE;
         case 'Running': return 'running';
         case 'Complete': return 'complete';
         case 'Failed': return 'failed';
@@ -48,7 +53,6 @@ const filters = resourceFilters(jobRecord, [
     id: 'completion-mode',
     label: 'Completion mode',
     visual: { icon: 'list-ordered', tone: 'blue' },
-    description: 'Match whether the Job assigns an index to each completion.',
     kind: 'choice',
     options: [
       { value: 'NonIndexed', label: 'Non-indexed' },
@@ -63,7 +67,6 @@ const filters = resourceFilters(jobRecord, [
   {
     id: 'suspend-request',
     label: 'Suspend request',
-    description: 'Match the requested suspension, even before the controller reports it.',
     kind: 'choice',
     options: [
       { value: 'true', label: 'Requested' },
@@ -75,6 +78,7 @@ const filters = resourceFilters(jobRecord, [
       return suspend === undefined ? undefined : String(suspend);
     },
   },
+  problemFilter<JobRow>(jobRule, ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status']),
 ], {
   legacy: {
     running: { field: 'state', value: 'running' },
@@ -120,6 +124,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(jobDefinition, row, jobPodCounts),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: (row) => row.nameTail },
     filters,
   },
@@ -167,6 +172,18 @@ export const jobDefinition: KindDefinition<JobRow> = {
     hostDelete: true,
     // Logs reads the pods the Job controls, through the host's Logs tool: the page's own command, which a Job that never started a pod cannot press (`../../logs/workload`). Forward port forwards a port its Pod template declares to one of its pods that run
     // (`../../forward/workload`): the pods a finished Job made have logs to read and nothing to forward to.
+    useSections: workloadProblem({
+      kind: 'Job',
+      row: jobRow,
+      wanted: (spec) => count(member(spec, 'parallelism')) ?? 1,
+      // A Job that completed is done, and one whose Pods run as they should is well, whatever failed on the way.
+      broken: (_spec, status) => {
+        const active = count(member(status, 'active')) ?? 0;
+        const done = objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Complete' && condition.status === 'True') === true;
+        return !done && (active === 0 ? (count(member(status, 'failed')) ?? 0) > 0 : (count(member(status, 'ready')) ?? 0) < active);
+      },
+      faults: (conditions) => conditions?.filter(({ type }) => type === 'Failed'),
+    }),
     useSessions: workloadSessions({ kind: () => jobDefinition, primaryLogs: true, podCounts: jobPodCounts, running: jobRunningCounts, template: readTemplate }),
   },
 };

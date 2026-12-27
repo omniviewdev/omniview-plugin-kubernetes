@@ -514,3 +514,9 @@ describe('useSidebarNodes: on a page of the landing', () => {
     ]);
   });
 });
+
+it('reads and counts nothing for a route that names a connection which is not in the kubeconfig any more', () => {
+  const { result } = mount(context(GROUPS, 'prod-0123456789'));
+  expect(fake.reads).toEqual([]);
+  expect(result.current).toBeUndefined();
+});

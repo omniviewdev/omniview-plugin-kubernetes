@@ -72,6 +72,19 @@ describe('the rows of the list', () => {
     expect(titles).toEqual([HISTORY.titles.labels, HISTORY.titles.image, HISTORY.titles.ready('3'), HISTORY.titles.scaled('3'), HISTORY.titles.recorded]);
   });
 
+  it('says no image changed when only one of two versions holds the image versions, as at the upgrade that added them', () => {
+    const images = { images: ['docker.io/library/nginx'] };
+    const without = versionOf({ from: T1, to: T3, endReason: 'changed', attributes: images });
+    const withThem = versionOf({ from: T3, attributes: { ...images, imageReferences: ['docker.io/library/nginx:1.25'] } });
+
+    for (const versions of [[withThem, without], [{ ...without, from: T3, to: '' }, { ...withThem, from: T1, to: T3 }]]) {
+      const [row] = rowsOf(input({ versions })).rows;
+
+      expect(row).toMatchObject({ title: HISTORY.titles.updated });
+      expect(row?.kind === 'change' && row.chips).toBeFalsy();
+    }
+  });
+
   it('says a label whose value is not recorded as a label, by its key, and never as a label that is gone or empty', () => {
     const was = versionOf({ from: T1, to: T3, endReason: 'changed', withheldLabels: ['owner'] });
     const now = versionOf({ from: T3, withheldLabels: ['owner', 'token'] });

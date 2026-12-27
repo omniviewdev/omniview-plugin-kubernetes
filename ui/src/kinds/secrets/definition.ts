@@ -1,5 +1,6 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell, textCell } from '../display';
+import { member } from '../object';
 import { resourceFilters } from '../resourceFilters';
 
 import { secretDataSpec } from './data';
@@ -37,7 +38,6 @@ export const secretDefinition: KindDefinition<SecretRow> = {
         label: 'Type',
         aliases: ['Kind'],
         visual: { icon: 'key-round', tone: 'blue' },
-        description: 'Match the exact Secret type, including custom types.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/type'],
@@ -47,7 +47,6 @@ export const secretDefinition: KindDefinition<SecretRow> = {
         id: 'immutable',
         label: 'Immutable',
         visual: { icon: 'file-cog', tone: 'purple' },
-        description: 'Match the immutable setting reported for the Secret.',
         kind: 'choice',
         options: [{ value: 'true', label: 'Yes' }, { value: 'false', label: 'No' }],
         paths: ['/immutable'],
@@ -83,7 +82,9 @@ export const secretDefinition: KindDefinition<SecretRow> = {
     identity: ['namespace', 'name'],
     overview: secretOverview,
     hostDelete: true,
-    usedBy: true,
+    // A TLS Secret is named by Ingresses and Gateways: it says so kind by kind.
+    // It stands before the certificate card (priority 15), which is read after it.
+    usedBy: { byKind: (host) => member(host.record.body, 'type') === 'kubernetes.io/tls', priority: 14 },
     data: secretDataSpec,
     useSections: useSecretSections,
   },

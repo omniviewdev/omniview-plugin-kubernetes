@@ -163,7 +163,7 @@ const rowsOf = () => within(screen.getByRole('region', { name: 'Connections' }))
 const footer = () => document.querySelector('[data-ov-part="footer"]');
 
 /** The names of the connections in the rows of the table on screen, in order. */
-const names = () => rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent);
+const names = () => rowsOf().map((row) => within(row).getAllByRole('link')[0]?.textContent);
 
 /** Find the labelled icon first so we only compute the accessible name of one button, not every button in every table. */
 const actionButton = (label: string) => {
@@ -242,7 +242,7 @@ describe('the home page', () => {
     // The first eight, in the host's order, each said by its name (never by its key) with the host's word for its state.
     const rows = rowsOf();
     expect(rows).toHaveLength(8);
-    expect(rows.map((row) => within(row).getAllByRole('button')[0]?.textContent)).toEqual(['kind-a', 'orders-prod', 'sign', 'down', 'c5', 'c6', 'c7', 'c8']);
+    expect(rows.map((row) => within(row).getAllByRole('link')[0]?.textContent)).toEqual(['kind-a', 'orders-prod', 'sign', 'down', 'c5', 'c6', 'c7', 'c8']);
     const [kind, orders, sign, down] = rows;
     expect(within(kind).getByText('Connected')).toBeInTheDocument();
     expect(within(orders).getByText('EKS · us-east-1 · 111122223333')).toBeInTheDocument();
@@ -266,14 +266,14 @@ describe('the home page', () => {
 
     // Each connection is offered the action its state calls for; the host is asked to open the one pressed, by its key, and the name opens it too.
     expect(rows.slice(0, 4).map((row) => within(row).getAllByRole('button').map((button) => button.textContent))).toEqual([
-      ['kind-a', 'Open', ''],
-      ['orders-prod', 'Open', ''],
-      ['sign', 'Sign in', ''],
-      ['down', 'Retry', ''],
+      ['Open', ''],
+      ['Open', ''],
+      ['Sign in', ''],
+      ['Retry', ''],
     ]);
     fireEvent.click(within(sign).getByRole('button', { name: 'Sign in' }));
     fireEvent.click(within(down).getByRole('button', { name: 'Retry' }));
-    fireEvent.click(within(orders).getByRole('button', { name: 'orders-prod' }));
+    fireEvent.click(within(orders).getByRole('link', { name: 'orders-prod' }));
     expect(open.mock.calls).toEqual([['sign', undefined], ['down', undefined], ['orders', undefined]]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh connections' }));
@@ -427,6 +427,28 @@ describe('the menu of a connection', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  // ⌘Enter on a link is a click with ⌘ held, in every engine.
+  it('opens a cluster behind where its name is middle clicked or pressed with ⌘, as a link elsewhere: its Overview in that connection, which starts the connection when it is shown; a plain press stays the host\'s open', async () => {
+    const { open } = mount(Home, ready(connection('north', 'disconnected')));
+    const name = () => within(rowsOf()[0]!).getByRole('link', { name: 'north' });
+    const to = { page: 'overview', params: { connection: 'north' } };
+    vi.mocked(links.onOpen).mockClear();
+
+    expect(name()).toHaveAttribute('href', '#/kubernetes/overview?connection=north');
+    fireEvent(name(), new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
+    fireEvent.click(name(), { metaKey: true });
+    expect(vi.mocked(links.onOpen).mock.calls).toEqual([[to, expect.objectContaining({ button: 1 })], [to, expect.objectContaining({ metaKey: true })]]);
+    expect(open).not.toHaveBeenCalled();
+
+    vi.mocked(links.onOpen).mockClear();
+    fireEvent.click(name());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(open).toHaveBeenCalledWith('north', undefined);
+    expect(links.onOpen).not.toHaveBeenCalled();
+  });
+
   it('offers Open in new window after Open in new tab, among what opens the connection, where the host gives the page `openPage` (a host that takes `newWindow` has it): it asks the host for a window of its own, tells the host\'s line when there is none (a browser), is refused what Open is refused, and leaves what other plugins add last; a host without `openPage` offers none', async () => {
     const sentence = 'A new window opens in the desktop app.';
     const view = ready(connection('north', 'connected'), connection('busy', 'connected', { busy: 'checking' }));
@@ -546,7 +568,7 @@ describe('the facts of a connection', () => {
 
   /** The page of all the connections sorts them by name: a row or a card is found by the name it says. */
   const rowNamed = (name: string): HTMLElement => {
-    const found = rowsOf().find((row) => within(row).getAllByRole('button')[0]?.textContent === name);
+    const found = rowsOf().find((row) => within(row).getAllByRole('link')[0]?.textContent === name);
     if (found === undefined) {
       throw new Error(`no row says ${name}`);
     }
@@ -687,7 +709,7 @@ describe('the page of all the connections', () => {
     fireEvent.click(screen.getByRole('option', { name: 'EKS 2 connections' }));
     expect(setParams.mock.lastCall).toEqual([{ platform: 'EKS' }]);
     moveTo({ platform: 'EKS', region: 'us-east-2' });
-    expect(rowsOf().map((row) => within(row).getAllByRole('button')[0]?.textContent)).toEqual(['bravo']);
+    expect(rowsOf().map((row) => within(row).getAllByRole('link')[0]?.textContent)).toEqual(['bravo']);
     expect(footer()).toHaveTextContent('1 of 5 connections');
     expect(screen.getByRole('combobox', { name: 'Platform' })).toHaveTextContent('1 selected');
     expect(screen.getByRole('listbox', { name: 'Platform' })).toBeInTheDocument();
@@ -1288,7 +1310,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
   const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and tags)$/ });
   /** The tile of a connection's row: its fill, and the color of it. */
   const tileOf = (name: string) => {
-    const row = rowsOf().find((candidate) => within(candidate).queryByRole('button', { name, exact: true }) !== null);
+    const row = rowsOf().find((candidate) => within(candidate).queryByRole('link', { name, exact: true }) !== null);
     const tile = row?.querySelector('[data-ov-fill]');
     return [tile?.getAttribute('data-ov-fill'), tile?.getAttribute('data-ov-color')];
   };
@@ -1418,7 +1440,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     await settle();
     await choose('alpha', 'Edit tags…');
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't edit the tags of alpha.");
+    expect(screen.getByRole('alert')).toHaveTextContent('alpha: tags unchanged');
     expect(screen.getByRole('alert')).toHaveTextContent(SENTENCES.unread);
     expect(screen.queryByRole('dialog')).toBeNull();
 
@@ -2127,7 +2149,7 @@ describe('the cards of the home page', () => {
   const headings = () => screen.queryAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
   const card = (title: string) => screen.getByRole('heading', { level: 2, name: title }).closest<HTMLElement>('[data-ov-part="section-card"]') as HTMLElement;
   const count = (title: string) => card(title).querySelector('[data-ov-part="count-box"]')?.textContent;
-  const listed = (title: string) => within(within(card(title)).getByRole('region', { name: title })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('button')[0]?.textContent);
+  const listed = (title: string) => within(within(card(title)).getByRole('region', { name: title })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('link')[0]?.textContent);
 
   it('draws the mock\'s cards in its order, each with how many connections it holds and the first of them: all of them (pinned first, then the recent, then by name; eight), a folder each (five; by hand and by its rules, not what is kept for a connection that is not listed) and the saved views (five); a folder with none says why', async () => {
     hostHolds();
@@ -2153,7 +2175,8 @@ describe('the cards of the home page', () => {
     mount(Home, twelve());
     await settle();
 
-    const to = (title: string) => within(card(title)).queryAllByRole('link').map((link) => link.getAttribute('href'));
+    // Where the card itself leads: the names in it link to their clusters.
+    const to = (title: string) => within(card(title)).queryAllByRole('link').map((link) => link.getAttribute('href')!).filter((href) => !href.startsWith('#/kubernetes/overview'));
     expect(to('Connections')).toEqual(['#/kubernetes/connections']);
     expect(within(card('Connections')).getByRole('link', { name: 'View all 12' })).toBeInTheDocument();
     expect(to('Fleet')).toEqual(['#/kubernetes/connections?folder=f1']);
@@ -2734,10 +2757,10 @@ describe('the import from the previous version', () => {
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
     mount(Home, three(), {}, { extensions: { menu } });
     await settle();
-    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
-    expect(overflow()).toEqual(['Create folder…', 'Import from the previous version…']);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
-    fireEvent.click(within(dialog('Import from the previous version')).getByRole('button', { name: 'Import' }));
+    expect(screen.getByText('Import previous version')).toBeInTheDocument();
+    expect(overflow()).toEqual(['Create folder…', 'Import previous version…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import previous version…' }));
+    fireEvent.click(within(dialog('Import previous version')).getByRole('button', { name: 'Import' }));
     await settle();
     expect([names(), review(), old.writes()]).toEqual([['bravo', 'charlie', 'alpha'], null, 0]);
     openMenu('alpha');
@@ -2750,11 +2773,11 @@ describe('the import from the previous version', () => {
     world.listed = [own('alpha-aa', 'alpha', 'prod-alpha')];
     mount(Home, three());
     await settle();
-    expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Import from the previous version…', 'Reset import record…']]);
+    expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Import previous version…', 'Reset import record…']]);
     // The header's item opens a sheet that says the store's sentence of the document that cannot be read; no import is offered over it.
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
-    expect(dialog('Import from the previous version')).toHaveTextContent(RECORD_UNREADABLE.newer);
-    fireEvent.click(within(dialog('Import from the previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import previous version…' }));
+    expect(dialog('Import previous version')).toHaveTextContent(RECORD_UNREADABLE.newer);
+    fireEvent.click(within(dialog('Import previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     overflow();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));
     expect(dialog('Reset import record')).toHaveTextContent('Removes the import record on this computer.');

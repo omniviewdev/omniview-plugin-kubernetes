@@ -19,11 +19,12 @@ const FACT_WORDS: Readonly<Record<string, string>> = {
   ready: 'Ready',
   primaryImage: 'Image',
   images: 'All images',
+  imageReferences: 'Image versions',
   image: 'Image name',
 };
 
 /** The order facts are listed in: what a person looks for first. A fact the plugin adds later is listed after these, by name. */
-export const FACT_ORDER: readonly string[] = ['phase', 'restarts', 'desiredReplicas', 'readyReplicas', 'ready', 'primaryImage', 'images', 'image'];
+export const FACT_ORDER: readonly string[] = ['phase', 'restarts', 'desiredReplicas', 'readyReplicas', 'ready', 'primaryImage', 'images', 'imageReferences', 'image'];
 
 /** A fact's name as the plugin's tables say it; a fact it has no word for keeps its name. */
 export const factWord = (name: string): string => FACT_WORDS[name] ?? name;

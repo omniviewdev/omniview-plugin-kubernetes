@@ -12,6 +12,7 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/operate"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -23,6 +24,10 @@ const (
 	maxRetry = 30 * time.Second
 	// Changes that a release page follows at once. One upgrade has three.
 	quickReads = 6
+	// What the answers about one open release may cost: a large one waits longer before the next. A change after a
+	// rest is told at once, and what comes in between is told together.
+	liveBytes = 128 << 10 // for each second
+	liveRest  = 5 * time.Second
 )
 
 // followReleases answers a snapshot and then what changes. It holds a share of one watch of Helm's
@@ -39,7 +44,7 @@ func followReleases(ctx context.Context, c *Client, req resource.SourceRequest, 
 	}
 	f := &following{
 		client: c, format: target.Representation, from: origin{target.Provider, target.Authority, target.Type}, emit: emit, scopes: len(scopes),
-		sent: make(map[releases.Key]releases.Release),
+		sent: make(map[releases.Key]releases.Release), open: make(map[releases.Key]releases.Release),
 	}
 	var one releases.Key
 	if opened(f.format) {
@@ -63,6 +68,11 @@ func followReleases(ctx context.Context, c *Client, req resource.SourceRequest, 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go f.kindsChange(ctx)
+	if f.lists() {
+		changed, leave := c.operations.Watch()
+		defer leave()
+		go f.runsEnd(ctx, changed)
+	}
 	for keys := range slices.Chunk(f.watch.Stored(), frameRows) {
 		changes, err := f.changes(ctx, keys, true)
 		if err != nil {
@@ -92,12 +102,16 @@ type following struct {
 	from     origin
 	emit     resource.SourceEmitter
 	watch    *releases.View
-	session  *releases.Session   // of the live format
-	overview *manifests.Overview // of the health format
+	session  *releases.Session  // of the live format
+	overview *releases.Overview // of the health format
 	scopes   int
 	sent     map[releases.Key]releases.Release
+	// open are the rows that were told again because their run ended without a result.
+	open map[releases.Key]releases.Release
 	// body is the live state as it was last sent.
-	body  map[string]any
+	body map[string]any
+	// due is when the live state may be sent again.
+	due   time.Time
 	stale time.Time
 	// missed is what the last coverage said of the second storage.
 	missed string
@@ -130,15 +144,45 @@ func (f *following) kindsChange(ctx context.Context) {
 	}
 }
 
+// lists says that the rows tell of runs that ended without a result.
+func (f *following) lists() bool { return !opened(f.format) && f.client.operations != nil }
+
+// runsEnd has the rows looked at again when a run ends: one that stored no result leaves its record as it was.
+func (f *following) runsEnd(ctx context.Context, changed <-chan struct{}) {
+	for {
+		select {
+		case <-changed:
+			if slices.ContainsFunc(f.client.operations.Runs(), (*operate.Run).Unsure) {
+				f.watch.Poke()
+			}
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 func (f *following) follow(ctx context.Context) error {
 	var again []releases.Key
 	pause := time.Second
 	var failed, last time.Time
 	quick := 0
+	end := func() {}
 	for {
+		end()
 		keys, err := f.next(ctx, again, pause)
 		if err != nil {
 			return err
+		}
+		if f.session != nil {
+			end = f.session.Turn()
+		}
+		// The state is read after the rest, so the last one is always told.
+		if rest := time.Until(f.due); rest > 0 {
+			select {
+			case <-time.After(rest):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 		if opened(f.format) && len(keys) != 0 {
 			// Each change reads records and objects. A release that changes all the time is read less and less often.
@@ -263,6 +307,15 @@ func (f *following) stamped(frame []resource.SourceChange) []resource.SourceChan
 func (f *following) others(ctx context.Context, done []releases.Key) []releases.Key {
 	out := f.later
 	f.later = nil
+	if f.lists() {
+		for _, run := range f.client.operations.Runs() {
+			sent := f.sent[run.Key]
+			if sent != (releases.Release{}) && f.open[run.Key] != sent && f.client.operations.LeftOpen(run.Key, sent.Revision, sent.Status, sent.Updated) {
+				f.open[run.Key] = sent
+				out = append(out, run.Key)
+			}
+		}
+	}
 	switch {
 	case f.kinds.Swap(false) && f.format != indexFormat.ID:
 		if f.overview != nil {
@@ -366,7 +419,9 @@ func (f *following) changes(ctx context.Context, keys []releases.Key, record boo
 		var answer resource.Record
 		if ok {
 			var err error
-			answer, err = f.answer(ctx, k, row, record)
+			// A record settles before Next names it, and Next answers at once for what runs of it. The row can be a new one
+			// by then, and this reader is told of it only once.
+			answer, err = f.answer(ctx, k, row, record || row.Release != before)
 			if apierrors.IsNotFound(err) {
 				ok, err = false, nil
 			}
@@ -414,7 +469,7 @@ func (f *following) answer(ctx context.Context, k releases.Key, row releases.Row
 		if reflect.DeepEqual(body, f.body) {
 			return resource.Record{}, nil
 		}
-		f.body = body
+		f.body, f.due = body, time.Now().Add(min(liveRest, time.Duration(sizeOf(body))*time.Second/liveBytes))
 		return f.client.record(live.Row, body, liveFormat, f.from)
 	case f.overview != nil:
 		return f.client.row(row, f.format, f.overview.Health(k), f.from)
@@ -422,4 +477,25 @@ func (f *following) answer(ctx context.Context, k releases.Key, row releases.Row
 		return openRelease(ctx, f.client, f.format, k.Namespace, k.Name, f.from)
 	}
 	return f.client.row(row, f.format, nil, f.from)
+}
+
+// sizeOf is about how many bytes an answer is written with.
+func sizeOf(value any) int {
+	switch v := value.(type) {
+	case string:
+		return len(v) + 3
+	case map[string]any:
+		n := 2
+		for name, item := range v {
+			n += len(name) + 4 + sizeOf(item)
+		}
+		return n
+	case []any:
+		n := 2
+		for _, item := range v {
+			n += sizeOf(item) + 1
+		}
+		return n
+	}
+	return 5
 }

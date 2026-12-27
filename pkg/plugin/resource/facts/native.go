@@ -24,6 +24,7 @@ const (
 	Kind            = "kind"
 	Images          = "images"
 	PrimaryImage    = "primaryImage"
+	ImageReferences = "imageReferences"
 	Image           = "image"
 	SecretType      = "secretType"
 	Chart           = "chart"
@@ -45,6 +46,8 @@ const (
 	DataChangedAt   = "dataChangedAt"
 	Status          = "status"
 	StatusRole      = "statusRole"
+	OwnerKind       = "ownerKind"
+	OwnerName       = "ownerName"
 )
 
 // Part categories of a Pod's containers.
@@ -59,18 +62,21 @@ const (
 	// maxContainers bounds lists for images, parts, readiness and restarts.
 	// The status word, like kubectl, must consider even the last report.
 	maxContainers = 256
+	// maxKeptFactBytes is the most of one fact, as JSON, that the host records.
+	maxKeptFactBytes = 1024
 )
 
 type groupResource struct{ group, resource string }
 
 var (
-	pods    = groupResource{"", "pods"}
-	secrets = groupResource{"", "secrets"}
+	pods        = groupResource{"", "pods"}
+	deployments = groupResource{"apps", "deployments"}
+	secrets     = groupResource{"", "secrets"}
 	// podTemplates locates the pod template of each kind that runs containers.
 	podTemplates = map[groupResource][]string{
 		pods:                           nil,
 		{"", "replicationcontrollers"}: {"spec", "template"},
-		{"apps", "deployments"}:        {"spec", "template"},
+		deployments:                    {"spec", "template"},
 		{"apps", "statefulsets"}:       {"spec", "template"},
 		{"apps", "daemonsets"}:         {"spec", "template"},
 		{"apps", "replicasets"}:        {"spec", "template"},
@@ -97,6 +103,11 @@ var (
 	workloadFields = []resource.FactField{
 		{Name: Images, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Repositories of the regular containers' images, normalized and without tag or digest, in spec order."},
 		{Name: PrimaryImage, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "Repository of the image that speaks for the workload: the one image all regular containers share, or that of the single container kubectl.kubernetes.io/default-container names."},
+	}
+	// The repositories alone do not tell the revisions of a rollout apart when
+	// only the tag or the digest moves.
+	revisionFields = []resource.FactField{
+		{Name: ImageReferences, Kind: resource.FactKindStrings, Track: resource.FactTrackChanges, Description: "Images of the regular containers of the Pod template with the tag and digest the template names, in spec order."},
 	}
 	// The images of the regular containers are tracked on the Pod itself, and a
 	// part has no timeline of its own.
@@ -138,15 +149,36 @@ func Fields(group, resourceName string) []resource.FactField {
 	if workload {
 		fields = append(fields, workloadFields...)
 	}
+	if key == deployments {
+		fields = append(fields, revisionFields...)
+	}
 	switch {
 	case key == pods:
-		fields = append(fields, podFields...)
+		fields = append(append(fields, podFields...), problemFields...)
 	case workload:
 		fields = append(fields, templatePartFields...)
 	case key == secrets:
 		fields = append(fields, secretFields...)
 	}
+	if readyKinds[group] != nil {
+		fields = append(fields, readyField)
+	}
+	if nodeKinds[key] {
+		fields = append(fields, controlsNodeField)
+	}
+	if standardKinds[key] {
+		fields = append(fields, podSecurityField)
+	}
+	if limitKinds[key] {
+		fields = append(fields, noMemoryLimitField)
+	}
 	fields = append(fields, statusKinds[key].fields...)
+	fields = append(fields, placementKinds[key].fields...)
+	if !hasWord(key) && builtin(group) {
+		// The word of one that is being deleted (leaving.go).
+		fields = append(fields, wordFields...)
+	}
+	fields = append(fields, problemKinds[key].fields...)
 	return append(fields, linkKinds[key].fields...)
 }
 
@@ -176,11 +208,27 @@ type Native struct {
 	template    []string
 	workload    bool
 	secret      bool
+	// exposed says that the kind is judged by whether it can take over its node.
+	exposed bool
+	// limited says that the kind's template is read for memory limits, and standards keeps what the Pod Security Standards said of the templates of one
+	// connection; nil for a kind they do not judge.
+	limited   bool
+	standards *standardsCache
+	// revisions says that the kind keeps the tag and digest of its images.
+	revisions bool
+	// readiness says that a check reads the Ready condition of the group's objects, and ready how this kind tells it.
+	readiness bool
+	ready     readyRule
 	// summaries remembers the certificate summaries of a TLS Secret's data (a Secret kind's only): one cache for each connection, as the Native is. Nil for any other kind.
 	summaries *summaryCache
 	status    statusFunc // nil for a kind that declares no status facts
-	links     linkFunc   // nil for a kind whose only link is its controller
-	kinds     *Kinds
+	placement statusFunc // nil for a kind that declares no placement facts
+	// word says that the kind's report gives a state word, and leaves that Deleting is put over it, or alone, once the object is being deleted.
+	word, leaves bool
+	// problems derives what the checks read of a fault of the kind; nil for a kind they do not judge.
+	problems func(object, metadata map[string]any, facts map[string]resource.FactValue)
+	links    linkFunc // nil for a kind whose only link is its controller
+	kinds    *Kinds
 }
 
 // NewNative returns the facts of the kind a group and resource name serve.
@@ -191,18 +239,30 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	native := &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		secret: key == secrets, status: statusKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		secret: key == secrets, exposed: nodeKinds[key], revisions: key == deployments, status: statusKinds[key].derive, placement: placementKinds[key].derive, problems: problemKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		readiness: readyKinds[group] != nil, ready: readyKinds[group][resourceName],
+		word: hasWord(key), leaves: !ownDeletion[key] && builtin(group),
 	}
 	if native.secret {
 		native.summaries = newSummaryCache()
+	}
+	native.limited = limitKinds[key]
+	if standardKinds[key] {
+		native.standards = newStandardsCache()
 	}
 	return native
 }
 
 // Retire drops what the kind remembered of its objects, and it remembers nothing after: the connection whose catalog built it has stopped. An extractor of the kind that is still deriving derives as before, and keeps nothing.
 func (n *Native) Retire() {
-	if n != nil && n.summaries != nil {
+	if n == nil {
+		return
+	}
+	if n.summaries != nil {
 		n.summaries.retire()
+	}
+	if n.standards != nil {
+		n.standards.retire()
 	}
 }
 
@@ -227,6 +287,19 @@ func (n *Native) For(provider, authority string) *Extractor {
 type Extractor struct {
 	native              *Native
 	provider, authority string
+	// unstored says that the objects are not stored ones: see DryRun.
+	unstored bool
+}
+
+// DryRun returns the extractor for the cluster's answer to a dry run, which keeps nothing of the object and reads nothing kept: the answer has the UID of the
+// stored object and the generation that its next stored change will have.
+func (x *Extractor) DryRun() *Extractor {
+	if x == nil {
+		return nil
+	}
+	dry := *x
+	dry.unstored = true
+	return &dry
 }
 
 var _ resource.FactExtractor[*unstructured.Unstructured] = (*Extractor)(nil)
@@ -244,15 +317,35 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	if !hasCreation {
 		size--
 	}
+	if n.exposed {
+		size-- // Few can take over their node.
+	}
+	if n.standards != nil {
+		size--
+	}
+	if n.limited {
+		size--
+	}
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
+			// The facts of a problem are of the few Pods that have one, and so is a default container that is named. A Pod that is not scheduled says no node.
+			size -= len(problemFields) + 1
+			spec, _ := object.Object["spec"].(map[string]any)
+			for _, field := range [...]string{"nodeName", "serviceAccountName"} {
+				if spec[field] == nil {
+					size--
+				}
+			}
 			// Before the kubelet reports a Pod's start time, don't reserve
 			// a larger map for that time, readiness and restarts.
 			if status, _ := object.Object["status"].(map[string]any); status["startTime"] == nil {
 				size -= 3
 			}
 		}
+	}
+	if !n.word && n.leaves && metadata["deletionTimestamp"] == nil {
+		size -= len(wordFields)
 	}
 	facts := make(map[string]resource.FactValue, size)
 	facts[Group], facts[Kind] = n.group, n.kind
@@ -273,21 +366,48 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 			}
 		}
 	case n.workload:
+		if n.template == nil {
+			podProblems(object.Object, metadata, facts)
+		}
 		template := object.Object
 		for _, step := range n.template {
 			template, _ = template[step].(map[string]any)
 		}
 		spec, _ := template["spec"].(map[string]any)
+		if n.exposed && runsOnNode(object.Object, metadata, n.template == nil) {
+			controlsNode(spec, facts)
+		}
+		if n.standards != nil {
+			podSecurity(n.standards.of(metadata, template, !x.unstored), facts)
+		}
+		if n.limited {
+			memoryLimits(spec, facts)
+		}
 		templateMetadata, _ := template["metadata"].(map[string]any)
 		annotations, _ := templateMetadata["annotations"].(map[string]any)
 		defaultName, _ := annotations[defaultContainerAnnotation].(string)
 		if containers, _ := spec["containers"].([]any); len(containers) <= maxContainers {
 			workloadImages(containers, defaultName, facts)
+			if n.revisions {
+				imageReferences(containers, facts)
+			}
 		}
 		derived.Parts = podParts(spec)
 	}
 	if n.status != nil {
 		n.status(object.Object, facts)
+	}
+	if n.placement != nil {
+		n.placement(object.Object, facts)
+	}
+	if n.leaves {
+		leaving(metadata, facts)
+	}
+	if n.problems != nil {
+		n.problems(object.Object, metadata, facts)
+	}
+	if n.readiness {
+		readiness(n.ready, object.Object, metadata, facts)
 	}
 }
 
@@ -426,6 +546,45 @@ func workloadImages(containers []any, defaultName string, facts map[string]resou
 		facts[Images] = resource.StringsFact(images)
 	case first != nil:
 		facts[Images] = resource.FactValue{Strings: first.images}
+	}
+}
+
+// imageReferences records each image of the containers with its tag and digest.
+// A list that could not name every one of them would read as another revision,
+// so a list with an image that cannot be read, or one longer than the host
+// records of a fact, leaves the fact out.
+func imageReferences(containers []any, facts map[string]resource.FactValue) {
+	var first *imageFacts
+	var references []string
+	for _, value := range containers {
+		container, _ := value.(map[string]any)
+		image := containerImage(container)
+		switch {
+		case image == nil || image.references == nil:
+			return
+		case first == nil:
+			first = image
+			continue
+		case references == nil:
+			if image.references[0] == first.references[0] {
+				continue
+			}
+			references = append(make([]string, 0, len(containers)), first.references[0])
+		}
+		if !slices.Contains(references, image.references[0]) {
+			references = append(references, image.references[0])
+		}
+	}
+	if references == nil && first != nil {
+		references = first.references
+	}
+	// The references need no escaping: each adds its quotes and a comma.
+	size := 1
+	for _, reference := range references {
+		size += len(reference) + 3
+	}
+	if references != nil && len(references) <= resource.MaxFactListItems && size <= maxKeptFactBytes {
+		facts[ImageReferences] = resource.FactValue{Strings: references}
 	}
 }
 

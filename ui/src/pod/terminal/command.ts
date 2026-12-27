@@ -21,7 +21,7 @@ export type PodShellCommand = {
 
 export const NO_TERMINAL = 'This version of Omniview cannot open a Pod shell.';
 export const NO_WITNESS = 'Shell needs a verified, current Pod in this connection.';
-export const NO_RUNNING = 'This Pod has no verified running container.';
+export const NO_RUNNING = 'No running container.';
 export const SHELL_FAILED = 'The host could not open a shell for this Pod and container.';
 
 /** What the host is asked for a shell in one running container of the Pod the record holds: nothing for a record with no namespace. */

@@ -47,7 +47,7 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 		Plugin:               pluginid.ResourceProvider,
 		Resource:             "k8s:/pods",
 		TTYHandler:           podSessionHandler(borrow),
-		NativeCommandHandler: podNativeCommand,
+		NativeCommandHandler: podNativeCommand(borrow),
 		HandlesResize:        true,
 		DefaultCommand:       podShellCommand(),
 		TargetBuilder: sdkaction.TargetBuilder{
@@ -63,7 +63,10 @@ func podExecHandler(borrow clients.Borrower) exec.Handler {
 }
 
 func nodeExecHandler(borrow clients.Borrower) exec.Handler {
-	return exec.Handler{Plugin: pluginid.ResourceProvider, Resource: "k8s:/nodes", TTYHandler: nodeSessionHandler(borrow), HandlesResize: true, DefaultCommand: []string{"/bin/bash"}}
+	// The host opens a resource shell only with exactly the parameters declared here: `terminal` is the value of one press,
+	// which `node-shell-start` answers. A Node has no targets of its own, so there is no path to build them from.
+	return exec.Handler{Plugin: pluginid.ResourceProvider, Resource: "k8s:/nodes", TTYHandler: nodeSessionHandler(borrow), HandlesResize: true, DefaultCommand: []string{"/bin/bash"},
+		TargetBuilder: sdkaction.TargetBuilder{Selectors: map[string]string{"terminal": ""}}}
 }
 
 func PodHandler(
@@ -89,6 +92,9 @@ func podHandlerWithProvider(
 	diagnostic.stage, diagnostic.operation = "execution", "client"
 	clients, err := provider(ctx)
 	if err != nil {
+		if refusedMoved(err) {
+			return err
+		}
 		return remoteerr.Sanitize("load kubernetes client", err)
 	}
 

@@ -57,6 +57,10 @@ type fakeAPI struct {
 	lists    []request
 	watches  []request
 	watchers map[string]chan *watch.RaceFreeFakeWatcher
+	// podGate holds every GET of a pod until it is closed. stale is what the next staleGets of them answer: a status that the kubelet has not posted yet.
+	podGate   chan struct{}
+	stale     *corev1.Pod
+	staleGets int
 	// attempts has one entry for each time the engine tried to start a watch, failed or not.
 	attempts chan string
 }
@@ -107,6 +111,30 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 			return true, w, nil
 		})
 	}
+	// A GET of a pod answers what the API server holds (setPods), whatever its watch has told so far.
+	api.kube.PrependReactor("get", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		api.mu.Lock()
+		gate := api.podGate
+		api.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		if err := api.getErr["pods"]; err != nil {
+			return true, nil, err
+		}
+		if api.stale != nil && api.staleGets > 0 {
+			api.staleGets--
+			return true, api.stale.DeepCopy(), nil
+		}
+		name := action.(clienttesting.GetAction).GetName()
+		i := slices.IndexFunc(api.pods, func(pod corev1.Pod) bool { return pod.Name == name })
+		if i < 0 {
+			return false, nil, nil
+		}
+		return true, api.pods[i].DeepCopy(), nil
+	})
 	for _, resource := range []string{"deployments", "statefulsets", "daemonsets", "replicasets", "jobs"} {
 		api.kube.PrependReactor("get", resource, func(clienttesting.Action) (bool, runtime.Object, error) {
 			api.mu.Lock()
@@ -164,14 +192,43 @@ func (a *fakeAPI) failWatch(resource string, err error) {
 }
 
 // watcher is the next watch the engine started on the resource.
-func (a *fakeAPI) watcher(resource string) *watch.RaceFreeFakeWatcher {
+func (a *fakeAPI) watcher(resource string) *fakeWatch {
 	a.t.Helper()
 	select {
 	case w := <-a.watchers[resource]:
-		return w
+		return &fakeWatch{RaceFreeFakeWatcher: w, api: a}
 	case <-time.After(mustHappen):
 		a.t.Fatalf("the engine started no watch of %s", resource)
 		return nil
+	}
+}
+
+// fakeWatch tells a watcher of a change. A pod that it tells of is what the API server holds from then on, as a real one stores a change before it tells it.
+type fakeWatch struct {
+	*watch.RaceFreeFakeWatcher
+	api *fakeAPI
+}
+
+func (w *fakeWatch) Add(obj runtime.Object) { w.api.holds(obj, false); w.RaceFreeFakeWatcher.Add(obj) }
+func (w *fakeWatch) Modify(obj runtime.Object) {
+	w.api.holds(obj, false)
+	w.RaceFreeFakeWatcher.Modify(obj)
+}
+func (w *fakeWatch) Delete(obj runtime.Object) {
+	w.api.holds(obj, true)
+	w.RaceFreeFakeWatcher.Delete(obj)
+}
+
+func (a *fakeAPI) holds(obj runtime.Object, gone bool) {
+	pod, isPod := obj.(*corev1.Pod)
+	if !isPod {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.pods = slices.DeleteFunc(slices.Clone(a.pods), func(held corev1.Pod) bool { return held.Name == pod.Name })
+	if !gone {
+		a.pods = append(a.pods, *pod.DeepCopy())
 	}
 }
 

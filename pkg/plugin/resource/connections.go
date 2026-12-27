@@ -102,9 +102,10 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 	}
 
 	connections := make([]types.Connection, 0, len(config.Contexts))
-	// The keys of a cluster entry are read once, for the contexts that name it.
+	// The keys and the Target of a cluster entry are read once, for the contexts that name it.
 	kubeconfigDir := filepath.Dir(kubeconfigPath)
 	keysOf := make(map[string][]link.ConnectionKey, len(config.Clusters))
+	targetOf := make(map[string]string, len(config.Clusters))
 	left := 0
 	signInsLeft := 0
 
@@ -129,6 +130,7 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 			var leftOut int
 			keys, leftOut = connectionKeysOf(kubeconfigDir, config.Clusters[context.Cluster])
 			keysOf[context.Cluster] = keys
+			targetOf[context.Cluster] = clusterTargetOf(kubeconfigDir, config.Clusters[context.Cluster])
 			left += leftOut
 		}
 		signIns, signInsLeftOut := signInsOf(config.AuthInfos[context.AuthInfo])
@@ -150,6 +152,7 @@ func connectionsFromKubeconfig(kubeconfigPath string) ([]types.Connection, strin
 			Keys:      slices.Clone(keys),
 			SignIn:    signIns,
 			FormerIDs: formerIDs(contextName),
+			Target:    targetOf[context.Cluster],
 		})
 	}
 	logKeysLeftOut(left)

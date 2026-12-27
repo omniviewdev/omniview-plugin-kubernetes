@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -55,9 +56,9 @@ func real(t *testing.T, server *kubetest.Server) {
 
 func realCluster(t *testing.T) (*kubetest.Server, *provider, context.Context, resource.ReadTarget) {
 	t.Helper()
-	server := kubetest.New(t)
+	server := kubetest.InMemory(t)
 	real(t, server)
-	p := testProvider(t, server.URL)
+	p := testProviderOn(t, server.Config)
 	ctx, target := start(t, p)
 	server.Requests()
 	return server, p, ctx, target
@@ -206,33 +207,35 @@ func TestReleasesInConfigMapsAreFollowed(t *testing.T) {
 }
 
 func TestAClusterWithoutConfigMapReleasesPaysOneLook(t *testing.T) {
-	server, p, ctx, target := clusterWith(t, deployed("payments", "checkout", 1))
-	for i := range 40 { // What is no storage of Helm is not even answered.
-		server.Object("/api/v1/namespaces/payments/configmaps/settings-"+string(rune('a'+i%26))+string(rune('a'+i/26)), map[string]any{"metadata": map[string]any{"name": "x"}})
-	}
-	arrive(t, open(t, p, ctx, target), "payments/checkout 1")
-	health := target
-	health.Representation = healthFormat.ID
-	open(t, p, ctx, health)
-	one := target
-	one.Representation, one.Scope = detailFormat.ID, resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
-	open(t, p, ctx, one)
-	for range 3 {
-		if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		server, p, ctx, target := clusterWith(t, deployed("payments", "checkout", 1))
+		for i := range 40 { // What is no storage of Helm is not even answered.
+			server.Object("/api/v1/namespaces/payments/configmaps/settings-"+string(rune('a'+i%26))+string(rune('a'+i/26)), map[string]any{"metadata": map[string]any{"name": "x"}})
 		}
-	}
-	time.Sleep(500 * time.Millisecond)
-	counts, _ := server.Requests()
-	looks := 0
-	for words, n := range counts {
-		if strings.Contains(words, "configmaps") {
-			looks += n
+		arrive(t, open(t, p, ctx, target), "payments/checkout 1")
+		health := target
+		health.Representation = healthFormat.ID
+		open(t, p, ctx, health)
+		one := target
+		one.Representation, one.Scope = detailFormat.ID, resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+		open(t, p, ctx, one)
+		for range 3 {
+			if _, err := p.Enumerate(ctx, resource.EnumerateRequest{Target: target}); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	if looks != 1 || server.Watches() != 1 {
-		t.Errorf("%d reads of ConfigMaps and %d watches: %v", looks, server.Watches(), counts)
-	}
+		time.Sleep(time.Minute)
+		counts, _ := server.Requests()
+		looks := 0
+		for words, n := range counts {
+			if strings.Contains(words, "configmaps") {
+				looks += n
+			}
+		}
+		if looks != 1 || server.Watches() != 1 {
+			t.Errorf("%d reads of ConfigMaps and %d watches: %v", looks, server.Watches(), counts)
+		}
+	})
 }
 
 func TestConfigMapsThatMayNotBeReadAreSaid(t *testing.T) {

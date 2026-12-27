@@ -12,7 +12,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 // Rows come from the labels first. Payloads follow while somebody looks at a list: what changed and
@@ -78,7 +80,19 @@ func (r *Reader) enter(ctx context.Context) error {
 func (r *Reader) leave() { <-r.reads }
 
 // shown answers what is known of the newest revision now. It is called with Reader.mu held.
-func (r *Reader) shown(k Key, stored map[int]mark) Row { return r.stamped(r.known(k, stored)) }
+func (r *Reader) shown(k Key, stored map[int]mark) Row {
+	row := r.known(k, stored)
+	row.From = r.origin(row.Release, stored[row.Revision])
+	return r.stamped(row)
+}
+
+// origin is the source of the chart of a revision that Omniview made. While it is not deployed that says nothing.
+func (r *Reader) origin(row Release, at mark) host.Home {
+	if row.Status != "deployed" {
+		return host.Home{}
+	}
+	return r.from.Origin(row.Revision, string(at.uid))
+}
 
 func (r *Reader) known(k Key, stored map[int]mark) Row {
 	revision := newestOf(stored)
@@ -158,7 +172,7 @@ func (r *Reader) fail(k Key, at mark, err error) {
 	switch {
 	case apierrors.IsForbidden(err):
 		payload, problem = PayloadDenied, problemDenied
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		payload, problem = PayloadLogin, problemLogin
 	}
 	r.lose(k, at, payload, problem)
@@ -377,6 +391,7 @@ func (r *Reader) named(ctx context.Context, keys []Key, stored func(Key) map[int
 func (r *Reader) row(ctx context.Context, k Key, revision int, at mark) (bool, error) {
 	for {
 		r.mu.Lock()
+		delete(r.due, k)
 		if held, ok := r.rows[k]; at.mislabeled || ok && held.revision == revision && held.mark == at {
 			r.mu.Unlock()
 			return true, nil
@@ -491,6 +506,7 @@ func (r *Reader) changed(now time.Time) (keys []Key, pause time.Duration) {
 		if stored := r.followed(k); stored != nil {
 			if missing, _ := r.missing(k, stored); missing {
 				keys = append(keys, k)
+				r.due[k] = struct{}{} // A row that is told before the read is claimed would only flicker.
 				continue
 			}
 		}

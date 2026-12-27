@@ -20,4 +20,14 @@ describe('the edge of the Helm module', () => {
     expect(into.length).toBeGreaterThan(0);
     expect(into.filter(([, to]) => to !== 'helm')).toEqual([]);
   });
+
+  // The kinds link to a release. What `host.ts` loads and what leads there makes a circle, and then half of the module is missing while the other half starts.
+  it('is not crossed in a circle', () => {
+    const fileOf = (to: string) => [`${to}.ts`, `${to}.tsx`, path.join(to, 'index.ts'), path.join(to, 'index.tsx')].find((file) => files.includes(file));
+    const loads = (file: string) => [...readFileSync(file, 'utf8').matchAll(/^(?:import|export) (?!type )(?:[^';]*? from )?'(\.[^']*)'/gm)].flatMap(([, to]) => fileOf(path.resolve(path.dirname(file), to!)) ?? []);
+    const from = new Map(loads(path.join(home, 'host.ts')).map((file) => [file, 'host.ts']));
+    for (const [file, way] of from) for (const next of loads(file)) if (!from.has(next)) from.set(next, `${way} > ${path.relative(source, file)}`);
+    expect(from.size).toBeGreaterThan(10);
+    expect([...from].filter(([file]) => isInside(file)).map(([, way]) => way)).toEqual([]);
+  });
 });

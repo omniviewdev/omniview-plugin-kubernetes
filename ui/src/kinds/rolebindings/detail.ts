@@ -72,7 +72,7 @@ export const bindingOverview = (namespaced: boolean) =>
           'scope',
           'Grants in',
           namespaced ? (meta.namespace === undefined ? undefined : `Namespace ${meta.namespace}`) : 'Every namespace and the cluster',
-          grantsClusterRole ? { tip: "The ClusterRole's rules apply only in this namespace." } : {},
+          grantsClusterRole ? { tip: 'This namespace only' } : {},
         ),
         // The API sends `subjects: null` for a binding that binds nobody, and may omit it: a binding with none says so, since it grants nothing to anyone.
         textFact('subjects', 'Subjects', bindsNobody ? 'None' : undefined),

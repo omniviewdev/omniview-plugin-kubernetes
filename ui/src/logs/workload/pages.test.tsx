@@ -23,6 +23,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   };
 });
 vi.mock('../../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
+// The page of a workload lists its Pods: they are still being read here.
+vi.mock('../../kinds/detail/useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('../../extensions/capabilities', () => ({ useCapabilities: vi.fn(), useRowCapabilities: vi.fn() }));
 
 const connections = vi.mocked(runtime.useConnections);
@@ -118,7 +120,7 @@ const refresh = vi.fn(async () => undefined);
 
 /** What the page's read answers for the workload: loaded and current, unless a test says otherwise. */
 function view(record: read.KindObjectView['record'], over: Partial<read.KindObjectView> = {}): read.KindObjectView {
-  return { state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, live: true, refreshing: false, connect, retry, refresh, ...over };
+  return { state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, unfollowed: false, live: true, refreshing: false, connect, retry, refresh, ...over };
 }
 
 /** The page of the workload as the host mounts it: the panel handle records what it is asked, and the header's Logs command is the one of its commands that has the id `logs`. */
@@ -194,7 +196,7 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
 
   it.each(kind.none)('says the workload has no pods for %s, and asks the host for nothing', (_, body) => {
     const { logs, open } = mount(kind, body);
-    expect(logs?.disabledReason).toBe(`This ${kind.kind} has no pods, so it has no logs to read.`);
+    expect(logs?.disabledReason).toBe('No Pods');
     logs?.onSelect();
     expect(open).not.toHaveBeenCalled();
   });

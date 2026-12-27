@@ -1,11 +1,13 @@
 import { workloadSessions } from '../../forward/workload';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
+import { DELETION_PATH } from '../leaving';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell } from '../display';
 import { member, objects, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 import { replicaSetStateOptions, workloadStateFilter } from '../workload';
 
 import { replicaSetOverview, replicaSetPodCounts } from './detail';
@@ -44,18 +46,18 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(replicaSetDefinition, row, replicaSetPodCounts),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: (row) => row.nameTail },
     filters: resourceFilters<ReplicaSetRow>(replicaSetRecord, [
       {
         ...workloadStateFilter,
         options: replicaSetStateOptions,
-        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas'],
+        paths: ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', DELETION_PATH],
       },
       {
         id: 'controller',
         label: 'Controller',
         visual: { icon: 'waypoints', tone: 'blue' },
-        description: 'Match the exact name of the owner controlling the ReplicaSet.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/metadata/ownerReferences/*/controller', '/metadata/ownerReferences/*/kind', '/metadata/ownerReferences/*/name'],

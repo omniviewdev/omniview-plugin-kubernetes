@@ -1,11 +1,13 @@
 import { cronJobLogsCommand } from '../../logs/workload/command';
 import { workloadPermissionsTab } from '../../rbac/workloadTab';
 import { column, typeOf, type KindDefinition, type KindSessionInput, type KindSessions } from '../definition';
+import { DELETING, DELETION_PATH, DELETING_CHOICE, deletingOption } from '../leaving';
 import { templateReader } from '../detail/template';
 import { ageCell, countCell, statusCell, textCell } from '../display';
 import { member } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { logsRowMenu } from '../rowActions';
+import { LOGS_ROW_ACTIONS } from '../rowItems';
 
 import { cronJobOverview } from './detail';
 import { cronJobRecord, cronJobRow, cronJobRows, cronJobSearchText, type CronJobRow } from './row';
@@ -24,14 +26,15 @@ const filters = resourceFilters(cronJobRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match whether the CronJob is active or suspended.',
     kind: 'choice',
     options: [
       { value: 'active', label: 'Active', visual: { role: 'healthy' } },
       { value: 'suspended', label: 'Suspended', visual: { role: 'stopped' } },
+      deletingOption,
     ],
-    paths: ['/spec/suspend'],
+    paths: ['/spec/suspend', DELETION_PATH],
     read: ({ status }) => {
+      if (status?.word === DELETING) return DELETING_CHOICE;
       if (status?.word === 'Active') return 'active';
       if (status?.word === 'Suspended') return 'suspended';
       return undefined;
@@ -41,7 +44,6 @@ const filters = resourceFilters(cronJobRecord, [
     id: 'schedule',
     label: 'Schedule',
     visual: { icon: 'calendar-clock', tone: 'blue' },
-    description: 'Match the exact cron expression.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/spec/schedule'],
@@ -50,7 +52,6 @@ const filters = resourceFilters(cronJobRecord, [
   {
     id: 'concurrency-policy',
     label: 'Concurrency policy',
-    description: 'Match the policy for overlapping Job runs.',
     kind: 'choice',
     options: [
       { value: 'Allow', label: 'Allow' },
@@ -92,6 +93,7 @@ export const cronJobDefinition: KindDefinition<CronJobRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => logsRowMenu(cronJobDefinition, row),
+    rowActions: LOGS_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters,
   },

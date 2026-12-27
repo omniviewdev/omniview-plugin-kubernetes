@@ -39,7 +39,7 @@ type prometheusClient struct {
 }
 
 func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
-	return &prometheusClient{
+	client := &prometheusClient{
 		settings:  settings,
 		pfManager: NewPortForwardManager(PortForwardOpts{}),
 		clientCache: NewClientCache(ClientCacheOpts{
@@ -48,6 +48,8 @@ func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
 		detector:    NewPrometheusDetector(DetectorOpts{}),
 		proxyFailed: make(map[string]bool),
 	}
+	client.clientCache.moved = client.pfManager.Close
+	return client
 }
 
 func (c *prometheusClient) retireConnection(connectionID string) {

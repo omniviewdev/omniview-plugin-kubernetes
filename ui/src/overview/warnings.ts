@@ -89,9 +89,12 @@ function rowOf(id: string, { newest, others }: Warned): WarningRow {
   };
 }
 
+/** What is said of a cluster whose events were read and hold no warning. */
+export const NO_WARNINGS = 'No warnings.';
+
 function noteOf({ phase, error, incomplete }: SignalEvents, stopped: boolean, none: boolean, asked: 'cluster' | 'namespace'): string | undefined {
   if (phase === 'error') {
-    return error?.code === 'FORBIDDEN' ? `You do not have permission to read the events of this ${asked}.` : 'Warnings could not be read.';
+    return error?.code === 'FORBIDDEN' ? `You do not have permission to read the events of this ${asked}.` : 'Warnings not read';
   }
 
   // Of rows that are there, the heading says it (`warningsOf`).
@@ -111,7 +114,7 @@ function noteOf({ phase, error, incomplete }: SignalEvents, stopped: boolean, no
     return none ? 'Loading warnings.' : undefined;
   }
 
-  return none ? 'No warnings.' : undefined;
+  return none ? NO_WARNINGS : undefined;
 }
 
 /**
@@ -164,7 +167,7 @@ export function useRecentWarnings(pluginID: string, connectionID: string | undef
   const failed = one !== undefined && target.error !== null && target.error !== undefined;
   return {
     ...warnings,
-    ...(failed ? { note: 'Warnings could not be read.', retry: () => void target.refetch() } : {}),
+    ...(failed ? { note: 'Warnings not read', retry: () => void target.refetch() } : {}),
     hold: (on: boolean) => { setHolding(on ? { key, rows: warnings.rows } : undefined); },
   };
 }

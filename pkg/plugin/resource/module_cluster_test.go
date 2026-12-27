@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,8 +15,10 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/tools/cache"
 )
@@ -91,11 +95,28 @@ func TestAModuleReadsNoContentsItHasNoUseFor(t *testing.T) {
 		require.Equal(t, "login", object.GetName())
 		require.NotContains(t, fmt.Sprint(object.Object), "aHVudGVyMg")
 	}
+	page, next, err := c.Heads(t.Context(), cluster.Query{Kind: cluster.Kind{Resource: "configmaps"}, Namespace: "team"}, "")
+	require.NoError(t, err)
+	require.Empty(t, next)
+	require.Len(t, page, 1)
+	require.Equal(t, "login", page[0].Name)
 	workload, err := c.Get(t.Context(), cluster.Ref{Kind: cluster.Kind{Group: "apps", Resource: "deployments"}, Namespace: "team", Name: "web"})
 	require.NoError(t, err)
 	require.Contains(t, workload.Object, "status")
+	// The release index lists and watches Secrets and ConfigMaps by their metadata, and may still be starting, so what it asks is no part of what was looked at.
+	// No list or watch may read contents, whenever it starts, and the looks themselves are these and no more.
 	counts, _ := server.Requests()
-	require.Equal(t, map[string]int{"get secrets/login in team metadata": 1, "get configmaps/login in team metadata": 1, "get deployments/web in team": 1}, counts)
+	looks := map[string]int{}
+	for request, n := range counts {
+		words := strings.Fields(request)
+		if (words[0] == "list" || words[0] == "watch") && len(words) > 1 && (words[1] == "secrets" || words[1] == "configmaps") {
+			require.Equal(t, "metadata", words[len(words)-1], "%q reads contents", request)
+		}
+		if strings.Contains(request, "/login") || strings.Contains(request, "deployments") {
+			looks[request] = n
+		}
+	}
+	require.Equal(t, map[string]int{"get secrets/login in team metadata": 1, "get configmaps/login in team metadata": 1, "get deployments/web in team": 1}, looks)
 }
 
 func TestAFollowOfOneNamespaceHearsNothingOfAnother(t *testing.T) {
@@ -248,8 +269,15 @@ func TestARefusedListIsAnErrorInItsSpan(t *testing.T) {
 		return errors.New("hunter2")
 	})
 	require.Error(t, next(f.ctx, c.client, resourcev2.SourceRequest{}, discard{}))
-	spans := exporter.GetSpans()
+	// The requests of the fixture have spans too, and one of them can end after the reset.
+	spans := slices.DeleteFunc(exporter.GetSpans(), func(span tracetest.SpanStub) bool { return span.Name != "kubernetes.helm.release.list" })
 	require.Len(t, spans, 1)
 	require.Equal(t, "failure", spanAttributes(spans[0])["outcome"])
 	require.NotContains(t, fmt.Sprint(spans[0].Attributes, spans[0].Status, spans[0].Events), "hunter2")
+}
+
+// The module may not import the login gate, so that both word it alike is asked here.
+func TestTheModuleKnowsAPathThatTheLoginGateRefused(t *testing.T) {
+	require.Equal(t, kubeauth.PathRefused, cluster.PathRefusedMessage)
+	require.True(t, cluster.LoggingIn(&url.Error{Op: "Get", Err: kubeauth.ErrLoggingIn}))
 }

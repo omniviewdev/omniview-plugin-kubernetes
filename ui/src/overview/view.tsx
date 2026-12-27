@@ -1,52 +1,17 @@
-import type { Cell, StatusCell } from '@omniviewdev/kit';
+import type { Cell } from '@omniviewdev/kit';
 import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableColumn, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 
+import { attentionSection, type AttentionShown } from '../attention/section';
 import type { ClusterPlacement } from '../extensions/connection';
 import { utcStamp } from '../kinds/detail/text';
 import { none } from '../kinds/display';
 
-import type { Attention, AttentionRow, ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
+import type { ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
 import type { WarningRow, Warnings } from './warnings';
 
 // The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's sections, all in the
 // main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width, the Pods by state and the recent warnings. What the page says is the model's; the rows are cells of the vocabulary
 // `omniview.cell/v1`, which the host checks and draws. The header has no command of its own (the page owns Refresh), and no operation.
-
-// --- Needs attention ----------------------------------------------------------------------------------------------------------------------------------------------------
-
-/** What comes before a row's title: the severity, as the glyph of its role beside its word (the kit's error and warning glyphs). */
-const leadCell = ({ severity }: AttentionRow): StatusCell => (severity === 'error' ? { kind: 'status', label: 'Error', role: 'error' } : { kind: 'status', label: 'Attention', role: 'attention' });
-
-/**
- * A fact that is not current says so: the age of its last read is the row's trailing value, kept current by the host's one age clock, and the instant is in the row's tip. What the model says of the objects stays the line under the title.
- */
-const listRow = (row: AttentionRow): DetailListRow => {
-  const { id, detail, to } = row;
-  const stale = detail?.stale;
-  const read = stale?.at;
-  return {
-    id,
-    lead: leadCell(row),
-    title: { kind: 'text', text: row.title },
-    ...(detail === undefined || detail.text === '' ? {} : { detail: detail.text }),
-    ...(stale === undefined ? {} : { meta: read === undefined ? none('Read at an unknown time') : ({ kind: 'age', at: read } satisfies Cell) }),
-    ...(stale === undefined ? {} : { tip: read === undefined ? 'Not current: last read at an unknown time' : `Not current: last read ${utcStamp(read) ?? ''}` }),
-    ...(to === undefined ? {} : { to }),
-  };
-};
-
-function attentionSection({ rows, count, retry }: Attention): DetailListSection {
-  return {
-    id: 'attention',
-    kind: 'list',
-    title: 'Needs attention',
-    placement: 'main',
-    priority: 10,
-    ...(count === undefined ? {} : { count }),
-    ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
-    rows: rows.map(listRow),
-  };
-}
 
 // --- Workloads ----------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -62,10 +27,20 @@ function figureCell(figure: Figure): Cell {
   }
 }
 
+/** A state with its mark, the word alone where the row has none, and the dash for a kind of which there is nothing. */
+function statusCellOf(status: WorkloadRow['status']): Cell {
+  if (status === undefined) {
+    return none('None');
+  }
+
+  const { role, label } = status;
+  return role === undefined ? { kind: 'text', text: label } : { kind: 'status', label, role };
+}
+
 // The widths are the mock's worksheet (7.2 px a character plus the cell's padding): the longest status here is `Needs attention` with its glyph, the longest figure `None failing`.
 const COLUMNS: ReadonlyArray<DetailTableColumn<WorkloadRow>> = [
   { id: 'kind', header: 'Kind', cell: (row) => ({ kind: 'ref', text: row.label, to: row.to }) },
-  { id: 'status', header: 'Status', width: 157, cell: (row) => ({ kind: 'status', label: row.status.label, role: row.status.role }) },
+  { id: 'status', header: 'Status', width: 157, cell: ({ status }) => statusCellOf(status) },
   { id: 'total', header: 'Total', width: 96, align: 'end', cell: (row) => figureCell(row.total) },
   { id: 'failing', header: 'Failing', width: 120, align: 'end', cell: (row) => figureCell(row.failing) },
 ];
@@ -150,9 +125,13 @@ function warningsSection({ title, rows, note, retry }: Warnings): DetailListSect
  * The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. `placement` is what the page gives the cards of other plugins (`kubernetes/cluster-overview`: the scope key, which is the
  * connection, and the card point with the cluster's facts), which the host draws after these sections; absent, the page places nothing.
  */
-export function overviewView({ state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel, placement?: ClusterPlacement): DetailView {
+export function overviewView(
+  { state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel,
+  placement?: ClusterPlacement,
+  shown: AttentionShown = { all: false, toggle: () => undefined },
+): DetailView {
   const sections: ReadonlyArray<DetailSection | undefined> = [
-    attention === undefined ? undefined : attentionSection(attention),
+    attentionSection(attention, shown, 10),
     cluster.length === 0 ? undefined : clusterSection(cluster),
     workloads === undefined ? undefined : workloadsSection(workloads),
     podStates.length === 0 ? undefined : podStatesSection(podStates),

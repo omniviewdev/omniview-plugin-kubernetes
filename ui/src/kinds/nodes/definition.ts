@@ -2,13 +2,16 @@ import type { Cell } from '@omniviewdev/kit';
 import { nodeTabs } from '@omniviewdev/kubernetes-extension-points';
 
 import { nodePlacement } from '../../extensions/details';
-import { nodeBound } from '../../metrics/bounds';
+import { nodeReferences } from '../../metrics/bounds';
 import { useNodeUsage } from '../../metrics/usage';
 import { column, typeOf, type KindDefinition } from '../definition';
+import { DELETING, DELETION_PATH, DELETING_CHOICE, deletingOption } from '../leaving';
 import { ageCell, none, statusCell, textCell } from '../display';
 import { versionText } from '../fields';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, nodeRule } from '../verdicts';
 import { nodeRowMenu } from '../rowActions';
+import { NODE_ROW_ACTIONS } from '../rowItems';
 
 import { nodeOverview } from './detail';
 import { nodeRecord, nodeRow, nodeRows, nodeSearchText, type NodeRow } from './row';
@@ -26,16 +29,18 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State', 'Condition'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the displayed node state. NotReady takes precedence over a cordon.',
       kind: 'choice',
       options: [
         { value: 'ready', label: 'Ready', visual: { role: 'healthy' } },
         { value: 'notready', label: 'NotReady', visual: { role: 'error' } },
         { value: 'cordoned', label: 'Scheduling disabled', visual: { role: 'stopped' } },
+        deletingOption,
       ],
-      paths: ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status'],
+      paths: ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status', DELETION_PATH],
       read: ({ status }) => {
         switch (status?.word) {
+          case DELETING:
+            return DELETING_CHOICE;
           case 'Ready':
             return 'ready';
           case 'NotReady':
@@ -51,12 +56,12 @@ const filters = resourceFilters(
       id: 'version',
       label: 'Kubelet version',
       visual: { icon: 'server', tone: 'blue' },
-      description: 'Match the full kubelet version, including any build suffix.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/status/nodeInfo/kubeletVersion'],
       read: ({ version }) => version,
     },
+    problemFilter<NodeRow>(nodeRule, ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status']),
   ],
   {
     legacy: {
@@ -87,7 +92,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   page: 'nodes',
   tile: { icon: 'server', tone: 'blue' },
   model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText, record: nodeRecord },
-  metrics: { before: 'version', bound: (row, resource) => nodeBound(nodeRecord(row), resource) },
+  metrics: { before: 'version', references: (row, resource) => nodeReferences(nodeRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
@@ -102,6 +107,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   list: {
     defaultSort: { id: 'name', direction: 'asc' },
     rowMenu: (row) => nodeRowMenu(nodeDefinition, row),
+    rowActions: NODE_ROW_ACTIONS,
     identity: { tail: () => 0 },
     filters,
   },

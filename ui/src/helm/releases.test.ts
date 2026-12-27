@@ -91,8 +91,12 @@ describe('release discovery', () => {
   it('asks the host for every field that a row reads: without its payload a row would look like a release without a chart', () => {
     const fields = projection.fields!;
     const body = { metadata: { name: 'checkout', namespace: 'shop' }, revision: 2, status: 'deployed', payload: 'pending', problem: '' };
-    for (const key of Object.keys(body)) expect(fields.some(field => field.startsWith(`/${key}`))).toBe(true);
-    expect(rowOf(body, { key: 'a' })).toMatchObject({ unread: 'The record is not read yet', awaited: true });
+    const asked = new Set<string>(), watched = (from: object) => new Proxy(from, { get: (of, key, me) => { asked.add(String(key)); return Reflect.get(of, key, me); } });
+    expect(rowOf(watched(body), { key: 'a' })).toMatchObject({ unread: 'The record is not read yet', awaited: true });
+    rowOf(watched({ ...body, payload: 'read' }), { key: 'a' });
+    // Who made a revision stands on the page of the release alone.
+    asked.delete('by');
+    expect([...asked].filter(key => !fields.some(field => field === `/${key}` || field.startsWith(`/${key}/`)))).toEqual([]);
   });
 
   it('keeps a filter value whole, whatever it holds', () => {
@@ -137,6 +141,19 @@ describe('a stored release', () => {
     expect(read.health.state).toBe('unknown');
     expect(read.members.map(item => item.live.state)).toEqual(['unknown', 'unknown']);
     expect(coverageLine(read)).toBe('');
+  });
+
+  it.each([
+    ['resource Job/shop/load not ready. status: Failed, message: Job Failed. failed: 1/1', 'Failed'],
+    ['1 error occurred: * job load failed: BackoffLimitExceeded', 'Failed'],
+    ['warning: Hook pre-upgrade shop/templates/load.yaml failed: jobs.batch is forbidden', 'Failed'],
+    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext canceled', 'Unknown'],
+    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext deadline exceeded', 'Unknown'],
+    ['timed out waiting for the condition', 'Unknown'],
+    ['Details withheld.', 'Unknown'],
+  ])('calls a hook failed only where Helm saw it fail, and not where Helm only gave up on it: %s', (why, status) => {
+    const read = facts({ status: 'failed', description: `Upgrade "web" failed: pre-upgrade hooks failed: ${why}`, hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
+    expect(read.members[0]).toMatchObject({ hook: { status, to: status === 'Failed' ? '2026-12-23T19:00:05.000Z' : undefined } });
   });
 
   it('names the revision whose manifest it lists, not the one that Helm deployed last', () => {

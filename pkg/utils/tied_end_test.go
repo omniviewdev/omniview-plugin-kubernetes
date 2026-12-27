@@ -60,7 +60,7 @@ func TestTheInputOfAnEndedSessionIsNotForwarded(t *testing.T) {
 	end()
 	close(held.let)
 	require.Equal(t, "", <-held.read)
-	require.NoError(t, <-done)
+	require.ErrorIs(t, <-done, context.Canceled, "the executor that heeded no context still tells that the session ended")
 	require.Nil(t, held.size)
 }
 

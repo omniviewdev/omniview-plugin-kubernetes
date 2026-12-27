@@ -1,0 +1,59 @@
+{
+ "apiVersion": "v1",
+ "kind": "Namespace",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:24:38Z",
+  "deletionTimestamp": "2026-12-27T02:24:51Z",
+  "labels": {
+   "kubernetes.io/metadata.name": "stays"
+  },
+  "name": "stays",
+  "resourceVersion": "881",
+  "uid": "d3c88d04-feb8-4595-b251-d516013c5d50"
+ },
+ "spec": {
+  "finalizers": [
+   "kubernetes"
+  ]
+ },
+ "status": {
+  "conditions": [
+   {
+    "lastTransitionTime": "2026-12-27T02:24:56Z",
+    "message": "Discovery failed for some groups, 1 failing: unable to retrieve the complete list of server APIs: down.example.test/v1: stale GroupVersion discovery: down.example.test/v1",
+    "reason": "DiscoveryFailed",
+    "status": "True",
+    "type": "NamespaceDeletionDiscoveryFailure"
+   },
+   {
+    "lastTransitionTime": "2026-12-27T02:24:56Z",
+    "message": "All legacy kube types successfully parsed",
+    "reason": "ParsedGroupVersions",
+    "status": "False",
+    "type": "NamespaceDeletionGroupVersionParsingFailure"
+   },
+   {
+    "lastTransitionTime": "2026-12-27T02:24:56Z",
+    "message": "All content successfully deleted, may be waiting on finalization",
+    "reason": "ContentDeleted",
+    "status": "False",
+    "type": "NamespaceDeletionContentFailure"
+   },
+   {
+    "lastTransitionTime": "2026-12-27T02:24:56Z",
+    "message": "Some resources are remaining: configmaps. has 1 resource instances",
+    "reason": "SomeResourcesRemain",
+    "status": "True",
+    "type": "NamespaceContentRemaining"
+   },
+   {
+    "lastTransitionTime": "2026-12-27T02:24:56Z",
+    "message": "Some content in the namespace has finalizers remaining: example.test/hold in 1 resource instances",
+    "reason": "SomeFinalizersRemain",
+    "status": "True",
+    "type": "NamespaceFinalizersRemaining"
+   }
+  ],
+  "phase": "Terminating"
+ }
+}

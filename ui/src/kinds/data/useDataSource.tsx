@@ -33,6 +33,11 @@ export function dataSourceOf(spec: DataSpec): typeof useDetailEditor {
     const replaced = held !== undefined && incarnation !== undefined && held.incarnation !== incarnation;
     useEffect(() => {
       if (withdrawn || deleted || replaced) {
+        // An edit that goes with the object it was for is said to be gone, on the tab that is drawn next. A save that is out says its own.
+        if ((deleted || replaced) && store.dirty() && store.readSave()?.kind !== 'saving') {
+          store.writeSave({ kind: 'retired' });
+        }
+
         store.write(undefined);
       }
     }, [withdrawn, deleted, replaced, store]);

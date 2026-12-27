@@ -1,7 +1,8 @@
 import type { DetailListRow } from '@omniviewdev/runtime/ui/pages/v1';
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
-import { conditionRows, type ConditionInput } from '../detail/conditions';
+import { conditionRows, type ConditionInput, notOk, type ConditionRow } from '../detail/conditions';
+import { CONDITION_HEADINGS, conditionProblems, problemSection } from '../detail/problemSection';
 import { annotationModels, labelModels } from '../detail/metadata';
 import { conditionInputs, detailMeta, type DetailMeta } from '../detail/object';
 import { card, facts, listOf, overviewModel, presentSections, textFact, type KindOverview } from '../detail/overview';
@@ -76,6 +77,14 @@ function imageRows(images: readonly Json[]): readonly DetailListRow[] {
   });
 }
 
+/** The conditions that a check of a Node's pressure reads. */
+const PRESSURES: ReadonlySet<string> = new Set(['MemoryPressure', 'DiskPressure', 'PIDPressure', 'NetworkUnavailable']);
+
+/** The checks whose findings say of a Node what the problems of its page say. */
+const coveredChecks = (rows: readonly ConditionRow[]): readonly string[] => [
+  ...new Set(rows.filter(notOk).flatMap(({ type }) => (type === 'Ready' ? ['kubernetes/node.not-ready'] : PRESSURES.has(type) ? ['kubernetes/node.pressure'] : []))),
+];
+
 export const nodeOverview = overviewModel((host): KindOverview => {
   const row = nodeRow(host);
   const { metadata, info, internalIP, conditions } = nodeDetail(host);
@@ -94,10 +103,11 @@ export const nodeOverview = overviewModel((host): KindOverview => {
         textFact('pods', 'Pods', text(member(allocatable, 'pods'))),
       ], { priority: 20 }),
       listOf('images', 'Images', imageRows(objects(member(status, 'images')) ?? []), { priority: 60 }),
+      problemSection(conditionProblems(conditionRows(conditions)), CONDITION_HEADINGS, undefined, coveredChecks(conditionRows(conditions))),
     ),
     details: facts(
       textFact('kubelet', 'Kubelet version', info.kubeletVersion),
-      textFact('os', 'OS image', info.osImage),
+      textFact('os', 'OS image', info.osImage, { wide: true }),
       textFact('runtime', 'Container runtime', info.containerRuntimeVersion),
       textFact('ip', 'Internal IP', internalIP, { mono: true }),
       textFact('roles', 'Roles', rolesOf(metadata.labels)),

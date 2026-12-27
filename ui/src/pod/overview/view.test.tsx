@@ -191,7 +191,7 @@ describe('the Overview', () => {
     }
   });
 
-  it('draws the Details card in two columns, with a stable key for each row, and a value too long for half a card last, on a line of its own', () => {
+  it('draws the Details card in two columns, with a stable key for each row, and the names of other objects last, each on a line of its own', () => {
     const details = detailsOf(view);
     expect(details).toMatchObject({ kind: 'kv', title: 'Details', columns: 2 });
     expect(details.rows.map((row) => row.id)).toEqual(['podIP', 'hostIP', 'qos', 'serviceAccount', 'created', 'restarts', 'node']);
@@ -413,7 +413,7 @@ describe('the cells of the volumes table and the conditions list', () => {
     expect(cells.access).toEqual(blank);
   });
 
-  it('says a condition that is not as it should be with its role, its status and reason, when it changed, and its message in the open', () => {
+  it('says a condition that is not as it should be with its role, its status and reason, when it changed, and its message in reach', () => {
     const conditions = sectionsOf(viewOf(fixture('unschedulable'))).find((section) => section.id === 'conditions');
     const row = conditions?.kind === 'list' ? conditions.rows[0] : undefined;
     expect(row).toMatchObject({
@@ -421,7 +421,7 @@ describe('the cells of the volumes table and the conditions list', () => {
       title: { kind: 'text', text: 'False \u00b7 Unschedulable' },
       meta: { kind: 'age' },
     });
-    expect(row?.detail).toEqual(expect.stringContaining('nodes are available'));
+    expect(row?.tip).toEqual(expect.stringContaining('nodes are available'));
   });
 });
 

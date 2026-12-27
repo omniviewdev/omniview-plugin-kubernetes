@@ -76,7 +76,7 @@ func TestPodStatusFacts(t *testing.T) {
 		{name: "restarts above the numbers observations share", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": containerStatuses(200, 300)}, ""), phase: "Running", restarts: 500, hasRestarts: true},
 		{name: "restarts as a decoder without int64 reads them", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": containerStatuses(float64(2), int32(3))}, ""), phase: "Running", restarts: 5, hasRestarts: true},
 		{name: "an empty list of container statuses", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": []any{}}, ""), phase: "Running"},
-		{name: "a container that reports no count", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"name": "a"}, map[string]any{"name": "b", "restartCount": 2}}}, ""), phase: "Running", restarts: 2, hasRestarts: true},
+		{name: "a container that reports no count", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": []any{map[string]any{"name": "a"}, map[string]any{"name": "b", "restartCount": 2}}}, ""), phase: "Running"},
 		{name: "init containers are not summed", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": containerStatuses(1), "initContainerStatuses": containerStatuses(9)}, ""), phase: "Running", restarts: 1, hasRestarts: true},
 		{name: "more containers than are worth reading", pod: podWithStatus(map[string]any{"phase": "Running", "containerStatuses": containerStatuses(make([]any, maxContainers+1)...)}, ""), phase: "Running"},
 	}

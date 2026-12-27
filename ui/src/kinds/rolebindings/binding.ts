@@ -132,7 +132,6 @@ export function bindingFilterFields(namespaced: boolean) {
       id: 'role-name',
       label: 'Role reference name',
       visual: { icon: 'whole-word', tone: 'purple' },
-      description: 'Match the exact name in the role reference.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/roleRef/name'],

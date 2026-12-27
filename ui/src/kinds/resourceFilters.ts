@@ -218,13 +218,11 @@ export function resourceFilters<TRow>(
       label: 'Labels',
       aliases: ['Label', 'Tags', 'Selector'],
       visual: { icon: 'bookmark', tone: 'teal' },
-      description: 'Match label keys or their exact values.',
     }),
     tagField(recordOf, 'annotations', {
       label: 'Annotations',
       aliases: ['Annotation', 'Notes'],
       visual: { icon: 'scroll-text', tone: 'orange' },
-      description: 'Match whether an annotation key is present or missing.',
     }, hiddenAnnotationKeys?.length ? new Set(hiddenAnnotationKeys) : undefined),
   );
   return {

@@ -428,8 +428,13 @@ describe('the page that records', () => {
     await flush();
     expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0 }]);
 
-    // An unnamed route still reads the plugin's first connection.
+    // An unnamed route records nothing among several connections: the page reads none of them.
     vi.setSystemTime(T0 + THROTTLE);
+    renderHook(() => useRecordOpen(context('home', undefined)));
+    await flush();
+    expect(entriesOf(disk.stored())).toEqual([{ key: 'south', at: T0 }]);
+    // Where the plugin has one, it is that one.
+    world.connections = [{ id: 'north' }];
     renderHook(() => useRecordOpen(context('home', undefined)));
     await flush();
     expect(entriesOf(disk.stored())).toEqual([{ key: 'north', at: T0 + THROTTLE }, { key: 'south', at: T0 }]);

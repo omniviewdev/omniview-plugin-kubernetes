@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 
 import type { AskedText } from './compared';
 import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type Place, type ReleaseAct, type StoredText, type Unanswered } from './facts';
-import { titleOf } from './objects';
+import { namedIn, titleOf, unnamedWord } from './objects';
 import { Masked, Moved } from './parts';
 import styles from './views.module.css';
 import { rev } from './words';
@@ -13,18 +13,18 @@ export type Texts = { readonly before?: Asked<StoredText> | undefined; readonly 
 
 /** The places that moved, above the text: a place that is covered shows no difference in it. */
 function Places({ object }: { readonly object: ChangedObject }) {
-  const { places = [], more = 0 } = object;
-  if (!places.length && !more) return null;
-  const covered = (place: Place) => place.from?.masked === true || place.to?.masked === true;
+  const { more = 0 } = object, covered = (place: Place) => place.from?.masked === true || place.to?.masked === true, { named: places, unnamed } = namedIn(object.places ?? [], covered);
+  if (!places.length && !unnamed && !more) return null;
   // The text below shows the others. A covered one is seen here or nowhere.
   const ordered = [...places.filter(covered), ...places.filter(place => !covered(place))].map((place, index) => ({ place, id: `${index}` }));
   const left = Math.max(0, places.length - 4) + more;
   return <div>{ordered.slice(0, 4).map(({ place, id }) => <div key={id} className={styles.moved}><span className={styles.path}>{place.path.replace('spec.template.spec.', '')}</span>
     <span className={styles.code}>{place.change === 'order' ? 'Reordered' : <Moved from={place.from} to={place.to} />}</span></div>)}
+    {unnamed > 0 && <Text variant="caption" tone="muted">{unnamedWord(unnamed)}</Text>}
     {left > 0 && <Text variant="caption" tone="muted">{`+${left}`}</Text>}</div>;
 }
 
-type ManifestProps = { readonly asked: AskedText | undefined; readonly texts: Texts; readonly act: ReleaseAct };
+type ManifestProps = { readonly asked: AskedText | undefined; readonly texts: Texts; readonly act: Pick<ReleaseAct, 'setParams'> };
 export function ManifestSheet({ asked, texts, act }: ManifestProps) {
   const { objects: list = [], chosen: current, changed: stepping } = asked?.chosen ? asked : {};
   const { setParams } = act;
@@ -49,8 +49,8 @@ export function ManifestSheet({ asked, texts, act }: ManifestProps) {
   const old = texts.before && texts.before.state !== 'reading' ? valueOf(texts.before) : undefined, now = texts.after && texts.after.state !== 'reading' ? valueOf(texts.after) : undefined;
   const waiting = !refused && sides.some(side => side.state === 'reading');
   const from = [before, after].filter(side => side !== undefined).map(rev).join(' → ');
-  const label = `Stored manifest of ${titleOf(chosen.ref)}, ${from}`;
-  const uri = `helm-manifest:/${from.replace(' → ', '-')}/${chosen.id}`;
+  const label = `${asked.planned ? 'Planned' : 'Stored'} manifest of ${titleOf(chosen.ref)}, ${from}`;
+  const uri = `helm-manifest:/${asked.planned ? 'planned-' : ''}${from.replace(' → ', '-')}/${chosen.id}`;
   const only = now ?? old, both = old && now;
   const told = [old, now].filter(side => side !== undefined);
   const hidden = Math.max(0, ...told.map(side => side.hidden)), withheld = told.find(side => side.withheld)?.withheld;

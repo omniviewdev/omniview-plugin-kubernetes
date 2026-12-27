@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { bytesContent, textContent } from './content';
-import { addKey, beginDraft, openKey, removeKey, renameKey, setValue } from './draft';
+import { addKey, beginDraft, markConflicts, openKey, removeKey, renameKey, setValue } from './draft';
 import type { ObjectData } from './entries';
 import { reviewOf } from './review';
 
@@ -43,6 +43,14 @@ describe('what the review says of a draft', () => {
   it('knows no lines for a value the page never saw, and measures what the cluster has by the size it says', () => {
     const replaced = setValue(openKey(beginDraft('5', 'uid'), 'secret', undefined), 'secret', textContent('new'));
     expect(reviewOf(replaced, data)).toMatchObject([{ key: 'secret', kind: 'changed', was: 40, now: 3, lines: undefined, before: undefined }]);
+  });
+
+  it('does not compare with the record that does not show yet what a refusal named', () => {
+    const edited = setValue(openKey(beginDraft('5', 'uid'), 'b', textContent('two')), 'b', textContent('2'));
+    const refused = markConflicts(edited, ['b'], '9');
+    expect(reviewOf(refused, data)).toMatchObject([{ key: 'b', moved: 'changed', before: undefined }]);
+    // With the record of that version the value it holds is the one written over.
+    expect(reviewOf(refused, { ...data, version: '9' })).toMatchObject([{ moved: 'changed', before: textContent('two') }]);
   });
 
   it('knows no lines for bytes, and counts a new key against nothing', () => {

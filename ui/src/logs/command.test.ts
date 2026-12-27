@@ -59,13 +59,13 @@ describe('logsCommand: the reasons it cannot be pressed', () => {
 
   it('says why the resource has no logs when it is given the reason instead of a target, and never asks the host for a session that can only fail', () => {
     const { panel, open } = handle();
-    const command = logsCommand(panel, 'This Deployment has no pods, so it has no logs to read.');
-    expect(command.disabledReason).toBe('This Deployment has no pods, so it has no logs to read.');
+    const command = logsCommand(panel, 'No Pods');
+    expect(command.disabledReason).toBe('No Pods');
     command.onSelect();
     expect(open).not.toHaveBeenCalled();
   });
 
   it('gives the host\'s reason first when both hold: a host that cannot show logs cannot show them when the resource has pods either', () => {
-    expect(logsCommand(undefined, 'This Deployment has no pods, so it has no logs to read.').disabledReason).toBe(NO_PANEL);
+    expect(logsCommand(undefined, 'No Pods').disabledReason).toBe(NO_PANEL);
   });
 });

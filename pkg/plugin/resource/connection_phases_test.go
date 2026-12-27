@@ -64,7 +64,7 @@ func TestConnectionCheckPhases(t *testing.T) {
 		{name: "limiter", limiter: stall},
 		{name: "cancel", limiter: stall, cancel: true},
 		{name: "deadline", limiter: stall, timeout: true},
-		{name: "retry-after", discovery: stall, clientRetry: true},
+		{name: "retry-after", namespace: stall, clientRetry: true},
 		{name: "retry", namespace: stall, retry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -82,15 +82,16 @@ func TestConnectionCheckPhases(t *testing.T) {
 					case "/apis":
 						time.Sleep(tc.discovery)
 						body = `{"kind":"APIGroupList","apiVersion":"v1","groups":[]}`
-						if tc.clientRetry && requests == 1 {
-							status = http.StatusTooManyRequests
-							header.Set("Retry-After", "1")
-							body = `{"kind":"Status","apiVersion":"v1","code":429,"status":"Failure"}`
-						}
 					case kubeSystemPath:
 						identities++
 						time.Sleep(tc.namespace)
 						body = `{"kind":"Namespace","apiVersion":"v1","metadata":{"uid":"private-uid"}}`
+						// client-go repeats a read that says when to ask again. The check's own request is not repeated (TestARateLimitedCheckSaysSoAtOnce).
+						if tc.clientRetry && identities == 1 {
+							status = http.StatusTooManyRequests
+							header.Set("Retry-After", "1")
+							body = `{"kind":"Status","apiVersion":"v1","code":429,"status":"Failure"}`
+						}
 						if tc.retry && identities == 1 {
 							status = http.StatusServiceUnavailable
 							body = `{"kind":"Status","apiVersion":"v1","code":503,"status":"Failure","message":"private-message"}`
@@ -173,10 +174,10 @@ func TestConnectionCheckPhases(t *testing.T) {
 					"check/decode": {0}, "identity/decode": {0},
 				}
 				if tc.clientRetry {
-					want["probe/check"][0] += time.Second + tc.discovery
-					want["check/retry"] = []time.Duration{tc.discovery}
-					want["check/limiter"] = []time.Duration{0, 0}
-					want["check/response"] = []time.Duration{0, 0}
+					want["probe/identity"][0] += time.Second + tc.namespace
+					want["identity/retry"] = []time.Duration{tc.namespace}
+					want["identity/limiter"] = []time.Duration{0, 0}
+					want["identity/response"] = []time.Duration{0, 0}
 				}
 				if tc.retry {
 					want["probe/identity"][0] += time.Millisecond + tc.namespace

@@ -107,6 +107,6 @@ describe('the Details of an Ingress', () => {
   it('say the class an older Ingress names by the annotation the API deprecated, and say where it came from', () => {
     const old = { metadata: { name: 'x', namespace: 'shop', annotations: { 'kubernetes.io/ingress.class': 'traefik' } }, spec: {} };
     const fact = ingressOverview(record(old)).details.find((candidate) => candidate.id === 'class');
-    expect(fact?.cell).toMatchObject({ kind: 'text', text: 'traefik', tip: expect.stringContaining('deprecated') });
+    expect(fact?.cell).toMatchObject({ kind: 'text', text: 'traefik', tip: expect.stringContaining('Deprecated') });
   });
 });

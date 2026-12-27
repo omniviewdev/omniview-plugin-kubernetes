@@ -16,6 +16,8 @@ type rule struct {
 	free bool
 	// keys identify an item of a list, as Kubernetes merges it. The default is its name.
 	keys []string
+	// rest is the rule of the members that have none of their own. Their names do not come from here, so a Masker looks at each.
+	rest *rule
 }
 
 func (r *rule) field(name string) *rule {
@@ -34,6 +36,11 @@ func (r *rule) item() *rule {
 
 // known says that the rule describes what is inside of a value.
 func (r *rule) known() bool { return r.fields != nil || r.items != nil || r.free }
+
+// hasGroups says that the items of a list can be groups, which are told field by field.
+func (r *rule) hasGroups() bool {
+	return r.items != nil && (r.items.show == nil || r.items.rest != nil)
+}
 
 // names answers whether the name of a member is told.
 func (r *rule) names(name string) bool {
@@ -146,11 +153,74 @@ var (
 	strategyRule = anyOf("RollingUpdate Recreate OnDelete OrderedReady Parallel Allow Forbid Replace NonIndexed Indexed")
 )
 
+// plainRule is a value that no secret can be read from, in a kind whose fields nobody listed here: a number, a switch, or nothing. A text
+// is never told. Whoever made the kind chose the names of its fields, so none of them says that a text is harmless.
+var plainRule = shaped(func(value any) (string, bool) {
+	switch v := value.(type) {
+	case map[string]any:
+		return "{}", len(v) == 0
+	case []any:
+		if len(v) == 0 {
+			return "[]", true
+		}
+		texts := make([]string, len(v))
+		for i, item := range v {
+			text, ok := onePlain(item)
+			if !ok {
+				return "", false
+			}
+			texts[i] = text
+		}
+		text := strings.Join(texts, ", ")
+		return text, len(text) <= 2*maxName
+	}
+	return onePlain(value)
+})
+
+func onePlain(value any) (string, bool) {
+	switch v := value.(type) {
+	case nil:
+		return "null", true
+	case bool, json.Number:
+		return plainText(v), true
+	case string:
+		return `""`, v == ""
+	}
+	return "", false
+}
+
+var (
+	// openRule is what lies in a kind whose fields nobody listed here: one that a project made, or one of the rare ones of Kubernetes.
+	openRule = &rule{show: plainRule.show, free: true}
+	// refRule is a group there that says which object is meant, or a list of them.
+	refRule = &rule{show: plainRule.show, free: true, rest: openRule, fields: fields{
+		"name": nameRule, "namespace": nameRule, "kind": matching(`[A-Z][A-Za-z0-9]{0,62}`, 63), "apiVersion": matching(`(?:`+dnsName+`/)?v[0-9]{1,3}(?:(?:alpha|beta)[0-9]{1,3})?`, maxName),
+	}}
+	refName = regexp.MustCompile(`(?:^r|R)ef(?:s|erences?)?$`)
+)
+
+func init() {
+	openRule.items, openRule.rest = openRule, openRule
+	refRule.items = refRule
+}
+
+// closedNames are fields of such a kind that hold settings, where even a number can be a secret.
+var closedNames = strings.Fields("data stringdata binarydata annotations env args value values config auth environment envvars extraenv settings options parameters")
+
+// besideSecret is a group of such a kind whose own name speaks of a secret, such as a pair of a name and a text.
+var besideSecret = &rule{free: true, fields: fields{"name": openRule, "key": openRule}, rest: untold}
+
 // Labels that Helm and Kubernetes define. The value of any other label is text of the template.
 var labelsRule = chosenNames(fields{
 	"app.kubernetes.io/name": labelRule, "app.kubernetes.io/instance": labelRule, "app.kubernetes.io/version": labelRule, "app.kubernetes.io/component": labelRule,
 	"app.kubernetes.io/part-of": labelRule, "app.kubernetes.io/managed-by": labelRule, "helm.sh/chart": labelRule,
 })
+
+// ownLabels are those of a kind that is not listed. There a chart can put a value even into a standard one.
+var ownLabels = chosenNames(nil)
+
+// innerLabels are those that lie deeper in such a kind. What they are for nobody knows, so none is told.
+var innerLabels = chosenNames(nil)
 
 var metadataRule = object(fields{
 	"name": nameRule, "namespace": nameRule, "labels": labelsRule,
@@ -207,6 +277,24 @@ var (
 	})
 )
 
+// Who has which rights is said in full: the names of users and groups can be anything, and none is a secret.
+var (
+	rightText = shaped(func(value any) (string, bool) {
+		text, ok := value.(string)
+		if ok && text == "" {
+			return `""`, true // The first group of the API.
+		}
+		return text, ok && len(text) <= maxName && rightShape.MatchString(text)
+	})
+	rightShape    = regexp.MustCompile(`^[A-Za-z0-9 ./:@_*+=,|#~-]+$`)
+	rightTexts    = listed(rightText)
+	rightsRule    = listed(object(fields{"apiGroups": rightTexts, "resources": rightTexts, "verbs": rightTexts, "resourceNames": rightTexts, "nonResourceURLs": rightTexts}))
+	bindingFields = fields{
+		"roleRef":  object(fields{"apiGroup": rightText, "kind": rightText, "name": rightText}),
+		"subjects": listed(object(fields{"apiGroup": rightText, "kind": rightText, "name": rightText, "namespace": rightText}), "name", "kind", "namespace"),
+	}
+)
+
 // kinds are the built-in kinds with typed fields, by group and kind.
 var kinds = map[[2]string]fields{
 	{"apps", "Deployment"}: {"spec": workloadRule}, {"apps", "StatefulSet"}: {"spec": workloadRule}, {"apps", "DaemonSet"}: {"spec": workloadRule}, {"apps", "ReplicaSet"}: {"spec": workloadRule},
@@ -230,19 +318,25 @@ var kinds = map[[2]string]fields{
 	{"autoscaling", "HorizontalPodAutoscaler"}: {"spec": object(fields{
 		"minReplicas": countRule, "maxReplicas": countRule, "scaleTargetRef": object(fields{"apiVersion": identityRule, "kind": identityRule, "name": nameRule}),
 	}).also("metrics behavior targetCPUUtilizationPercentage")},
+	{"rbac.authorization.k8s.io", "Role"}: {"rules": rightsRule}, {"rbac.authorization.k8s.io", "ClusterRole"}: {"rules": rightsRule, "aggregationRule": object(fields{"clusterRoleSelectors": listed(object(fields{"matchLabels": labelsRule}).also("matchExpressions"))})},
+	{"rbac.authorization.k8s.io", "RoleBinding"}: bindingFields, {"rbac.authorization.k8s.io", "ClusterRoleBinding"}: bindingFields,
 	{"policy", "PodDisruptionBudget"}: {"spec": object(fields{"minAvailable": shareRule, "maxUnavailable": shareRule}).also("selector")},
 	{"networking.k8s.io", "Ingress"}:  {"spec": object(fields{"ingressClassName": nameRule}).also("rules tls defaultBackend")},
 }
 
-// ruleFor answers the rule of a whole object. Of a kind that is not built in only its identity is told.
+// Typed says whether the fields of an object are told one by one.
+func Typed(o Object) bool { _, ok := kinds[[2]string{o.group(), o.Kind}]; return ok }
+
+// ruleFor answers the rule of a whole object. Of a kind that is not listed the names decide.
 func ruleFor(o Object) *rule {
-	metadata := fields{"name": given, "namespace": given}
-	out := fields{"apiVersion": given, "kind": given, "metadata": object(metadata)}
+	metadata := fields{"name": given, "namespace": given, "labels": ownLabels, "annotations": metadataRule.fields["annotations"]}
+	out := fields{"apiVersion": given, "kind": given, "metadata": object(metadata).also("finalizers ownerReferences")}
 	if known, ok := kinds[[2]string{o.group(), o.Kind}]; ok {
-		metadata["labels"], metadata["annotations"] = metadataRule.fields["labels"], metadataRule.fields["annotations"]
+		metadata["labels"] = labelsRule
 		for field, r := range known {
 			out[field] = r
 		}
+		return object(out)
 	}
-	return object(out)
+	return &rule{fields: out, free: true, rest: openRule}
 }

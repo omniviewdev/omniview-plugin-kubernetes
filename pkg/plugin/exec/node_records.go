@@ -23,7 +23,9 @@ type shellRecord struct {
 	Namespace  string `json:"namespace"`
 	Name       string `json:"name"`
 	Node       string `json:"node"`
-	UID        string `json:"uid,omitempty"`
+	// Context is the kubeconfig context of the connection, for the command that a person is told. Only the terminal of the shell says it.
+	Context string `json:"-"`
+	UID     string `json:"uid,omitempty"`
 	// Machine and PID name the process that holds the shell's stream. No other process ever can.
 	Machine string `json:"machine"`
 	PID     int    `json:"pid"`

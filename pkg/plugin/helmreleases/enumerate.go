@@ -25,6 +25,9 @@ func enumerateReleases(ctx context.Context, c *Client, req resource.EnumerateReq
 	if opened(target.Representation) {
 		return enumerateOpened(ctx, c, target)
 	}
+	if target.Representation == healthFormat.ID {
+		c.reader.LookAgain()
+	}
 	var batch pendingPage
 	if req.Cursor != nil {
 		batch, err = c.pages.take(*req.Cursor, key)
@@ -124,7 +127,7 @@ func enumerateOpened(ctx context.Context, c *Client, target resource.ReadTarget)
 	if err != nil {
 		return resource.SourcePage{}, err
 	}
-	c.reader.Touch(k.Namespace, k.Name)
+	c.reader.Touch(k.Namespace, k.Name, interestIn(target.Representation))
 	page := resource.SourcePage{
 		Records:     []resource.Record{},
 		Coverage:    resource.Coverage{Kind: "complete"},

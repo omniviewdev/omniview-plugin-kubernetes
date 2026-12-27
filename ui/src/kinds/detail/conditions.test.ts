@@ -77,7 +77,7 @@ describe('conditionRows: one row per condition, in the order the API gives them'
   it('says the type with its role, the status, the reason, what it says in words and when it changed', () => {
     expect(conditionRows(conditions)).toEqual([
       { key: 'Available:0', type: 'Available', role: 'healthy', status: 'True', reason: 'MinimumReplicasAvailable', message: 'Deployment has minimum availability.', changedAt: Date.parse('2026-11-19T20:10:00Z') },
-      { key: 'Progressing:1', type: 'Progressing', role: 'healthy', status: 'True', reason: 'NewReplicaSetAvailable', message: 'ReplicaSet "cart-api-86bf766589" has successfully progressed.', changedAt: Date.parse('2026-11-19T20:09:56Z') },
+      { key: 'Progressing:0', type: 'Progressing', role: 'healthy', status: 'True', reason: 'NewReplicaSetAvailable', message: 'ReplicaSet "cart-api-86bf766589" has successfully progressed.', changedAt: Date.parse('2026-11-19T20:09:56Z') },
     ]);
   });
 

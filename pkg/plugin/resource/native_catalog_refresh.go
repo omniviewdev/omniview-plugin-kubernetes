@@ -17,6 +17,9 @@ import (
 
 const nativeCatalogRefreshInterval = 30 * time.Second
 
+// nativeRemovalReadInterval is the least time between two reads that a removal makes past the throttle, and the throttle after a read that saw one.
+const nativeRemovalReadInterval = 5 * time.Second
+
 type nativeCatalogRefresh struct {
 	done chan struct{}
 	err  error
@@ -60,8 +63,14 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			return nativeRefreshWait{}, refresh.err
 		}
 	}
-	// The throttle does not hold back the first definitions the watch read: a connection starts without them.
-	if delay := time.Until(previous.nextRefresh); delay > 0 && (generation == nil || !generation.hints.urgent()) {
+	// The throttle does not hold back the first definitions the watch read, which a connection starts without. A removal the watch
+	// read is held back only by the last removal's read: what was removed would stay in the catalog as served.
+	removal := generation != nil && generation.removed.Load()
+	delay := time.Until(previous.nextRefresh)
+	if removal {
+		delay = min(delay, time.Until(previous.generation.removalRead.Add(nativeRemovalReadInterval)))
+	}
+	if delay > 0 && (generation == nil || !generation.hints.urgent()) {
 		err := previous.refreshError
 		p.mu.Unlock()
 		if generation != nil {
@@ -75,6 +84,11 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 		p.catalogRefreshes = make(map[string]*nativeCatalogRefresh)
 	}
 	p.catalogRefreshes[connectionID] = refresh
+	if removal {
+		previous.generation.removalRead = time.Now()
+	}
+	// This read covers the removals seen so far; a later one asks again.
+	previous.generation.removed.Store(false)
 	p.mu.Unlock()
 	owed := previous.generation.hints.attempting()
 
@@ -103,7 +117,12 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			installed = true
 		}
 		current := p.catalogs[connectionID]
-		current.nextRefresh = time.Now().Add(nativeCatalogRefreshInterval)
+		throttle := nativeCatalogRefreshInterval
+		// What was removed may be installed again at once: after a read that saw a removal the next one is not held back long.
+		if removal && installed {
+			throttle = nativeRemovalReadInterval
+		}
+		current.nextRefresh = time.Now().Add(throttle)
 		current.refreshError = err
 		if err == nil && owed {
 			previous.generation.hints.published()
@@ -136,6 +155,10 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	} else {
 		providerLog(p).Debugw("native catalog refresh finished", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
 	}
+	// A replica that lags may not have said the removal yet, and no event asks again: one more read is kept, behind the throttle.
+	if removal && !installed {
+		return nativeRefreshWait{delay: nativeCatalogRefreshInterval}, err
+	}
 	// The watch resumes without repeating its snapshot: a publication that failed stays pending a few times, behind the throttle.
 	if err != nil && owed && generation != nil && generation.hints.retrying() {
 		return nativeRefreshWait{delay: nativeCatalogRefreshInterval}, err
@@ -160,7 +183,11 @@ func (p *kubernetesProvider) acquireNativeCatalog(ctx context.Context, connectio
 			hint = &resourcev2.NativeAuthorityHint{Scheme: nativeClusterIdentityScheme, ID: *identity, Continuity: resourcev2.ContinuityConnectionLocal}
 		}
 	}
-	if previous != nil && previous.identityHint != nil && (hint == nil || hint.ID != previous.identityHint.ID) {
+	// An identity that may no longer be read is unknown, not another one: what was read before is what a later UID is compared with.
+	if hint == nil && previous != nil {
+		hint = previous.identityHint
+	}
+	if previous != nil && previous.identityHint != nil && hint.ID != previous.identityHint.ID {
 		return nil, false, resourcev2.NewError("RESET_REQUIRED", "Native Kubernetes backing identity changed; reconnect before acquiring resources")
 	}
 	// What the definition watch has read is part of what was read: the digest below covers it.

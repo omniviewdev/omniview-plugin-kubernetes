@@ -98,7 +98,7 @@ func restFetch(client rest.Interface) nativeFetch {
 		diag.ScanRequest(operation)
 		// metrics-server may ignore limit; never assume one page is bounded by it.
 		request := client.Get().AbsPath(path).
-			SetHeader("Accept", "application/json").SetHeader("Accept-Encoding", "identity").Param("limit", "1000")
+			SetHeader("Accept", "application/json").Param("limit", "1000")
 		if selector != "" {
 			request = request.Param("fieldSelector", selector)
 		}

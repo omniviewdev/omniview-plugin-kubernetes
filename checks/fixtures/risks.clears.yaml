@@ -1,0 +1,123 @@
+# No fault: no fact of one, a certificate with time left, one that renews itself each day, and a Secret of another type.
+types:
+- type: "k8s:apiextensions.k8s.io/customresourcedefinitions"
+  displayName: CustomResourceDefinition
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: storedOld, kind: stringMap, track: none}]
+- type: "k8s:/resourcequotas"
+  displayName: ResourceQuota
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: quotaFull, kind: stringMap, track: none}]
+- type: "k8s:policy/poddisruptionbudgets"
+  displayName: PodDisruptionBudget
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: budgetBlocks, kind: stringMap, track: none}]
+- type: "k8s:autoscaling/horizontalpodautoscalers"
+  displayName: HorizontalPodAutoscaler
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: autoscalerAtLimit, kind: stringMap, track: none}]
+- type: "k8s:/secrets"
+  displayName: Secret
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: secretType, kind: string, track: none}, {name: certNotBefore, kind: number, track: none}, {name: certNotAfter, kind: number, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: widgets
+  type: "k8s:apiextensions.k8s.io/customresourcedefinitions"
+  provider: kubernetes
+  address: {id: widgets}
+  facts: {}
+- id: quota
+  type: "k8s:/resourcequotas"
+  provider: kubernetes
+  address: {id: quota, scope: {namespace: shop}}
+  facts: {}
+# It stopped allowing a moment ago, as in a rollout, a scale or a deletion.
+- id: just-blocked
+  type: "k8s:policy/poddisruptionbudgets"
+  provider: kubernetes
+  address: {id: just-blocked, scope: {namespace: shop}}
+  facts: {"budgetBlocks": {"rule": "maxUnavailable 1", "since": "2026-11-30T23:57:00Z"}}
+- id: budget
+  type: "k8s:policy/poddisruptionbudgets"
+  provider: kubernetes
+  address: {id: budget, scope: {namespace: shop}}
+  facts: {}
+- id: autoscaler
+  type: "k8s:autoscaling/horizontalpodautoscalers"
+  provider: kubernetes
+  address: {id: autoscaler, scope: {namespace: shop}}
+  facts: {}
+- id: just-limited
+  type: "k8s:autoscaling/horizontalpodautoscalers"
+  provider: kubernetes
+  address: {id: just-limited, scope: {namespace: shop}}
+  facts: {"autoscalerAtLimit": {"since": "2026-11-30T23:50:00Z", "max": "5"}}
+- id: fresh
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: fresh, scope: {namespace: shop}}
+  facts: {"secretType": "kubernetes.io/tls", "certNotBefore": 1793491200000, "certNotAfter": 1801267200000}
+- id: seven-of-twenty
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: seven-of-twenty, scope: {namespace: shop}}
+  facts: {"secretType": "kubernetes.io/tls", "certNotBefore": 1794960000000, "certNotAfter": 1796688000000}
+- id: fifteen-days
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: fifteen-days, scope: {namespace: shop}}
+  facts: {"secretType": "kubernetes.io/tls", "certNotBefore": 1788220800000, "certNotAfter": 1797379200000}
+- id: one-day
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: one-day, scope: {namespace: shop}}
+  facts: {"secretType": "kubernetes.io/tls", "certNotBefore": 1796068800000, "certNotAfter": 1796155200000}
+- id: opaque
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: opaque, scope: {namespace: shop}}
+  facts: {"secretType": "Opaque"}
+expect:
+- {subject: widgets, check: kubernetes/definition.old-version-stored, outcome: clear}
+- {subject: quota, check: kubernetes/quota.full, outcome: clear}
+- {subject: budget, check: kubernetes/budget.blocks-drain, outcome: clear}
+- {subject: just-blocked, check: kubernetes/budget.blocks-drain, outcome: clear}
+- {subject: autoscaler, check: kubernetes/autoscaler.at-limit, outcome: clear}
+- {subject: just-limited, check: kubernetes/autoscaler.at-limit, outcome: clear}
+- {subject: fresh, check: kubernetes/certificate.expires-soon, outcome: clear}
+- {subject: fresh, check: kubernetes/certificate.expired, outcome: clear}
+- {subject: fifteen-days, check: kubernetes/certificate.expires-soon, outcome: clear}
+- {subject: one-day, check: kubernetes/certificate.expires-soon, outcome: clear}
+- {subject: opaque, check: kubernetes/certificate.expires-soon, outcome: clear}
+- {subject: opaque, check: kubernetes/certificate.expired, outcome: clear}
+- {subject: fifteen-days, check: kubernetes/certificate.expired, outcome: clear}
+# Seven days left of twenty: under two weeks and under half, and not under a quarter.
+- {subject: seven-of-twenty, check: kubernetes/certificate.expires-soon, outcome: clear}
+- {subject: seven-of-twenty, check: kubernetes/certificate.expired, outcome: clear}
+- {subject: one-day, check: kubernetes/certificate.expired, outcome: clear}

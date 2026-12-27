@@ -231,14 +231,27 @@ func TestTheCountOfAContinuedPageIsUnknown(t *testing.T) {
 	requireCount(t, last, "unknown", 0)
 }
 
-// A server that cannot chunk answers with the collection. The plugin does not hand a page the whole of it to count it: that is an error, as it was, never a count made by reading everything.
-func TestAServerThatIgnoresLimitIsNotReadToTheEndToCount(t *testing.T) {
+// A server that does not page answers a count read with the whole collection and no continue token, as the API server does for ComponentStatuses. That list is complete, so its length is the count, and
+// the page holds the one object that was asked for, and says it is not all of them.
+func TestACountReadOfAServerThatDoesNotPageIsTheLengthOfTheListItAnswered(t *testing.T) {
 	api, enumerate := widgetsAPI(t, nativeChunkPopulation{"shop", 25})
 	api.ignoreLimit = true
-	_, err := enumerate(widgetsEnumerate(nativeTestAny(), 1))
+	page, err := enumerate(widgetsEnumerate(nativeTestAny(), 1))
+	require.NoError(t, err)
+	require.Len(t, page.Records, 1)
+	require.Nil(t, page.NextCursor)
+	requireCount(t, page, "exact", 25)
+	assert.Equal(t, "partial", page.Coverage.Kind)
+	require.Len(t, api.lists("widgets"), 1)
+}
+
+// A page of a read is not cut: the objects left out could not be asked for again.
+func TestAPageOfAServerThatDoesNotPageIsNeverCut(t *testing.T) {
+	api, enumerate := widgetsAPI(t, nativeChunkPopulation{"shop", 25})
+	api.ignoreLimit = true
+	_, err := enumerate(widgetsEnumerate(nativeTestAny(), 10))
 	require.Error(t, err)
 	assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
-	require.Len(t, api.lists("widgets"), 1)
 }
 
 // What a count read is: one List with limit 1 and nothing else, that decodes one object, however many there are.

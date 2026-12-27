@@ -1,3 +1,4 @@
+import { DELETING_CHOICE, deletingOption } from './leaving';
 import { stateRole, type KindStatus } from './status';
 
 // The state word of a Deployment, a StatefulSet or a DaemonSet: the mock's rule (MOCK k8s-resource-definitions.js `workloadState`, K61.3). kubectl prints no such word for these kinds: it prints
@@ -70,7 +71,8 @@ const STATE_CHOICE_IDS = {
   'Scaled to zero': 'scaled-to-zero',
   Paused: 'paused',
   Ready: 'ready',
-} as const satisfies Record<WorkloadState | ReplicaSetState, string>;
+  Deleting: DELETING_CHOICE,
+} as const satisfies Record<WorkloadState | ReplicaSetState | 'Deleting', string>;
 
 const stateChoiceIds = new Map<string, string>(Object.entries(STATE_CHOICE_IDS));
 
@@ -84,15 +86,14 @@ export const workloadStateFilter = {
   label: 'Status',
   aliases: ['State', 'Rollout'],
   visual: { icon: 'activity', tone: 'purple' },
-  description: 'Match the replica state shown in the table.',
   kind: 'choice',
-  options: ([...LEGACY_STATE_WORDS, 'Scaled to zero'] as const).map(stateOption),
+  options: [...([...LEGACY_STATE_WORDS, 'Scaled to zero'] as const).map(stateOption), deletingOption],
   read: ({ status }: { readonly status: KindStatus | undefined }) =>
     status === undefined ? undefined : stateChoiceIds.get(status.word),
 } as const;
 
 export const pausedStateOption = stateOption('Paused');
-export const replicaSetStateOptions = (['Ready', 'Partially ready', 'Unavailable', 'Scaled to zero'] as const).map(stateOption);
+export const replicaSetStateOptions = [...(['Ready', 'Partially ready', 'Unavailable', 'Scaled to zero'] as const).map(stateOption), deletingOption];
 
 export const workloadStateLegacy = Object.fromEntries(LEGACY_STATE_WORDS.map((word) => {
   const value = STATE_CHOICE_IDS[word];

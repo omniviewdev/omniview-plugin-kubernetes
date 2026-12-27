@@ -32,8 +32,8 @@ func TestTheModuleImportsNothingOfThePlugin(t *testing.T) {
 			if strings.HasPrefix(name, plugin) && name != module && !strings.HasPrefix(name, module+"/") && name != shared && !strings.HasPrefix(name, shared+"/") {
 				t.Errorf("%s imports %s: ask for it in package host instead", path, name)
 			}
-			if strings.HasPrefix(name, "helm.sh/") {
-				t.Errorf("%s imports %s: the module reads what Helm stored and runs none of it", path, name)
+			if strings.HasPrefix(name, "helm.sh/") && filepath.Dir(path) != filepath.Join("internal", "operate") {
+				t.Errorf("%s imports %s: only package operate runs Helm", path, name)
 			}
 			if (name == module+"/helmtest" || name == shared+"/kubetest") && !strings.HasSuffix(path, "_test.go") && filepath.Dir(path) != "helmtest" {
 				t.Errorf("%s imports the test server", path)

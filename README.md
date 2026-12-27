@@ -9,9 +9,13 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 - **Changes.** Edit YAML with a dry run first. Delete, scale, restart, pause and resume.
 - **Logs and terminals.** Follow logs, open a shell in a container, add a debug container to a Pod, or open a shell on a node.
 - **Port forwarding** from your computer to a Pod or a Service.
-- **Helm.** See the releases in a cluster and what each one installed. The Helm pages change nothing.
+- **Helm.** See the releases in a cluster and what each one installed. Install, upgrade, roll back and uninstall a release. Each change is reviewed first, and can be followed and stopped.
+- **Helm across clusters.** All releases of your connected clusters in one list, the versions of each chart side by side, and which releases have a newer chart.
+- **Charts.** Search the charts of all your repositories, open a chart of a registry by its name, look into a chart and compare two versions of it. The digest of a package is compared with the one its repository states. Signatures are not verified.
+- **Chart sources.** One list of the chart repositories of your Helm client and of OCI registries. Add one by its address, test, refresh, edit or remove it, log in and log out.
+- **Artifact Hub.** Browse and search public charts beside your own sources, and install them from their publisher. Nothing is sent to Artifact Hub until you search there, choose a category or open a chart. Remove it like any other source.
 - **Metrics.** CPU and memory now, from metrics-server. History needs Prometheus or Grafana.
-- **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools and claims, and Flux objects.
+- **For other plugins.** Another plugin that asks for them can read and change Nodes, Karpenter node pools and claims, and Flux objects, and can read node overlays, capacity buffers and node classes, whose scripts and instance metadata are never shown to it.
 
 ## What it needs
 
@@ -27,6 +31,7 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 
 - It reads your kubeconfig files and watches them for changes. It does not change them.
 - It keeps its settings, your preferences and a note of each node shell Pod that still exists in Omniview's own folder.
+- It reads and changes the chart repositories and logins of your Helm client, so both see the same ones. A login goes where the client keeps it, which for a repository is plain text in `repositories.yaml`.
 - While a cluster is connected, Omniview also follows its main resource types and saves their changes on this computer. You can change this in **Settings → Resource History**.
 
 **In your clusters**
@@ -34,8 +39,11 @@ Work with your Kubernetes clusters in [Omniview](https://omniview.dev): browse w
 Secret values stay hidden until you reveal a key. The plugin changes something only when you ask for it:
 
 - What you edit, delete or act on.
+- A **Helm** change does what its review showed, after you approve it. An upgrade or a rollback can delete objects, and data with them; the review names what holds data. Before an install or an upgrade the review also says what the cluster lacks for its Pods to start: a storage or ingress class, a Secret or ConfigMap, their admission, or room on the nodes. A note that you give it is stored in the release, for everybody who can read that. What a hook of a chart does, and what an operator does with an object, the review cannot know. The history of a release can also compare it with the cluster, when you ask for it: what differs, and which program wrote it. Leaving the page does not stop a change. Closing the connection or quitting Omniview does, and can leave the release unfinished; its page then says how to go on.
 - A **debug container** is added to the Pod you choose. Kubernetes cannot remove it again: it runs until its program ends or the Pod is deleted.
-- A **node shell** creates a Pod on the node, in `kube-system` unless you set another namespace. The Pod is privileged and shares the node's processes and network, so it has root on the node. The plugin deletes it when you close the shell or quit Omniview. If it cannot, for example because Omniview was killed or the cluster was out of reach, it deletes it the next time you connect to that cluster from the same computer. If the cluster does not allow you to delete it, Omniview tells you the Pod's name. Kubernetes ends the Pod after 4 hours in any case, although a Pod that has ended stays listed until it is deleted.
+- A **node shell** creates a Pod on the node, in `kube-system` unless you set another namespace. Omniview asks you before it creates the Pod. The Pod is privileged and shares the node's processes and network, so it has root on the node. The plugin deletes it when you close the shell or quit Omniview. If it cannot, for example because Omniview was killed or the cluster was out of reach, it deletes it the next time you connect to that cluster from the same computer. If the cluster does not allow you to delete it, Omniview tells you the Pod's name. A Pod in which no shell was opened ends itself after 5 minutes. Kubernetes ends every other after 4 hours, although a Pod that has ended stays listed until it is deleted.
+
+When you **approve a certificate request**, Omniview shows whom the certificate would be for and warns of the identities that Kubernetes itself defines as powerful. It does not read your role bindings: a group of your own that is bound to `cluster-admin` gets no warning.
 
 A **port forward** opens a port on your computer and creates nothing in the cluster.
 

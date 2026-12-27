@@ -1,0 +1,288 @@
+@layer ov.plugin {
+  .folders {
+    display: grid;
+    padding: 0;
+    margin: 0;
+    list-style: none;
+    gap: var(--ov-spacing-8);
+  }
+
+  .folders li,
+  .object,
+  .line,
+  .strip,
+  .head,
+  .sides {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ov-spacing-8);
+  }
+
+  /* On one line, also where there is little room. */
+  .line,
+  .strip {
+    flex-wrap: nowrap;
+  }
+
+  .strip > :first-child {
+    flex: 1;
+    min-inline-size: 0;
+  }
+
+  .column {
+    flex: none;
+    inline-size: 148px;
+    overflow: hidden;
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .address {
+    display: grid;
+    max-inline-size: 420px;
+    min-inline-size: 0;
+  }
+
+  .compare {
+    container-type: inline-size;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-block-size: 0;
+    gap: var(--ov-spacing-12);
+  }
+
+  .compare > .objects {
+    flex: 1;
+  }
+
+  .front {
+    display: block;
+    overflow: hidden;
+    direction: rtl;
+    text-align: end;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .clipped {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .whole {
+    container-type: inline-size;
+  }
+
+  .split {
+    display: grid;
+    flex: 1;
+    min-block-size: 0;
+    grid-template-columns: 300px minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .tree {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    border-inline-end: 1px solid var(--ov-border-subtle);
+  }
+
+  .tree > :nth-child(2) {
+    flex: 1;
+    min-block-size: 0;
+  }
+
+  .find,
+  .foot {
+    padding: var(--ov-spacing-8);
+  }
+
+  .pick {
+    display: none;
+  }
+
+  .detail {
+    display: flex;
+    flex-direction: column;
+    min-inline-size: 0;
+    min-block-size: 0;
+    padding-inline-start: var(--ov-spacing-16);
+    gap: var(--ov-spacing-8);
+  }
+
+  .title {
+    min-inline-size: 0;
+    font-weight: 600;
+  }
+
+  .problems {
+    display: grid;
+    gap: var(--ov-spacing-8);
+  }
+
+  .body,
+  .body > * {
+    flex: 1;
+    min-block-size: 0;
+  }
+
+  .body {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+  }
+
+  .entries {
+    display: grid;
+    align-content: start;
+  }
+
+  .changes {
+    padding-inline-start: 148px;
+  }
+
+  .changes,
+  .fields {
+    display: grid;
+    padding-block: 0;
+    margin: 0;
+    list-style: none;
+    gap: var(--ov-spacing-8);
+  }
+
+  .touched {
+    display: grid;
+    align-items: start;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--ov-spacing-8);
+  }
+
+  .what {
+    display: grid;
+    min-inline-size: 0;
+    justify-items: start;
+    gap: var(--ov-spacing-4);
+  }
+
+  .fields {
+    padding: 0;
+    inline-size: 100%;
+    gap: var(--ov-spacing-4);
+  }
+
+  .field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--ov-spacing-12);
+  }
+
+  .path,
+  .value {
+    font-family: var(--ov-font-code);
+    font-size: var(--ov-fs-12);
+    overflow-wrap: anywhere;
+  }
+
+  .path {
+    color: var(--ov-fg-muted);
+  }
+
+  .objects {
+    display: grid;
+    block-size: 100%;
+    min-block-size: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .objects[data-open] {
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 45%);
+  }
+
+  .table,
+  .side {
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+
+  .side {
+    border-inline-start: 1px solid var(--ov-border-subtle);
+  }
+
+  .yaml {
+    display: grid;
+    gap: var(--ov-spacing-8);
+  }
+
+  .editor {
+    block-size: 60vh;
+  }
+
+  @container (inline-size < 760px) {
+    .split {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    .tree {
+      display: none;
+    }
+
+    .pick {
+      display: block;
+      padding-block-end: var(--ov-spacing-8);
+    }
+
+    /* A field stands over its values, and an object takes the place of the list. */
+    .field {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+    }
+
+    .objects[data-open] {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .objects[data-open] .table {
+      display: none;
+    }
+
+    .side {
+      border: 0;
+    }
+
+    .column {
+      inline-size: 104px;
+    }
+
+    .changes {
+      padding-inline-start: 104px;
+    }
+
+    .detail {
+      padding-inline-start: 0;
+    }
+  }
+  /* So little height is left that the lists have to keep theirs, and the page scrolls. */
+  @media (height < 560px) {
+    .whole,
+    .compare {
+      overflow: auto;
+    }
+
+    .split {
+      min-block-size: 440px;
+    }
+
+    .compare > .objects {
+      flex: none;
+      block-size: 320px;
+    }
+  }
+}

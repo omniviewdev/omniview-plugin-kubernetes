@@ -31,7 +31,7 @@ vi.mock('../../../pod/data/usePod', () => ({ usePod: vi.fn() }));
 
 type Changed = (value: string, change: { readonly history: boolean }) => void;
 
-function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation }: kit.CodeEditorProps) {
+function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema, autoFocus, presentation, ...rest }: kit.CodeEditorProps & { readonly undoRestarts?: boolean }) {
   const model = useRef<{ uri: string; value: string; undo?: string }>({ uri, value });
   const input = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => { if (autoFocus) input.current?.focus(); }, [autoFocus]);
@@ -51,6 +51,8 @@ function SourceSurface({ uri, accessibleLabel, value, onChange, readOnly, schema
         aria-label={accessibleLabel}
         value={value}
         readOnly={readOnly}
+        data-ov-editor-input=""
+        data-undo-restarts={rest.undoRestarts}
         data-document={uri}
         data-schema={schema?.$id}
         data-folded={fold && lines?.slice(fold.startLineNumber, fold.endLineNumber).join('\n')}
@@ -92,12 +94,12 @@ vi.mock('@omniviewdev/kit', async (importOriginal) => ({
   get CodeEditor() {
     return kitSupport.editors ? kitSupport.presentation ? PresentingSourceSurface : SourceSurface : undefined;
   },
-  DiffEditor: ({ accessibleLabel, original, modified, onChange }: {
-    accessibleLabel: string; original: string; modified: string; onChange?: (value: string) => void;
+  DiffEditor: ({ uri, accessibleLabel, original, modified, onChange }: {
+    uri: string; accessibleLabel: string; original: string; modified: string; onChange?: (value: string) => void;
   }) => (
     <>
       <pre aria-label="Original YAML">{original}</pre>
-      <textarea aria-label={accessibleLabel} value={modified} readOnly={onChange === undefined} onChange={(event) => onChange?.(event.currentTarget.value)} />
+      <textarea aria-label={accessibleLabel} data-document={uri} value={modified} readOnly={onChange === undefined} onChange={(event) => onChange?.(event.currentTarget.value)} />
     </>
   ),
   EditorWorkspace: ({ views, onViewChange, children, actions }: {
@@ -144,7 +146,7 @@ function setConnections(...listed: readonly { id: string; name: string }[]) {
 function present(host: runtime.HostRecord, overrides: Partial<data.PodView> = {}) {
   vi.mocked(data.usePod).mockReturnValue({
     state: { kind: 'loaded' }, failure: undefined, pod: podDetail(host), record: host, readableRecord: host, currentRecord: host, currentTarget: target,
-    deleted: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
+    deleted: false, unfollowed: false, live: true, refreshing: false, connect: settle, retry: settle, refresh: settle,
     ...overrides,
   });
 }
@@ -440,11 +442,11 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   const saved = source().value;
   expect(saved).toContain('apiVersion: v1\nkind: Pod\n');
   fireEvent.change(source(), { target: { value: saved.replace('cart-api', 'other-name') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   expect(screen.getByRole('img', { name: /local draft.*check failed/i })).toHaveAccessibleDescription(/keep the pod identity/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/check failed.*keep the pod identity/i);
   fireEvent.change(source(), { target: { value: saved.replace('busybox:1', 'busybox:2') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   expect(screen.getByRole('img', { name: /local draft.*local checks passed/i })).toHaveAccessibleDescription(/nothing was sent/i);
   expect(screen.getByRole('status', { name: 'Pod editor feedback' })).toHaveTextContent(/local checks passed/i);
   expect(hostSupport.runAction).not.toHaveBeenCalled();
@@ -463,7 +465,12 @@ it('opens YAML only inside Editor; checking and editing the normal diff stay loc
   expect(source().value).toContain('busybox:3');
 });
 
-const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+/** A Pod that the person may `get` and not `list`: read by its name, with no witness, and not followed. */
+const unfollowed = (refresh: () => Promise<void> = settle) => {
+  vi.mocked(runtime.extensionRootOf).mockReturnValue(undefined);
+  present(initial, { unfollowed: true, live: false, refresh });
+};
 const editImage = (image = 'busybox:2') => fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', image) } });
 const feedback = () => screen.getByRole('status', { name: 'Pod editor feedback' });
 const sent = () => hostSupport.runAction.mock.calls.map(([options]: [runtime.RunActionOptions]) => options.request);
@@ -492,8 +499,9 @@ it('saves the whole edited object to the record on screen, at the revision it wa
 it.each<[string, runtime.ActionOutcome, RegExp]>([
   ['a refusal', { status: 'denied' }, /not approved/i],
   ['a cancellation', { status: 'cancelled' }, /save cancelled/i],
-  ['a conflict', { status: 'error', code: 'CONFLICT', message: 'The resource changed.' }, /the pod changed since it was read/i],
+  ['a conflict', { status: 'error', code: 'CONFLICT', message: 'The resource changed.' }, /Changed by someone else\. Not saved\./i],
   ['the host refusing the change', { status: 'error', code: 'INVALID_REQUEST', message: 'The edit changes a field the server owns: /metadata/uid.' }, /the server owns: \/metadata\/uid/i],
+  ['a class of a refusal whose sentence says that nobody knows', { status: 'error', code: 'RESOURCE_LIMIT', message: 'It is not known whether this was done. Check before you try again.' }, /save not confirmed/i],
 ])('keeps the draft after %s and says so', async (_name, outcome, said) => {
   vi.mocked(runtime.runAction).mockResolvedValue(outcome);
   await mountEditor(<Page />);
@@ -502,6 +510,16 @@ it.each<[string, runtime.ActionOutcome, RegExp]>([
   expect(feedback()).toHaveTextContent(said);
   expect(source().value).toContain('busybox:2');
   expect(source()).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
+});
+
+it('says the person may not update this when nobody was asked because permission was refused', async () => {
+  vi.mocked(runtime.runAction).mockResolvedValue({ status: 'denied', code: 'FORBIDDEN' } as unknown as runtime.ActionOutcome);
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(feedback()).toHaveTextContent('You may not update this');
+  expect(feedback()).not.toHaveTextContent(/approved|declined/iu);
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
 
@@ -590,7 +608,7 @@ it.each<[string, (text: string) => string, RegExp]>([
 it('prints why a local check failed, until the text is edited', async () => {
   await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: `${source().value}  broken: [` } });
-  fireEvent.click(screen.getByRole('button', { name: 'Check changes' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   expect(printed('Check failed')).toHaveTextContent(/invalid yaml at line \d+/i);
   expect(printed('Check failed')).toBeVisible();
   editImage();
@@ -607,8 +625,15 @@ it('says a host without the run lane is too old, and keeps the draft', async () 
   expect(hostSupport.runAction).not.toHaveBeenCalled();
 });
 
-/** The outcome as a person reads it: the footer's own text, not the live region and not a tip. */
-const printed = (label: string) => screen.getByText(label, { selector: 'strong' }).parentElement;
+/** The outcome as a person reads it: the notice's own text, not the live region and not a tip. */
+const printed = (label: string) => {
+  // A refusal is the reason alone, with no title: then the line that says it is found by those words.
+  const line = (screen.queryByText(label, { selector: 'strong' })?.parentElement ?? screen.getByText(label, { selector: '[data-ov-part="message"]' }))!;
+  // The whole text of a long one is behind More.
+  const more = within(line.closest<HTMLElement>('[data-ov-part="notice"]')!).queryByRole('button', { name: 'More' });
+  if (more?.getAttribute('aria-expanded') === 'false') fireEvent.click(more);
+  return line;
+};
 
 /** `record`, with members the person did not edit changed as a cluster changes them. */
 function statused(resourceVersion: string, phase: string, image = 'busybox:1'): runtime.HostRecord {
@@ -634,7 +659,8 @@ it.each<[string, () => void, string, string]>([
   ['a rejected call', () => hostSupport.runAction.mockRejectedValue(new Error('private transport text')), 'Save not confirmed', NOT_CONFIRMED],
   ['an outcome of an unknown status', () => hostSupport.runAction.mockResolvedValue({ status: 'later' }), 'Save not confirmed', NOT_CONFIRMED],
   ['no outcome at all', () => hostSupport.runAction.mockResolvedValue(null), 'Save not confirmed', NOT_CONFIRMED],
-  ['an invalid request', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'INVALID_REQUEST', message: 'The edit is not valid.' }), 'Save failed', 'The edit is not valid.'],
+  ['an invalid request', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'INVALID_REQUEST', message: 'The edit is not valid.' }), 'The edit is not valid.', 'The edit is not valid.'],
+  ['nobody to ask', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'CONFIRMATION_UNAVAILABLE', message: 'The question could not be shown.' }), 'The question could not be shown.', 'The question could not be shown.'],
   ['an unsupported host', () => hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'UNSUPPORTED', message: 'This confirmation window cannot show what an apply changes.' }),
     'Saving is not available here', 'This confirmation window cannot show what an apply changes.'],
 ])('prints what came of %s, keeps the draft and can save again', async (_name, answer, label, detail) => {
@@ -673,7 +699,7 @@ it('lets a person cancel a save the host never answers, and does not count a lat
   await mountEditor(<Page />);
   editImage();
   save();
-  expect(printed('Saving')).toBeVisible();
+  expect(command('Save')).toHaveAttribute('aria-busy', 'true');
   expect(call.signal()?.aborted).toBe(false);
   fireEvent.click(screen.getByRole('button', { name: 'Cancel save' }));
   expect(call.signal()?.aborted).toBe(true);
@@ -845,9 +871,10 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
   present(record('remote:2', '18'));
   page.rerender(<Page />);
   save();
-  expect(printed('Changed underneath')).toHaveTextContent(/Compare with latest.*Keep my value/);
+  expect(printed('Changed underneath')).toHaveTextContent(/Open Changes.*Keep my value/);
   keepMine('/spec/containers');
   expect(sent()).toEqual([]);
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
   expect(source().value).toBe(typed);
   fireEvent.change(source(), { target: { value: `# mine\n${typed}` } });
   await act(async () => { save(); });
@@ -859,6 +886,18 @@ it('saves a kept value over the one it was shown, and leaves the typed text alon
     },
     expectedRevision: '18',
   }));
+});
+
+it('opens the comparison with the latest when a person keeps their value, so that the other one is seen', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  const typed = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  save();
+  keepMine('/spec/containers');
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveValue(typed);
 });
 
 it('asks again when a kept field changes once more', async () => {
@@ -909,7 +948,7 @@ it('keeps the comments and layout a person typed, through a save over a newer ob
   await act(async () => { save(); });
   expect(source().value).toBe(typed);
   await act(async () => { save(); });
-  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/waiting for the stored object/i);
   expect(source().value).toBe(typed);
 });
 
@@ -942,7 +981,7 @@ it('takes a neighbouring number for a change, however large', async () => {
   fireEvent.change(source(), { target: { value: source().value.replace('priority: 9007199254740993', 'priority: 9007199254740992.0') } });
   await act(async () => { save(); });
   expect(sent()).toHaveLength(1);
-  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/waiting for the stored object/i);
   expect(source()).toHaveAttribute('readonly');
 });
 
@@ -962,13 +1001,13 @@ it('shows what was sent, read-only, until the stored object arrives in a fresh e
   const page = await mountEditor(<Page />);
   editImage();
   await act(async () => { save(); });
-  expect(printed('Saved')).toHaveTextContent('Waiting for the stored object.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/waiting for the stored object/i);
   expect(source().value).toContain('busybox:2');
   expect(source()).toHaveAttribute('readonly');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
   present(record('busybox:2', '18'));
   page.rerender(<Page />);
-  expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/the pod was saved/i);
   expect(source().value).toContain('resourceVersion: "18"');
   expect(source()).not.toHaveAttribute('readonly');
   await undo();
@@ -993,9 +1032,129 @@ it('does not wait for a new object after a write that changes nothing', async ()
   fireEvent.change(source(), { target: { value: source().value.replace('priority: 1', 'priority: 1.0') } });
   await act(async () => { save(); });
   expect(sent()).toHaveLength(1);
-  expect(printed('Saved')).toHaveTextContent('The Pod was saved.');
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveAccessibleDescription(/the pod was saved/i);
   expect(source().value).toMatch(/priority: 1$/m);
   expect(source()).not.toHaveAttribute('readonly');
+});
+
+const command = (name: string) => screen.getByRole('button', { name });
+const off = (name: string) => command(name).getAttribute('aria-disabled') === 'true';
+
+it('has Check, Changes, Discard and Save as labelled commands of the editor before there is a draft, and saves with Control and S', async () => {
+  await mountEditor(<Page />);
+  for (const name of ['Check', 'Changes', 'Discard', 'Save']) {
+    expect(command(name)).toHaveTextContent(name);
+    expect(off(name)).toBe(true);
+  }
+  editImage();
+  expect(['Check', 'Changes', 'Discard', 'Save'].map(off)).toEqual([false, false, false, false]);
+  expect(command('Save')).toHaveAttribute('data-ov-tip-shortcut', 'Ctrl+S');
+  await act(async () => { fireEvent.keyDown(source(), { key: 's', ctrlKey: true }); });
+  expect(sent()).toHaveLength(1);
+});
+
+it('goes back to the document the person was in once a save from Changes is stored', async () => {
+  const call = unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  fireEvent.click(command('Changes'));
+  screen.getByRole('textbox', { name: 'Pod YAML diff · cart-api' }).focus();
+  save();
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  expect(screen.queryByRole('textbox', { name: 'Pod YAML diff · cart-api' })).not.toBeInTheDocument();
+  expect(source()).toBeVisible();
+  expect(source()).toHaveFocus();
+});
+
+it('shows what changed in the review, from the command, and goes back with it', async () => {
+  await mountEditor(<Page />);
+  editImage();
+  fireEvent.click(command('Changes'));
+  expect(screen.getByRole('textbox', { name: 'Pod YAML diff · cart-api' })).toBeVisible();
+  fireEvent.click(command('Changes'));
+  expect(screen.queryByRole('textbox', { name: 'Pod YAML diff · cart-api' })).not.toBeInTheDocument();
+});
+
+it.each([
+  ['the stored object arrives after the host answered', false],
+  ['the stored object arrives before the host answers', true],
+])('stays in its one document through a save when %s, and Undo does not go back past it', async (_name, early) => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  const opened = source().dataset.document;
+  editImage();
+  save();
+  const stored = () => { present(record('busybox:2', '18')); page.rerender(<Page />); };
+  if (early) stored();
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  if (!early) stored();
+  expect(source().dataset.document).toBe(opened);
+  expect(source().value).toContain('resourceVersion: "18"');
+  await undo();
+  expect(source().value).toContain('resourceVersion: "18"');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('stays in its one document through a discard, and Undo does not bring the draft back', async () => {
+  await mountEditor(<Page />);
+  const opened = source().dataset.document;
+  editImage();
+  fireEvent.click(command('Discard'));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard draft' })).getByRole('button', { name: 'Discard' }));
+  expect(source().dataset.document).toBe(opened);
+  expect(source().value).toContain('busybox:1');
+  await undo();
+  expect(source().value).toContain('busybox:1');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('has the editor begin undo at what is stored, while there is no draft', async () => {
+  const call = unansweredSave();
+  const page = await mountEditor(<Page />);
+  expect(source()).toHaveAttribute('data-undo-restarts', 'true');
+  editImage();
+  expect(source()).toHaveAttribute('data-undo-restarts', 'false');
+  save();
+  expect(source()).toHaveAttribute('data-undo-restarts', 'false');
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  present(record('busybox:2', '18'));
+  page.rerender(<Page />);
+  expect(source()).toHaveAttribute('data-undo-restarts', 'true');
+});
+
+it('gives the focus back to the editor after a save is cancelled', async () => {
+  unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  const cancel = command('Cancel save');
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(source()).toHaveFocus();
+});
+
+it('says a refused save in one short line, with the whole text behind More', async () => {
+  hostSupport.runAction.mockResolvedValue({ status: 'denied' });
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  const line = screen.getByText('Not approved', { selector: 'strong' }).parentElement;
+  expect(line).toHaveTextContent('Declined or not allowed. Nothing was saved.');
+  expect(line).not.toHaveTextContent('wait 30 seconds');
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  expect(line).toHaveTextContent('After a decline, wait 30 seconds before saving again.');
+});
+
+it('says a save in its command and its state, with no sentence on the page', async () => {
+  const call = unansweredSave();
+  await mountEditor(<Page />);
+  editImage();
+  save();
+  expect(command('Save')).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText(/waiting for omniview/i, { ignore: '[hidden], [role="status"]' })).not.toBeInTheDocument();
+  await act(async () => { call.resolve({ status: 'ok', value: { kind: 'null' } }); });
+  expect(screen.getByRole('img', { name: /saved/i })).toHaveTextContent('Saved');
+  expect(screen.queryByText(/waiting for the stored object/i, { ignore: '[hidden], [role="status"]' })).not.toBeInTheDocument();
 });
 
 it('does not let Undo resurrect a previous live revision or replaced Pod', async () => {
@@ -1045,29 +1204,29 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   present(record('remote:2', '18'));
   page.rerender(<Page />);
   expect(source().value).toContain('local:2');
-  fireEvent.click(screen.getByRole('button', { name: 'Compare with latest' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
-  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveAttribute('readonly');
-  const comparison = screen.getByRole('img', { name: /local draft.*read-only comparison/i });
-  expect(within(comparison).getByText('Read-only')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).not.toHaveAttribute('readonly');
   expect(screen.getByRole('img', { name: 'Local draft · Live Pod changed' })).toHaveTextContent(/^Draft$/);
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  // However Review is opened, a draft of an older revision is compared with the latest.
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).not.toHaveAttribute('readonly');
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   present(record('replaced:1', '19', 'pod-2'));
   page.rerender(<Page />);
-  const expired = within(screen.getByRole('dialog', { name: 'Reset editor' }));
-  fireEvent.click(expired.getByRole('button', { name: 'Reset' }));
-  expect(expired.getByText('The saved Pod changed. Nothing was reset.')).toBeVisible();
+  const expired = within(screen.getByRole('dialog', { name: 'Discard draft' }));
+  fireEvent.click(expired.getByRole('button', { name: 'Discard' }));
+  expect(expired.getByText('The saved Pod changed. Nothing was discarded.')).toBeVisible();
   fireEvent.click(expired.getByRole('button', { name: 'Cancel' }));
-  expect(screen.queryByRole('button', { name: 'Compare with latest' })).not.toBeInTheDocument();
+  expect(command('Changes')).not.toHaveAttribute('data-ov-tip');
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
   expect(screen.getByRole('img', { name: /local draft.*pod replaced/i })).toHaveAccessibleDescription(/previous pod/i);
   expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' }).value).toContain('local:2');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Reset editor' })).getByRole('button', { name: 'Reset' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard draft' })).getByRole('button', { name: 'Discard' }));
   expect(source().value).toContain('replaced:1');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
 });
@@ -1079,7 +1238,7 @@ it('does not reveal a clean Pod manifest replayed after a 403', async () => {
 
   present(initial, { failure: { kind: 'denied' }, readableRecord: undefined, currentRecord: undefined });
   page.rerender(<Page />);
-  expect(screen.getByText('Access to the Pod is denied')).toBeVisible();
+  expect(screen.getByText('No access')).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
   setConnections(fallbackConnection);
@@ -1105,8 +1264,8 @@ it('does not reveal a clean Pod manifest replayed after a 403', async () => {
 });
 
 it.each([
-  ['a 401', 'needs-sign-in', 'Sign in to open the Pod editor'],
-  ['a 403', 'denied', 'Access to the Pod is denied'],
+  ['a 401', 'needs-sign-in', 'Sign-in needed'],
+  ['a 403', 'denied', 'No access'],
 ] as const)('keeps the draft private after %s until a readable Pod returns', async (_label, kind, title) => {
   const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
@@ -1175,13 +1334,13 @@ it.each([
 ] as const)('does not reset a draft when its saved witness is %s before React hears', async (_event, witness) => {
   await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
-  expect(dialog.queryByText(/nothing was reset/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Discard draft' }));
+  expect(dialog.queryByText(/nothing was discarded/i)).not.toBeInTheDocument();
 
   vi.mocked(runtime.extensionRootOf).mockReturnValue(witness);
-  fireEvent.click(dialog.getByRole('button', { name: 'Reset' }));
-  expect(dialog.getByText('The saved Pod changed. Nothing was reset.')).toBeVisible();
+  fireEvent.click(dialog.getByRole('button', { name: 'Discard' }));
+  expect(dialog.getByText('The saved Pod changed. Nothing was discarded.')).toBeVisible();
   expect(source().value).toContain('local:2');
   expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Unsaved');
 });
@@ -1454,7 +1613,7 @@ it('neither starts nor checks a draft from the retained rows of a following view
   following(host, { readable: false });
   page.rerender(<Page location={location} />);
   expect(yaml.value).toContain('track: local');
-  const check = screen.getByRole('button', { name: 'Check changes' });
+  const check = screen.getByRole('button', { name: 'Check' });
   expect(check).toHaveAttribute('aria-disabled', 'true');
   expect(screen.getByRole('img', { name: 'Local draft · Live source unavailable' })).toBeVisible();
 });
@@ -1503,12 +1662,179 @@ it('does not reset a batch draft against a revision newer than the confirmation'
   const mounted = await mountEditor(<Page location={location} />);
   const yaml = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'CronJob YAML · cart-api' });
   fireEvent.change(yaml, { target: { value: yaml.value.replace('track: saved', 'track: local') } });
-  fireEvent.click(screen.getByRole('button', { name: 'Reset from saved resource…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   following(workload('k8s:batch/cronjobs', '18', 'latest'));
   mounted.rerender(<Page location={location} />);
-  const dialog = within(screen.getByRole('dialog', { name: 'Reset editor' }));
-  fireEvent.click(dialog.getByRole('button', { name: 'Reset' }));
-  expect(dialog.getByText('The saved CronJob changed. Nothing was reset.')).toBeVisible();
+  const dialog = within(screen.getByRole('dialog', { name: 'Discard draft' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Discard' }));
+  expect(dialog.getByText('The saved CronJob changed. Nothing was discarded.')).toBeVisible();
   expect(yaml.value).toContain('track: local');
   expect(yaml.value).toContain('resourceVersion: "17"');
+});
+
+it('reads the object again after a Save where the page does not follow it: nothing else brings the stored object', async () => {
+  const reread = vi.fn(async () => undefined);
+  unfollowed(reread);
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(sent()).toHaveLength(1);
+  expect(reread).toHaveBeenCalledOnce();
+});
+
+it('does not read again after a Save that was refused', async () => {
+  const reread = vi.fn(async () => undefined);
+  unfollowed(reread);
+  hostSupport.runAction.mockResolvedValue({ status: 'denied' });
+  await mountEditor(<Page />);
+  editImage();
+  await act(async () => { save(); });
+  expect(reread).not.toHaveBeenCalled();
+});
+
+it('resets a draft of an object that is not followed from what was read', async () => {
+  unfollowed();
+  await mountEditor(<Page />);
+  editImage();
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Discard draft' })).getByRole('button', { name: 'Discard' }));
+  await settleEditorMount();
+  expect(source().value).toContain('busybox:1');
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+});
+
+it('does not call the source live where the page follows nothing', async () => {
+  unfollowed();
+  await mountEditor(<Page />);
+  expect(screen.queryByText(/live/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('img', { name: /live/i })).not.toBeInTheDocument();
+  expect(screen.getByRole('img', { name: 'Last read source' })).toBeInTheDocument();
+});
+
+/** The YAML of Review, whichever it is compared with. */
+const typedReview = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /(Pod YAML diff|Latest Pod YAML comparison) · cart-api/ });
+const openReview = () => { fireEvent.click(screen.getByRole('button', { name: 'Review changes' })); };
+/** One more letter after the image, as a person types it. */
+const type = (letter: string) => {
+  fireEvent.change(typedReview(), { target: { value: typedReview().value.replace(/(image: local:\d*)/, `$1${letter}`) } });
+};
+
+it.each<[string, () => Promise<void> | void]>([
+  ['from the views', openReview],
+  ['by Changes after the object had changed', () => { present(record('remote:2', '18')); compare(); }],
+  ['by Compare after a save the cluster refused, before the change has arrived', async () => {
+    hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'CONFLICT', message: 'The resource changed.' });
+    await act(async () => { save(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+  }],
+])('loses no letter typed in Review opened %s, as the object goes on changing', async (_name, opens) => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  await opens();
+  page.rerender(<Page />);
+  const document = typedReview().getAttribute('data-document')!;
+  type('3');
+
+  for (const [image, version, letter] of [['remote:4', '19', '4'], ['remote:5', '20', '5']]) {
+    present(record(image, version));
+    page.rerender(<Page />);
+    // The same document, and still typed in: a new one would open at its top and take no letter. It is compared with the new version.
+    expect(typedReview()).toHaveAttribute('data-document', document);
+    expect(typedReview()).not.toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Original YAML')).toHaveTextContent(image);
+    type(letter);
+  }
+
+  expect(typedReview().value).toContain('image: local:2345');
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(source().value).toContain('image: local:2345');
+});
+
+it('saves a draft that took the latest resourceVersion over in Review', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  openReview();
+  fireEvent.change(typedReview(), { target: { value: typedReview().value.replace("resourceVersion: \"17\"", "resourceVersion: \"18\"") } });
+  expect(typedReview().value).toContain('resourceVersion: "18"');
+  save();
+  expect(printed('Changed underneath')).toHaveTextContent('/spec/containers');
+});
+
+// Over a newer object, what the draft holds of the cluster's own members is not carried onto it: it neither stops the save nor goes back to the cluster.
+it('saves the person’s change over a newer object with the cluster’s own members as the cluster has them', async () => {
+  const page = await mountEditor(<Page />);
+  present(statused('17', 'Pending'));
+  page.rerender(<Page />);
+  editImage('local:2');
+  fireEvent.change(source(), { target: { value: source().value.replace('resourceVersion: "17"', 'resourceVersion: "5"').replace('phase: Pending', 'phase: Mine') } });
+  present(statused('18', 'Running'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()[0].input).toStrictEqual(runtime.jsonToValue({
+    object: {
+      apiVersion: 'v1', kind: 'Pod',
+      metadata: { name: 'cart-api', namespace: 'checkout', uid: 'pod-1', resourceVersion: '18' },
+      spec: { containers: [{ name: 'app', image: 'local:2' }] },
+      status: { phase: 'Running' },
+    },
+    expectedRevision: '18',
+  }));
+});
+
+it('sends nothing over a newer object where the draft changes only what the cluster owns, and says whose it is', async () => {
+  const page = await mountEditor(<Page />);
+  fireEvent.change(source(), { target: { value: source().value.replace('resourceVersion: "17"', 'resourceVersion: "5"') } });
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  await act(async () => { save(); });
+  expect(sent()).toEqual([]);
+  expect(printed('Not saved')).toHaveTextContent('The cluster owns /metadata/resourceVersion.');
+});
+
+it('keeps a draft typed in Review where it is when the read is on its way again underneath', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  openReview();
+  const document = typedReview().getAttribute('data-document')!;
+
+  present(initial, { currentRecord: undefined, currentTarget: undefined, live: false });
+  page.rerender(<Page />);
+
+  expect(typedReview()).toHaveAttribute('data-document', document);
+  expect(typedReview()).not.toHaveAttribute('readonly');
+  type('3');
+  expect(typedReview().value).toContain('image: local:23');
+});
+
+const reviewed = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
+const compare = () => fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
+
+it('keeps the comparison in one document while the object goes on changing, so that it stays where it was scrolled to', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  compare();
+  const comparison = () => screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' });
+  const opened = comparison().getAttribute('data-document')!;
+  present(record('remote:3', '19'));
+  page.rerender(<Page />);
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:3');
+  expect(comparison()).toHaveAttribute('data-document', opened);
+});
+
+// The comparison does not say which change was an Undo. An older text of the object, its resourceVersion with it, is not one that a person types.
+it('does not take an older text of the object that Undo gives back in Review for a draft', async () => {
+  const page = await mountEditor(<Page />);
+  const older = source().value;
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
+
+  await act(async () => { fireEvent.change(reviewed(), { target: { value: older } }); });
+
+  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
+  expect(reviewed().value).toContain('remote:2');
 });

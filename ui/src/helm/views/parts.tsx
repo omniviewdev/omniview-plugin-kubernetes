@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
 import { podTail } from './objects';
 import styles from './views.module.css';
-import { age, hookFace, interval, local, statusProps, when, type Face } from './words';
+import { age, clock, hookFace, interval, statusProps, utc, when, type Face } from './words';
 
 /** The way out of a missing permission: text to send to whoever can grant it. */
 export function CopyRequest({ text, copy }: { readonly text: string; readonly copy: ReleaseAct['copy'] }) {
@@ -26,15 +26,17 @@ export function PodName({ pod: { ref: { name } }, to }: { readonly pod: Member; 
 }
 /** How old something is, with the full time in the tip. */
 export const Age = ({ at, now }: { readonly at: string; readonly now: string }) =>
-  <time dateTime={at} {...tip(`${when(at, now)} · ${local(at)}`)}>{age(at, now)}</time>;
-export const When = ({ at, now }: { readonly at: string; readonly now: string }) => <time dateTime={at} {...tip(local(at))}>{when(at, now)}</time>;
+  <time dateTime={at} {...tip(`${when(at, now)} · ${utc(at)}`)}>{age(at, now)}</time>;
+export const When = ({ at, now }: { readonly at: string; readonly now: string }) => <time dateTime={at} {...tip(utc(at))}>{when(at, now)}</time>;
+/** `14:08:05`, with the same in UTC in the tip. */
+export const Clock = ({ at }: { readonly at: string }) => <time dateTime={at} {...tip(utc(at))}>{clock(at, true)}</time>;
 export function HookDetails({ member: { hook }, now }: { readonly member: HookMember; readonly now: string }) {
   return <KeyValue rows={[
     { label: 'Result', value: <Word face={hookFace(hook.status)} /> },
     ...(hook.reason ? [{ label: 'Reason', value: hook.reason }] : []), ...(hook.message ? [{ label: 'Last message', value: hook.message }] : []),
     ...(hook.exitCode === undefined ? [] : [{ label: 'Exit code', value: `${hook.exitCode}` }]),
     ...(hook.attempts === undefined ? [] : [{ label: 'Attempts', value: `${hook.attempts}` }]),
-    ...(hook.from ? [{ label: hook.to ? 'Ran' : 'Started', value: hook.to ? <span {...tip(`${local(hook.from)} to ${local(hook.to)}`)}>{interval(hook.from, hook.to, now)}</span> : <When at={hook.from} now={now} /> }] : []),
+    ...(hook.from ? [{ label: hook.to ? 'Ran' : 'Started', value: hook.to ? <span {...tip(`${utc(hook.from)} to ${utc(hook.to)}`)}>{interval(hook.from, hook.to, now)}</span> : <When at={hook.from} now={now} /> }] : []),
     ...(hook.logs.state === 'known' || hook.logs.state === 'stale' ? [{ label: 'Logs', value: hook.logs.value }] : hook.logs.state === 'denied' ? [{ label: 'Logs', value: `Needs ${hook.logs.needs}` }] : []),
     { label: 'Event', value: [hook.events, hook.weight !== 0 && `weight ${hook.weight}`].filter(Boolean).join(' · ') },
     ...(hook.deletePolicy ? [{ label: 'Delete policy', value: hook.deletePolicy }] : []),

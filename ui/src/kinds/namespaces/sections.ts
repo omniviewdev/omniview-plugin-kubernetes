@@ -1,24 +1,20 @@
 import type { Cell } from '@omniviewdev/kit';
 import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
 
-import type { Resolve } from '../definition';
-import type { ObjectRef } from '../detail/overview';
 import { columnsOf, type CellRow, type ColumnShape } from '../detail/table';
 import { bytesText } from '../fields';
 import { quantityOf } from '../quantity';
 
-import type { FailingWorkload, KindCount, LimitRange, NamespaceLimits, NamespaceSummary, PartState, Quota, QuotaResource } from './summary';
-import type { LimitsRead, SummaryRead, SummaryStanding } from './useNamespaceSummary';
+import type { KindCount, LimitRange, NamespaceLimits, PartState, Quota, QuotaResource } from './summary';
+import type { LimitsRead, SummaryRead } from './useNamespaceSummary';
 
-// What the page of a Namespace says of what it holds, as typed sections of its Overview (`../detail/overview.ts`): the contents by kind, the workloads that need a look, each quota with what is used of it, and the limit ranges. Pure: the page's hook gives it what the
+// What the page of a Namespace says of what it holds, as typed sections of its Overview (`../detail/overview.ts`): the contents by kind, each quota with what is used of it, and the limit ranges. What needs attention there is `../../attention/`'s. Pure: the page's hook gives it what the
 // backend answered (`./summary.ts`) and the one generic view draws what it returns. Nothing is derived here from other objects; the figures are the backend's, and a part the user may not read, or that could not be read, says so in its own words and is never a zero.
 
 /** After the Details card (10), in the main column. */
 const CONTENTS = 15;
-const ATTENTION = 16;
 const QUOTAS = 17;
 const LIMITS = 18;
-const FRESHNESS = 19;
 
 const say = (id: string, title: string, detail: string, meta?: Cell): DetailListRow => ({ id, title: { kind: 'text', text: title }, detail, ...(meta === undefined ? {} : { meta }) });
 
@@ -35,11 +31,7 @@ export function pluralOf(kind: string): string {
 
 export type NamespaceSectionsInput = {
   readonly read: SummaryRead;
-  /** The Namespace's name: where the workloads are. */
-  readonly namespace: string;
   readonly retry: () => void;
-  /** Where an object's page is, for the link of a workload that needs a look. */
-  readonly resolve?: Resolve | undefined;
 };
 
 /** One placeholder says what has not been read, so that the page does not move when it is. */
@@ -48,10 +40,10 @@ function placeholder(row: DetailListRow, action?: DetailListSection['action']): 
 }
 
 /** The sections of the Overview for what the read says, in the order the design gives them. */
-export function namespaceSections({ read, namespace, retry, resolve }: NamespaceSectionsInput): readonly DetailSection[] {
+export function namespaceSections({ read, retry }: NamespaceSectionsInput): readonly DetailSection[] {
   switch (read.kind) {
     case 'loading':
-      return [placeholder(say('loading', 'Reading what this Namespace holds', 'Counting its objects and looking at its workloads and quotas.'))];
+      return [placeholder(say('loading', 'Reading what this Namespace holds', 'Counting its objects and looking at its quotas.'))];
     case 'denied':
       return [placeholder(say('denied', "Can't read what this Namespace holds", 'You are not allowed to read it.'))];
     case 'failed':
@@ -63,9 +55,7 @@ export function namespaceSections({ read, namespace, retry, resolve }: Namespace
   const { summary, standing, limits } = read;
   const sections: ReadonlyArray<DetailSection | undefined> = [
     contentsSection(summary.counts, standing.exhaustive),
-    attentionSection(summary, namespace, standing.exhaustive, resolve),
     ...limitsSections(limits, retry),
-    freshnessSection(standing),
   ];
   return sections.filter((section): section is DetailSection => section !== undefined);
 }
@@ -83,24 +73,6 @@ function limitsSections(limits: LimitsRead, retry: () => void): readonly DetailS
     case 'ready':
       return [...quotaSections(limits.limits.quotas), limitRangeSection(limits.limits.limitRanges)].filter((section): section is DetailSection => section !== undefined);
   }
-}
-
-/**
- * What of the answer is kept current and what is not, as a mark of its own: the counts and the workloads follow the objects of the Namespace when the host watches the kinds it counts, and are the cluster's word as of the last read when it does
- * not; the quotas and the limit ranges are never followed, so they are what the cluster said when the page opened or when a person last asked again. It says so and keeps no timer: a moment is an instant the page keeps current by its own clock.
- */
-function freshnessSection({ following, asOf }: SummaryStanding): DetailListSection {
-  const when: Cell | undefined = asOf === undefined ? undefined : { kind: 'age', at: asOf };
-  return {
-    kind: 'list',
-    id: 'freshness',
-    title: 'Last read',
-    priority: FRESHNESS,
-    rows: [
-      say('followed', 'Counts and workloads', following ? 'Kept current as objects in this Namespace change.' : 'Not kept current: this is what the cluster said at the last read. Refresh to read again.', when),
-      say('read', 'Quotas and limit ranges', 'Read when this page opened. Refresh to read them again.'),
-    ],
-  };
 }
 
 // --- the contents -----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -130,49 +102,6 @@ function contentsSection(counts: readonly KindCount[], exhaustive: boolean): Det
 
   const rows: readonly DetailKvRow[] = shown.map((entry) => ({ id: entry.type, label: pluralOf(entry.kind), cell: { kind: 'text', text: countText(entry, exhaustive) } }));
   return { kind: 'kv', id: 'contents', title: 'Contents', priority: CONTENTS, columns: 3, labelWidth: 160, rows };
-}
-
-// --- the workloads that need a look -----------------------------------------------------------------------------------------------------------------------------------
-
-function failingRow(workload: FailingWorkload, namespace: string, resolve: Resolve | undefined): DetailListRow {
-  const ref: ObjectRef = { kind: workload.kind, name: workload.name, namespace };
-  const to = resolve?.(ref);
-  return {
-    id: `${workload.type}/${workload.name}`,
-    title: { kind: 'ref', text: `${workload.kind} ${workload.name}`, ...(to === undefined ? {} : { to }) },
-    detail: workload.message === '' ? workload.reason : `${workload.reason} \u00b7 ${workload.message}`,
-    meta: workload.severity === 'failing' ? { kind: 'status', label: 'Failing', role: 'error' } : { kind: 'status', label: 'Degraded', role: 'attention' },
-  };
-}
-
-const UNREAD: Readonly<Record<Exclude<PartState, 'ok'>, (namespace: string) => string>> = {
-  forbidden: (namespace) => `You may not list every kind of workload in ${namespace}, so one that is failing may not show here.`,
-  unavailable: () => 'A read of the cluster failed, so one that is failing may not show here.',
-};
-
-/** The workloads that cannot run or run short, from the backend's verdicts. It says what it did not read and is never an all-clear for a part it did not see. */
-function attentionSection(summary: NamespaceSummary, namespace: string, exhaustive: boolean, resolve: Resolve | undefined): DetailListSection | undefined {
-  const { workloads } = summary;
-  const rows = workloads.failing.map((workload) => failingRow(workload, namespace, resolve));
-  const named = rows.length;
-  if (workloads.omitted > 0) {
-    rows.push(say('omitted', `And ${grouped(workloads.omitted)} more`, 'Only the first are named.'));
-  }
-
-  if (workloads.state !== 'ok') {
-    rows.push(say('unread', 'Some workloads were not read', UNREAD[workloads.state](namespace)));
-  } else if (workloads.truncated) {
-    rows.push(say('truncated', 'More workloads than were read', 'A kind had more workloads than one read holds, so one that is failing may not show here.'));
-  }
-
-  const base = { kind: 'list', id: 'attention', title: 'Needs attention', priority: ATTENTION } as const;
-  if (rows.length === 0) {
-    // Whole, and nothing to say: a Namespace with no workload has nothing to say of them, and one with workloads says that they are as they should be. An all-clear is said only from a read that is whole: one that is not says nothing.
-    return workloads.evaluated === 0 || !exhaustive ? undefined : { ...base, count: 0, rows: [say('clear', 'Every workload is running as it should', `${grouped(workloads.evaluated)} ${workloads.evaluated === 1 ? 'workload' : 'workloads'} read in ${namespace}.`)] };
-  }
-
-  // The heading counts the ones named, and only for an answer that is whole: a count of what was read is not the count of what needs attention.
-  return { ...base, ...(exhaustive && workloads.state === 'ok' && !workloads.truncated ? { count: named } : {}), rows };
 }
 
 // --- the quotas -------------------------------------------------------------------------------------------------------------------------------------------------------

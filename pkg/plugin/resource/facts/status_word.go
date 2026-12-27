@@ -97,8 +97,7 @@ func cronJobStatus(object map[string]any, facts map[string]resource.FactValue) {
 	}
 }
 
-// A Job's terminal conditions win over deletion. A request to suspend is not
-// a suspension until the controller acknowledges it.
+// A request to suspend is not a suspension until the controller acknowledges it.
 func jobStatus(object map[string]any, facts map[string]resource.FactValue) {
 	_, hasSpec := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
@@ -106,8 +105,6 @@ func jobStatus(object map[string]any, facts map[string]resource.FactValue) {
 	if !hasSpec || status == nil {
 		return
 	}
-	metadata, _ := object["metadata"].(map[string]any)
-	_, deleting := metadata["deletionTimestamp"].(string)
 	var failed, suspended, failing, succeeding bool
 	for _, value := range conditions {
 		condition, _ := value.(map[string]any)
@@ -131,8 +128,6 @@ func jobStatus(object map[string]any, facts map[string]resource.FactValue) {
 	switch {
 	case failed:
 		putStatus(facts, "Failed")
-	case deleting:
-		putStatus(facts, "Terminating")
 	case suspended:
 		putStatus(facts, "Suspended")
 	case failing:

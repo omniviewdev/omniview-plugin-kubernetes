@@ -337,7 +337,9 @@ func (e *tiedExecutor) Stream(options remotecommand.StreamOptions) error {
 	return e.StreamWithContext(e.session, options)
 }
 
-// StreamWithContext streams under ctx, which has to be tied too: it is the session or one that derives from it.
+// StreamWithContext streams under ctx, which has to be tied too: it is the session or one that derives from it. A stream whose session is
+// over when it returns is told as ended with it, never as one that ended of itself: the end stops the input and closes the connections,
+// which the cluster can answer with a clean end before the executor notices the context.
 func (e *tiedExecutor) StreamWithContext(ctx context.Context, options remotecommand.StreamOptions) error {
 	if err := requireTied(ctx); err != nil {
 		return err
@@ -350,7 +352,10 @@ func (e *tiedExecutor) StreamWithContext(ctx context.Context, options remotecomm
 			options.TerminalSizeQueue = fencedSizes{TerminalSizeQueue: options.TerminalSizeQueue, session: ctx}
 		}
 	}
-	return e.Executor.StreamWithContext(ctx, options)
+	if err := e.Executor.StreamWithContext(ctx, options); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // NewFiniteExecExecutor opens at most one POST to the Pod exec subresource. It does not follow redirects or fall back to another protocol:
@@ -379,8 +384,8 @@ type FiniteExecExecutor struct {
 	used     atomic.Bool
 }
 
-// StreamWithContext streams under a tied context. On error it reports whether the request may have reached the server without a definite
-// refusal. The caller must still handle an explicit exit status or its own cancellation.
+// StreamWithContext streams under a tied context. It reports whether the command may have run: false only when the request did not reach
+// the server, or was refused there. The caller must still handle an explicit exit status or its own cancellation.
 func (e *FiniteExecExecutor) StreamWithContext(ctx context.Context, options remotecommand.StreamOptions) (bool, error) {
 	if err := requireTied(ctx); err != nil {
 		return false, err
@@ -401,7 +406,7 @@ func (e *FiniteExecExecutor) StreamWithContext(ctx context.Context, options remo
 	// Client-go can log the request URL at debug verbosity, including its command arguments.
 	err := e.executor.StreamWithContext(klog.NewContext(ctx, klog.Logger{}), options)
 	if err == nil {
-		return false, nil
+		return true, nil
 	}
 	if upgrade.requestErr != nil {
 		// client-go formats HTTP transport errors without wrapping them. Recover the original auth or transport failure.

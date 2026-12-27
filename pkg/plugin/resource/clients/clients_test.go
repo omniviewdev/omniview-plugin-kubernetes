@@ -385,6 +385,33 @@ func TestShutdownInformersStopsEveryNativeSource(t *testing.T) {
 	client.ShutdownInformers()
 }
 
+// A source that a new reader can still join always has a handler: client-go breaks its promise about initial adds otherwise.
+func TestClosingLeaseKeepsItsHandlerWhileTheSourceCanBeJoined(t *testing.T) {
+	client, started := nativeLeaseClient(t)
+	heard := make(chan struct{}, 1)
+	lease, err := client.AcquireInformer(t.Context(), "team-a", podsGVR, cache.ResourceEventHandlerFuncs{AddFunc: func(any) { heard <- struct{}{} }})
+	require.NoError(t, err)
+	w := receiveNativeWatch(t, started)
+	syncLease(t, lease)
+
+	// The lock keeps the source joinable while the lease closes.
+	client.informersMu.Lock()
+	closed := make(chan error, 1)
+	go func() { closed <- lease.Close() }()
+	time.Sleep(50 * time.Millisecond)
+	w.Add(&unstructured.Unstructured{Object: map[string]any{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "pod", "namespace": "team-a", "resourceVersion": "2"}}})
+	kept := false
+	select {
+	case <-heard:
+		kept = true
+	case <-time.After(2 * time.Second):
+	}
+	client.informersMu.Unlock()
+	require.NoError(t, <-closed)
+	require.True(t, kept, "the handler was removed while the source could still be joined")
+	waitNativeStop(t, w)
+}
+
 func TestInformerLeaseConcurrentRetirement(t *testing.T) {
 	client, started := nativeLeaseClient(t)
 	errors := make(chan error, 32)

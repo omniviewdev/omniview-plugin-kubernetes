@@ -1,0 +1,192 @@
+{
+ "apiVersion": "v1",
+ "kind": "Pod",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:24:37Z",
+  "generation": 1,
+  "name": "failed",
+  "namespace": "c6",
+  "resourceVersion": "1170",
+  "uid": "d573f0e8-5c10-4e52-b76a-27194d8d7b8a"
+ },
+ "spec": {
+  "containers": [
+   {
+    "command": [
+     "sh",
+     "-c",
+     "exit 3"
+    ],
+    "image": "busybox:1.36",
+    "imagePullPolicy": "IfNotPresent",
+    "name": "app",
+    "resources": {},
+    "terminationMessagePath": "/dev/termination-log",
+    "terminationMessagePolicy": "File",
+    "volumeMounts": [
+     {
+      "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+      "name": "kube-api-access-6ml5n",
+      "readOnly": true
+     }
+    ]
+   }
+  ],
+  "dnsPolicy": "ClusterFirst",
+  "enableServiceLinks": true,
+  "nodeName": "ksm-real-worker2",
+  "preemptionPolicy": "PreemptLowerPriority",
+  "priority": 0,
+  "restartPolicy": "Never",
+  "schedulerName": "default-scheduler",
+  "securityContext": {},
+  "serviceAccount": "default",
+  "serviceAccountName": "default",
+  "terminationGracePeriodSeconds": 30,
+  "tolerations": [
+   {
+    "effect": "NoExecute",
+    "key": "node.kubernetes.io/not-ready",
+    "operator": "Exists",
+    "tolerationSeconds": 300
+   },
+   {
+    "effect": "NoExecute",
+    "key": "node.kubernetes.io/unreachable",
+    "operator": "Exists",
+    "tolerationSeconds": 300
+   }
+  ],
+  "volumes": [
+   {
+    "name": "kube-api-access-6ml5n",
+    "projected": {
+     "defaultMode": 420,
+     "sources": [
+      {
+       "serviceAccountToken": {
+        "expirationSeconds": 3607,
+        "path": "token"
+       }
+      },
+      {
+       "configMap": {
+        "items": [
+         {
+          "key": "ca.crt",
+          "path": "ca.crt"
+         }
+        ],
+        "name": "kube-root-ca.crt"
+       }
+      },
+      {
+       "downwardAPI": {
+        "items": [
+         {
+          "fieldRef": {
+           "apiVersion": "v1",
+           "fieldPath": "metadata.namespace"
+          },
+          "path": "namespace"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "status": {
+  "conditions": [
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:43Z",
+    "observedGeneration": 1,
+    "status": "False",
+    "type": "PodReadyToStartContainers"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:37Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "Initialized"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:37Z",
+    "observedGeneration": 1,
+    "reason": "PodFailed",
+    "status": "False",
+    "type": "Ready"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:37Z",
+    "observedGeneration": 1,
+    "reason": "PodFailed",
+    "status": "False",
+    "type": "ContainersReady"
+   },
+   {
+    "lastProbeTime": null,
+    "lastTransitionTime": "2026-12-27T02:24:37Z",
+    "observedGeneration": 1,
+    "status": "True",
+    "type": "PodScheduled"
+   }
+  ],
+  "containerStatuses": [
+   {
+    "containerID": "containerd://97a35b1b49ab88e924e634647b503f3745d5d11c76cf3b8f860d01c6c152738f",
+    "image": "docker.io/library/busybox:1.36",
+    "imageID": "docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662",
+    "lastState": {},
+    "name": "app",
+    "ready": false,
+    "resources": {},
+    "restartCount": 0,
+    "started": false,
+    "state": {
+     "terminated": {
+      "containerID": "containerd://97a35b1b49ab88e924e634647b503f3745d5d11c76cf3b8f860d01c6c152738f",
+      "exitCode": 3,
+      "finishedAt": "2026-12-27T02:24:42Z",
+      "reason": "Error",
+      "startedAt": "2026-12-27T02:24:42Z"
+     }
+    },
+    "user": {
+     "linux": {
+      "gid": 0,
+      "supplementalGroups": [
+       0,
+       10
+      ],
+      "uid": 0
+     }
+    },
+    "volumeMounts": [
+     {
+      "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+      "name": "kube-api-access-6ml5n",
+      "readOnly": true,
+      "recursiveReadOnly": "Disabled"
+     }
+    ]
+   }
+  ],
+  "hostIP": "172.18.0.2",
+  "hostIPs": [
+   {
+    "ip": "172.18.0.2"
+   }
+  ],
+  "observedGeneration": 1,
+  "phase": "Failed",
+  "qosClass": "BestEffort",
+  "startTime": "2026-12-27T02:24:37Z"
+ }
+}

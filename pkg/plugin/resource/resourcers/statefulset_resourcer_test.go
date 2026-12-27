@@ -53,7 +53,7 @@ func TestStatefulSetResourcer_GetActions(t *testing.T) {
 	r := newTestStatefulSetResourcer()
 	actions, err := r.GetActions(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, actions, 3)
+	require.Len(t, actions, 4)
 	requireRestartActionContract(t, actions)
 
 	assert.Equal(t, "restart", actions[0].ID)
@@ -65,7 +65,9 @@ func TestStatefulSetResourcer_GetActions(t *testing.T) {
 
 	for _, a := range actions {
 		assert.Equal(t, sdkaction.ScopeInstance, a.Scope)
-		assert.Equal(t, sdkaction.EffectWrite, a.Effect, a.ID)
+		// The read that fills the form of scale is the one action that changes nothing.
+		assert.Equal(t, a.ID == scaleStateAction, a.Effect == sdkaction.EffectRead, a.ID)
+		assert.Equal(t, a.ID != scaleStateAction, a.Effect == sdkaction.EffectWrite, a.ID)
 		assert.Equal(t, a.ID == "restart", a.Streaming, a.ID)
 	}
 }

@@ -20,10 +20,12 @@ export type Working = {
   /** Its value now. Undefined for a key that is only to be removed, and not yet read. */
   readonly value: Content | undefined;
   readonly removed: boolean;
-  /** The person chose their value over the cluster's for this key: it is written whatever the cluster holds. */
+  /** The person chose their value over the cluster's for this key: it is written over what the cluster holds at the draft's version, the one that answer named, and over nothing written since. */
   readonly forced: boolean;
-  /** The cluster refused the key at the last save, because it holds something else. */
+  /** The cluster refused the key at a save, because it holds something else, and the person has not answered. */
   readonly conflict: boolean;
+  /** This change was sent by a save that did not say whether it was written. A further change of the key is not that one. */
+  readonly sent?: boolean;
   /** The language the person chose for the key, over the one its content says. */
   readonly language: ContentType | undefined;
   /** The name of the file the value was read from, when the person uploaded one: the value is a file's, and it is replaced by another file and not typed over. */
@@ -69,11 +71,12 @@ export function addKey(draft: Draft, key = '', value: Content = textContent(''),
 
 function change(draft: Draft, id: string, update: Partial<Working>): Draft {
   const item = draft.items.get(id);
-  return item === undefined ? draft : withItem(draft, { ...item, ...update });
+  return item === undefined ? draft : withItem(draft, { ...item, sent: false, ...update });
 }
 
-export const renameKey = (draft: Draft, id: string, key: string): Draft => change(draft, id, { key });
-export const setValue = (draft: Draft, id: string, value: Content, file?: string): Draft => change(draft, id, { value, conflict: false, file });
+// Typing is no answer to a refusal. A key the person added is refused only for its name, so another name is one.
+export const renameKey = (draft: Draft, id: string, key: string): Draft => change(draft, id, draft.items.get(id)?.origin === undefined ? { key, conflict: false } : { key });
+export const setValue = (draft: Draft, id: string, value: Content, file?: string): Draft => change(draft, id, { value, file });
 export const setLanguage = (draft: Draft, id: string, language: ContentType | undefined): Draft => change(draft, id, { language });
 export const keepMine = (draft: Draft, id: string): Draft => change(draft, id, { forced: true, conflict: false });
 
@@ -84,7 +87,7 @@ export function removeKey(draft: Draft, key: string, seen: Content | undefined):
     return withoutItem(draft, key);
   }
 
-  return withItem(draft, { ...(existing ?? { id: key, origin: key, base: seen, key, value: seen, forced: false, conflict: false, language: undefined, file: undefined }), removed: true });
+  return withItem(draft, { ...(existing ?? { id: key, origin: key, base: seen, key, value: seen, forced: false, conflict: false, language: undefined, file: undefined }), removed: true, sent: false });
 }
 
 /** Puts back what the person had removed. */
@@ -93,14 +96,55 @@ export const restoreKey = (draft: Draft, id: string): Draft => change(draft, id,
 /** Drops what the person did to one key: it is as the cluster has it again. */
 export const revertKey = (draft: Draft, id: string): Draft => withoutItem(draft, id);
 
-/** Marks the keys the cluster refused to overwrite, and takes the version it holds as the one the draft is made against: the keys that were not named are as the person saw them, or the cluster would have named them. */
+/**
+ * Marks the keys the cluster refused to overwrite, and takes the version it holds as the one the draft is made against: the keys that were not named are as the person saw them, or the cluster would have named them. A key of the
+ * cluster whose value the person never saw is marked too when the version moved: one that nothing was typed for yet was not sent, so no refusal could name it.
+ */
 export function markConflicts(draft: Draft, keys: readonly string[], version: string): Draft {
+  const moved = version !== draft.version;
   const items = new Map<string, Working>();
   for (const [id, item] of draft.items) {
-    items.set(id, keys.includes(item.origin ?? '') || keys.includes(item.key) ? { ...item, conflict: true } : item);
+    const refused = keys.includes(item.origin ?? '') || keys.includes(item.key) || (moved && item.origin !== undefined && item.base === undefined);
+    items.set(id, refused ? { ...item, forced: false, conflict: true } : item);
   }
 
   return { ...draft, version, items };
+}
+
+/** Marks what a save of `sent` wrote or may have written: the changes of it that are still as they were sent. */
+export function markSent(draft: Draft, sent: Draft): Draft {
+  return { ...draft, items: new Map([...draft.items].map(([id, item]) => [id, item === sent.items.get(id) && isChanged(item) ? { ...item, sent: true } : item])) };
+}
+
+/** The draft without the keys that a save of `sent` wrote: what the person did since stays. None when nothing did. */
+export function sinceSent(draft: Draft, sent: Draft): Draft | undefined {
+  const items = [...draft.items].filter(([id, item]) => item !== sent.items.get(id));
+  return items.length === 0 ? undefined : { ...draft, items: new Map(items) };
+}
+
+/** Whether the record shows the change as made. A value the record does not hold (a Secret's) cannot be told; its removal can. */
+function written(item: Working, now: ObjectData): boolean {
+  if (item.origin !== undefined && (item.removed || item.key !== item.origin) && now.entries.some((entry) => entry.key === item.origin)) {
+    return false;
+  }
+
+  if (item.removed) {
+    return true;
+  }
+
+  const entry = now.entries.find((one) => one.key === item.key);
+  const current = entry === undefined ? undefined : storedContent(entry.stored);
+  return current !== undefined && item.value !== undefined && sameContent(current, item.value);
+}
+
+/** The draft without what a save sent, did not hear of, and the record shows as written: the draft itself when there is nothing of that, and none when nothing is left. */
+export function withoutWritten(draft: Draft, now: ObjectData): Draft | undefined {
+  const items = [...draft.items].filter(([, item]) => item.sent !== true || !written(item, now));
+  if (items.length === draft.items.size) {
+    return draft;
+  }
+
+  return items.length === 0 ? undefined : { ...draft, items: new Map(items) };
 }
 
 /** Whether the key differs from what the cluster has: removed, renamed, a new value, or a key that is new. */
@@ -178,7 +222,7 @@ export function encodingOf(change: Extract<Change, { readonly op: 'set' }>): 'te
 export type Problem = {
   /** The key of the draft it is about; undefined for the whole draft. */
   readonly id: string | undefined;
-  readonly kind: 'empty' | 'invalid' | 'duplicate' | 'required' | 'size' | 'unread' | 'replaced' | 'locked';
+  readonly kind: 'empty' | 'invalid' | 'duplicate' | 'required' | 'size' | 'unread' | 'replaced' | 'locked' | 'conflict';
   readonly message: string;
 };
 
@@ -213,8 +257,8 @@ export function requiredKeys(type: string | undefined): RequiredKeys {
 }
 
 /**
- * What stops a save: a key without a name or with one the API refuses, two keys with one name (a new key beside a key of the cluster counts), a key a Secret of its type must hold, a rename whose value was never read, and more than
- * an object may hold. The cluster is asked only when none of these is true. `type` is a Secret's type.
+ * What stops a save: a key the cluster refused that the person has not answered, a key without a name or with one the API refuses, two keys with one name (a new key beside a key of the cluster counts), a key a Secret of its type
+ * must hold, a rename whose value was never read, and more than an object may hold. The cluster is asked only when none of these is true. `type` is a Secret's type.
  */
 export function problemsOf(draft: Draft, data: ObjectData): readonly Problem[] {
   const problems: Problem[] = [];
@@ -231,7 +275,15 @@ export function problemsOf(draft: Draft, data: ObjectData): readonly Problem[] {
   }
 
   for (const item of draft.items.values()) {
-    if (!isChanged(item) || item.removed) {
+    if (!isChanged(item)) {
+      continue;
+    }
+
+    if (item.conflict) {
+      problems.push({ id: item.id, kind: 'conflict', message: 'Keep yours or use the cluster\'s' });
+    }
+
+    if (item.removed) {
       continue;
     }
 
@@ -287,7 +339,7 @@ export function standingOf(item: Working, draft: Draft, now: ObjectData, incarna
     return 'replaced';
   }
 
-  if (item.forced) {
+  if (item.forced && now.version === draft.version) {
     return 'clean';
   }
 

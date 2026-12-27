@@ -6,7 +6,7 @@ import type { Access, AccountBinding, BackendRead, RbacObject } from './accessRe
 import type { BoundBinding, RoleBindings } from './boundTo';
 import { accessSection, boundSection, issueWords, SHOWN, type SectionState } from './sections';
 
-const state = (over: Partial<SectionState> = {}): SectionState => ({ live: true, expanded: false, toggle: vi.fn(), retry: vi.fn(), ...over });
+const state = (over: Partial<SectionState> = {}): SectionState => ({ expanded: false, toggle: vi.fn(), retry: vi.fn(), ...over });
 const obj = (kind: string, name: string, namespace = ''): RbacObject => ({ kind, namespace, name });
 const access = (bindings: readonly AccountBinding[], over: Partial<Access> = {}): Access => ({ account: { namespace: 'team', name: 'runner' }, bindings, issues: [], followsAll: true, ...over });
 const grant = (binding: RbacObject, role: RbacObject, via: RbacObject = obj('ServiceAccount', 'runner', 'team')): AccountBinding => ({ id: `${binding.kind}/${binding.namespace}/${binding.name}`, binding, role, via });
@@ -77,21 +77,14 @@ describe('the Access card of a ServiceAccount', () => {
     expect(section.rows[0]).toMatchObject({ id: 'issues', detail: 'RoleBindings: access denied; ClusterRole view: not found' });
   });
 
-  it('keeps the snapshot note and the failed re-read beside an empty conclusion', () => {
+  it('keeps the failed re-read beside an empty conclusion', () => {
     const none = access([]);
-    expect(list(accessSection(ready(none), state({ live: false }))).rows.map((row) => row.id)).toEqual(['none', 'snapshot']);
     const failed: BackendRead<Access> = { kind: 'failed', failure: 'failed', value: none };
     expect(list(accessSection(failed, state())).rows.map((row) => row.id)).toEqual(['none', 'refresh']);
-    expect(list(accessSection(failed, state({ live: false }))).rows.map((row) => row.id)).toEqual(['none', 'snapshot', 'refresh']);
     // With nothing to add the card is the one sentence it was.
     expect(accessSection(ready(none), state()).kind).toBe('kv');
   });
 
-  it('says that the answer is a snapshot when the host does not keep it current', () => {
-    expect(list(accessSection(ready(access([grant(obj('ClusterRoleBinding', 'b'), obj('ClusterRole', 'view'))])), state({ live: false }))).rows[0]).toMatchObject({ id: 'snapshot' });
-
-    expect(list(accessSection(ready(access([grant(obj('ClusterRoleBinding', 'b'), obj('ClusterRole', 'view'))])), state())).rows.map((row) => row.id)).not.toContain('snapshot');
-  });
 
   it('shows the first rows and a View all for the rest, and the heading counts all', () => {
     const many = Array.from({ length: SHOWN + 3 }, (_, index) => grant(obj('ClusterRoleBinding', `b${String(index).padStart(2, '0')}`), obj('ClusterRole', `r${String(index).padStart(2, '0')}`)));
@@ -214,7 +207,7 @@ describe('the Bound to card of a role', () => {
   });
 
   it('says nothing about live following: the page is a snapshot and offers its Refresh', () => {
-    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'one', 'team'), [obj('User', 'a')])])), state({ live: false })));
+    const section = list(boundSection(ready(answer([bound(obj('RoleBinding', 'one', 'team'), [obj('User', 'a')])])), state()));
     expect(section.rows.map((row) => row.id)).not.toContain('snapshot');
   });
 

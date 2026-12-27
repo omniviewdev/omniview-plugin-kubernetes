@@ -8,6 +8,8 @@ import type { Reveal } from './env';
 
 /** The action of the plugin's backend that reads the value of one key of a Secret. */
 export const SECRET_VALUE_ACTION = 'kubernetes.secret-value.v1';
+/** The same read, for a value that goes to the clipboard and is not shown: its question says so. */
+export const SECRET_COPY_ACTION = 'kubernetes.secret-copy.v1';
 
 /** What a reveal of a Secret's key asks for: the Secret as the host holds it, and the key. */
 export type SecretReveal = Extract<Reveal, { readonly kind: 'secret' }>;
@@ -24,13 +26,15 @@ const isAnswerTo = (answer: unknown, key: string): answer is { readonly value: s
  * the version of it that the page showed (the value is then handed out only for that version, so it never stands beside the size of another). A rejection is the host's own, as it came, so that the caller can tell a refusal (FORBIDDEN) from another failure; a
  * refusal to read the answer says nothing of what it held.
  */
-export function secretReader(pluginID: string): ReadSecret {
+export function secretReader(pluginID: string, action: typeof SECRET_VALUE_ACTION | typeof SECRET_COPY_ACTION = SECRET_VALUE_ACTION): ReadSecret {
   return async ({ route, reference, key, version }, signal) => {
+    // The question names it, since every environment can have a Secret of this name.
+    const namespace = reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value ?? '';
     const answer = valueToJSON(
       await callAction({
         pluginID,
         signal,
-        request: { route, reference, action: SECRET_VALUE_ACTION, input: jsonToValue(version === '' ? { key } : { key, resourceVersion: version }) },
+        request: { route, reference, action, input: jsonToValue(version === '' ? { key, namespace } : { key, namespace, resourceVersion: version }) },
       }),
     );
     if (!isAnswerTo(answer, key)) {

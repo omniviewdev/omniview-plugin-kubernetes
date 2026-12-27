@@ -4,7 +4,7 @@ import { ALL_NAMESPACES, MAX_NAMESPACE_READS, type NamespaceScope } from '../sid
 
 import type { PodRow } from './pods/row';
 import { connectionSentence, kindFilterListSource, kindListSource } from './source';
-import { readKindState, stateFailure, type KindFailure as PodsFailure, type KindState as PodsState } from './state';
+import { connectionState, readKindState, stateFailure, type KindFailure as PodsFailure, type KindState as PodsState } from './state';
 import type { KindReadView, KindView } from './useKindRows';
 
 type PodsView = KindView<PodRow>;
@@ -63,6 +63,16 @@ describe('kindListSource: the state of the connection and the read, as the page 
 
     state.retry?.();
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  // The runtime knows a start that failed for a reason of its own by its phase alone, and gives the sentence of the plugin with it.
+  it('says why a connection did not start, with a Retry', () => {
+    const state = connectionState('error', 'kubelogin not found.');
+    if (state === undefined) {
+      throw new Error('a state expected');
+    }
+
+    expect(podsListSource(view({ state })).state).toEqual({ kind: 'failed', message: 'kubelogin not found.', retry: expect.any(Function) });
   });
 
   it.each<[PodsState, string]>([

@@ -1,4 +1,4 @@
-/* What the landing's table draws that no part of the kit does: the identity of a connection, whose name is a control that opens it. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`
+/* What the landing's table draws that no part of the kit does: the identity of a connection, whose name is a link to it. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin`
    (`omniviewBundleV1()`), below the kit's components, so a part's own rule always wins over this file. The measures are those of the kit's `IdentityCell`, which this is the same as but for the name. */
 
 /* A tile and a name over a second line. */
@@ -37,35 +37,25 @@
   color: var(--ov-fg-muted);
 }
 
-/* The name is a link in how it looks (the kit's `Link`: the link colour, an underline on hover, the ring of every control) and a button in what it is: it opens the connection through the host, which starts the connection
-   first when it is not connected, and a link to a page cannot do that. It is as wide as its text and gives way to the line with an ellipsis. */
+/* The name is the kit's `Link` in the box that gives way to the line with an ellipsis. The ring is that of every control, drawn by the box: the box clips, and would cut the link's own. */
 .name {
   align-self: flex-start;
   box-sizing: border-box;
   max-width: 100%;
   min-width: 0;
-  padding: 0;
   overflow: hidden;
-  border: 0;
-  background: none;
-  color: var(--ov-link);
-  cursor: pointer;
-  font: inherit;
-  text-align: start;
-  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.name:hover {
-  text-decoration: underline;
-}
-
-/* The ring of every control (2 px, the focus colour) but one pixel off the name and not two: the table's cell clips what is drawn outside it, a two-line cell has 4 px above its name at the comfortable density and 3 at the compact
-   one, and a ring that is cut where it meets the clip is not seen. */
-.name:focus-visible {
+/* One pixel off the name and not two: the table's cell clips what is drawn outside it, a two-line cell has 4 px above its name at the comfortable density and 3 at the compact one, and a ring that is cut where it meets the clip is not seen. */
+.name:has(:focus-visible) {
   outline: 2px solid var(--ov-focus-ring);
   outline-offset: 1px;
+}
+
+.name > :focus-visible {
+  outline: none !important; /* The kit's part wins over a plugin's rule without it. */
 }
 
 .detail {

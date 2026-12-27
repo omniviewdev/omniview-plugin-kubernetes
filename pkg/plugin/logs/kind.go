@@ -34,6 +34,18 @@ type logKind struct {
 	// catalogs is where the sessions that follow keep their pods, which tell what the end of the stream of
 	// a container means. The kind reads the pod itself when no session has it.
 	catalogs *liveCatalogs
+	// gets shares the reads of one Pod that the follows of its containers make at once.
+	gets podReads
+	// jitter spreads the waits between the tries of a follow; nil: defaultJitter.
+	jitter func(time.Duration) time.Duration
+}
+
+// spread is the delay d as the kind's jitter spreads it.
+func (k *logKind) spread(d time.Duration) time.Duration {
+	if k.jitter == nil {
+		return defaultJitter(d)
+	}
+	return k.jitter(d)
 }
 
 // openRequest is what a session asks of the log of a container, whichever contract it is of.
@@ -129,16 +141,27 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 		defer close(done)
 		sent := false
 		err := k.lend(base, req.route, func(nativeCtx context.Context, client kubernetes.Interface) error {
+			if req.follows() && req.resume != nil && k.gets.held(holdKey(req), k.clock.Now()) {
+				return errAnotherContainer // tried again later, or replaced by the next container once the pod watch tells of it
+			}
 			body, err := client.CoreV1().Pods(target.namespace).GetLogs(target.pod, logOptions(req)).Stream(nativeCtx)
 			if err != nil {
 				return err
 			}
-			if err := stillNamed(nativeCtx, client, req); err != nil {
+			pod, err := stillNamed(nativeCtx, client, req)
+			if err != nil {
 				_ = body.Close()
 				return err
 			}
 			r := &borrowedReader{reader: &goneGuard{src: body}, body: body, stop: make(chan struct{}), done: done, ctx: base, log: log}
-			if req.follow && !req.previous {
+			switch {
+			case req.follows():
+				follow := &containerFollow{k: k, log: log, ctx: nativeCtx, stop: r.stop, client: client, req: req, attach: r.attach}
+				if r.body, err = follow.opened(body, pod); err != nil {
+					return err
+				}
+				r.reader = follow
+			case req.follow && !req.previous:
 				// The end of the stream of the current container is not always the end of its source.
 				r.goesOn = func() bool { return k.goesOn(nativeCtx, log, client, target, req.instance) }
 			}
@@ -147,7 +170,7 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 			select {
 			case <-r.stop:
 			case <-nativeCtx.Done():
-				r.once.Do(func() { r.err = body.Close(); close(r.stop) })
+				r.shut()
 			}
 			return nil
 		})
@@ -159,6 +182,7 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	if result.err == nil {
 		diag.EndSpan(span, nil, false)
 		log.Debugw(base, "native log stream opened", "follow", req.follow, "include_previous", req.previous)
+		k.catalogs.read(target.origin.connection+"/"+sourceID(target.namespace, target.pod, target.container), req.instance)
 		return result.reader, nil
 	}
 	failure, expected := k.failure(base, log, "open", req.previous, result.err)
@@ -171,21 +195,21 @@ func (k *logKind) stream(base context.Context, log logging.Logger, req openReque
 	return nil, failure
 }
 
-// stillNamed refuses a log of another Pod than the one of the source. A log is read by the name of its Pod, so nothing
-// of one is released before this has said, of a read that no cache answers, that the name is still of that Pod: a UID
-// never comes back, so it was of it when the log was opened too.
-func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) error {
+// stillNamed refuses a log of another Pod than the one of the source, and gives the Pod where it was read. A log is read by the name of its Pod, so nothing
+// of one is released before this has said, of a read that no cache answers, that the name is still of that Pod: a UID never comes back, so it was of it when
+// the log was opened too. Which container the name of a follow stands for is the follow's to say (containerFollow).
+func stillNamed(ctx context.Context, client kubernetes.Interface, req openRequest) (*corev1.Pod, error) {
 	if req.pod == "" {
-		return nil
+		return nil, nil
 	}
 	pod, err := client.CoreV1().Pods(req.target.namespace).Get(ctx, req.target.pod, metav1.GetOptions{})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if pod.UID != req.pod {
-		return errAnotherIncarnation
+		return nil, errAnotherIncarnation
 	}
-	return nil
+	return pod, nil
 }
 
 // goesOn says whether the end of the follow stream of the container of a source is not the end of the
@@ -243,6 +267,10 @@ func (k *logKind) failure(ctx context.Context, log logging.Logger, operation str
 		log.Debugw(ctx, "native log of the container is gone", "operation", operation)
 		return errLogGone, true
 	}
+	if code, ok := nodeFailure(err); ok {
+		_ = safeLogError(ctx, log, operation, err) // for the log: the class of the failure, never its words
+		return resourcev2.NewError(code, ""), false
+	}
 	message, refused := badRequest(err)
 	if !refused {
 		return safeLogError(ctx, log, operation, err), false
@@ -257,6 +285,33 @@ func (k *logKind) failure(ctx context.Context, log logging.Logger, operation str
 	}
 	_ = safeLogError(ctx, log, operation, err) // for the log: the class it gives is the one of a request that is wrong
 	return resourcev2.NewError("UNAVAILABLE", ""), false
+}
+
+// nodeFailures are the words of the API server for a log it could not have from the node of the Pod, and the code of the SDK's
+// closed set that each is told as. The words are matched and never passed on. The first that matches counts.
+var nodeFailures = []struct{ phrase, code string }{
+	{"x509:", "CERTIFICATE_ERROR"},
+	{"error dialing backend", "CONNECTION_ERROR"},
+	{"http2: client connection lost", "CONNECTION_ERROR"},
+	{"dial tcp", "CONNECTION_ERROR"},
+	{"no route to host", "CONNECTION_ERROR"},
+	{"TLS handshake timeout", "CONNECTION_ERROR"},
+}
+
+// nodeFailure is the code of a failure that is the API server's own (a status of 500 or more) and names the node it could not
+// reach.
+func nodeFailure(err error) (code string, ok bool) {
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) || status.Status().Code < http.StatusInternalServerError {
+		return "", false
+	}
+	message := status.Status().Message
+	for _, failure := range nodeFailures {
+		if strings.Contains(message, failure.phrase) {
+			return failure.code, true
+		}
+	}
+	return "", false
 }
 
 // badRequest is what the cluster said of a request it refused as a Bad Request.
@@ -296,7 +351,18 @@ func (k *logKind) countReplay(base context.Context, log logging.Logger, req open
 		if err != nil {
 			return err
 		}
-		return stillNamed(nativeCtx, client, req)
+		if req.pod == "" {
+			return nil
+		}
+		pod, err := stillNamed(nativeCtx, client, req)
+		if err != nil {
+			return err
+		}
+		// The count is of the log under the name: of another container than the source's it says nothing.
+		if fate, known := fateInPod(pod, req.target.container); known && req.follows() && fate.instance != "" && fate.instance != req.instance {
+			result.unknown = true
+		}
+		return nil
 	})
 	span.SetAttributes(
 		attribute.Int64("replay.lines", result.lines),

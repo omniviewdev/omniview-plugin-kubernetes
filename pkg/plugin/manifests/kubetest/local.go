@@ -7,8 +7,13 @@ import (
 	"sync"
 	"testing"
 
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/rest"
 )
+
+// The second handler sleeps until a moment after the last error of this process. In a bubble, where it is the year 2000,
+// that is a sleep of decades, and every ticker counts them.
+func init() { utilruntime.ErrorHandlers = utilruntime.ErrorHandlers[:1] }
 
 // Local serves a handler in memory and answers how to reach it. Nothing waits for a network, so it works in a
 // bubble of testing/synctest, whose clock moves on when everybody waits: a test of long pauses takes no time.
@@ -17,7 +22,14 @@ func Local(t testing.TB, handler http.Handler) *rest.Config {
 	// Connections are counted, not requests: the server tells a new one before Serve can return, but a request
 	// can still be on its way to the handler then.
 	var open sync.WaitGroup
-	server := &http.Server{Handler: handler, ConnState: func(_ net.Conn, state http.ConnState) {
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("watch") != "" {
+			// A client that leaves a watch would drain it for the next request, and wait for a lock of its reader. The
+			// clock of a bubble stands still as long as somebody waits for a lock.
+			w.Header().Set("Connection", "close")
+		}
+		handler.ServeHTTP(w, r)
+	}), ConnState: func(_ net.Conn, state http.ConnState) {
 		switch state {
 		case http.StateNew:
 			open.Add(1)

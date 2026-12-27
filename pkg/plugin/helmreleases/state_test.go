@@ -149,6 +149,7 @@ func TestTheStateFollowsTheWorkloads(t *testing.T) {
 				for server.Watches() != watches {
 					time.Sleep(time.Millisecond)
 				}
+				synctest.Wait()
 				server.Requests()
 
 				w.deployment("checkout", 2, 1, 3, 1, "NewReplicaSetAvailable") // The controller has not seen it yet.
@@ -180,6 +181,7 @@ func TestTheStateFollowsTheWorkloads(t *testing.T) {
 				server.Object("/apis/apps/v1/namespaces/payments/deployments/web", nil)
 				page.until(t, "missing 0/0")
 
+				synctest.Wait()
 				counts, _ := server.Requests()
 				for words := range counts { // The list looks at Pods from the first workload that is not healthy.
 					if format == liveFormat.ID || !strings.Contains(words, "pods") && !strings.Contains(words, "replicasets") {

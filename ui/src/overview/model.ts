@@ -1,40 +1,20 @@
 import type { LinkTarget, PageHeaderFact, PageHeaderState, StatusRole } from '@omniviewdev/kit';
 
-import { detailTarget } from '../kinds';
+import { kindsSaid } from '../attention/kinds';
+import { attentionOf, firstNames, type Attention, type AttentionRead, type AttentionRow, type Words } from '../attention/model';
 import { versionText } from '../kinds/fields';
 
-import type { Failing, Observation, Severity } from './assess';
 import { distributionWords, groupsOf, platformWords, type Fact, type Facts } from './facts';
+import type { Observation } from './observation';
 import type { Warnings } from './warnings';
 
-// The overview as plain data (the mock's `k8s-cluster.js`): what each section says, from what each kind's read says (`assess.ts`) and what the connection's facts say (`facts.ts`). A pure function of its inputs: it
+// The overview as plain data (the mock's `k8s-cluster.js`): what each section says, from what each kind's read says (`observation.ts`), what the plugin's checks found (`../attention/`) and what the connection's facts say (`facts.ts`). A pure function of its inputs: it
 // reads nothing and draws nothing, so every state the page can be in is a value to look at. `view.tsx` draws it; `useOverviewPage.ts` reads it.
 //
 // The mock's page asks five questions (:1-13). Four are answered here: what needs attention, what runs in it (the Workloads table and the Pods by state), what the cluster is (the Cluster section, with the CPU and memory in use
 // now) and what changed (the recent warnings, `warnings.ts`). How loaded it was over time needs history, which no data source answers for a cluster: the page says nothing of it, and no zero or dash stands for it.
 
 const grouped = (value: number): string => value.toLocaleString('en-US');
-
-/** What the overview says in a place that holds text: the text, and for a fact that is not current, when it was last read (the view keeps that current). */
-export type Words = { readonly text: string; readonly stale?: { readonly at: number | undefined } };
-
-/** One row of Needs attention. A row with no `to` is not a link: the objects it speaks of have no page to go to. */
-export type AttentionRow = {
-  readonly id: string;
-  /** How badly: the glyph of the row. */
-  readonly severity: Severity;
-  readonly title: string;
-  readonly detail: Words | undefined;
-  readonly to: LinkTarget | undefined;
-};
-
-export type Attention = {
-  readonly rows: readonly AttentionRow[];
-  /** How many objects fail, when every read that can be counted is whole (`isWhole`). Nothing when none does (the rows are reads that failed, and no zero is made up) and nothing while a set is not whole: the rows say at least that many (`3+`), which a badge cannot. */
-  readonly count: number | undefined;
-  /** Asks again every read that failed and can be asked again. Absent when none can: a refusal is the same however often it is asked. */
-  readonly retry: (() => void) | undefined;
-};
 
 /** A number or a state in a cell: text, a link (a count of what fails), or a dash that says what is missing. */
 export type Figure =
@@ -46,7 +26,11 @@ export type WorkloadRow = {
   readonly id: string;
   readonly label: string;
   readonly to: LinkTarget;
-  readonly status: { readonly role: StatusRole; readonly label: string };
+  /**
+   * Nothing for a kind of which there is no object: none of it is not healthy. Objects that fail are said with no mark of how badly: that is the checks' to say (Needs attention), and a mark made here from the lists' state words could say
+   * another thing of the same object.
+   */
+  readonly status: { readonly role?: StatusRole; readonly label: string } | undefined;
   readonly total: Figure;
   readonly failing: Figure;
 };
@@ -77,10 +61,11 @@ export type ClusterRow = {
 
 export type OverviewModel = {
   /** The header's chip: the connection's state. */
-  readonly state: PageHeaderState;
+  /** Absent for a cluster that does not answer. */
+  readonly state?: PageHeaderState;
   /** The header's facts: which cluster this is. */
   readonly facts: readonly PageHeaderFact[];
-  readonly attention: Attention | undefined;
+  readonly attention: Attention;
   readonly workloads: Workloads | undefined;
   readonly cluster: readonly ClusterRow[];
   readonly podStates?: readonly ClusterRow[] | undefined;
@@ -96,10 +81,14 @@ export type Inputs = {
   readonly jobs: Observation;
   readonly cronJobs: Observation;
   readonly claims: Observation;
+  /** What a claim's rule reads beside the claims is still on its way. */
+  readonly reading?: boolean;
   readonly nodes: Observation;
   readonly namespaces: Observation;
   /** How many of the Nodes that are here are ready. */
   readonly nodesReady: number;
+  /** What the checks found, which is what needs attention. */
+  readonly findings: AttentionRead;
   /** The CPU and memory of the Nodes (`../metrics/cluster.ts`), which stand after the Nodes' row. */
   readonly usage?: readonly ClusterRow[];
   /** How many Pods are in each state (`podStates.ts`). */
@@ -107,6 +96,10 @@ export type Inputs = {
   /** The recent warnings (`warnings.ts`). */
   readonly warnings?: Warnings;
   readonly facts: Facts;
+  /** A read's server does not answer. */
+  readonly unanswered?: boolean;
+  /** When what is shown was read, where the header does not say it. */
+  readonly asOf?: string | undefined;
 };
 
 const NOT_REPORTED = 'Not reported by the server';
@@ -114,59 +107,14 @@ const COULD_NOT_BE_READ = 'Could not be read';
 
 // --- what needs attention ---------------------------------------------------------------------------------------------------------------------------------------------
 
-/**
- * The words after the count in a row's title (the mock's `phrase`): `3 Pods in CrashLoopBackOff`, `1 Node not ready`, `2 Deployments partially ready`, `1 Pod with an error`. A word the platform spells as one name
- * (CrashLoopBackOff, OOMKilled, Init:Error, ExitCode:137) follows `in`; the others read as the phrase they are.
- */
-function phrase(word: string): string {
-  if (word === 'NotReady') {
-    return 'not ready';
-  }
-
-  if (word === 'Error') {
-    return 'with an error';
-  }
-
-  return !/\s/.test(word) && /[a-z0-9][A-Z]|^[A-Z]{2}|:/.test(word) ? `in ${word}` : word.toLowerCase();
-}
-
-/** The first two names of `total` objects, and how many more: `api-1, api-2 and 3 more`. */
-function firstNames(names: readonly string[], total: number): string {
-  const first = names.slice(0, 2);
-  return `${first.join(', ')}${total > first.length ? ` and ${grouped(total - first.length)} more` : ''}`;
-}
-
-type Group = { readonly observation: Observation; readonly word: string; readonly items: readonly Failing[] };
+/** A kind's list narrowed to the rows with one of `values` in the list's filter `field`: the host shows the filter, and the person clears it (the route parameter `filter` of a filtered list). */
+export const narrowed = (page: string, field: string, values: readonly string[]): LinkTarget => ({ page, params: { filter: JSON.stringify({ [field]: values }) } });
 
 /**
  * Whether what is read of a kind is all there is of it: its set is whole, and the last read of it did not fail. Of a set that is not (the first rows, a snapshot of partial or unknown coverage, the rows of a last good read that could not be
  * refreshed) the objects that were seen to fail are at least that many: the objects that were not seen, or that changed since, may fail too.
  */
 const isWhole = ({ complete, problem }: Observation): boolean => complete && problem === undefined;
-
-/** The objects of a kind that fail, by the word that says how: one group each. The words of a kind keep the order they were first seen in. */
-function groupsOfKind(observation: Observation): readonly Group[] {
-  const byWord = new Map<string, Failing[]>();
-  for (const item of observation.failing) {
-    byWord.set(item.word, [...(byWord.get(item.word) ?? []), item]);
-  }
-
-  return [...byWord].map(([word, items]) => ({ observation, word, items }));
-}
-
-function groupRow({ observation, word, items }: Group): AttentionRow {
-  const { kind } = observation;
-  const [first] = items;
-  const alone = items.length === 1 && first !== undefined;
-  const whole = isWhole(observation);
-  const title = `${grouped(items.length)}${whole ? '' : '+'} ${items.length === 1 && whole ? kind.nouns.one : kind.nouns.other} ${phrase(word)}`;
-  const detail = alone
-    ? [first.name, first.namespace, first.extra].filter((part): part is string => part !== undefined && part !== '').join(' · ')
-    : firstNames(items.map((item) => item.name), items.length);
-  // One object opens its own page, when the plugin has one, as the mock opens it; several open the kind's list, which has no filter a route can name, so it is the whole list.
-  const own = alone ? detailTarget({ kind: kind.kind, name: first.name, namespace: first.namespace === '' ? undefined : first.namespace }) : undefined;
-  return { id: `${kind.page}:${word}`, severity: items[0]?.role ?? 'attention', title, detail: { text: detail }, to: own ?? { page: kind.page } };
-}
 
 /** The API groups that did not answer, as one row: what the backend says of the catalog, and when it was last read if that is not now. */
 function groupsFactRow(fact: Fact): AttentionRow | undefined {
@@ -181,33 +129,25 @@ function groupsFactRow(fact: Fact): AttentionRow | undefined {
 
   const names = groups.names.length === 0 ? '' : firstNames(groups.names, groups.count);
   const detail: Words | undefined = fact.state === 'stale' ? { text: names, stale: { at: fact.observedAt } } : names === '' ? undefined : { text: names };
-  return { id: 'api-groups', severity: 'attention', title: `${grouped(groups.count)} API ${groups.count === 1 ? 'group is' : 'groups are'} unavailable`, detail, to: undefined };
+  return { id: 'api-groups', mark: 'attention', title: `${grouped(groups.count)} API ${groups.count === 1 ? 'group is' : 'groups are'} unavailable`, detail };
 }
 
-function attentionOf(ranked: readonly Observation[], groups: Fact): Attention | undefined {
+/** What needs attention: what the checks found, what fails by the lists and no finding speaks of, and what the page itself could not read, which the findings cannot say in its words. */
+function needsAttention(read: AttentionRead, ranked: readonly Observation[], groups: Fact, more: boolean): Attention {
   const served = ranked.filter((observation) => observation.served);
-  const failing = served.flatMap(groupsOfKind);
-  // The errors first, then the kinds in the mock's rank; the sort is stable, so the words of one kind keep their order.
-  const rows: AttentionRow[] = [
-    ...failing.map(groupRow).sort((a, b) => Number(b.severity === 'error') - Number(a.severity === 'error')),
-    ...served.flatMap((observation): AttentionRow[] =>
-      observation.problem === undefined
-        ? []
-        : [{ id: `${observation.kind.page}:unreadable`, severity: 'attention', title: `${observation.kind.nouns.other} can't be listed`, detail: { text: observation.problem.cause }, to: undefined }]),
-  ];
+  const also: AttentionRow[] = [];
+  const unread = served.filter((observation) => observation.unread === true).map((observation) => observation.kind.nouns.other);
+  if (unread.length > 0) {
+    also.push({ id: 'unread', mark: 'attention', title: NOT_READ_YET, detail: { text: `The cluster does not answer, and ${unread.join(', ')} were not read before.` } });
+  }
+
   const unavailable = groupsFactRow(groups);
   if (unavailable !== undefined) {
-    rows.push(unavailable);
+    also.push(unavailable);
   }
 
-  if (rows.length === 0) {
-    return undefined;
-  }
-
-  const items = served.reduce((total, observation) => total + observation.failing.length, 0);
-  // A kind the person may not list has no objects to count: its row says so, and waits for nothing.
-  const counted = served.every((observation) => isWhole(observation) || observation.problem?.denied === true);
-  return { rows, count: items > 0 && counted ? items : undefined, retry: retryOf(served) };
+  const said = kindsSaid(served);
+  return attentionOf(read, { namespaces: true, ...said, reading: said.reading || more, also, retry: retryOf(served) });
 }
 
 /** Asks again every read of `observations` that failed and can be asked again; nothing when none can. */
@@ -241,7 +181,14 @@ const LOADING: Figure = { kind: 'missing', name: 'Not loaded yet' };
 const NOT_AVAILABLE: Figure = { kind: 'text', text: 'Not available' };
 
 /** What a figure says when there is nothing to count: a read that failed says so, and one that is on its way is a dash. */
-const unknownFigure = ({ problem }: Observation): Figure => (problem === undefined ? LOADING : NOT_AVAILABLE);
+const unknownFigure = ({ problem, unread }: Observation): Figure => {
+  // The row's status says it: a figure's cell is too narrow to say it twice more.
+  if (unread === true) {
+    return { kind: 'missing', name: NOT_READ_YET };
+  }
+
+  return problem === undefined ? LOADING : NOT_AVAILABLE;
+};
 
 function totalFigure(observation: Observation): Figure {
   const text = totalOf(observation);
@@ -255,7 +202,7 @@ function failingFigure(observation: Observation): Figure {
   const whole = isWhole(observation);
   if (failing.length > 0) {
     // A count of an incomplete set, or of one that could not be refreshed, is at least that many: the objects that are not here, or that changed since, may fail too.
-    return { kind: 'link', text: whole ? grouped(failing.length) : `${grouped(failing.length)}+`, to: { page: observation.kind.page } };
+    return { kind: 'link', text: whole ? grouped(failing.length) : `${grouped(failing.length)}+`, to: narrowed(observation.kind.page, 'problem', [...new Set(failing.map((item) => item.word))]) };
   }
 
   if (whole) {
@@ -266,17 +213,25 @@ function failingFigure(observation: Observation): Figure {
   return loaded > 0 || complete ? { kind: 'text', text: 'Not checked' } : unknownFigure(observation);
 }
 
-/** What is known first: what fails, then what could not be read, then what is on its way, then that nothing is wrong. */
-function statusOf({ failing, problem, complete }: Observation): WorkloadRow['status'] {
+/** What is known first: what fails, then what could not be read, then what is on its way, then that nothing is wrong with what there is. */
+function statusOf({ failing, problem, complete, unread, loaded }: Observation): WorkloadRow['status'] {
+  if (unread === true) {
+    return { role: 'attention', label: NOT_READ_YET };
+  }
+
   if (failing.length > 0) {
-    return { role: failing.some((item) => item.role === 'error') ? 'error' : 'attention', label: 'Needs attention' };
+    return { label: 'Needs attention' };
   }
 
   if (problem !== undefined) {
     return { role: 'error', label: problem.denied ? 'Access denied' : 'Read failed' };
   }
 
-  return complete ? { role: 'healthy', label: 'Healthy' } : { role: 'progress', label: 'Loading' };
+  if (!complete) {
+    return { role: 'progress', label: 'Loading' };
+  }
+
+  return loaded === 0 ? undefined : { role: 'healthy', label: 'Healthy' };
 }
 
 function workloadsOf(table: readonly Observation[]): Workloads | undefined {
@@ -327,7 +282,16 @@ function valueOf(fact: Fact, say: (text: string) => { readonly text: string; rea
 const asGiven = (text: string): { readonly text: string } => ({ text });
 
 /** What a count row says when there is nothing to count. */
-const unknownValue = ({ problem }: Observation): Value => (problem === undefined ? { kind: 'loading' } : { kind: 'words', text: problem.denied ? 'Access denied' : COULD_NOT_BE_READ });
+const unknownValue = ({ problem, unread }: Observation): Value => {
+  if (unread === true) {
+    return { kind: 'words', text: NOT_READ_YET };
+  }
+
+  return problem === undefined ? { kind: 'loading' } : { kind: 'words', text: problem.denied ? 'Access denied' : COULD_NOT_BE_READ };
+};
+
+/** What is said of what was not read before its server stopped answering. */
+export const NOT_READ_YET = 'Not read yet';
 
 const COULD_NOT_BE_REFRESHED = 'could not be refreshed';
 
@@ -381,9 +345,9 @@ function clusterOf({ nodes, nodesReady, usage = [], namespaces, facts }: Inputs)
 
 // --- the header ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** A fact that is current and a word, in the words a person reads. */
-function wordOf(fact: Fact, words: (text: string) => string): string | undefined {
-  const text = fact.state === 'current' ? textOf(fact.value) : undefined;
+/** A fact that is current and a word, in the words a person reads; while the server does not answer, the last that was. */
+function wordOf(fact: Fact, words: (text: string) => string, unanswered: boolean): string | undefined {
+  const text = fact.state === 'current' || unanswered && fact.state === 'stale' ? textOf(fact.value) : undefined;
   return text === undefined ? undefined : words(text);
 }
 
@@ -391,26 +355,26 @@ function wordOf(fact: Fact, words: (text: string) => string): string | undefined
  * Which cluster this is (the mock's `identityOf`, k8s-cluster.js:244): the platform or distribution, and the version of the server. Only facts that are current: the header is the cluster's identity, and a fact that
  * is not current would be drawn as if it were (the Cluster section says when one is stale).
  */
-function factsOf(facts: Facts): readonly PageHeaderFact[] {
-  const platform = wordOf(facts.platform, platformWords);
-  const distribution = wordOf(facts.distribution, distributionWords);
-  const version = wordOf(facts.version, (text) => versionText(text).text);
+function factsOf(facts: Facts, unanswered: boolean): readonly PageHeaderFact[] {
+  const platform = wordOf(facts.platform, platformWords, unanswered);
+  const distribution = wordOf(facts.distribution, distributionWords, unanswered);
+  const version = wordOf(facts.version, (text) => versionText(text).text, unanswered);
   return [platform, distribution === platform ? undefined : distribution, version].filter((text): text is string => text !== undefined).map((text) => ({ text }));
 }
 
 /**
- * The overview, from what each kind's read says and what the connection's facts say. The page is only drawn for a connection that is connected, so the chip says so; the connection's other states are the page's own
- * state (`state.ts`), which replaces the body.
+ * The overview, from what each kind's read says and what the connection's facts say. The page is only drawn for a connection that is connected, so the chip says so, but for one whose server does not answer, where
+ * the header says since when what is shown is old; the connection's other states are the page's own state (`state.ts`), which replaces the body.
  */
 export function overviewModel(inputs: Inputs): OverviewModel {
   const { pods, deployments, statefulSets, daemonSets, jobs, cronJobs, claims, nodes, facts, podStates, warnings } = inputs;
   // The mock's order of kinds (`RANK`): the six of the Workloads table, then the claims and the Nodes.
   const table = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs];
   const ranked = [...table, claims, nodes];
-  const attention = attentionOf(ranked, facts.groups);
+  const attention = needsAttention(inputs.findings, ranked, facts.groups, inputs.reading === true);
   return {
-    state: { role: 'healthy', label: 'Connected' },
-    facts: factsOf(facts),
+    ...(inputs.unanswered === true ? {} : { state: { role: 'healthy' as const, label: 'Connected' } }),
+    facts: [...factsOf(facts, inputs.unanswered === true), ...(inputs.asOf === undefined ? [] : [{ text: inputs.asOf }])],
     attention,
     workloads: workloadsOf(table),
     cluster: clusterOf(inputs),

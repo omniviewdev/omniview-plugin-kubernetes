@@ -1,0 +1,314 @@
+@layer ov.plugin {
+  .scroll {
+    /* WebKit follows a card that goes to the top. */
+    overflow-anchor: none;
+    overflow: auto;
+    block-size: 100%;
+    container-type: inline-size;
+    background: var(--ov-graph-canvas);
+  }
+
+  .map {
+    --gap: 40px;
+    --stacked: 0;
+
+    position: relative;
+    display: grid;
+    align-content: start;
+    gap: var(--ov-spacing-16);
+    min-block-size: 100%;
+    padding: 0 var(--ov-spacing-16) var(--ov-spacing-16);
+  }
+
+  .map[data-long] {
+    padding-block-end: 112px;
+  }
+
+  .heads,
+  .strand {
+    display: grid;
+    grid-template-columns: repeat(var(--lanes), minmax(0, 1fr));
+    column-gap: var(--gap);
+  }
+
+  .heads {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 3;
+    margin-inline: calc(-1 * var(--ov-spacing-16));
+    padding: var(--ov-spacing-6) var(--ov-spacing-16);
+    border-block-end: 1px solid var(--ov-border-subtle);
+    background: var(--ov-graph-canvas);
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    font-weight: 600;
+    line-height: var(--ov-lh-16);
+  }
+
+  .lines {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+
+  .line,
+  .arrow,
+  .press {
+    fill: none;
+    stroke: var(--ov-graph-edge);
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .press {
+    stroke: transparent;
+    stroke-width: 10;
+    pointer-events: stroke;
+    cursor: pointer;
+  }
+
+  .press:focus {
+    outline: none;
+  }
+
+  .press:focus-visible {
+    stroke: var(--ov-focus-ring);
+    stroke-width: 4;
+  }
+
+  .lines [data-tone='weak'] .line {
+    stroke-dasharray: 5 5;
+  }
+
+  .lines [data-strong] :is(.line, .arrow) {
+    stroke: var(--ov-graph-selected);
+    stroke-width: 2;
+  }
+
+  .lines [data-tone='broken'] :is(.line, .arrow) {
+    stroke: var(--ov-status-error);
+  }
+
+  .lines [data-back] {
+    opacity: 0.28;
+  }
+
+  .strand {
+    align-items: center;
+  }
+
+  .cell {
+    display: grid;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+  }
+
+  .node {
+    position: relative;
+    min-inline-size: 0;
+  }
+
+  .node[data-back]:not(:has(.hit:focus-visible)) {
+    opacity: 0.45;
+  }
+
+  /* The whole card is the button. What can be pressed in it lies above. */
+  .hit {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    inline-size: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ov-radius-popup);
+    background: none;
+    cursor: pointer;
+  }
+
+  .hit:focus-visible {
+    outline: 2px solid var(--ov-focus-ring);
+    outline-offset: 2px;
+  }
+
+  .node[data-on] > .hit {
+    box-shadow: 0 0 0 2px var(--ov-graph-selected);
+  }
+
+  .card {
+    display: grid;
+    gap: var(--ov-spacing-6);
+    padding: var(--ov-spacing-8) var(--pad, var(--ov-spacing-12));
+    overflow: hidden;
+    border: 1px solid var(--ov-border-control);
+    border-radius: var(--ov-radius-popup);
+    background: var(--ov-surface-sheet-raised-cover);
+    color: var(--ov-fg);
+  }
+
+  .card[data-tone='error'] {
+    border-color: var(--ov-status-error);
+    background: linear-gradient(var(--ov-status-error-tint), var(--ov-status-error-tint)), var(--ov-surface-sheet-raised-cover);
+  }
+
+  .card[data-tone='attention'] {
+    border-color: var(--ov-status-attention);
+    background: linear-gradient(var(--ov-status-attention-tint), var(--ov-status-attention-tint)), var(--ov-surface-sheet-raised-cover);
+  }
+
+  .card[data-tone='unknown'] {
+    border-style: dashed;
+    background: transparent;
+  }
+
+  .card[data-tone='stale'] {
+    border-style: dashed;
+  }
+
+  .top {
+    display: flex;
+    align-items: start;
+    gap: var(--ov-spacing-8);
+    min-inline-size: 0;
+  }
+
+  .text {
+    flex: 1;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .title {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--ov-spacing-4);
+    font-weight: 600;
+    line-height: var(--ov-lh-18);
+  }
+
+  .small,
+  .count,
+  .of {
+    color: var(--ov-fg-muted);
+    font-size: var(--ov-fs-12);
+    line-height: var(--ov-lh-16);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .card:is([data-tone='error'], [data-tone='attention']) :is(.small, .count) {
+    color: var(--ov-fg);
+  }
+
+  /* The release that a card belongs to is its lid. */
+  .of {
+    margin: calc(-1 * var(--ov-spacing-8)) calc(-1 * var(--pad, var(--ov-spacing-12))) 0;
+    padding: 2px var(--pad, var(--ov-spacing-12));
+    overflow: hidden;
+    border-block-end: 1px solid var(--ov-border-subtle);
+    background: var(--ov-surface-chrome);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .count {
+    margin-inline-start: var(--ov-spacing-4);
+  }
+
+  .pips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    padding-inline-start: 28px;
+  }
+
+  .pip {
+    position: relative;
+    z-index: 2;
+    box-sizing: border-box;
+    inline-size: 14px;
+    block-size: 14px;
+    margin: 0;
+    padding: 0;
+    border: 1.5px solid var(--ov-fg-muted);
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .pip::after {
+    position: absolute;
+    inset: -5px -3px;
+    content: '';
+  }
+
+  .pip[data-role='healthy'] {
+    border-color: var(--ov-status-healthy);
+    background: var(--ov-status-healthy);
+  }
+
+  .pip[data-role='progress'] {
+    border-color: var(--ov-status-progress);
+  }
+
+  /* A cross, so that it differs without its colour. */
+  .pip:is([data-role='error'], [data-role='attention']) {
+    border-color: var(--ov-status-error);
+    background:
+      linear-gradient(45deg, transparent 43%, var(--ov-status-error) 43% 57%, transparent 57%),
+      linear-gradient(-45deg, transparent 43%, var(--ov-status-error) 43% 57%, transparent 57%),
+      var(--ov-surface-content);
+  }
+
+  .pip:focus-visible,
+  .pip[data-on] {
+    outline: 2px solid var(--ov-focus-ring);
+    outline-offset: 2px;
+  }
+
+  @container (max-width: 760px) {
+    .map {
+      --gap: 32px;
+      --pad: var(--ov-spacing-8);
+
+      padding-inline: var(--ov-spacing-12);
+    }
+
+    .heads {
+      margin-inline: calc(-1 * var(--ov-spacing-12));
+      padding-inline: var(--ov-spacing-12);
+    }
+
+    .top {
+      gap: var(--ov-spacing-6);
+    }
+
+    .pips {
+      padding-inline-start: 0;
+    }
+  }
+
+  /* Without room for four cards beside one another, they stand under one another. */
+  @container (max-width: 560px) {
+    .map {
+      --stacked: 1;
+
+      padding-block-start: var(--ov-spacing-12);
+      padding-inline-start: 40px;
+    }
+
+    .heads,
+    .cell[data-empty] {
+      display: none;
+    }
+
+    .strand {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--ov-spacing-8);
+    }
+  }
+}

@@ -1,12 +1,12 @@
-import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation } from '@omniviewdev/kit';
+import type { KindStatus } from './status';
+import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { typeVisualKey, type FindingsHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
 import type { ObjectPlacement } from '../extensions/details';
 import type { LocatedObject } from '../extensions/object';
 import type { PageGraph } from '../history/pageGraph';
-import type { Bound } from '../metrics/bounds';
 import type { Resource } from '../metrics/words';
 import type { TemplateSubject } from '../podspec/subject';
 import type { KindUsedBy } from '../related/plan';
@@ -30,6 +30,10 @@ export type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
 
 /** What every row of every kind holds: the identity the list shows and keys rows by. */
 export type KindRow = {
+  /** When the object was asked to go, for a kind that says no word of its own for that: its `status` is then `Deleting` (`leaving.ts`). */
+  readonly leaving?: number | undefined;
+  /** The status the object reports of itself, on a row that is `leaving`: what every sum reads (`leaving.ts` `reportOf`). */
+  readonly reported?: KindStatus | undefined;
   /** `HostRecord.key`, the host's identity of the record. Neither the name nor any field mints one. */
   readonly key: string;
   /** The observed address and UID, without its resource body. */
@@ -120,11 +124,13 @@ export type KindDefinition<TRow extends KindRow> = {
   /** CPU and Memory columns (`../metrics/`): the column they stand before, and what a row's usage is measured against. */
   readonly metrics?: {
     readonly before: string;
-    readonly bound: (row: TRow, resource: Resource) => Bound | undefined;
+    readonly references: (row: TRow, resource: Resource) => readonly MeterReference[];
   };
   readonly list: {
     /** The plugin's own items of a row's context menu (the contract's `rowMenu`), made when the menu opens. */
     readonly rowMenu?: (row: TRow) => readonly MenuItem[];
+    /** The items of `rowMenu` a person can add to the rows as buttons (the contract's `rowActions`). */
+    readonly rowActions?: ReadonlyArray<{ readonly id: string; readonly label: string; readonly icon: string }>;
     readonly defaultSort: KindSort;
     readonly filters: ListFilterCatalog<TRow>;
     readonly identity: {
@@ -170,6 +176,8 @@ export type KindSessionInput = {
 export type KindSectionsInput = {
   /** The graph of the connection the page is read in, when it has one: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
   readonly graph: PageGraph | undefined;
+  /** What the plugin's checks found, as the host gives it to the page (`ContextV1.findings`); absent on a host that has no such handle. */
+  readonly findings?: FindingsHostV1 | undefined;
   readonly pluginID: string;
   readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;
@@ -187,6 +195,8 @@ export type KindSectionsInput = {
 export type KindSections = {
   readonly sections: readonly DetailSection[];
   readonly layer?: ReactNode;
+  /** When the oldest read of these sections that nothing keeps current was answered, in epoch milliseconds; the host says it in the page's header. Left out while all of them are followed. */
+  readonly readAt?: number | undefined;
 };
 
 export type DetailTabContribution = {

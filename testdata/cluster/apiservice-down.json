@@ -1,0 +1,33 @@
+{
+ "apiVersion": "apiregistration.k8s.io/v1",
+ "kind": "APIService",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:24:38Z",
+  "name": "v1.down.example.test",
+  "resourceVersion": "724",
+  "uid": "be873b6f-ec4a-4881-a596-6b1915a413c1"
+ },
+ "spec": {
+  "group": "down.example.test",
+  "groupPriorityMinimum": 100,
+  "insecureSkipTLSVerify": true,
+  "service": {
+   "name": "nothing",
+   "namespace": "c6",
+   "port": 443
+  },
+  "version": "v1",
+  "versionPriority": 100
+ },
+ "status": {
+  "conditions": [
+   {
+    "lastTransitionTime": "2026-12-27T02:24:38Z",
+    "message": "service/nothing in \"c6\" is not present",
+    "reason": "ServiceNotFound",
+    "status": "False",
+    "type": "Available"
+   }
+  ]
+ }
+}

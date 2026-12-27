@@ -7,8 +7,9 @@
 // connection, its login and its watches through it. What is not about Helm, such as masking, comparing and the
 // live state of objects, is in package manifests. A test keeps every other import of the plugin out.
 //
-// It answers every read of a release that the plugin offers as a format, and two actions. The package that it
-// replaces, pkg/plugin/helm, still has the writes and the other actions.
+// It answers every read of a release that the plugin offers as a format, two actions that compare, and every change of a
+// release. The package that it replaces, pkg/plugin/helm, still has the other actions, the repositories and the charts,
+// which it fetches for the module too. Only package operate runs Helm here.
 package helmreleases
 
 import (
@@ -22,8 +23,10 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/host"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/operate"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 const whatIsListed = "Releases that Helm stores in Secrets or ConfigMaps are listed. Another storage of Helm is not read."
@@ -53,16 +56,29 @@ var (
 	formats = []resource.Representation{releaseFormat, healthFormat, detailFormat, liveFormat, indexFormat}
 )
 
+// Event is what the host is told of a change while it runs.
+type Event = operate.Event
+
 // Client is the module on one connection. It holds what was read of the releases, never a login.
 type Client struct {
 	from   host.Connection
 	reader *releases.Stores
 	pages  continuations
+	// operations change releases. The other clients of the connection share them.
+	operations *Operations
+	// loans are shared by all connections of the plugin.
+	loans *Loans
+	// storage is where Helm is set to keep new releases.
+	storage string
 }
 
-func NewClient(from host.Connection) *Client {
+func NewClient(from host.Connection, operations *Operations, loans *Loans) *Client {
 	driver := os.Getenv("HELM_DRIVER")
-	return &Client{from: from, reader: releases.Open(from, driver == "configmap" || driver == "configmaps")}
+	inConfigMaps, storage := driver == "configmap" || driver == "configmaps", "secret"
+	if inConfigMaps {
+		storage = "configmap"
+	}
+	return &Client{from: from, reader: releases.Open(from, inConfigMaps), operations: operations, loans: loans, storage: storage}
 }
 
 // Registration puts the module before the registration of the code that it replaces: every read and its own
@@ -70,7 +86,7 @@ func NewClient(from host.Connection) *Client {
 // connection, and client finds the module's.
 func Registration[T any](former resource.Registration[T], client func(context.Context, *T, resource.AccessRoute) (*Client, error)) resource.Registration[T] {
 	out := former
-	out.Actions = append(slices.Clone(former.Actions), readActions()...)
+	out.Actions = slices.Concat(former.Actions, readActions(), changeActions())
 	open := func(ctx context.Context, native *T, route resource.AccessRoute) (*Client, error) {
 		if err := CheckStorage(); err != nil {
 			return nil, err
@@ -110,6 +126,13 @@ func Registration[T any](former resource.Registration[T], client func(context.Co
 		}
 		value, err := runAction(ctx, c, req)
 		return value, classify(err)
+	}
+	out.StreamAction = func(ctx context.Context, native *T, req resource.ActionRequest, events chan<- Event) error {
+		c, err := open(ctx, native, req.Route)
+		if err != nil {
+			return err
+		}
+		return classify(streamAction(ctx, c, req, events))
 	}
 	return out
 }
@@ -190,7 +213,7 @@ func getRelease(ctx context.Context, c *Client, req resource.GetRequest) (resour
 		return c.record(rows[0], rows[0].Object(), indexFormat, from)
 	}
 	if opened(req.Representation) {
-		c.reader.Touch(namespace, address.ID)
+		c.reader.Touch(namespace, address.ID, interestIn(req.Representation))
 		return openRelease(ctx, c, req.Representation, namespace, address.ID, from)
 	}
 	row, err := c.reader.Get(ctx, namespace, address.ID)
@@ -198,6 +221,14 @@ func getRelease(ctx context.Context, c *Client, req resource.GetRequest) (resour
 		return resource.Record{}, err
 	}
 	return c.row(row, req.Representation, unfollowed, from)
+}
+
+// interestIn is what somebody wants who reads a release once. The record is what a page reads when it opens.
+func interestIn(format string) manifests.Interest {
+	if format == liveFormat.ID {
+		return manifests.Asked
+	}
+	return manifests.Opened
 }
 
 // opened says that a format belongs to one release and is read for it.
@@ -222,9 +253,17 @@ func openRelease(ctx context.Context, c *Client, format, namespace, name string,
 // unfollowed is the health in an answer that holds no watch.
 var unfollowed = map[string]any{"state": "unknown", "reason": "This read does not follow the workloads.", "unobserved": []any{}}
 
+// leftOpen says that a run of this plugin ended without a result in the newest record.
+func (c *Client) leftOpen(row releases.Row) bool {
+	return c.operations != nil && c.operations.LeftOpen(releases.Key{Namespace: row.Namespace, Name: row.Name}, row.Revision, row.Status, row.Updated)
+}
+
 // row answers a release in a format of a list.
 func (c *Client) row(row releases.Row, format string, health map[string]any, from origin) (resource.Record, error) {
 	object := row.Object()
+	if c.leftOpen(row) {
+		object["over"] = true // Nothing of Omniview works on it any more. The record alone still says so.
+	}
 	switch format {
 	case indexFormat.ID:
 		return c.record(row, object, indexFormat, from)
@@ -283,7 +322,7 @@ func classify(err error) error {
 		return resource.NewError("RESOURCE_LIMIT", "This revision is too large to read one object of it.")
 	case apierrors.IsForbidden(err):
 		return resource.NewError("FORBIDDEN", "The selected context cannot perform this Kubernetes read.")
-	case apierrors.IsUnauthorized(err):
+	case cluster.LoginRefused(err):
 		return resource.NewError("UNAUTHORIZED", "Authenticate the selected Kubernetes context and reconnect.")
 	case apierrors.IsNotFound(err):
 		return resource.NewError("NOT_FOUND", "The requested Helm release was not found.")
@@ -292,4 +331,26 @@ func classify(err error) error {
 	default:
 		return resource.NewError("UNAVAILABLE", "Could not read from the selected Kubernetes context.")
 	}
+}
+
+// Installed is a release with its chart, as the open lists of a connection hold it.
+type Installed struct {
+	Namespace, Name, Chart, Version, App string
+	Revision                             int
+	// First is when the release began, and From the source of its chart, where Omniview took it from there.
+	First string
+	From  host.Home
+}
+
+// Installed answers the releases that are followed at the moment, and asks the cluster nothing. An uninstalled one of
+// which only the history is left is none of them. all says that no release can be missing, and known that anybody
+// follows them.
+func (c *Client) Installed() (installed []Installed, all, known bool) {
+	rows, all, known := c.reader.Installed()
+	for _, row := range rows {
+		if row.Status != "uninstalled" {
+			installed = append(installed, Installed{row.Namespace, row.Name, row.Chart, row.ChartVersion, row.AppVersion, row.Revision, row.FirstDeployed, row.From})
+		}
+	}
+	return installed, all, known
 }

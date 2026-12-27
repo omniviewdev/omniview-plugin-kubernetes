@@ -29,7 +29,7 @@ import * as read from './useKindObject';
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { useFakeBinding } = await import('../../history/fakeBinding');
-  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), useBinding: useFakeBinding };
+  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), useBinding: useFakeBinding, useResourceTypes: () => ({ resourceTypes: { data: [] } }) };
 });
 vi.mock('./useKindObject', () => ({ useKindObject: vi.fn() }));
 
@@ -61,7 +61,7 @@ describe('the pages that place a point for contributors', () => {
     record.record.reference.incarnation = 'uid-1';
     if (namespace === undefined) record.record.reference.address.scope = [];
     vi.mocked(read.useKindObject).mockReturnValue({
-      state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, live: true, refreshing: false,
+      state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, unfollowed: false, live: true, refreshing: false,
       connect: vi.fn(), retry: vi.fn(), refresh: vi.fn(), deleteTarget: () => undefined, deleteGeneration: undefined,
       readableRecord: undefined, readableTarget: undefined,
     } as never);

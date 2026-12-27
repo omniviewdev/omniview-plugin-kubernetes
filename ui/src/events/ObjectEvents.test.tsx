@@ -4,7 +4,7 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { KINDS, kindPages } from '../kinds';
+import { PAGED_KINDS, kindPages } from '../kinds';
 import { hostRecord } from '../kinds/testing';
 import { podPage } from '../pod';
 
@@ -40,7 +40,7 @@ describe('the Events tab of an object', () => {
   it('is on the page of every kind that has a page of one object, and on the Pod page', () => {
     const pages = Object.values(kindPages()).filter((page) => page.kind === 'detail');
     expect(pages.length).toBeGreaterThan(0);
-    expect(pages.length).toBe(KINDS.filter((kind) => kind.detail?.overview !== undefined).length);
+    expect(pages.length).toBe(PAGED_KINDS.filter((kind) => kind.detail?.overview !== undefined).length);
     for (const page of [...pages, podPage]) {
       expect(page.definition.tabs.map((tab) => tab.id), page.definition.kind).toContain('events');
     }
@@ -94,7 +94,7 @@ describe('the Events tab of an object', () => {
   it('says that the person may not read the events, and offers no retry', () => {
     read.answer = { phase: 'error', error: { type: 't', title: 't', status: 403, detail: 'secret words of the server', code: 'FORBIDDEN' } };
     show();
-    expect(screen.getByText('You do not have permission to read events here')).toBeTruthy();
+    expect(screen.getByText('No access to events')).toBeTruthy();
     expect(screen.queryByText(/secret words/)).toBeNull();
     expect(screen.queryByText('No events.')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();

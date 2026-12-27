@@ -3,29 +3,26 @@ import { admitCell } from '@omniviewdev/runtime/ui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
 import { namespaceSections, pluralOf } from './sections';
-import type { FailingWorkload, KindCount, NamespaceLimits, NamespaceSummary } from './summary';
-import type { LimitsRead, SummaryRead, SummaryStanding } from './useNamespaceSummary';
+import type { KindCount, NamespaceLimits, NamespaceSummary } from './summary';
+import { namespaceReadAt, type LimitsRead, type SummaryRead, type SummaryStanding } from './useNamespaceSummary';
 
-// What the page of a Namespace says of what it holds: the contents by kind, the workloads that need a look, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and never as a zero.
+// What the page of a Namespace says of what it holds: the contents by kind, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and never as a zero.
 
 const count = (kind: string, n: number, over: Partial<KindCount> = {}): KindCount => ({ type: `k8s:/${kind.toLowerCase()}s`, kind, state: 'ok', count: n, atLeast: false, ...over });
 const unread = (kind: string, state: 'forbidden' | 'unavailable'): KindCount => ({ type: `k8s:/${kind.toLowerCase()}s`, kind, state, atLeast: false });
-const failing = (name: string, over: Partial<FailingWorkload> = {}): FailingWorkload => ({ type: 'k8s:apps/deployments', kind: 'Deployment', name, severity: 'failing', reason: 'Unavailable', message: '0 of 2 replicas available', ...over });
-
 function summary(over: Partial<NamespaceSummary> = {}): NamespaceSummary {
   return {
     namespace: 'shop',
     counts: [count('Pod', 12), count('Deployment', 0), count('Service', 3)],
-    workloads: { state: 'ok', evaluated: 4, truncated: false, omitted: 0, failing: [], ...{} },
     ...over,
   };
 }
 
 const NO_LIMITS: NamespaceLimits = { namespace: 'shop', quotas: { state: 'ok', items: [] }, limitRanges: { state: 'ok', items: [] } };
-const readLimits = (over: Partial<NamespaceLimits> = {}): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over } });
+const readLimits = (over: Partial<NamespaceLimits> = {}, asOf?: number): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over }, asOf });
 
 const retry = vi.fn();
-const sections = (read: SummaryRead): readonly DetailSection[] => namespaceSections({ read, namespace: 'shop', retry, resolve: ({ kind, name, namespace }) => ({ page: kind.toLowerCase(), params: { namespace: namespace ?? '', name } }) });
+const sections = (read: SummaryRead): readonly DetailSection[] => namespaceSections({ read, retry });
 const FOLLOWED: SummaryStanding = { following: true, asOf: Date.UTC(2026, 11, 20, 10), exhaustive: true };
 const ready = (over: Partial<NamespaceSummary> = {}, standing: SummaryStanding = FOLLOWED, limits: LimitsRead = readLimits()): readonly DetailSection[] => sections({ kind: 'ready', summary: summary(over), standing, limits });
 const byId = <T extends DetailSection>(list: readonly DetailSection[], id: string): T | undefined => list.find((section): section is T => section.id === id);
@@ -84,67 +81,6 @@ describe('the contents', () => {
 
   it('pluralizes the kinds the backend counts as the registry does', () => {
     expect(['Pod', 'Ingress', 'NetworkPolicy', 'ServiceAccount', 'HorizontalPodAutoscaler', 'PersistentVolumeClaim'].map(pluralOf)).toEqual(['Pods', 'Ingresses', 'NetworkPolicies', 'ServiceAccounts', 'HorizontalPodAutoscalers', 'PersistentVolumeClaims']);
-  });
-});
-
-describe('the workloads that need a look', () => {
-  const attention = (over: Partial<NamespaceSummary['workloads']>) => byId<DetailListSection>(ready({ workloads: { state: 'ok', evaluated: 4, truncated: false, omitted: 0, failing: [], ...over } }), 'attention');
-
-  it('names each, as a link to its page with its state and why, and counts them for an answer that is whole', () => {
-    const list = attention({ failing: [failing('api'), failing('db', { kind: 'StatefulSet', type: 'k8s:apps/statefulsets', severity: 'degraded', reason: 'PartiallyReady', message: '1 of 3 replicas ready' })] });
-    expect(list?.count).toBe(2);
-    expect(list?.rows).toEqual([
-      {
-        id: 'k8s:apps/deployments/api',
-        title: { kind: 'ref', text: 'Deployment api', to: { page: 'deployment', params: { namespace: 'shop', name: 'api' } } },
-        detail: 'Unavailable \u00b7 0 of 2 replicas available',
-        meta: { kind: 'status', label: 'Failing', role: 'error' },
-      },
-      {
-        id: 'k8s:apps/statefulsets/db',
-        title: { kind: 'ref', text: 'StatefulSet db', to: { page: 'statefulset', params: { namespace: 'shop', name: 'db' } } },
-        detail: 'PartiallyReady \u00b7 1 of 3 replicas ready',
-        meta: { kind: 'status', label: 'Degraded', role: 'attention' },
-      },
-    ]);
-  });
-
-  it('says that every workload is running as it should only when it read them all, and says nothing for a Namespace with none', () => {
-    expect(attention({})).toMatchObject({ count: 0, rows: [{ id: 'clear', title: { text: 'Every workload is running as it should' }, detail: '4 workloads read in shop.' }] });
-    expect(attention({ evaluated: 1 })?.rows[0]?.detail).toBe('1 workload read in shop.');
-    expect(attention({ evaluated: 0 })).toBeUndefined();
-  });
-
-  it('says no all-clear from a read that is not whole, and does not count what it names: what it found is not how many there are', () => {
-    const partial = { ...FOLLOWED, exhaustive: false };
-    expect(byId(ready({}, partial), 'attention')).toBeUndefined();
-    const named = byId<DetailListSection>(ready({ workloads: { state: 'ok', evaluated: 4, truncated: false, omitted: 0, failing: [failing('api')] } }, partial), 'attention');
-    expect(named?.count).toBeUndefined();
-    expect(named?.rows.map((row) => row.id)).toEqual(['k8s:apps/deployments/api']);
-  });
-
-  it('is never an all-clear for kinds it did not read, and has no count: what it found is not how many there are', () => {
-    for (const state of ['forbidden', 'unavailable'] as const) {
-      const list = attention({ state, failing: [failing('api')] });
-      expect(list?.count).toBeUndefined();
-      expect(list?.rows.map((row) => row.id)).toEqual(['k8s:apps/deployments/api', 'unread']);
-      const none = attention({ state });
-      expect(none?.count).toBeUndefined();
-      expect(none?.rows.map((row) => row.id)).toEqual(['unread']);
-    }
-  });
-
-  it('says that more were read than shown, and that a kind had more than one read holds, and counts neither', () => {
-    const list = attention({ truncated: true, omitted: 3, failing: [failing('api')] });
-    expect(list?.count).toBeUndefined();
-    expect(list?.rows.map((row) => row.id)).toEqual(['k8s:apps/deployments/api', 'omitted', 'truncated']);
-    expect(list?.rows[1]).toMatchObject({ title: { text: 'And 3 more' } });
-    expect(attention({ truncated: true })?.rows.map((row) => row.id)).toEqual(['truncated']);
-  });
-
-  it('names a workload as plain text when the plugin has no page for its kind: no link goes nowhere', () => {
-    const none = namespaceSections({ read: { kind: 'ready', summary: summary({ workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] } }), standing: FOLLOWED, limits: readLimits() }, namespace: 'shop', retry, resolve: () => undefined });
-    expect(byId<DetailListSection>(none, 'attention')?.rows[0]?.title).toEqual({ kind: 'ref', text: 'Deployment api' });
   });
 });
 
@@ -225,7 +161,7 @@ describe('the limit ranges', () => {
 });
 
 describe('the quotas and limit ranges, which are a read of their own', () => {
-  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention' && section.id !== 'freshness');
+  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention');
 
   it('draws the rest of the page while they are on its way, and nothing of them', () => {
     expect(limitsOf({ kind: 'loading' })).toEqual([]);
@@ -249,48 +185,28 @@ describe('the quotas and limit ranges, which are a read of their own', () => {
   });
 });
 
-describe('what is kept current', () => {
-  const freshness = (standing: SummaryStanding) => byId<DetailListSection>(ready({}, standing), 'freshness');
-
-  it('says which of the answer follows the Namespace and which is read once: the counts and the workloads follow, the quotas and the limit ranges are read when the page opens', () => {
-    expect(freshness(FOLLOWED)).toMatchObject({
-      kind: 'list',
-      title: 'Last read',
-      rows: [
-        { id: 'followed', title: { text: 'Counts and workloads' }, detail: 'Kept current as objects in this Namespace change.', meta: { kind: 'age', at: FOLLOWED.asOf } },
-        { id: 'read', title: { text: 'Quotas and limit ranges' }, detail: 'Read when this page opened. Refresh to read them again.' },
-      ],
-    });
-    expect(freshness(FOLLOWED)).not.toHaveProperty('count');
-  });
-
-  it('says that an answer the host does not keep current is the cluster\'s word as of its last read, and is never drawn as current', () => {
-    const [followed, read] = freshness({ ...FOLLOWED, following: false })?.rows ?? [];
-    expect(followed?.detail).toBe('Not kept current: this is what the cluster said at the last read. Refresh to read again.');
-    expect(read?.detail).toBe('Read when this page opened. Refresh to read them again.');
-  });
-
-  it('dates the read only when the host says when it last confirmed the answer', () => {
-    const [followed, read] = freshness({ ...FOLLOWED, asOf: undefined })?.rows ?? [];
-    expect(followed).not.toHaveProperty('meta');
-    expect(read).not.toHaveProperty('meta');
-  });
-
-  it('is drawn for an answer and for no placeholder: while the read is on its way, refused or failed, nothing is said to be current', () => {
-    for (const read of [{ kind: 'loading' }, { kind: 'denied' }, { kind: 'failed' }] as const) {
-      expect(byId(sections(read), 'freshness')).toBeUndefined();
-    }
-  });
+it('says nothing of what is kept current: an answer that is not followed has no card for it', () => {
+  expect(byId(ready({}, { ...FOLLOWED, following: false }), 'freshness')).toBeUndefined();
 });
 
-it('draws the sections in the order of the design: the contents, what needs attention, the quotas, the limit ranges and what was kept current', () => {
+it('draws the sections in the order of the design: the contents, the quotas and the limit ranges', () => {
   const list = ready(
-    { workloads: { state: 'ok', evaluated: 1, truncated: false, omitted: 0, failing: [failing('api')] } },
+    {},
     FOLLOWED,
     readLimits({
       quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
       limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
     }),
   );
-  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['attention', 16], ['quota:q', 17], ['limitranges', 18], ['freshness', 19]]);
+  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['quota:q', 17], ['limitranges', 18]]);
+});
+
+it('dates the page by the oldest of what nothing keeps current', () => {
+  const summaryRead = (standing: SummaryStanding, limits: LimitsRead = readLimits()): SummaryRead => ({ kind: 'ready', summary: summary(), standing, limits });
+  const bounded = readLimits({ quotas: { state: 'ok', items: [{ name: 'compute' } as never] } }, 3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }))).toBeUndefined();
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }))).toBe(5_000);
+  // Nothing follows the quotas, followed counts or not; without any there is nothing of theirs to date.
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }, bounded))).toBe(3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }, readLimits({}, 1_000)))).toBe(5_000);
 });

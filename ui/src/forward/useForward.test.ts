@@ -344,7 +344,7 @@ describe('useForward: the local port', () => {
     open(1);
     expect(screen.getByRole('dialog', { name: 'Forward port 9090 of cart-api' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Local port' })).toHaveValue('');
-    expect(said()).toContain('Leave empty for a free port.');
+    expect(said()).not.toContain('Leave empty for a free port.');
     expect(forward).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();

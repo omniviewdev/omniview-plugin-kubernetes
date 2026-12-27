@@ -23,7 +23,7 @@ function LevelBar({ level }: { readonly level: Level }) {
 }
 
 /** A check as a row draws it, and what it says of where its value is from: a value that the container takes from the Pod, or a check of the Pod as a whole beside the ones of a container. */
-type Listed = { readonly check: Check; readonly origin?: 'Set on the Pod' | 'Pod check' | undefined };
+type Listed = { readonly check: Check; readonly origin?: 'From Pod' | 'Pod check' | undefined };
 
 /**
  * One check. One that was passed is a glyph and the noun of it, with the value it was judged on in its tip; one that failed says the value too, in the state of its profile. The glyph, the colour and the tip are for the eye and the pointer: what a screen
@@ -92,7 +92,7 @@ function checksOf(model: PodSecurity, security: ContainerSecurity | undefined, l
 
   const own = security[level];
   return [
-    ...own.map((check): Listed => ({ check, origin: check.inherited ? 'Set on the Pod' : undefined })),
+    ...own.map((check): Listed => ({ check, origin: check.inherited ? 'From Pod' : undefined })),
     ...pod.filter((check) => !own.some((one) => one.inherited && one.word === check.word)).map((check): Listed => ({ check, origin: 'Pod check' })),
   ];
 }
@@ -129,10 +129,10 @@ function ContainerFacts({ security }: { readonly security: ContainerSecurity }) 
       {security.identity.length === 0 ? null : (
         <FactRow label="Identity">
           {security.identity.map((fact) => (
-            <li key={fact.id} className={styles.tileFact} {...(fact.inherited ? tip('Set on the Pod') : {})}>
+            <li key={fact.id} className={styles.tileFact} {...(fact.inherited ? tip('From Pod') : {})}>
               <span>{`${fact.label} ${fact.value}`}</span>
               {fact.inherited ? <Inherited /> : null}
-              {fact.inherited ? <span className={styles.hidden} data-spoken="">, Set on the Pod</span> : null}
+              {fact.inherited ? <span className={styles.hidden} data-spoken="">, From Pod</span> : null}
             </li>
           ))}
         </FactRow>
@@ -144,7 +144,7 @@ function ContainerFacts({ security }: { readonly security: ContainerSecurity }) 
 /** The cell of a check in the matrix of the controls: a glyph in the state of it, and the words of it for a screen reader and for the tip, the profile it belongs to and the value it was judged on among them. */
 function checkMark(check: Check): MatrixMark {
   return {
-    label: `${check.word}, ${PROFILE_WORDS[check.level]}, ${check.passed ? 'passed' : 'failed'}, ${check.value}${check.inherited ? ', Set on the Pod' : ''}`,
+    label: `${check.word}, ${PROFILE_WORDS[check.level]}, ${check.passed ? 'passed' : 'failed'}, ${check.value}${check.inherited ? ', From Pod' : ''}`,
     icon: check.passed ? 'check' : check.level === 'baseline' ? 'close' : 'triangle-alert',
     tone: check.passed ? 'success' : check.level === 'baseline' ? 'error' : 'warning',
   };

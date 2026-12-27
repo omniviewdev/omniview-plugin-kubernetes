@@ -204,6 +204,11 @@ func (h *nativeCRDHints) apply(bindings map[string]nativeType) {
 	}
 }
 
+func nestedName(object map[string]any, path ...string) string {
+	name, _, _ := unstructured.NestedString(object, path...)
+	return name
+}
+
 // nativeDefinitionVersionHints is the hints of a definition's served versions, and the bytes they and their names take.
 func nativeDefinitionVersionHints(definitionName string, definition map[string]any) nativeHeldDefinition {
 	listed, _, _ := unstructured.NestedFieldNoCopy(definition, "spec", "versions")
@@ -240,6 +245,11 @@ func nativeDefinitionVersionHints(definitionName string, definition map[string]a
 		}
 		root, _, _ := unstructured.NestedFieldNoCopy(version.entry, "schema", "openAPIV3Schema")
 		described, _ := root.(map[string]any)
+		if group, kind := nestedName(definition, "spec", "group"), nestedName(definition, "spec", "names", "kind"); nodeClassKind(group, kind) {
+			// What is covered in the schema is no column and no fact. The definition is the informer's, so the mark goes on a copy.
+			described = runtime.DeepCopyJSON(described)
+			nodeClassCover{}.object(described)
+		}
 		columns, _ := version.entry["additionalPrinterColumns"].([]any)
 		hints := &nativeDefinitionHints{}
 		var left int
@@ -326,7 +336,12 @@ func nativePrinterColumn(definition map[string]any) (resourcev2.ColumnHint, bool
 	var none resourcev2.ColumnHint
 	title, _ := definition["name"].(string)
 	expression, _ := definition["jsonPath"].(string)
-	if definition["format"] == "password" || strings.TrimSpace(title) == "" {
+	// A secret's text and encoded bytes are no column of a list.
+	switch definition["format"] {
+	case "password", "binary", "byte":
+		return none, false
+	}
+	if strings.TrimSpace(title) == "" {
 		return none, false
 	}
 	path, ok := nativeMemberPath(expression)

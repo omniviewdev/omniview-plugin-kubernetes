@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"sigs.k8s.io/yaml"
@@ -50,6 +51,9 @@ type Comparison struct {
 	MoreObjects                    int
 	Values                         manifests.FieldList
 	NotesDiffer                    bool
+	// Own are the places where each of two releases says its own name, which is no difference, by the object: see Beside. It is
+	// missing where two revisions of one release are compared.
+	Own *OwnNames
 }
 
 func (c Comparison) Object() map[string]any {
@@ -65,19 +69,11 @@ func (c Comparison) Object() map[string]any {
 		}
 		return map[string]any{"state": "known", "value": value}
 	}
-	objects := make([]any, len(c.Objects))
-	for i := range c.Objects {
-		o := &c.Objects[i]
-		objects[i] = map[string]any{
-			"change": o.Change, "hook": o.Hook, "apiVersion": o.APIVersion, "kind": o.Kind, "namespace": o.Namespace, "name": o.Name,
-			"fields": o.List(), "moreFields": o.More,
-		}
-	}
 	return map[string]any{
 		"metadata": map[string]any{"name": c.Key.Name, "namespace": c.Key.Namespace},
 		"from":     revision(c.From), "to": revision(c.To), "notesDiffer": c.NotesDiffer, "withheld": c.Withheld,
 		"manifest": part(c.ManifestProblem, map[string]any{
-			"added": c.Added, "removed": c.Removed, "differs": c.Differs, "unidentified": c.Unidentified, "objects": objects, "moreObjects": c.MoreObjects,
+			"added": c.Added, "removed": c.Removed, "differs": c.Differs, "unidentified": c.Unidentified, "objects": objectsOf(c.Objects), "moreObjects": c.MoreObjects,
 		}),
 		"values": part(c.ValuesProblem, map[string]any{"fields": c.Values.List(), "moreFields": c.Values.More}),
 	}
@@ -85,10 +81,15 @@ func (c Comparison) Object() map[string]any {
 
 // opened is one stored revision with its bodies. It never leaves this package.
 type opened struct {
-	row       Release
+	row Release
+	// uid is that of the object that holds the record.
+	uid       string
 	record    record
 	documents map[part][]manifests.Entry
 	order     []part
+	// hooks are its hooks, and hookParts what each of them is among the documents.
+	hooks     []manifests.Hook
+	hookParts []part
 	values    map[string]any
 	// unidentified counts what names no object, or could not be read.
 	unidentified bool
@@ -105,7 +106,7 @@ func (r *Reader) openRevision(ctx context.Context, k Key, revision int) (opened,
 		return opened{}, fmt.Errorf("revision %d: %w", revision, ErrMissing)
 	}
 	row, body := project(s, maxExpanded)
-	out := opened{row: row, documents: make(map[part][]manifests.Entry)}
+	out := opened{row: row, uid: string(s.mark.uid), documents: make(map[part][]manifests.Entry)}
 	if row.Status == statusUnreadable || json.Unmarshal(body, &out.record) != nil {
 		problem := fmt.Sprintf("Revision %d could not be read.", revision)
 		out.row.Status, out.unidentified, out.manifestProblem, out.valuesProblem = statusUnreadable, true, problem, problem
@@ -136,7 +137,12 @@ func (r *Reader) openRevision(ctx context.Context, k Key, revision int) (opened,
 	}
 	large, cut := manifests.Split(out.record.Manifest, func(document []byte) { keep(document, false) })
 	for _, hook := range out.record.Hooks {
+		before := len(out.order)
 		more, short := manifests.Split(hook.Manifest, func(document []byte) { keep(document, true) })
+		if len(out.order) == before+1 { // It is one object, with a name of its own.
+			out.hooks = append(out.hooks, manifests.NewHook(hook.Kind, hook.Name, hook.Path, hook.Events, hook.Manifest))
+			out.hookParts = append(out.hookParts, out.order[before])
+		}
 		large, cut = large+more, cut || short
 	}
 	if ctx.Err() != nil {
@@ -182,11 +188,15 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 	if err != nil {
 		return Comparison{}, err
 	}
+	return compareOpened(ctx, k, &older, &newer, nil)
+}
+
+func compareOpened(ctx context.Context, k Key, older, newer *opened, own *OwnNames) (Comparison, error) {
 	m := manifests.Masker{Closed: older.unidentified || newer.unidentified}
 	left := maxCompareFields
 	out := Comparison{
 		Key: k, From: older.row, To: newer.row, NotesDiffer: older.record.Info.Notes != newer.record.Info.Notes,
-		Unidentified:    older.unidentified || newer.unidentified,
+		Unidentified: older.unidentified || newer.unidentified, Own: own,
 		ManifestProblem: older.manifestProblem, ValuesProblem: older.valuesProblem,
 		Values: manifests.NewFieldList(maxCompareFields, &left),
 	}
@@ -200,10 +210,10 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 		out.ValuesProblem = newer.valuesProblem
 	}
 	if out.ValuesProblem == "" {
-		manifests.CompareNames(&out.Values, valueTold, older.values, newer.values)
+		manifests.CompareNames(&out.Values, ValueTold, older.values, newer.values)
 	}
 	if out.ManifestProblem == "" {
-		out.compareManifests(ctx, m, &older, &newer, &left)
+		out.compareManifests(ctx, m, older, newer, &left)
 	}
 	if ctx.Err() != nil {
 		return Comparison{}, ctx.Err()
@@ -211,10 +221,60 @@ func (r *Reader) Compare(ctx context.Context, namespace, name string, from, to i
 	return out, nil
 }
 
+// OwnNames are places by their object, as Objects are.
+type OwnNames struct {
+	Count   int
+	Objects []ObjectFields
+	left    int
+	// was is the name that an object has in the first release.
+	was map[part]string
+}
+
+// add walks one object that both releases have.
+func (n *OwnNames) add(m manifests.Masker, p part, out *manifests.FieldList, before, after []manifests.Entry) {
+	own := ObjectFields{ObjectChange{part: p, Change: manifests.Differs, Was: n.was[p]}, manifests.NewFieldList(maxObjectFields, &n.left)}
+	m.CompareSaid(out, &own.FieldList, p.Object, before, after)
+	if count := len(own.Fields) + own.More; count != 0 {
+		n.Count += count
+		n.Objects = append(n.Objects, own)
+	}
+}
+
+// Answer is as the objects of a comparison are.
+func (n *OwnNames) Answer() map[string]any {
+	return map[string]any{"count": n.Count, "objects": objectsOf(n.Objects)}
+}
+
+func objectsOf(objects []ObjectFields) []any {
+	out := make([]any, len(objects))
+	for i := range objects {
+		o := &objects[i]
+		fields := map[string]any{
+			"change": o.Change, "hook": o.Hook, "apiVersion": o.APIVersion, "kind": o.Kind, "namespace": o.Namespace, "name": o.Name,
+			"fields": o.List(), "moreFields": o.More,
+		}
+		if o.Was != "" {
+			fields["was"] = o.Was
+		}
+		out[i] = fields
+	}
+	return out
+}
+
 func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, older, newer *opened, left *int) {
-	parts := slices.Clone(newer.order)
+	parts, was, renamed := slices.Clone(newer.order), make(map[part]part), make(map[part]bool)
+	if c.Own == nil { // The pairs of two releases are made already.
+		for place, former := range manifests.Renamed(older.hooks, newer.hooks) {
+			p, old := newer.hookParts[place], older.hookParts[former]
+			if renamed[old] = true; newer.hooks[place].Body == older.hooks[former].Body {
+				parts = slices.DeleteFunc(parts, func(other part) bool { return other == p })
+				continue
+			}
+			was[p] = old
+		}
+	}
 	for _, p := range older.order {
-		if newer.documents[p] == nil {
+		if newer.documents[p] == nil && !renamed[p] {
 			parts = append(parts, p)
 		}
 	}
@@ -225,6 +285,9 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 		}
 		before, after := older.documents[p], newer.documents[p]
 		item := ObjectFields{ObjectChange{part: p, Change: manifests.Differs}, manifests.NewFieldList(maxObjectFields, left)}
+		if old, ok := was[p]; ok {
+			item.Was, before = old.Name, called(older.documents[old], p.Name)
+		}
 		switch {
 		case before == nil:
 			item.Change = manifests.Added
@@ -233,10 +296,18 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 			item.Change = manifests.Removed
 			c.Removed++
 		case manifests.Same(before, after):
+			if c.Own != nil {
+				c.Own.add(m, p, &item.FieldList, before, after)
+			}
 			continue
 		default:
 			c.Differs++
-			m.Compare(&item.FieldList, p.Object, before, after)
+			if c.Own == nil {
+				m.Compare(&item.FieldList, p.Object, before, after)
+			} else {
+				item.Was = c.Own.was[p]
+				c.Own.add(m, p, &item.FieldList, before, after)
+			}
 		}
 		if len(c.Objects) == manifests.MaxObjects {
 			c.MoreObjects++
@@ -244,6 +315,21 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 		}
 		c.Objects = append(c.Objects, item)
 	}
+}
+
+// called answers the same documents under another name, so that the name itself is no difference.
+func called(documents []manifests.Entry, name string) []manifests.Entry {
+	out := slices.Clone(documents)
+	for i, e := range out {
+		metadata, _ := e.Fields["metadata"].(map[string]any)
+		fields := maps.Clone(e.Fields)
+		if metadata = maps.Clone(metadata); metadata != nil {
+			metadata["name"] = name
+			fields["metadata"] = metadata
+		}
+		out[i].Fields = fields
+	}
+	return out
 }
 
 // Masked is the stored manifest of one object of one revision.

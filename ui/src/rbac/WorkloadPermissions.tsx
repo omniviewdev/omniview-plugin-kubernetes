@@ -2,7 +2,7 @@ import { Button, EmptyState, IconButton, Matrix, Notice, ResourceChip, ScopePick
 import type { HostRecord, ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { namespaceDefinition } from '../kinds/namespaces/definition';
+import { namespaceListing } from '../kinds/namespaces/listing';
 import { useKindRows } from '../kinds/useKindRows';
 import { NAMESPACE_SCOPE, scopeFaceText } from '../sidebar/scope';
 
@@ -29,8 +29,8 @@ const namespaceStates = {
 } as const;
 const namespaceOrder = new Intl.Collator(undefined, { numeric: true });
 const modes = [
-  { value: 'declared', label: 'Declared', tip: 'Rule targets granted to the service account, including wildcard patterns.' },
-  { value: 'all', label: 'Discovered', tip: 'API resources and subresources in scope, including those without a known grant.' },
+  { value: 'declared', label: 'Declared' },
+  { value: 'all', label: 'Discovered' },
 ] as const;
 
 type Subject = 'pod' | 'template' | 'serviceaccount';
@@ -54,7 +54,7 @@ function WorkloadScopeControls({ pluginID, connectionID, ownNamespace, namespace
 }) {
   const [directoryRequested, requestDirectory] = useState(false);
   const directoryConnection = directoryRequested && namespaceBounds === null ? connectionID : undefined;
-  const directory = useKindRows(namespaceDefinition, { pluginID, connectionID: directoryConnection });
+  const directory = useKindRows(namespaceListing, { pluginID, connectionID: directoryConnection });
   const listed = directoryConnection !== undefined && !directory.failure && directory.state.kind === 'loaded' ? directory.rows : noNames;
   const directoryFailed = directoryConnection !== undefined && (directory.failure !== undefined
     || !['loaded', 'empty', 'loading', 'connecting'].includes(directory.state.kind));
@@ -261,7 +261,7 @@ export function WorkloadPermissions({ pluginID, target, record, subject = 'templ
   if (typeof ScopePicker !== 'function' || typeof useScopePicker !== 'function'
     || Matrix.supportsFillViewport !== true || Matrix.supportsActivity !== true || Matrix.supportsViewport !== true
     || Matrix.supportsStructuredCellDetails !== true || Matrix.notApplicable !== 'not-applicable') {
-    return <EmptyState compact icon="shield" title="Update Omniview to view permissions" />;
+    return <EmptyState compact icon="shield" title="Update Omniview" />;
   }
   const { sourceRevision: version, reference } = record.record;
   const ownNamespace = reference.address.scope.find(part => part.dimension === 'namespace')?.value;

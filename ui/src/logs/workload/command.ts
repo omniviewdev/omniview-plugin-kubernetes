@@ -41,7 +41,7 @@ export function cronJobLogsCommand({ panel, record, ...target }: Omit<WorkloadLo
   const open = record === undefined
     ? `Logs need the current ${target.kind.kind} in this connection.`
     : member(member(record.record.body, 'status'), 'lastScheduleTime') === undefined
-      ? `This ${target.kind.kind} has not run yet, so it has no logs to read.`
+      ? 'Not run yet'
       : () => workloadLogTarget({ ...target, record });
   return { id: 'logs', label: 'Logs', ...logsCommand(panel, open) };
 }
@@ -61,6 +61,6 @@ export function workloadLogsCommand({ panel, record, podCounts, ...target }: Wor
     ? `Logs need the current ${target.kind.kind} in this connection.`
     : hasPods(record, podCounts)
       ? () => workloadLogTarget({ ...target, record })
-      : `This ${target.kind.kind} has no pods, so it has no logs to read.`;
+      : 'No Pods';
   return { id: 'logs', label: 'Logs', ...logsCommand(panel, open) };
 }

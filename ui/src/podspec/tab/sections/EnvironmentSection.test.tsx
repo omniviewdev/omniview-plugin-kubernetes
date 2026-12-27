@@ -202,8 +202,8 @@ describe('a reference to a variable that the platform sets', () => {
     const row = rowOf('URL');
     expect(row).toHaveTextContent('http://$(KUBERNETES_SERVICE_HOST):$(KUBERNETES_SERVICE_PORT)/$(NOWHERE)');
     expect(within(row).queryByRole('button')).not.toBeInTheDocument();
-    expect(row.querySelectorAll('[data-ov-tip="Not defined before this value"]')).toHaveLength(1);
-    expect(within(row).getByText('$(NOWHERE)')).toHaveAttribute('data-ov-tip', 'Not defined before this value');
+    expect(row.querySelectorAll('[data-ov-tip="Not yet defined"]')).toHaveLength(1);
+    expect(within(row).getByText('$(NOWHERE)')).toHaveAttribute('data-ov-tip', 'Not yet defined');
   });
 });
 

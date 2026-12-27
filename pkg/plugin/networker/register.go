@@ -2,22 +2,24 @@ package networker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"time"
 
-	"github.com/omniview/kubernetes/pkg/diag"
-	"github.com/omniview/kubernetes/pkg/utils"
-	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
-	"github.com/omniview/kubernetes/pkg/utils/loopback"
-	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
-	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/portforward"
+
+	"github.com/omniview/kubernetes/pkg/diag"
+	resourceclients "github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	"github.com/omniview/kubernetes/pkg/utils/loopback"
+	"github.com/omniview/kubernetes/pkg/utils/remoteerr"
+	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/pkg/sdk"
@@ -30,10 +32,33 @@ import (
 // is to state.
 const localListenAddress = "localhost"
 
-func Register(plugin *sdk.Plugin) {
-	wf := &WorkloadResourceForwarder{}
-	portForwarders := map[string]networker.ResourceForwarder{
-		"k8s:/pods":                   &PodResourceForwarder{},
+// forwarders are the forwarders of each type that offers one. A forward is built from the kubeconfig as it is when it is opened, so each asks the connection
+// first.
+func forwarders(borrow resourceclients.Borrower) map[string]networker.ResourceForwarder {
+	guarded := func(next networker.ResourceForwarder) networker.ResourceForwarder {
+		return networker.ResourceForwarderFunc(func(ctx context.Context, pctx *types.PluginContext, opts networker.ResourcePortForwardHandlerOpts) (*networker.ForwarderResult, error) {
+			if pctx != nil && pctx.Connection != nil {
+				if err := borrow.RefuseMoved(ctx, pctx.Connection.ID); err != nil {
+					return nil, err
+				}
+			}
+			return next.ForwardResource(ctx, pctx, opts)
+		})
+	}
+	// The file is read again to build the clients of a forward, so the connection is asked once more when they are built.
+	built := func(ctx context.Context, pctx *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
+		bundle, err := utils.KubeClientsFromContext(pctx)
+		if err != nil || pctx.Connection == nil {
+			return bundle, err
+		}
+		if err := borrow.RefuseMoved(ctx, pctx.Connection.ID); err != nil {
+			return nil, err
+		}
+		return bundle, nil
+	}
+	wf := guarded(&WorkloadResourceForwarder{built})
+	return map[string]networker.ResourceForwarder{
+		"k8s:/pods":                   guarded(&PodResourceForwarder{built}),
 		"k8s:/services":               wf,
 		"k8s:/replicationcontrollers": wf,
 		"k8s:apps/deployments":        wf,
@@ -42,17 +67,30 @@ func Register(plugin *sdk.Plugin) {
 		"k8s:apps/daemonsets":         wf,
 		"k8s:batch/jobs":              wf,
 	}
+}
+
+func Register(plugin *sdk.Plugin, borrow resourceclients.Borrower) {
 
 	// Register the capabilities
 	if err := networker.RegisterPlugin(plugin, networker.PluginOpts{
-		ResourceForwarders: portForwarders,
+		ResourceForwarders: forwarders(borrow),
 	}); err != nil {
 		panic(err)
 	}
 }
 
 // PodResourceForwarder implements networker.ResourceForwarder for Kubernetes pods.
-type PodResourceForwarder struct{}
+type PodResourceForwarder struct{ build bundles }
+
+// bundles builds the clients of a forward from the kubeconfig. The zero value only builds them.
+type bundles func(context.Context, *types.PluginContext) (*kubeauth.KubeClientBundle, error)
+
+func (b bundles) of(ctx context.Context, pctx *types.PluginContext) (*kubeauth.KubeClientBundle, error) {
+	if b == nil {
+		return utils.KubeClientsFromContext(pctx)
+	}
+	return b(ctx, pctx)
+}
 
 func (f *PodResourceForwarder) ForwardResource(
 	ctx context.Context,
@@ -66,7 +104,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "pod port-forward: setup failed", class.LogFields()...)
 		}
-		resultErr = remoteerr.Sanitize("pod port-forward setup", resultErr)
+		resultErr = refused("pod port-forward setup", resultErr)
 	}()
 
 	log.Info(ctx, "pod port-forward: starting",
@@ -76,7 +114,7 @@ func (f *PodResourceForwarder) ForwardResource(
 		logging.Int("remote_port", int(opts.Options.RemotePort)),
 	)
 
-	clients, err := utils.KubeClientsFromContext(pctx)
+	clients, err := f.build.of(ctx, pctx)
 	if err != nil {
 		log.Errorw(ctx, "pod port-forward: failed to get kube clients", diag.ClassifyError(err, false).LogFields()...)
 		return nil, err
@@ -94,13 +132,10 @@ func (f *PodResourceForwarder) ForwardResource(
 		logging.String("namespace", namespace),
 	)
 
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", namespace, name)
-	regexURLScheme := regexp.MustCompile(`(?i)^https?://`)
-	hostIP := regexURLScheme.ReplaceAllString(clients.RestConfig.Host, "")
-
+	target := tunnelURL(clients.Clientset, namespace, name)
 	log.Debug(ctx, "pod port-forward: dialing API server",
-		logging.String("host", hostIP),
-		logging.String("path", path),
+		logging.String("host", target.Host),
+		logging.String("path", target.Path),
 	)
 
 	// The forward runs as the identity of the kubeconfig file, so it ends, and stops listening, when the connection stops signing in as that identity.
@@ -114,12 +149,12 @@ func (f *PodResourceForwarder) ForwardResource(
 	stopCh := make(chan struct{}, 1)
 	readyCh := make(chan struct{}, 1)
 	errCh := make(chan error, 1)
-	out, errOut := new(lineCountWriter), new(lineCountWriter)
+	out, errOut := newLineCountWriter(), newLineCountWriter()
 
 	fw, err := utils.NewPortForwarder(
 		ctx,
 		clients.RestConfig,
-		&url.URL{Scheme: "https", Path: path, Host: hostIP},
+		target,
 		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", opts.Options.LocalPort, opts.Options.RemotePort)},
 		stopCh,
@@ -137,7 +172,16 @@ func (f *PodResourceForwarder) ForwardResource(
 		started := time.Now()
 		log.Info(ctx, "pod port-forward: ForwardPorts starting")
 		diag.PortForward("started")
-		err := safeCall(ctx, log, "pod port-forward", fw.ForwardPorts)
+		err := whilePodLives(ctx, log, lifeOf(clients, pctx.Connection, namespace, name, out.used), func(tunnel context.Context) error {
+			// stop when the parent context is cancelled, or the pod is gone
+			defer context.AfterFunc(tunnel, func() {
+				log.Info(ctx, "pod port-forward: stopping tunnel",
+					logging.String("reason", forwardStopReason(tunnel)),
+				)
+				close(stopCh)
+			})()
+			return safeCall(ctx, log, "pod port-forward", fw.ForwardPorts)
+		})
 		class := diag.ClassifyError(err, false)
 		fields := append([]any{
 			"duration_ms", time.Since(started).Milliseconds(),
@@ -148,25 +192,16 @@ func (f *PodResourceForwarder) ForwardResource(
 			diag.PortForward("failed")
 			log.Debugw(ctx, "pod port-forward: ForwardPorts returned error", "resource_id", name, "resource_namespace", namespace)
 			log.Errorw(ctx, "pod port-forward: ForwardPorts returned error", fields...)
-			errCh <- remoteerr.Sanitize("port-forward tunnel", err)
+			raw := err
+			if !errors.As(err, new(*podGoneError)) {
+				err = remoteerr.Sanitize("port-forward tunnel", err)
+			}
+			errCh <- ended(err, raw)
 		} else {
 			diag.PortForward("ended")
 			log.Infow(ctx, "pod port-forward: ForwardPorts exited cleanly", append(fields, "resource_id", name, "resource_namespace", namespace)...)
 		}
 		close(errCh)
-	}()
-
-	// stop when the parent context is cancelled
-	go func() {
-		select {
-		case <-ctx.Done():
-			log.Info(ctx, "pod port-forward: stopping tunnel",
-				logging.String("reason", forwardStopReason(ctx)),
-			)
-			close(stopCh)
-		case <-stopCh:
-			log.Debug(ctx, "pod port-forward: stopCh closed externally")
-		}
 	}()
 
 	return &networker.ForwarderResult{
@@ -180,7 +215,7 @@ func (f *PodResourceForwarder) ForwardResource(
 // non-Pod workload types (Service, Deployment, StatefulSet, etc.).
 // It resolves the workload to a backing pod via label selectors and
 // auto-reconnects when the connection to the pod is lost.
-type WorkloadResourceForwarder struct{}
+type WorkloadResourceForwarder struct{ build bundles }
 
 func (f *WorkloadResourceForwarder) ForwardResource(
 	ctx context.Context,
@@ -194,7 +229,7 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		if resultErr != nil {
 			log.Warnw(ctx, "workload port-forward: setup failed", class.LogFields()...)
 		}
-		resultErr = remoteerr.Sanitize("workload port-forward setup", resultErr)
+		resultErr = refused("workload port-forward setup", resultErr)
 	}()
 
 	log.Info(ctx, "workload port-forward: starting",
@@ -204,13 +239,13 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 		logging.Int("remote_port", int(opts.Options.RemotePort)),
 	)
 
-	clients, err := utils.KubeClientsFromContext(pctx)
+	clients, err := f.build.of(ctx, pctx)
 	if err != nil {
 		log.Errorw(ctx, "workload port-forward: failed to get kube clients", diag.ClassifyError(err, false).LogFields()...)
 		return nil, err
 	}
 
-	_, namespace, err := nativeForwardTarget(pctx, opts.Resource, opts.Resource.ResourceKey)
+	name, namespace, err := nativeForwardTarget(pctx, opts.Resource, opts.Resource.ResourceKey)
 	if err != nil {
 		return nil, err
 	}
@@ -226,28 +261,30 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 	)
 
 	// For Services, resolve the target port through spec.ports[].targetPort. A named one is a number only on a pod, so it waits for the pod.
-	target := containerPort{number: opts.Options.RemotePort}
-	if resourceKey == "k8s:/services" {
-		if spec, ok := utils.TaggedField(opts.Resource.ResourceData, "spec"); ok && spec.Kind == "map" {
-			if ports, ok := spec.Map["ports"]; ok && ports.Kind == "list" {
-				target = resolveServiceTargetPort(ports.List, opts.Options.RemotePort)
-				if target.name != "" {
-					log.Info(ctx, "workload port-forward: service targetPort is named",
-						logging.Int("service_port", int(opts.Options.RemotePort)),
-						logging.String("target_port", target.name),
-					)
-				} else if target.number != opts.Options.RemotePort {
-					log.Info(ctx, "workload port-forward: resolved service targetPort",
-						logging.Int("service_port", int(opts.Options.RemotePort)),
-						logging.Int("target_port", int(target.number)),
-					)
-				}
-			}
-		}
+	target := targetOf(resourceKey, opts.Resource.ResourceData, opts.Options.RemotePort)
+	if target.name != "" {
+		log.Info(ctx, "workload port-forward: service targetPort is named",
+			logging.Int("service_port", int(opts.Options.RemotePort)),
+			logging.String("target_port", target.name),
+		)
+	} else if target.number != opts.Options.RemotePort {
+		log.Info(ctx, "workload port-forward: resolved service targetPort",
+			logging.Int("service_port", int(opts.Options.RemotePort)),
+			logging.Int("target_port", int(target.number)),
+		)
 	}
 
 	// Resolve the initial backing pod.
+	owner := workloadOf(clients.Dynamic, resourceKey, namespace, name, selector, opts.Options.RemotePort, opts.Resource.ResourceData)
 	podName, err := resolveBackingPod(ctx, clients.Clientset, namespace, selector)
+	if errors.Is(err, errNoRunningPod) {
+		// What the host kept can be old. The workload as it is now may have a pod, or says why it has none: it is scaled to 0, or gone.
+		again, now := owner.pod(ctx, clients.Clientset, namespace)
+		if errors.As(now, new(forwardEnd)) || errors.Is(now, errNoRunningPod) {
+			now = fmt.Errorf("%w: %w", now, err)
+		}
+		podName, target, err = again, owner.target, now
+	}
 	if err != nil {
 		log.Debugw(ctx, "workload port-forward: failed to resolve backing pod", "resource_namespace", namespace)
 		log.Errorw(ctx, "workload port-forward: failed to resolve backing pod", diag.ClassifyError(err, false).LogFields()...)
@@ -276,24 +313,38 @@ func (f *WorkloadResourceForwarder) ForwardResource(
 
 	loop := workloadLoop(log, pctx.Connection, resourceKey, namespace,
 		func(ctx context.Context) (string, error) {
-			return resolveBackingPod(ctx, clients.Clientset, namespace, selector)
+			var podName string
+			err := logins.pass(ctx, pctx.Connection.ID, time.Now, func() (err error) {
+				podName, err = owner.pod(ctx, clients.Clientset, namespace)
+				return err
+			})
+			return podName, err
 		},
 		func(ctx context.Context, podName string, ready chan struct{}) error {
-			remotePort, err := reconnectPort(ctx, clients.Clientset, namespace, podName, target)
+			remotePort, err := reconnectPort(ctx, clients.Clientset, namespace, podName, owner.target)
 			if err != nil {
 				log.Debugw(ctx, "workload port-forward: failed to resolve target port on backing pod", "pod", podName)
 				log.Errorw(ctx, "workload port-forward: failed to resolve target port on backing pod",
-					append([]any{"target_port", target.name}, diag.ClassifyError(err, false).LogFields()...)...)
+					append([]any{"target_port", owner.target.name}, diag.ClassifyError(err, false).LogFields()...)...)
 				return err
 			}
-			return f.forwardToPod(ctx, log, clients, namespace, podName, opts.Options.LocalPort, remotePort, ready)
+			return f.forwardToPod(ctx, log, clients, pctx.Connection, namespace, podName, opts.Options.LocalPort, remotePort, ready)
 		})
+	loop.reach = func(ctx context.Context) bool { return kubeauth.Reachable(ctx, clients.RestConfig) }
+	loop.signsIn = kubeauth.RunsLoginCommand(clients.RestConfig)
+	// The pod was found, so the login works.
+	logins.worked(pctx.Connection.ID)
 	return loop.start(ctx, podName), nil
 }
 
+// tunnelURL is where the API server opens the tunnels of a pod. The client builds it: the server of a kubeconfig can be on http, or behind a path.
+func tunnelURL(clientset kubernetes.Interface, namespace, pod string) *url.URL {
+	return clientset.CoreV1().RESTClient().Post().Resource("pods").Namespace(namespace).Name(pod).SubResource("portforward").URL()
+}
+
 // reconnectPort is resolvePodPort for a tunnel the reconnect loop opens: the loop found podName a moment ago, so any failed read of
-// that pod (gone by now, a timeout, a throttled call) is a lost connection to try again, and not an end to the forward. Only a pod
-// that answers without the named port ends it.
+// that pod (gone by now, a timeout, a throttled call) is a lost connection to try again, and not an end to the forward. So is a pod
+// without the named port: in the middle of a rollout the next one may have it.
 func reconnectPort(ctx context.Context, clientset kubernetes.Interface, namespace, podName string, target containerPort) (int32, error) {
 	if target.name == "" {
 		return target.number, nil
@@ -302,7 +353,11 @@ func reconnectPort(ctx context.Context, clientset kubernetes.Interface, namespac
 	if err != nil {
 		return 0, fmt.Errorf("read pod %s: %w: %w", podName, err, portforward.ErrLostConnectionToPod)
 	}
-	return portOnPod(pod, target)
+	port, err := portOnPod(pod, target)
+	if err != nil {
+		return 0, fmt.Errorf("%w: %w: %w", errPortNotOnPod, err, portforward.ErrLostConnectionToPod)
+	}
+	return port, nil
 }
 
 // workloadLoop is the reconnect loop of a workload forward: every search for the backing pod and every tunnel it opens first asks
@@ -350,27 +405,25 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 	ctx context.Context,
 	log logging.Logger,
 	clients *kubeauth.KubeClientBundle,
+	connection *types.Connection,
 	namespace, podName string,
 	localPort, remotePort int32,
 	readyCh chan struct{},
 ) error {
-	path := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s/portforward", namespace, podName)
-	regexURLScheme := regexp.MustCompile(`(?i)^https?://`)
-	hostIP := regexURLScheme.ReplaceAllString(clients.RestConfig.Host, "")
-
+	target := tunnelURL(clients.Clientset, namespace, podName)
 	log.Debug(ctx, "forwardToPod: dialing API server",
-		logging.String("host", hostIP),
-		logging.String("path", path),
+		logging.String("host", target.Host),
+		logging.String("path", target.Path),
 		logging.String("pod", podName),
 	)
 
 	stopCh := make(chan struct{}, 1)
-	out, errOut := new(lineCountWriter), new(lineCountWriter)
+	out, errOut := newLineCountWriter(), newLineCountWriter()
 
 	fw, err := utils.NewPortForwarder(
 		ctx,
 		clients.RestConfig,
-		&url.URL{Scheme: "https", Path: path, Host: hostIP},
+		target,
 		listenAddresses(loopback.ListenOnce),
 		[]string{fmt.Sprintf("%d:%d", localPort, remotePort)},
 		stopCh,
@@ -383,19 +436,6 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 		return err
 	}
 
-	// Stop when the parent context is cancelled.
-	go func() {
-		select {
-		case <-ctx.Done():
-			log.Info(ctx, "forwardToPod: stopping tunnel",
-				logging.String("pod", podName),
-				logging.String("reason", forwardStopReason(ctx)),
-			)
-			close(stopCh)
-		case <-stopCh:
-		}
-	}()
-
 	log.Info(ctx, "forwardToPod: ForwardPorts starting",
 		logging.String("pod", podName),
 		logging.Int("local_port", int(localPort)),
@@ -404,7 +444,17 @@ func (f *WorkloadResourceForwarder) forwardToPod(
 
 	started := time.Now()
 	diag.PortForward("started")
-	fwErr := fw.ForwardPorts()
+	fwErr := whilePodLives(ctx, log, lifeOf(clients, connection, namespace, podName, out.used), func(tunnel context.Context) error {
+		// Stop when the parent context is cancelled, or the pod is gone.
+		defer context.AfterFunc(tunnel, func() {
+			log.Info(ctx, "forwardToPod: stopping tunnel",
+				logging.String("pod", podName),
+				logging.String("reason", forwardStopReason(tunnel)),
+			)
+			close(stopCh)
+		})()
+		return fw.ForwardPorts()
+	})
 	if fwErr != nil {
 		diag.PortForward("failed")
 	} else {
@@ -448,6 +498,9 @@ func forwardStopReason(ctx context.Context) string {
 	cause := context.Cause(ctx)
 	if cause == nil {
 		return "context_canceled"
+	}
+	if errors.As(cause, new(*podGoneError)) {
+		return "pod_gone"
 	}
 	switch class := diag.ClassifyError(cause, false); class.Class {
 	case "canceled", "deadline_exceeded":

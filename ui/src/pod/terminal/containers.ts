@@ -56,7 +56,7 @@ function noShell({ state }: ContainerStatusDetail = {}): string {
   }
 
   // It says it runs, and `runningContainers` could not pair it with an instance (an ID or a restart count that cannot fence reuse).
-  return state?.running === undefined ? `${NEEDS_RUNNING}; this one has not started` : 'A shell needs a verified running container; this one is not verified yet';
+  return state?.running === undefined ? `${NEEDS_RUNNING}; this one has not started` : `${NEEDS_RUNNING}; this one is not confirmed yet`;
 }
 
 /**

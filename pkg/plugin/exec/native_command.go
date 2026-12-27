@@ -7,8 +7,15 @@ import (
 	"reflect"
 	"slices"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
 	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/sensitive"
 	pluginutils "github.com/omniview/kubernetes/pkg/utils"
 	logging "github.com/omniviewdev/plugin-sdk/log"
@@ -16,25 +23,35 @@ import (
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils"
 	"github.com/omniviewdev/plugin-sdk/pkg/v1/exec"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
 )
 
 // Native planning deliberately has its own interface seam: the streaming bundle
 // contains a concrete clientset, while authoritative target tests use fake clients.
 type nativeClientProvider func(*types.PluginContext) (kubernetes.Interface, *rest.Config, error)
 
-func podNativeCommand(ctx *types.PluginContext, opts exec.SessionOptions) (*exec.NativeCommand, error) {
-	return podNativeCommandWithProvider(func(bound *types.PluginContext) (kubernetes.Interface, *rest.Config, error) {
-		bundle, err := defaultClientProvider(bound)
-		if err != nil {
-			return nil, nil, err
+func podNativeCommand(borrow clients.Borrower) func(*types.PluginContext, exec.SessionOptions) (*exec.NativeCommand, error) {
+	return func(ctx *types.PluginContext, opts exec.SessionOptions) (*exec.NativeCommand, error) {
+		// The command names the kubeconfig and the context, which a terminal reads as they are when it runs.
+		if ctx != nil && ctx.Connection != nil {
+			if err := borrow.RefuseMoved(ctx.Context, ctx.Connection.ID); err != nil {
+				return nil, err
+			}
 		}
-		return bundle.Clientset, bundle.RestConfig, nil
-	}, ctx, opts)
+		command, err := podNativeCommandWithProvider(func(bound *types.PluginContext) (kubernetes.Interface, *rest.Config, error) {
+			bundle, err := defaultClientProvider(bound)
+			if err != nil {
+				return nil, nil, err
+			}
+			return bundle.Clientset, bundle.RestConfig, nil
+		}, ctx, opts)
+		// The command was made from the file as it was read just now: the connection is asked once more.
+		if err == nil && ctx != nil && ctx.Connection != nil {
+			if err := borrow.RefuseMoved(ctx.Context, ctx.Connection.ID); err != nil {
+				return nil, err
+			}
+		}
+		return command, err
+	}
 }
 
 func podNativeCommandWithProvider(provider nativeClientProvider, ctx *types.PluginContext, opts exec.SessionOptions) (result *exec.NativeCommand, resultErr error) {

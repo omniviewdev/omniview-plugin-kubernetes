@@ -177,7 +177,9 @@ func TestLiveHealthNeverGuesses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if raw, _ := json.Marshal(got.Object()["health"]); string(raw) != test.want {
+		told := got.Object()["health"].(map[string]any)
+		delete(told, "manager") // Another fact, from the same look.
+		if raw, _ := json.Marshal(told); string(raw) != test.want {
 			t.Errorf("%s: %s", name, raw)
 		}
 	}

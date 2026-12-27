@@ -17,6 +17,8 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   return { ...actual, useConnections: vi.fn(), useBinding: vi.fn(() => ({ data: undefined, state: { phase: 'idle', freshness: 'stale', coverage: 'unknown', source: { owner: 'graph', key: 'k' } }, refresh: async () => undefined })) };
 });
 vi.mock('../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
+// The page of a workload lists its Pods: they are still being read here.
+vi.mock('../kinds/detail/useWorkloadObjects', () => ({ useWorkloadObjects: () => ({ phase: 'reading', pods: [], sets: [] }) }));
 vi.mock('../extensions/capabilities', () => ({ useCapabilities: vi.fn(), useRowCapabilities: vi.fn() }));
 
 const connections = vi.mocked(runtime.useConnections);
@@ -32,11 +34,11 @@ const TEMPLATE = { template: { spec: { containers: [{ name: 'app', ports: [{ nam
 
 /** What each kind's page is called, its plugin key and what its object says: a selector that finds Pods, a template with a port, and the status of a workload that has pods. */
 const WORKLOADS = [
-  { kind: 'Deployment', page: 'deployment', key: 'k8s:apps/deployments', status: { replicas: 2 } },
-  { kind: 'StatefulSet', page: 'statefulset', key: 'k8s:apps/statefulsets', status: { replicas: 2 } },
+  { kind: 'Deployment', page: 'deployment', key: 'k8s:apps/deployments', status: { replicas: 2, readyReplicas: 2 } },
+  { kind: 'StatefulSet', page: 'statefulset', key: 'k8s:apps/statefulsets', status: { replicas: 2, readyReplicas: 2 } },
   { kind: 'DaemonSet', page: 'daemonset', key: 'k8s:apps/daemonsets', status: { currentNumberScheduled: 2 } },
-  { kind: 'ReplicaSet', page: 'replicaset', key: 'k8s:apps/replicasets', status: { replicas: 2 } },
-  { kind: 'Job', page: 'job', key: 'k8s:batch/jobs', status: { active: 1 } },
+  { kind: 'ReplicaSet', page: 'replicaset', key: 'k8s:apps/replicasets', status: { replicas: 2, readyReplicas: 2 } },
+  { kind: 'Job', page: 'job', key: 'k8s:batch/jobs', status: { active: 1, ready: 1 } },
 ] as const;
 
 /** The page of one object of a kind as the host mounts it, on a panel handle that forwards (or the one given), and the commands of its header. */

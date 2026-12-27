@@ -37,7 +37,7 @@ describe('the call a press makes', () => {
     expect(call).toHaveBeenCalledWith({
       pluginID: 'kubernetes',
       signal: controller.signal,
-      request: { route: { connection: 'kind-a' }, reference: TARGET.reference, action: 'kubernetes.secret-value.v1', input: runtime.jsonToValue({ key: 'password', resourceVersion: '7' }) },
+      request: { route: { connection: 'kind-a' }, reference: TARGET.reference, action: 'kubernetes.secret-value.v1', input: runtime.jsonToValue({ key: 'password', namespace: 'cv1', resourceVersion: '7' }) },
     });
   });
 
@@ -55,7 +55,7 @@ describe('the call a press makes', () => {
 
   it('names no version when the page has none to name, which reads the latest', async () => {
     await secretReader('kubernetes')({ ...TARGET, version: '' }, new AbortController().signal);
-    expect(call.mock.calls[0]?.[0].request.input).toEqual(runtime.jsonToValue({ key: 'password' }));
+    expect(call.mock.calls[0]?.[0].request.input).toEqual(runtime.jsonToValue({ key: 'password', namespace: 'cv1' }));
   });
 });
 

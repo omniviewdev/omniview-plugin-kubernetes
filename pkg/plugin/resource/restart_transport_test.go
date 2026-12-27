@@ -94,6 +94,9 @@ func TestNativeRestartOutcomesThroughGRPC(t *testing.T) {
 				<-r.Context().Done()
 			case "replaced":
 				_, _ = fmt.Fprintf(w, "{\"type\":\"ADDED\",\"object\":%s}\n", object(kind, name, "replacement"))
+			case "superseded":
+				newer := strings.Replace(object(kind, name, uid), `"generation":3}`, `"generation":4},"spec":{"template":{"metadata":{"annotations":{"by":"another"}}}}`, 1)
+				_, _ = fmt.Fprintf(w, "{\"type\":\"MODIFIED\",\"object\":%s}\n", newer)
 			case "deleted":
 				_, _ = fmt.Fprintf(w, "{\"type\":\"DELETED\",\"object\":%s}\n", object(kind, name, uid))
 			default:
@@ -127,7 +130,8 @@ func TestNativeRestartOutcomesThroughGRPC(t *testing.T) {
 				{name: "cancelled-in-flight", unknown: true},
 				{name: "watch-denied", code: "PARTIAL_RESULT", unknown: true, watch: true},
 				{name: "verify-denied", code: "PARTIAL_RESULT", unknown: true, watch: true},
-				{name: "replaced", code: "PARTIAL_RESULT", watch: true, terminal: sdkaction.EventUnknown},
+				{name: "replaced", code: "NOT_FOUND", watch: true, terminal: sdkaction.EventError},
+				{name: "superseded", watch: true, terminal: sdkaction.EventCancelled},
 				{name: "deleted", code: "NOT_FOUND", watch: true, terminal: sdkaction.EventError},
 			} {
 				if tc.watch && action == "rollout-restart" {
@@ -175,6 +179,11 @@ func TestNativeRestartOutcomesThroughGRPC(t *testing.T) {
 						require.Equal(t, sdkaction.EventReady, (<-events).Type)
 						terminal := <-events
 						require.Equal(t, tc.terminal, terminal.Type)
+						if tc.terminal == sdkaction.EventCancelled {
+							require.Nil(t, terminal.Error)
+							require.Equal(t, "Replaced by a newer rollout.", terminal.Activity.Message)
+							return
+						}
 						require.Equal(t, tc.code, resourcev2.ErrorCode(terminal.Error))
 						return
 					}

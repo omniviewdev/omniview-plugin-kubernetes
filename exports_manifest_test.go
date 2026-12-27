@@ -51,6 +51,39 @@ func TestKarpenterBorrowsNodesNodeClaimsAndNodePools(t *testing.T) {
 	}
 }
 
+// The node classes of each cloud that Karpenter runs on. A borrower that requires a type that is not named gets none, so each is named.
+func TestKarpenterBorrowsTheNodeClassesOfEveryCloud(t *testing.T) {
+	classes := []string{"k8s:karpenter.k8s.aws/ec2nodeclasses", "k8s:eks.amazonaws.com/nodeclasses", "k8s:karpenter.azure.com/aksnodeclasses", "k8s:karpenter.k8s.gcp/gcenodeclasses"}
+	grant, err := config.GrantConnections(borrower(readOperations, classes...), ownManifest(t), config.LendEveryType())
+	require.NoError(t, err)
+	for _, typ := range classes {
+		require.True(t, grant.Allows("get", typ), typ)
+		require.True(t, grant.Allows("enumerate", typ), typ)
+		requireReadOnly(t, typ)
+	}
+}
+
+// requireReadOnly says that a type is lent to be read alone. The right to change a Node, which is lent, does not reach it.
+func requireReadOnly(t *testing.T, typ string) {
+	t.Helper()
+	for _, types := range [][]string{{typ}, {"k8s:/nodes", typ}} {
+		_, err := config.GrantConnections(borrower([]string{"get", "update"}, types...), ownManifest(t), config.LendEveryType())
+		require.Error(t, err, "update of %v", types)
+	}
+}
+
+// What changes the types that Karpenter chooses from, and the room it keeps free.
+func TestKarpenterBorrowsNodeOverlaysAndCapacityBuffers(t *testing.T) {
+	for _, typ := range []string{"k8s:karpenter.sh/nodeoverlays", "k8s:autoscaling.x-k8s.io/capacitybuffers"} {
+		grant, err := config.GrantConnections(borrower(readOperations, typ), ownManifest(t), config.LendEveryType())
+		require.NoError(t, err, typ)
+		require.True(t, grant.Allows("get", typ), typ)
+		require.True(t, grant.Allows("enumerate", typ), typ)
+		require.False(t, grant.Allows("update", typ), typ)
+		requireReadOnly(t, typ)
+	}
+}
+
 func TestOnlyNamedTypesAreLent(t *testing.T) {
 	owner := ownManifest(t)
 	for _, typ := range []string{"k8s:/pods", "k8s:/secrets", "k8s:apps/deployments", "helm:releases"} {

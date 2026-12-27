@@ -104,7 +104,10 @@ func TestPodDebugStartSaysWhyInItsOwnCodesAndTellsTheShellThatWaits(t *testing.T
 		code  string
 		words string
 	}{
-		{"no right", "original-uid", apierrors.NewForbidden(pods, "app", errors.New("secret server text")), "FORBIDDEN", "You may not add a debug container to this Pod"},
+		{"a webhook refuses", "original-uid", &apierrors.StatusError{ErrStatus: metav1.Status{Code: 403, Reason: metav1.StatusReasonForbidden, Message: `admission webhook "no-debug.example.com" denied the request: secret server text`}}, "INVALID_INPUT", `Admission webhook "no-debug.example.com" denied the request.`},
+		{"a policy refuses", "original-uid", &apierrors.StatusError{ErrStatus: metav1.Status{Code: 422, Reason: metav1.StatusReasonInvalid, Message: `pods "app" is forbidden: ValidatingAdmissionPolicy 'no-debug' with binding 'b' denied request: secret server text`}}, "INVALID_INPUT", `Admission policy "no-debug" denied the request.`},
+		{"a rule refuses", "original-uid", apierrors.NewForbidden(pods, "app", errors.New("secret server text")), "INVALID_INPUT", "The cluster refused this request."},
+		{"no right", "original-uid", apierrors.NewForbidden(pods, "app", errors.New(`User "u" cannot update resource "pods/ephemeralcontainers"`)), "FORBIDDEN", "You may not add a debug container to this Pod"},
 		{"replaced", "gone-uid", nil, "CONFLICT", "The Pod was replaced"},
 		{"gone", "original-uid", apierrors.NewNotFound(pods, "app"), "NOT_FOUND", "The Pod no longer exists"},
 		{"refused", "original-uid", apierrors.NewInvalid(schema.GroupKind{Kind: "Pod"}, "app", nil), "INVALID_REQUEST", "The cluster refused the debug container"},
@@ -234,6 +237,6 @@ func TestTheDebugCreateQuestionSaysThatSysadminIsPrivileged(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "debug-create", actions[0].ID)
 	require.NotNil(t, actions[0].Confirmation)
-	assert.Contains(t, actions[0].Confirmation.Message, "The sysadmin profile is privileged, with root on the node and no time limit.")
-	assert.Contains(t, actions[0].Confirmation.Message, "cannot be removed")
+	assert.Contains(t, actions[0].Confirmation.Message, "Sysadmin profile: privileged, root on the node, no time limit.")
+	assert.Contains(t, actions[0].Confirmation.Message, "Cannot be removed")
 }

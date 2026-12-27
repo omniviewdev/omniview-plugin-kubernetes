@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"slices"
 	"strconv"
 	"time"
 
@@ -55,43 +54,6 @@ func releaseActionSourceRevision(request resource.ActionRequest) (*string, error
 	return &revision, nil
 }
 
-func actionNamespace(request resource.ActionRequest) (string, error) {
-	if request.TypeTarget == nil {
-		return namespaceOf(request.Reference), nil
-	}
-	target := request.TypeTarget
-	if err := resource.ValidateScope(target.Scope); err != nil {
-		return "", err
-	}
-	// Any name is no selection: the input names the new release.
-	scope := slices.DeleteFunc(slices.Clone(target.Scope), func(c resource.ScopeConstraint) bool {
-		return target.Type == ReleaseType && c.Dimension == "name" && c.Match == resource.ScopeAny
-	})
-	dimension := "domain"
-	if target.Type == ReleaseType {
-		dimension = "namespace"
-	}
-	if len(scope) != 1 {
-		return "", resource.NewError("INVALID_REQUEST", "Helm type action requires exactly one scope dimension")
-	}
-	constraint := scope[0]
-	if constraint.Dimension != dimension || constraint.Match != resource.ScopeOneOf || constraint.Values == nil || len(*constraint.Values) != 1 || (*constraint.Values)[0] == "" {
-		return "", resource.NewError("INVALID_REQUEST", "Helm type action requires one exact native scope")
-	}
-	value := (*constraint.Values)[0]
-	if dimension == "domain" && value != helmLocalDomain {
-		return "", resource.NewError("INVALID_REQUEST", "Helm client domain required")
-	}
-	if request.Input.Kind == "map" {
-		if observed, present := request.Input.Map[dimension]; present && (observed.Kind != "string" || observed.String != value) {
-			return "", resource.NewError("INVALID_REQUEST", "Helm input scope does not match its exact type target")
-		}
-	}
-	if dimension == "namespace" {
-		return value, nil
-	}
-	return "", nil
-}
 func validateReference(ref resource.ResourceReference) error {
 	a := ref.Address
 	if len(a.Scope) != 1 {

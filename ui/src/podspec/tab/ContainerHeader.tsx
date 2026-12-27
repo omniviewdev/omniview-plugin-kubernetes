@@ -11,10 +11,15 @@ import { defaultPullPolicy, digestOf, imageReference, type ImageDigest, type Ima
 import type { ContainerSpec } from '../object';
 
 import type { PaneAction } from './actions';
+import { CoveredValue } from './sections/CoveredValue';
 import styles from './tab.module.css';
 
 // What a container says of itself above its sections: its name and what it is (a sidecar, a debug container that works in another), the state it is in, whether it is ready, how often it restarted, the image it runs, the command it runs and where, and
 // the buttons that act on it. A template runs nothing, so its header has the name, the image and the command, and no state and no button.
+
+/** An argument reads no Secret, so none is refused. */
+const NONE_REFUSED: ReadonlySet<string> = new Set();
+const ignore = () => undefined;
 
 /** `sha256:4f3a…9c1e` as a digest is read in a line: its algorithm and the ends of it. The whole is in the tip. */
 function shortDigest(digest: string): string {
@@ -90,7 +95,7 @@ function Image({ reference, pull, digest }: { readonly reference: ImageReference
 }
 
 /** The command line as the kubelet reads it: the arguments in order, each of its own, a flag apart from its value. A reference to a variable the container has is a button that names it, and a reference to none is the text it was written as. */
-function Command({ line, variables, platform, onVariable }: { readonly line: CommandLine; readonly variables: ReadonlySet<string>; readonly platform: (name: string) => boolean; readonly onVariable: (name: string) => void }) {
+function Command({ container, line, variables, platform, onVariable }: { readonly container: string; readonly line: CommandLine; readonly variables: ReadonlySet<string>; readonly platform: (name: string) => boolean; readonly onVariable: (name: string) => void }) {
   const keyed = line.args.map((arg, at) => ({ arg, key: String(at) }));
   return (
     <span className={styles.argv} role="group" aria-label="Command" data-ov-prose="data">
@@ -104,7 +109,10 @@ function Command({ line, variables, platform, onVariable }: { readonly line: Com
               </span>
             )}
             {arg.flag !== undefined && arg.parts.length > 0 ? '=' : null}
-            {arg.parts.map((part, index) => {
+            {arg.covered === undefined ? null : (
+              <CoveredValue name={arg.flag ?? `argument ${String(at + 1)}`} value={{ kind: 'masked', size: undefined, reveal: { kind: 'inline', text: arg.covered } }} container={container} readSecret={undefined} overridden={false} refused={NONE_REFUSED} onRefused={ignore} />
+            )}
+            {(arg.covered === undefined ? arg.parts : []).map((part, index) => {
               const partKey = `${String(index)}:${part.kind}`;
               if (part.kind === 'text') {
                 return <span key={partKey}>{part.text}</span>;
@@ -231,7 +239,7 @@ export function ContainerHeader({ kind, container, status, state, visual, variab
             <span className={styles.prompt}>
               <Icon name="chevron-right" size={12} />
             </span>
-            <Command line={line} variables={variables} platform={platform} onVariable={onVariable} />
+            <Command container={container.name} line={line} variables={variables} platform={platform} onVariable={onVariable} />
           </div>
         )}
         {container.workingDir === undefined || container.workingDir === '' ? null : (

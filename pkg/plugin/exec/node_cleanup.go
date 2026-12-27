@@ -3,6 +3,7 @@ package exec
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,13 +49,36 @@ func SweepLeftNodeShells(ctx context.Context, connection types.Connection, nativ
 	pods := native.KubeClient.CoreV1()
 	// The sweep outlives the start of the connection; the clients' own requests end when the connection stops.
 	ctx = context.WithoutCancel(ctx)
-	go func() {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if err := sweepLeft(ctx, connection.ID, pods); err != nil {
-			logging.Default().Warnw(ctx, "node debug pod left behind was not removed", diag.ClassifyError(err, false).LogFields()...)
+	go lookForLeft(ctx, connection.ID, pods)
+}
+
+// lookForLeft sweeps, and once more when a record is old enough that a Pod that is not there never came. Until then its create may be on
+// its way, or the search of the connection before may hold it. A connection that ended meanwhile refuses the request, and the next one looks.
+func lookForLeft(ctx context.Context, connection string, pods typedcorev1.PodsGetter) {
+	for {
+		sweep, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if err := sweepLeft(sweep, connection, pods); err != nil {
+			logging.Default().Warnw(sweep, "node debug pod left behind was not removed", diag.ClassifyError(err, false).LogFields()...)
 		}
-	}()
+		cancel()
+		again, ok := nextLook(connection)
+		if !ok {
+			return
+		}
+		time.Sleep(time.Until(again))
+	}
+}
+
+// nextLook is when the first record of the connection whose create was lost can be judged, if that is still to come.
+func nextLook(connection string) (first time.Time, ok bool) {
+	records, _ := recordedShells() // the sweep reported what cannot be read
+	for _, shell := range records {
+		at := shell.Created.Add(lostRecordFor + lostRecordFor/20) // a search that still runs has ended by then
+		if shell.Connection == connection && shell.UID == "" && time.Now().Before(at) && (!ok || at.Before(first)) {
+			first, ok = at, true
+		}
+	}
+	return first, ok
 }
 
 // sweepLeft deletes the recorded Pods of a connection whose shell is over. One that cannot be deleted stays recorded, for the next connect.
@@ -72,7 +96,7 @@ func sweepLeft(ctx context.Context, connection string, pods typedcorev1.PodsGett
 			failed = append(failed, removeLeft(ctx, pods.Pods(shell.Namespace), shell))
 		}
 		if time.Since(shell.Created) > debugPodStale {
-			failed = append(failed, forgetShell(shell.Name))
+			failed = append(failed, gone(ctx, shell.Name))
 		}
 	}
 	return errors.Join(failed...)
@@ -85,10 +109,16 @@ func removeLeft(ctx context.Context, pods typedcorev1.PodInterface, shell shellR
 	if uid == "" {
 		pod, err := pods.Get(ctx, shell.Name, metav1.GetOptions{})
 		switch {
+		case apierrors.IsNotFound(err) && time.Since(shell.Created) < lostRecordFor:
+			return nil // Its create may be on its way yet. A later connect looks again.
 		case apierrors.IsNotFound(err):
 			return gone(ctx, shell.Name)
+		case apierrors.IsForbidden(err) && time.Since(shell.Created) >= lostRecordFor:
+			// Nobody here can learn more, and a Pod that no shell came to has ended itself. The alert ends with that.
+			mayStay(ctx, shell, "Not known whether a Pod is left on node "+shell.Node, "If there is one, it ends by itself.")
+			return gone(ctx, shell.Name)
 		case err != nil:
-			return stays(ctx, shell, err)
+			return err // Nobody saw a Pod, so none is called left.
 		case pod.Labels["app.kubernetes.io/managed-by"] != "omniview" || pod.Labels[nodeShellLabel] != "true":
 			return gone(ctx, shell.Name)
 		}
@@ -138,9 +168,8 @@ func stays(ctx context.Context, shell shellRecord, err error) error {
 	if apierrors.IsForbidden(err) && alerts != nil {
 		_, alertErr := alerts.UpsertAlert(ctx, activity.AlertRequest{
 			Spec: activity.Spec{Severity: "warning", Presentation: resourcev2.ActivityPresentation{
-				Title: "Privileged Pod left on node " + shell.Node,
-				Message: "Omniview made this node shell Pod and is not allowed to delete it. Remove it with: " +
-					removalCommand(shell.Namespace, shell.Name),
+				Title:   "Privileged Pod left on node " + shell.Node,
+				Message: shell.Name + " · " + shell.Namespace + ". It ends within 4 hours.", // debugPodDeadline
 			}},
 			Key:        alertKey(shell.Name),
 			ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
@@ -150,8 +179,28 @@ func stays(ctx context.Context, shell shellRecord, err error) error {
 	return err
 }
 
+// mayStay tells of a Pod that nobody saw.
+func mayStay(ctx context.Context, shell shellRecord, title, message string) {
+	if alerts == nil {
+		return
+	}
+	_, _ = alerts.UpsertAlert(ctx, activity.AlertRequest{
+		Spec: activity.Spec{Severity: "warning", Presentation: resourcev2.ActivityPresentation{
+			Title:   title,
+			Message: message,
+		}},
+		Key:        alertKey(shell.Name),
+		ObservedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
 func alertKey(name string) string { return "node-shell-left/" + name }
 
-func removalCommand(namespace, name string) string {
-	return "kubectl delete pod " + name + " -n " + namespace
+// removal is the command that removes the Pod, for a terminal of any context.
+func (s shellRecord) removal() string {
+	command := "kubectl"
+	if s.Context != "" {
+		command += " --context '" + strings.ReplaceAll(s.Context, "'", `'\''`) + "'"
+	}
+	return command + " delete pod " + s.Name + " -n " + s.Namespace
 }

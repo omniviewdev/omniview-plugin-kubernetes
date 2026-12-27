@@ -53,7 +53,7 @@ func refreshDefinition(plural string, columns map[string]string) string {
 }
 
 var serverOwnedPaths = []resourcev2.FieldPath{
-	{"metadata", "managedFields"}, {"metadata", "generation"}, {"metadata", "resourceVersion"}, {"metadata", "uid"},
+	{"apiVersion"}, {"kind"}, {"metadata", "managedFields"}, {"metadata", "generation"}, {"metadata", "resourceVersion"}, {"metadata", "uid"},
 	{"metadata", "creationTimestamp"}, {"metadata", "selfLink"}, {"metadata", "deletionTimestamp"}, {"metadata", "deletionGracePeriodSeconds"},
 }
 
@@ -82,6 +82,7 @@ func TestNativeCatalogPresentationFollowsDefinitions(t *testing.T) {
 	start := current()
 	require.Equal(t, &resourcev2.TypePresentation{
 		CreatedField: resourcev2.FieldPath{"metadata", "creationTimestamp"}, ReadOnlyPaths: serverOwnedPaths, Group: "custom-resources",
+		LeavingField: resourcev2.FieldPath{"metadata", "deletionTimestamp"},
 	}, presentationOf(t, start.catalog, widgets))
 	builtin := presentationOf(t, start.catalog, pods)
 	require.Empty(t, builtin.Group)
@@ -268,6 +269,9 @@ func TestNativePresentationCostCoversTheStatusWords(t *testing.T) {
 	require.NoError(t, err)
 	presentation := presentationOf(t, snapshot.catalog, widgets)
 	require.NotEmpty(t, presentation.StatusConditions)
+	// The host draws a custom resource's pages: it is told where the time is at which one was asked to go.
+	require.Equal(t, resourcev2.FieldPath{"metadata", "deletionTimestamp"}, presentation.LeavingField)
+	require.Empty(t, nativeTypePresentation(nativeType{GVR: schema.GroupVersionResource{Version: "v1", Resource: "pods"}}).LeavingField, "a built-in kind's pages are the plugin's own")
 	encoded, err := resourcev2.ToProtoCatalog(snapshot.catalog)
 	require.NoError(t, err)
 	var message *resourcepb.TypePresentation
@@ -288,6 +292,20 @@ func TestNativePresentationCostCoversTheStatusWords(t *testing.T) {
 		"bytes":    {nodes: plenty, fields: plenty, bytes: taken.bytes - 1},
 	} {
 		require.False(t, room.take(nativeCostOf(presentation)), "%s: %+v takes %+v", name, taken, nativeCostOf(presentation))
+	}
+}
+
+// The host draws what the plugin has no page for, a built-in kind too: it is told where such a type says that it is leaving. A kind with a page of the plugin's own says it there.
+func TestABuiltInKindWithoutAPageSaysWhenItWasAskedToGo(t *testing.T) {
+	leaving := func(group, resource string) resourcev2.FieldPath {
+		return nativeTypePresentation(nativeType{GVR: schema.GroupVersionResource{Group: group, Version: "v1", Resource: resource}}).LeavingField
+	}
+	want := resourcev2.FieldPath{"metadata", "deletionTimestamp"}
+	for _, unpaged := range [][2]string{{"", "podtemplates"}, {"apps", "controllerrevisions"}, {"resource.k8s.io", "resourceclaims"}, {"apiextensions.k8s.io", "customresourcedefinitions"}} {
+		require.Equal(t, want, leaving(unpaged[0], unpaged[1]), unpaged[1])
+	}
+	for _, paged := range [][2]string{{"", "pods"}, {"apps", "deployments"}, {"", "configmaps"}} {
+		require.Empty(t, leaving(paged[0], paged[1]), paged[1])
 	}
 }
 
@@ -546,7 +564,7 @@ func TestNativeDefinitionWatchReadsWholeDefinitions(t *testing.T) {
 	var watches sync.WaitGroup
 	watchCtx, cancel := context.WithCancel(ctx)
 	defer func() { cancel(); watches.Wait() }()
-	watchNativeRegistrations(watchCtx, &watches, client, hints, func() {
+	watchNativeRegistrations(watchCtx, &watches, client, hints, func(bool) {
 		select {
 		case signals <- hints.size():
 		case <-watchCtx.Done():
@@ -577,10 +595,63 @@ func TestNativeDefinitionWatchDeniedGivesNoHints(t *testing.T) {
 	var watches sync.WaitGroup
 	watchCtx, cancel := context.WithCancel(ctx)
 	signals := 0
-	watchNativeRegistrations(watchCtx, &watches, client, hints, func() { signals++ })
+	watchNativeRegistrations(watchCtx, &watches, client, hints, func(bool) { signals++ })
 	receiveNativeCatalogWatch(t, ctx, requests)
 	cancel()
 	watches.Wait()
 	require.Zero(t, signals)
 	require.Zero(t, hints.size())
+}
+
+func TestNativeConditionsWithNoStatusAreSaidSo(t *testing.T) {
+	read := func(members map[string]any) *resourcev2.ConditionsHint {
+		_, hint := newNativeSchema(map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "object", "properties": map[string]any{
+			"conditions": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": members}},
+		}}}}).status()
+		return hint
+	}
+	word := map[string]any{"type": "string"}
+	hint := read(map[string]any{"type": word, "message": word, "lastTransitionTime": word})
+	require.NotNil(t, hint)
+	require.True(t, hint.WithoutStatus)
+	require.Empty(t, hint.Status)
+	require.Nil(t, read(map[string]any{"type": word, "message": word, "status": map[string]any{"type": "object"}}), "a status that cannot be drawn is not none")
+	require.Nil(t, read(map[string]any{"type": word}), "a name alone says nothing")
+	require.Nil(t, read(map[string]any{"type": word, "message": word, "status": map[string]any{"type": "string", "format": "byte"}}), "a status that is withheld is not none")
+
+	free := func(keyword string, value any) *resourcev2.ConditionsHint {
+		item := map[string]any{"type": "object", "properties": map[string]any{"type": word, "message": word}, keyword: value}
+		_, hint := newNativeSchema(map[string]any{"type": "object", "properties": map[string]any{"status": map[string]any{"type": "object", "properties": map[string]any{
+			"conditions": map[string]any{"type": "array", "items": item},
+		}}}}).status()
+		return hint
+	}
+	require.Nil(t, free("x-kubernetes-preserve-unknown-fields", true), "an item that keeps unknown fields may hold a status")
+	require.Nil(t, free("allOf", []any{map[string]any{"properties": map[string]any{"status": map[string]any{"type": "string"}}}}), "a branch declares it")
+
+	custom := nativeType{GVR: schema.GroupVersionResource{Group: "example.com", Version: "v1", Resource: "widgets"}, Definition: &nativeDefinitionHints{Conditions: hint}}
+	require.Empty(t, nativeTypePresentation(custom).StatusConditions)
+}
+
+func TestNativeArgoApplicationsDrawTheirSyncAndHealthAsStatuses(t *testing.T) {
+	columns := []resourcev2.ColumnHint{
+		{ID: "sync", Title: "Sync Status", Path: resourcev2.FieldPath{"status", "sync", "status"}, Cell: resourcev2.CellKindText},
+		{ID: "health", Title: "Health Status", Path: resourcev2.FieldPath{"status", "health", "status"}, Cell: resourcev2.CellKindText},
+	}
+	application := nativeType{GVR: schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applications"}, Definition: &nativeDefinitionHints{Columns: columns}}
+	presentation := nativeTypePresentation(application)
+	require.Equal(t, resourcev2.CellKindStatus, presentation.Columns[0].Cell)
+	require.Equal(t, resourcev2.CellKindStatus, presentation.Columns[1].Cell)
+	require.Equal(t, resourcev2.FieldPath{"status", "health", "status"}, presentation.StatusField)
+	require.Equal(t, resourcev2.StatusRoleError, presentation.StatusRoles["Degraded"])
+	require.Equal(t, resourcev2.StatusRoleAttention, presentation.StatusRoles["OutOfSync"])
+	require.Equal(t, resourcev2.CellKindText, columns[0].Cell, "the definition's columns are as they were read")
+	require.NoError(t, presentation.Validate())
+}
+
+func TestNativeColumnsOfEncodedBytesAreLeftOut(t *testing.T) {
+	for _, format := range []string{"byte", "binary", "password"} {
+		_, kept := nativePrinterColumn(map[string]any{"name": "Bundle", "type": "string", "format": format, "jsonPath": ".spec.bundle"})
+		require.False(t, kept, format)
+	}
 }

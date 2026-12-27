@@ -1,8 +1,10 @@
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
+import { problemFilter, claimRule } from '../verdicts';
 
 import { persistentVolumeClaimOverview } from './detail';
+import { useClaimProblem } from './problem';
 import {
   persistentVolumeClaimRecord,
   persistentVolumeClaimRow,
@@ -24,7 +26,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the displayed claim state.',
       kind: 'choice',
       options: [
         { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },
@@ -49,12 +50,12 @@ const filters = resourceFilters(
       id: 'storageClass',
       label: 'Storage class',
       visual: { icon: 'archive', tone: 'blue' },
-      description: 'Match the exact storage class name of the claim.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/spec/storageClassName'],
       read: ({ storageClass }) => storageClass,
     },
+    problemFilter<PersistentVolumeClaimRow>(claimRule, ['/metadata/deletionTimestamp', '/status/phase']),
   ],
   {
     legacy: {
@@ -133,6 +134,7 @@ export const persistentVolumeClaimDefinition: KindDefinition<PersistentVolumeCla
     page: 'persistentvolumeclaim',
     identity: ['namespace', 'name'],
     overview: persistentVolumeClaimOverview,
+    useSections: useClaimProblem,
     hostDelete: true,
     usedBy: true,
   },

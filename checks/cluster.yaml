@@ -1,0 +1,171 @@
+schema: omniview.checks/v1
+checks:
+  - id: kubernetes/node.not-ready
+    version: 1.1.0
+    title: A Node is not ready
+    description: The Node has said it is not ready, or has not answered, for a minute, or for fifteen where it is cordoned. A Node that was made less than ten minutes ago, is being deleted, or is being removed or shut down on purpose is left alone.
+    category: availability
+    class: nodes.condition.not-ready
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/nodes"
+    clock: 1m
+    when: >-
+      has(self.facts.nodeNotReady) && now - timestamp(self.facts.nodeNotReady.made) > duration('10m')
+      && now - timestamp(self.facts.nodeNotReady.since) > (has(self.facts.nodeNotReady.cordoned) ? duration('15m') : duration('1m'))
+    evidence:
+      status: self.facts.nodeNotReady.status
+      reason: "has(self.facts.nodeNotReady.reason) ? self.facts.nodeNotReady.reason : 'no reason given'"
+      since: self.facts.nodeNotReady.since
+    message: 'The Node is not ready ({evidence.reason}).'
+    # What a lost Node does to a Pod, and no more: a crash loop, an image or a count of restarts was there before or is not of the Node.
+    bind:
+      pods:
+        related:
+          follow:
+            - {rel: runs_on, dir: in, type: "k8s:/pods"}
+    explains:
+      - {class: workloads.pod.not-ready, via: pods, reason: the Pod runs on it}
+      - {class: workloads.pod.stuck-creating, via: pods, reason: the Pod runs on it}
+      - {class: workloads.pod.stuck-terminating, via: pods, reason: the Pod runs on it}
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/node.pressure
+    version: 1.0.0
+    title: A Node is short of resources
+    description: The Node has been short of memory, disk or process ids, or without its network, for two minutes. A Node that was made less than ten minutes ago, is being deleted or is being removed by an autoscaler is left alone.
+    category: availability
+    class: nodes.condition.pressure
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/nodes"
+    clock: 1m
+    when: >-
+      has(self.facts.nodePressure) && now - timestamp(self.facts.nodePressure.made) > duration('10m')
+      && now - timestamp(self.facts.nodePressure.since) > duration('2m')
+    evidence:
+      detail: self.facts.nodePressure.detail
+    message: '{evidence.detail}'
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/claim.lost
+    version: 1.0.0
+    title: A claim's volume is gone
+    description: The claim is Lost. The volume it was bound to no longer exists.
+    category: availability
+    class: storage.claim.lost
+    severity: error
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/persistentvolumeclaims"
+    when: self.facts.status == 'Lost'
+    message: The volume of the claim no longer exists.
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/claim.no-volume
+    version: 1.0.0
+    title: A claim gets no volume
+    description: A provisioner was asked for a volume ten minutes ago or longer, and the claim is still Pending. A claim that waits for its first Pod has asked for none.
+    category: availability
+    class: storage.claim.no-volume
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/persistentvolumeclaims"
+    clock: 1m
+    when: has(self.facts.claimAsked) && now - timestamp(self.facts.claimAsked.since) > duration('10m')
+    message: No volume has been made for the claim.
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/autoscaler.cannot-scale
+    version: 1.0.0
+    title: An autoscaler cannot scale
+    description: The autoscaler has not been able to read its metrics or to scale its target for five minutes. One whose target is scaled to zero is left alone, and one whose metrics API does not answer, which is told by itself.
+    category: reliability
+    class: autoscaling.cannot-scale
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:autoscaling/horizontalpodautoscalers"
+    clock: 1m
+    when: has(self.facts.autoscalerStuck) && now - timestamp(self.facts.autoscalerStuck.since) > duration('5m')
+    evidence:
+      reason: self.facts.autoscalerStuck.reason
+    message: 'It cannot scale ({evidence.reason}).'
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/namespace.stuck
+    version: 1.0.0
+    title: A Namespace does not go away
+    description: The Namespace was deleted ten minutes ago or longer and is still there. A large one may need longer, and clears by itself.
+    category: reliability
+    class: cluster.namespace.stuck
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/namespaces"
+    clock: 1m
+    when: has(self.facts.namespaceDeleting) && now - timestamp(self.facts.namespaceDeleting.since) > duration('10m')
+    evidence:
+      held: self.facts.namespaceDeleting.held
+    message: 'It is still being deleted: {evidence.held}.'
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/apiservice.unavailable
+    version: 1.0.0
+    title: An added API does not answer
+    description: An API that the cluster serves through a service has not been available for five minutes. Reads of it fail, and deletions of namespaces can hang.
+    category: availability
+    class: cluster.apiservice.unavailable
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:apiregistration.k8s.io/apiservices"
+    clock: 1m
+    when: has(self.facts.apiserviceUnavailable) && now - timestamp(self.facts.apiserviceUnavailable.since) > duration('5m')
+    evidence:
+      reason: self.facts.apiserviceUnavailable.reason
+    message: 'It is not available ({evidence.reason}).'
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]
+  - id: kubernetes/service.no-address
+    version: 1.0.0
+    title: A Service has no load balancer address
+    description: A Service of type LoadBalancer has had no address for ten minutes. A cluster with no load balancer controller gives none.
+    category: availability
+    class: network.service.no-address
+    severity: warning
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/services"
+    clock: 1m
+    when: has(self.facts.serviceNoAddress) && now - timestamp(self.facts.serviceNoAddress.since) > duration('10m')
+    message: No load balancer has given it an address.
+    tests:
+      fires: [fixtures/cluster.fires.yaml]
+      clears: [fixtures/cluster.clears.yaml]
+      unknown: [fixtures/cluster.unknown.yaml]

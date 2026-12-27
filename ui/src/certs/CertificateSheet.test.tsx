@@ -215,7 +215,7 @@ describe('when there is nothing to show', () => {
   });
 
   it.each([
-    ['refused', 'The cluster refused the read', true],
+    ['refused', 'Read refused', true],
     ['changed', 'The object changed', false],
     ['failed', 'Certificates unavailable', true],
   ] as const)('says why it failed (%s), with Retry only where trying again can help', (why, title, retries) => {

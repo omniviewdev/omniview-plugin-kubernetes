@@ -77,6 +77,8 @@ type fakeContainer struct {
 
 	// status, when set, answers every request for the container with it.
 	status int
+	// previousStatus, when set, answers every request for the previous log with it.
+	previousStatus int
 	// waiting, when set, is the reason the container has not started.
 	waiting string
 	// serve, when set, answers every request for the container itself.
@@ -155,7 +157,7 @@ func (k *fakeKubelet) writeNumbered(c *fakeContainer, prefix string, from, n int
 func (k *fakeKubelet) rotate(c *fakeContainer) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	c.current = newFakeLog()
+	c.previous, c.current = c.current, newFakeLog()
 }
 
 // Requests returns the requests received so far.
@@ -241,6 +243,26 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	namespace, pod := parts[3], parts[5]
 	query := r.URL.Query()
 
+	// The plugin's look at the last line of the previous log (containerFollow.replacedByLog) is no read of a source's log: it is served and not recorded.
+	if query.Get("previous") == "true" && query.Get("tailLines") == "1" {
+		k.mu.Lock()
+		var previous *fakeLog
+		if c := k.containers[namespace+"/"+pod+"/"+query.Get("container")]; c != nil {
+			previous = c.previous
+		}
+		k.mu.Unlock()
+		if status := k.previousStatusOf(namespace + "/" + pod + "/" + query.Get("container")); status != 0 {
+			fakeStatus(w, status, http.StatusText(status), "refused by the fake kubelet")
+			return
+		}
+		if previous == nil {
+			fakeStatus(w, http.StatusBadRequest, "BadRequest", "previous terminated container not found")
+			return
+		}
+		serveLog(w, r, previous, query, false, k.serverNow())
+		return
+	}
+
 	k.mu.Lock()
 	ordinal := len(k.requests) + 1
 	k.requests = append(k.requests, fakeRequest{Ordinal: ordinal, Pod: pod, Container: query.Get("container"), Query: query})
@@ -298,6 +320,10 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	follow := query.Get("follow") == "true"
 	log := current
 	if query.Get("previous") == "true" {
+		if status := k.previousStatusOf(namespace + "/" + pod + "/" + name); status != 0 {
+			fakeStatus(w, status, http.StatusText(status), "refused by the fake kubelet")
+			return
+		}
 		if previous == nil {
 			fakeStatus(w, http.StatusBadRequest, "BadRequest", fmt.Sprintf("previous terminated container %q in pod %q not found", name, pod))
 			return
@@ -306,6 +332,15 @@ func (k *fakeKubelet) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		follow = false // an instance that has terminated has nothing to follow
 	}
 	serveLog(w, r, log, query, follow, k.serverNow())
+}
+
+func (k *fakeKubelet) previousStatusOf(key string) int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if c := k.containers[key]; c != nil {
+		return c.previousStatus
+	}
+	return 0
 }
 
 // fakeStatus writes a Status the way the API server does, which client-go turns into a
@@ -404,7 +439,7 @@ func serveLog(w http.ResponseWriter, r *http.Request, log *fakeLog, query url.Va
 	if partial != "" {
 		prefix := ""
 		if timestamps {
-			prefix = time.Now().UTC().Format(kubeletTimeFormat) + " "
+			prefix = log.stampOfPartial().UTC().Format(kubeletTimeFormat) + " "
 		}
 		if emit(prefix + partial) {
 			return
@@ -446,7 +481,8 @@ type fakeLine struct {
 type fakeLog struct {
 	mu        sync.Mutex
 	lines     []fakeLine
-	partial   string // a record with no line feed yet
+	partial   string    // a record with no line feed yet
+	partialAt time.Time // and its time, the same for every read of it
 	followers map[*fakeFollower]struct{}
 	exited    bool // the container has exited: a follow of its log ends at its end
 }
@@ -471,7 +507,16 @@ func (l *fakeLog) append(line fakeLine) {
 func (l *fakeLog) writePartial(text string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.partial = text
+	l.partial, l.partialAt = text, time.Time{}
+	if len(l.lines) > 0 {
+		l.partialAt = l.lines[len(l.lines)-1].at.Add(time.Microsecond)
+	}
+}
+
+func (l *fakeLog) stampOfPartial() time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.partialAt
 }
 
 // end ends the response of every follow stream that is open on the file, as the kubelet does when

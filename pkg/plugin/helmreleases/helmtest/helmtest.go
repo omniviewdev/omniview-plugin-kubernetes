@@ -2,6 +2,7 @@
 package helmtest
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -19,18 +20,40 @@ import (
 )
 
 // Connection is the plain one of package kubetest, and knows no facts of a release.
-type Connection struct{ *kubetest.Connection }
+type Connection struct {
+	*kubetest.Connection
+	access host.Access
+	// Origins says where the chart of a revision came from. It can be missing.
+	Origins func(revision int, uid string) host.Home
+	// Leases holds the connection for a read, where a test closes it. Without it nobody does.
+	Leases func(ctx context.Context, work func(context.Context) error) error
+	// Charts is a source of charts.
+	Charts func(host.ChartRef) (host.Package, error)
+}
 
 var _ host.Connection = (*Connection)(nil)
 
 func Connect(config *rest.Config) (*Connection, error) {
 	c, err := kubetest.Connect(config)
-	return &Connection{c}, err
+	if err != nil {
+		return nil, err
+	}
+	client, err := rest.HTTPClientFor(config)
+	return &Connection{Connection: c, access: host.Access{Config: config, Client: client}}, err
 }
 
 func (*Connection) Keep([]byte, []manifests.Entry) any { return nil }
 
 func (*Connection) Derive(any, resource.ResourceReference) *resource.DerivedFacts { return nil }
+func (*Connection) Look(icon string, sources []string) (string, []string)         { return icon, sources }
+
+// Chart asks Charts. What fetches charts is tested where it is.
+func (c *Connection) Chart(_ context.Context, ref host.ChartRef) (host.Package, error) {
+	if c.Charts != nil {
+		return c.Charts(ref)
+	}
+	return host.Package{}, resource.NewError("NOT_FOUND", "This test has no charts.")
+}
 
 // Release is a stored revision. Extra members, such as manifest or config, go into its record.
 func Release(namespace, name string, revision int, status string, extra map[string]any) v1.Secret {
@@ -51,4 +74,34 @@ func Release(namespace, name string, revision int, status string, extra map[stri
 		Type: "helm.sh/release.v1",
 		Data: map[string][]byte{"release": []byte(base64.StdEncoding.EncodeToString(body))},
 	}
+}
+
+// KeepSource keeps nothing.
+func (c *Connection) KeepSource(string, string, string, string) (string, error) { return "", nil }
+
+// Home knows no source.
+func (c *Connection) Home(host.ChartRef, string) host.Home { return host.Home{} }
+
+// TookFrom keeps nothing.
+func (c *Connection) TookFrom(int, string, host.Home) {}
+
+// Origin answers what a test says.
+func (c *Connection) Origin(revision int, uid string) host.Home {
+	if c.Origins == nil {
+		return host.Home{}
+	}
+	return c.Origins(revision, uid)
+}
+
+func (c *Connection) Lease(ctx context.Context, work func(context.Context) error) error {
+	if c.Leases != nil {
+		return c.Leases(ctx, work)
+	}
+	return work(ctx)
+}
+
+// Operate gives the login of the test server. Nobody closes the connection of a test.
+func (c *Connection) Operate(ctx context.Context, work func(context.Context, host.Access)) error {
+	work(context.WithoutCancel(ctx), c.access)
+	return nil
 }

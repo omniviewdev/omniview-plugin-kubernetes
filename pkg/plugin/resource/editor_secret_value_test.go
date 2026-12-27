@@ -60,7 +60,7 @@ func revealRequest(t *testing.T, key string) resourcev2.ActionRequest {
 		Route:     resourcev2.AccessRoute{Connection: "route"},
 		Reference: resourcev2.ResourceReference{Address: resourcev2.ResourceAddress{Provider: "kubernetes", Authority: "authority", Type: secretsToken, ID: revealedSecret, Scope: []resourcev2.ScopeEntry{{Dimension: "namespace", Value: revealedNS}}}, Incarnation: &uid},
 		Action:    secretValueID,
-		Input:     editorTestValue(t, map[string]any{"key": key}),
+		Input:     editorTestValue(t, map[string]any{"key": key, "namespace": revealedNS}),
 	}
 }
 
@@ -154,7 +154,7 @@ func TestSecretValueIsDeclaredOnTheCoreSecretsAndOnNothingElse(t *testing.T) {
 		require.NotNil(t, declared.Confirmation, "a sensitive read still requires confirmation")
 		assert.False(t, declared.Streaming)
 		require.NotNil(t, declared.ParamsSchema)
-		assert.Equal(t, []string{"key"}, declared.ParamsSchema.Required)
+		assert.Equal(t, []string{"key", "namespace"}, declared.ParamsSchema.Required)
 		assert.Equal(t, sdkaction.SchemaString, declared.ParamsSchema.Properties["key"].Type)
 		require.NotNil(t, declared.OutputSchema)
 		assert.ElementsMatch(t, []string{"key", "size", "encoding", "value"}, declared.OutputSchema.Required)
@@ -269,7 +269,7 @@ func TestSecretValueHandsOutTheVersionThePersonSawWhenItIsGiven(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			client, typedClient := typed(revealable())
 			request := revealRequest(t, "password")
-			request.Input = editorTestValue(t, map[string]any{"key": "password", "resourceVersion": test.version})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": "password", "resourceVersion": test.version})
 			result, err := reveal(t, client, request)
 			if test.code == "" {
 				require.NoError(t, err)
@@ -290,7 +290,7 @@ func TestSecretValueHandsOutTheVersionThePersonSawWhenItIsGiven(t *testing.T) {
 	for _, descriptor := range registrations[secretsToken].Actions {
 		if descriptor.ID == secretValueID {
 			assert.Equal(t, sdkaction.SchemaString, descriptor.ParamsSchema.Properties["resourceVersion"].Type)
-			assert.Equal(t, []string{"key"}, descriptor.ParamsSchema.Required, "the version is a precondition a caller may add, never one it must")
+			assert.Equal(t, []string{"key", "namespace"}, descriptor.ParamsSchema.Required, "the version is a precondition a caller may add, never one it must")
 		}
 	}
 }
@@ -333,28 +333,31 @@ func TestSecretValueRefusesWhatIsNotOneKeyOfOneSecret(t *testing.T) {
 	}{
 		{"no input at all", func(t *testing.T, request *resourcev2.ActionRequest) { request.Input = resourcev2.Value{} }},
 		{"no key", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS})
 		}},
 		{"an empty key", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{"key": ""})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": ""})
 		}},
 		{"a key that is no string", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{"key": int64(1)})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": int64(1)})
 		}},
 		{"a list of keys: one key, never several", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{"key": []any{"password", "token"}})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": []any{"password", "token"}})
 		}},
 		{"a second member: the input is the key and nothing else", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{"key": "password", "all": true})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": "password", "all": true})
+		}},
+		{"another namespace than that of the Secret: the question named it", func(t *testing.T, request *resourcev2.ActionRequest) {
+			request.Input = editorTestValue(t, map[string]any{"namespace": "another", "key": "password"})
 		}},
 		{"an input that is no object", func(t *testing.T, request *resourcev2.ActionRequest) {
 			request.Input = editorTestValue(t, "password")
 		}},
 		{"a key that no Secret has: a path, a space, a wildcard", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{"key": "../password"})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": "../password"})
 		}},
 		{"a key longer than the API allows", func(t *testing.T, request *resourcev2.ActionRequest) {
-			request.Input = editorTestValue(t, map[string]any{"key": longKey})
+			request.Input = editorTestValue(t, map[string]any{"namespace": revealedNS, "key": longKey})
 		}},
 		{"the type and not an instance", func(t *testing.T, request *resourcev2.ActionRequest) {
 			request.Reference = resourcev2.ResourceReference{}
