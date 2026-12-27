@@ -16,6 +16,7 @@ import * as upgrades from './answers/upgrade';
 import real from './answers/upgrades.json';
 import { pressChart } from './charts/pressed';
 import { helmPages } from './contribution';
+import { send } from './operate';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
 import { act, endLast } from './testing';
@@ -1659,6 +1660,40 @@ describe('the run', () => {
     delete fake.state[DETAIL]; delete fake.state[RUN];
   });
 
+  describe('while the login is gone', () => {
+    const refused = { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } };
+    async function signedOut(run: string) {
+      await open(upgrades.run('running', { run, plan: `PLAN-${run}` }), pending);
+      fake.rows[RUN] = []; fake.state[DETAIL] = refused; fake.state[RUN] = refused;
+      await act(async () => { deliver(); });
+      expect(buttons('Sign in')).toHaveLength(1);
+    }
+    afterEach(() => { delete fake.state[DETAIL]; delete fake.state[RUN]; });
+
+    it('has the host stop the run that was started here, by its record in Activity', async () => {
+      const stopRun = fake.stopRun = vi.fn(async (_: StopRunTargetV1) => 'reached' as const), release = record('helm:releases', answers.detail([6, 'deployed']));
+      start.mockResolvedValueOnce({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' });
+      send('kubernetes', release, 'PLAN-RUN-MINE', { action: 'helm.release.upgrade', input: jsonToValue({}) });
+      await signedOut('RUN-MINE');
+      await press('Stop upgrade…');
+      expect(stopRun.mock.calls).toEqual([[{ reference: release.record.reference, activityId: 'activity-1' }]]);
+      expect(status()).toContain('Stop sent');
+    });
+
+    // The one that was seen can be over, and the host would find a newer one by the release.
+    it.each([true, false])('names a run that was only seen by its own id, and not by its release, where the host stops runs: %s', async hosts => {
+      const stopRun = vi.fn(async (_: StopRunTargetV1) => 'reached' as const);
+      if (hosts) fake.stopRun = stopRun;
+      await signedOut(`RUN-SEEN-${hosts}`);
+      const answer = question();
+      await stops('Stop upgrade…');
+      await answer({ status: 'error', code: 'UNAUTHORIZED', message: 'x' });
+      expect(stopRun).not.toHaveBeenCalled();
+      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: `RUN-SEEN-${hosts}` } }]);
+      expect(status()).toContain('Stop it in Activity');
+    });
+  });
+
   it('offers no way back into a namespace that is being deleted', async () => {
     const end = (code: string, text: string) => upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [], record: { revision: 8, status: 'failed', settled: true, previous: { revision: 6, status: 'deployed' } }, outcome: { code, text, applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
     await open(end('hookFailed', 'The hook Job/hook failed.'));
@@ -1713,7 +1748,7 @@ describe('the run', () => {
       const { promise, resolve } = Promise.withResolvers<StopRunResultV1>(), stopRun = fake.stopRun = vi.fn(async (_: StopRunTargetV1) => promise);
       await open({ ...runs.applying, ...run } as Told, pending);
       await press('Stop rollback…');
-      const before = status(), waits = isOff('Stop rollback…');
+      const before = status(), waits = buttons('Stop rollback…')[0]!.getAttribute('aria-busy') === 'true';
       await act(async () => { resolve(answers); });
       return { stopRun, before, waits };
     }
@@ -1723,12 +1758,14 @@ describe('the run', () => {
       for (const [index, [word, line, off]] of lines.entries()) {
         const { stopRun, before, waits } = await host(word as StopRunResultV1, { run: `RUN-HOST-${index}` });
         expect(stopRun.mock.calls).toEqual([[{ reference: release }]]);
-        expect(before).not.toMatch(/Stopp|Stop (sent|asked|unconfirmed)|Already/);
+        // Nobody has said yes yet, or a plugin that hangs keeps the answer back.
+        expect(before).not.toMatch(/Stopp|Stop (sent|asked|unconfirmed)/);
         expect(waits).toBe(true);
         expect(document.querySelector('dialog')).toBeNull();
         expect(status()).toContain(line);
         expect(status()).not.toMatch(/Stopped|Stopping/);
         expect(isOff('Stop rollback…')).toBe(off);
+        expect(buttons('Stop rollback…')[0]!.getAttribute('aria-busy')).not.toBe('true');
         cleanup();
         fake.cluster += 1;
       }
@@ -1754,8 +1791,20 @@ describe('the run', () => {
       expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: `RUN-${word}` } }]);
     });
 
+    it('names no run by its release while the cluster is away: the one on screen can be over', async () => {
+      const stopRun = fake.stopRun = vi.fn(async () => 'reached' as const);
+      await open({ ...runs.applying, run: 'RUN-STALE' } as Told, pending);
+      await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+      question();
+      await stops('Stop rollback…');
+      expect(stopRun).not.toHaveBeenCalled();
+      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-STALE' } }]);
+    });
+
     it('stops while the cluster is away', async () => {
       const stopRun = fake.stopRun = vi.fn(async () => 'asked' as const);
+      start.mockResolvedValueOnce({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' });
+      send('kubernetes', record('helm:releases', { metadata: runs.applying.metadata }), runs.applying.plan, { action: 'helm.release.rollback', input: jsonToValue({}) });
       await open({ ...runs.applying, run: 'RUN-AWAY' } as Told, pending);
       await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
       expect(status()).toContain('Was at');

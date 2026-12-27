@@ -224,9 +224,11 @@ describe('the Pods of a run', () => {
 
   it.each([
     ['active', { failed: 1, limit: 3 }, 'Failed 1/3'], ['active', { failed: 0, limit: 3 }, 'Running'], ['failed', { failed: 3, limit: 3 }, 'Failed'],
-  ])('says of a hook that is %s after %o: %s', (state, attempts, word) => {
+    // A person stopped the wait for it, and the Job goes on.
+    ['failed', { failed: 0, limit: 3 }, 'Not followed', 'stopped'],
+  ])('says of a hook that is %s after %o: %s', (state, attempts, word, result = '') => {
     const run = upgrades.run('running'), hook = run.steps.find(({ kind }) => kind === 'hook')!, items = [{ id: hook.object, kind: 'Job', name: 'migrate', namespace: 'shop', hook: 'pre-upgrade', attempts, sided: false, new: side(0, 1, [pod('migrate-a', 'failing', { reason: 'Error', exitCode: 1, container: 'migrate' })]), old: null }];
-    show(seen(items), 'running', { waiting: null, steps: run.steps.map(step => step === hook ? { ...step, state } : step) });
+    show(seen(items), 'running', { waiting: null, steps: run.steps.map(step => step === hook ? { ...step, state, result } : step) });
     expect(view()?.textContent).toContain(word);
     expect(view()?.textContent.includes('Failed 1/3')).toBe(word === 'Failed 1/3');
   });
