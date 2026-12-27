@@ -51,6 +51,17 @@ func TestKarpenterBorrowsNodesNodeClaimsAndNodePools(t *testing.T) {
 	}
 }
 
+// The node classes of each cloud that Karpenter runs on. A borrower that asks for one type that is not named gets none, so each is named.
+func TestKarpenterBorrowsTheNodeClassesOfEveryCloud(t *testing.T) {
+	classes := []string{"k8s:karpenter.k8s.aws/ec2nodeclasses", "k8s:eks.amazonaws.com/nodeclasses", "k8s:karpenter.azure.com/aksnodeclasses", "k8s:karpenter.k8s.gcp/gcenodeclasses"}
+	grant, err := config.GrantConnections(borrower(readOperations, classes...), ownManifest(t), config.LendEveryType())
+	require.NoError(t, err)
+	for _, typ := range classes {
+		require.True(t, grant.Allows("get", typ), typ)
+		require.True(t, grant.Allows("enumerate", typ), typ)
+	}
+}
+
 func TestOnlyNamedTypesAreLent(t *testing.T) {
 	owner := ownManifest(t)
 	for _, typ := range []string{"k8s:/pods", "k8s:/secrets", "k8s:apps/deployments", "helm:releases"} {
