@@ -3,7 +3,7 @@ checks:
   - id: kubernetes/node.not-ready
     version: 1.0.0
     title: A Node is not ready
-    description: The Node has said it is not ready, or has not answered, for a minute. A Node that was made less than ten minutes ago, is being deleted or is being removed by an autoscaler is left alone.
+    description: The Node has said it is not ready, or has not answered, for a minute, or for fifteen where it is cordoned. A Node that was made less than ten minutes ago, is being deleted, or is being removed or shut down on purpose is left alone.
     category: availability
     class: nodes.condition.not-ready
     severity: error
@@ -14,7 +14,7 @@ checks:
     clock: 1m
     when: >-
       has(self.facts.nodeNotReady) && now - timestamp(self.facts.nodeNotReady.made) > duration('10m')
-      && now - timestamp(self.facts.nodeNotReady.since) > duration('1m')
+      && now - timestamp(self.facts.nodeNotReady.since) > (has(self.facts.nodeNotReady.cordoned) ? duration('15m') : duration('1m'))
     evidence:
       status: self.facts.nodeNotReady.status
       reason: "has(self.facts.nodeNotReady.reason) ? self.facts.nodeNotReady.reason : 'no reason given'"
@@ -39,8 +39,8 @@ checks:
       has(self.facts.nodePressure) && now - timestamp(self.facts.nodePressure.made) > duration('10m')
       && now - timestamp(self.facts.nodePressure.since) > duration('2m')
     evidence:
-      condition: self.facts.nodePressure.condition
-    message: '{evidence.condition} is True.'
+      detail: self.facts.nodePressure.detail
+    message: '{evidence.detail}'
     tests:
       fires: [fixtures/cluster.fires.yaml]
       clears: [fixtures/cluster.clears.yaml]
@@ -74,7 +74,7 @@ checks:
       provider: kubernetes
       type: "k8s:/persistentvolumeclaims"
     clock: 1m
-    when: has(self.facts.claimAsked) && now - timestamp(self.facts.claimAsked.made) > duration('10m')
+    when: has(self.facts.claimAsked) && now - timestamp(self.facts.claimAsked.since) > duration('10m')
     message: No volume has been made for the claim.
     tests:
       fires: [fixtures/cluster.fires.yaml]
@@ -152,7 +152,7 @@ checks:
       provider: kubernetes
       type: "k8s:/services"
     clock: 1m
-    when: has(self.facts.serviceNoAddress) && now - timestamp(self.facts.serviceNoAddress.made) > duration('10m')
+    when: has(self.facts.serviceNoAddress) && now - timestamp(self.facts.serviceNoAddress.since) > duration('10m')
     message: No load balancer has given it an address.
     tests:
       fires: [fixtures/cluster.fires.yaml]

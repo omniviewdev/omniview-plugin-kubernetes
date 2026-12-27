@@ -69,8 +69,15 @@ func TestClusterChecks(t *testing.T) {
 		return map[string]any{"taints": []any{map[string]any{"key": key, "effect": "NoSchedule"}}}
 	}
 	deleting := map[string]any{"deletionTimestamp": ago(time.Minute)}
+	// A provisioner annotation is written when the volume is asked for: here when the claim was made.
 	claim := func(made time.Duration, metadata map[string]any, phase string) map[string]any {
-		return map[string]any{"metadata": madeAgo(made, metadata), "status": map[string]any{"phase": phase}}
+		whole := madeAgo(made, metadata)
+		if annotations, ok := whole["annotations"].(map[string]any); ok {
+			for name := range annotations {
+				whole["managedFields"] = written(made, "metadata", "annotations", name)
+			}
+		}
+		return map[string]any{"metadata": whole, "status": map[string]any{"phase": phase}}
 	}
 	asked := func(key string) map[string]any {
 		return map[string]any{"annotations": map[string]any{key: "rancher.io/local-path"}}
@@ -91,7 +98,9 @@ func TestClusterChecks(t *testing.T) {
 	}
 	served := map[string]any{"service": map[string]any{"name": "metrics-server", "namespace": "kube-system"}}
 	service := func(made time.Duration, metadata map[string]any, kind string, ingress ...any) map[string]any {
-		return map[string]any{"metadata": madeAgo(made, metadata), "spec": map[string]any{"type": kind}, "status": map[string]any{"loadBalancer": map[string]any{"ingress": ingress}}}
+		whole := madeAgo(made, metadata)
+		whole["managedFields"] = written(made, "spec", "type")
+		return map[string]any{"metadata": whole, "spec": map[string]any{"type": kind}, "status": map[string]any{"loadBalancer": map[string]any{"ingress": ingress}}}
 	}
 	noTime := map[string]any{"type": "Ready", "status": "False"}
 
@@ -114,6 +123,10 @@ func TestClusterChecks(t *testing.T) {
 			"removed by Karpenter":              {node(old, nil, tainted("karpenter.sh/disrupted"), condition("Ready", "False", "KubeletNotReady", old)), check.OutcomeClear},
 			"removed by the cluster autoscaler": {node(old, nil, tainted("ToBeDeletedByClusterAutoscaler"), condition("Ready", "False", "KubeletNotReady", old)), check.OutcomeClear},
 			"not ready since no one knows when": {node(old, nil, nil, noTime), check.OutcomeUnknown},
+			"cordoned and rebooting":            {node(old, nil, map[string]any{"unschedulable": true}, condition("Ready", "Unknown", "NodeStatusUnknown", 5*time.Minute)), check.OutcomeClear},
+			"cordoned and gone for long":        {node(old, nil, map[string]any{"unschedulable": true}, condition("Ready", "Unknown", "NodeStatusUnknown", 20*time.Minute)), check.OutcomeFire},
+			"shut down by the cloud":            {node(old, nil, tainted("node.cloudprovider.kubernetes.io/shutdown"), condition("Ready", "Unknown", "NodeStatusUnknown", old)), check.OutcomeClear},
+			"removed by Karpenter before v1":    {node(old, nil, tainted("karpenter.sh/disruption"), condition("Ready", "False", "KubeletNotReady", old)), check.OutcomeClear},
 			"tainted for another reason":        {node(old, nil, tainted("node.kubernetes.io/unreachable"), condition("Ready", "Unknown", "NodeStatusUnknown", old)), check.OutcomeFire},
 		}},
 		{"node.pressure", "", "nodes", "Node", map[string]judged{
@@ -131,13 +144,14 @@ func TestClusterChecks(t *testing.T) {
 			"being deleted":      {claim(old, deleting, "Lost"), check.OutcomeClear},
 		}},
 		{"claim.no-volume", "", "persistentvolumeclaims", "PersistentVolumeClaim", map[string]judged{
-			"asked for and not given":      {claim(11*time.Minute, asked(provisioner), "Pending"), check.OutcomeFire},
-			"asked the older way":          {claim(11*time.Minute, asked(beta), "Pending"), check.OutcomeFire},
-			"asked nine minutes ago":       {claim(9*time.Minute, asked(provisioner), "Pending"), check.OutcomeClear},
-			"waits for its first consumer": {claim(old, nil, "Pending"), check.OutcomeClear},
-			"bound":                        {claim(old, asked(provisioner), "Bound"), check.OutcomeClear},
-			"being deleted":                {claim(old, map[string]any{"deletionTimestamp": ago(time.Minute), "annotations": map[string]any{provisioner: "p"}}, "Pending"), check.OutcomeClear},
-			"made no one knows when":       {map[string]any{"metadata": asked(provisioner), "status": map[string]any{"phase": "Pending"}}, check.OutcomeUnknown},
+			"asked for and not given":            {claim(11*time.Minute, asked(provisioner), "Pending"), check.OutcomeFire},
+			"asked the older way":                {claim(11*time.Minute, asked(beta), "Pending"), check.OutcomeFire},
+			"asked nine minutes ago":             {claim(9*time.Minute, asked(provisioner), "Pending"), check.OutcomeClear},
+			"waits for its first consumer":       {claim(old, nil, "Pending"), check.OutcomeClear},
+			"bound":                              {claim(old, asked(provisioner), "Bound"), check.OutcomeClear},
+			"being deleted":                      {claim(old, map[string]any{"deletionTimestamp": ago(time.Minute), "annotations": map[string]any{provisioner: "p"}}, "Pending"), check.OutcomeClear},
+			"asked a minute ago, made a day ago": {map[string]any{"metadata": madeAgo(24*time.Hour, map[string]any{"annotations": asked(provisioner)["annotations"], "managedFields": written(time.Minute, "metadata", "annotations", provisioner)}), "status": map[string]any{"phase": "Pending"}}, check.OutcomeClear},
+			"asked no one knows when":            {map[string]any{"metadata": madeAgo(old, asked(provisioner)), "status": map[string]any{"phase": "Pending"}}, check.OutcomeUnknown},
 		}},
 		{"autoscaler.cannot-scale", "autoscaling", "horizontalpodautoscalers", "HorizontalPodAutoscaler", map[string]judged{
 			"no metrics":              {autoscaler(condition("AbleToScale", "True", "SucceededGetScale", old), condition("ScalingActive", "False", "FailedGetResourceMetric", 6*time.Minute)), check.OutcomeFire},
@@ -161,12 +175,13 @@ func TestClusterChecks(t *testing.T) {
 			"since no one knows when":           {apiservice(served, map[string]any{"type": "Available", "status": "False"}), check.OutcomeUnknown},
 		}},
 		{"service.no-address", "", "services", "Service", map[string]judged{
-			"no address after ten minutes": {service(11*time.Minute, nil, "LoadBalancer"), check.OutcomeFire},
-			"has an address":               {service(old, nil, "LoadBalancer", map[string]any{"ip": "10.0.0.1"}), check.OutcomeClear},
-			"asks for none":                {service(old, nil, "ClusterIP"), check.OutcomeClear},
-			"made nine minutes ago":        {service(9*time.Minute, nil, "LoadBalancer"), check.OutcomeClear},
-			"being deleted":                {service(old, deleting, "LoadBalancer"), check.OutcomeClear},
-			"made no one knows when":       {map[string]any{"metadata": map[string]any{"name": "a"}, "spec": map[string]any{"type": "LoadBalancer"}}, check.OutcomeUnknown},
+			"no address after ten minutes":                {service(11*time.Minute, nil, "LoadBalancer"), check.OutcomeFire},
+			"has an address":                              {service(old, nil, "LoadBalancer", map[string]any{"ip": "10.0.0.1"}), check.OutcomeClear},
+			"asks for none":                               {service(old, nil, "ClusterIP"), check.OutcomeClear},
+			"made nine minutes ago":                       {service(9*time.Minute, nil, "LoadBalancer"), check.OutcomeClear},
+			"being deleted":                               {service(old, deleting, "LoadBalancer"), check.OutcomeClear},
+			"a LoadBalancer for a minute, made a day ago": {map[string]any{"metadata": madeAgo(24*time.Hour, map[string]any{"managedFields": written(time.Minute, "spec", "type")}), "spec": map[string]any{"type": "LoadBalancer"}}, check.OutcomeClear},
+			"a LoadBalancer no one knows since when":      {map[string]any{"metadata": madeAgo(old, nil), "spec": map[string]any{"type": "LoadBalancer"}}, check.OutcomeUnknown},
 		}},
 	} {
 		for name, tc := range kind.cases {
@@ -175,4 +190,32 @@ func TestClusterChecks(t *testing.T) {
 			})
 		}
 	}
+}
+
+// written is the managedFields of an object whose field at path was last written so long ago.
+func written(since time.Duration, path ...string) []any {
+	fields := map[string]any{}
+	for i := len(path) - 1; i >= 0; i-- {
+		fields = map[string]any{"f:" + path[i]: fields}
+	}
+	return []any{map[string]any{"manager": "kube-controller-manager", "time": ago(since), "fieldsV1": fields}}
+}
+
+// What a fact says of several conditions: which reason, since when, and in what words.
+func TestClusterFactsSayWhatIsWrong(t *testing.T) {
+	said := func(group, resourceName, kind, name string, object map[string]any) map[string]string {
+		native := facts.NewNative(group, resourceName, kind, facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster")
+		derived := resource.Derive[*unstructured.Unstructured](native, &unstructured.Unstructured{Object: object})
+		return derived.Facts[name].StringMap
+	}
+	is := func(kind, status, reason string, since time.Duration) any {
+		return map[string]any{"type": kind, "status": status, "reason": reason, "lastTransitionTime": ago(since)}
+	}
+	node := map[string]any{"status": map[string]any{"conditions": []any{is("MemoryPressure", "True", "a", time.Minute), is("DiskPressure", "True", "b", time.Hour), is("NetworkUnavailable", "True", "c", time.Second)}}}
+	autoscaler := map[string]any{"status": map[string]any{"conditions": []any{is("AbleToScale", "False", "FailedGetScale", time.Minute), is("ScalingActive", "False", "FailedGetResourceMetric", time.Hour)}}}
+	namespace := map[string]any{"metadata": map[string]any{"deletionTimestamp": ago(time.Hour)}, "status": map[string]any{"conditions": []any{is("NamespaceFinalizersRemaining", "True", "x", 0), is("NamespaceContentRemaining", "True", "x", 0), is("NamespaceDeletionContentFailure", "False", "x", 0)}}}
+
+	assert.Equal(t, map[string]string{"detail": "The Node is short of memory and disk and has no network.", "since": ago(time.Hour)}, said("", "nodes", "Node", facts.NodePressure, node))
+	assert.Equal(t, map[string]string{"reason": "FailedGetResourceMetric", "since": ago(time.Hour)}, said("autoscaling", "horizontalpodautoscalers", "HorizontalPodAutoscaler", facts.AutoscalerStuck, autoscaler))
+	assert.Equal(t, "finalizers remain, objects remain in it", said("", "namespaces", "Namespace", facts.NamespaceDeleting, namespace)["held"])
 }

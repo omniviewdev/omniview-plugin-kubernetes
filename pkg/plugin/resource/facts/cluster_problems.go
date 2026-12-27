@@ -30,11 +30,11 @@ type problemKind struct {
 
 var clusterKinds = map[groupResource]problemKind{
 	{"", "nodes"}: {[]resource.FactField{
-		problemField(NodeNotReady, "While the Node is not ready: status (False, or Unknown when it does not answer), reason, since when, and when the Node was made."),
-		problemField(NodePressure, "While the Node is short of something: the condition that has been True longest, since when, and when the Node was made."),
+		problemField(NodeNotReady, "While the Node is not ready: status (False, or Unknown when it does not answer), reason, since when, when the Node was made, and cordoned while it is."),
+		problemField(NodePressure, "While the Node is short of something or without its network: a sentence of what, since when the first of it began, and when the Node was made."),
 	}, nodeProblems},
 	{"", "persistentvolumeclaims"}: {[]resource.FactField{
-		problemField(ClaimAsked, "While a claim is Pending and a provisioner was asked for its volume: when the claim was made."),
+		problemField(ClaimAsked, "While a claim is Pending and a provisioner was asked for its volume: since when."),
 	}, claimProblems},
 	{"autoscaling", "horizontalpodautoscalers"}: {[]resource.FactField{
 		problemField(AutoscalerStuck, "While the autoscaler does not work: the reason of the condition that says so longest, and since when."),
@@ -46,7 +46,7 @@ var clusterKinds = map[groupResource]problemKind{
 		problemField(APIServiceUnavailable, "While an added API is not available: reason and since when."),
 	}, apiServiceProblems},
 	{"", "services"}: {[]resource.FactField{
-		problemField(ServiceNoAddress, "While a Service of type LoadBalancer has no address: when it was made."),
+		problemField(ServiceNoAddress, "While a Service of type LoadBalancer has no address: since when it has had that type."),
 	}, serviceProblems},
 }
 
@@ -61,11 +61,7 @@ func conditionSaid(object map[string]any, kind string) (said, bool) {
 		if condition["type"] != kind {
 			continue
 		}
-		since := text(condition, "lastTransitionTime")
-		if _, ok := timestamp(since); !ok {
-			since = ""
-		}
-		return said{text(condition, "status"), text(condition, "reason"), since}, true
+		return said{text(condition, "status"), text(condition, "reason"), readableTime(condition["lastTransitionTime"])}, true
 	}
 	return said{}, false
 }
@@ -82,16 +78,11 @@ func putProblem(facts map[string]resource.FactValue, name string, values map[str
 	facts[name] = resource.StringMapFact(values)
 }
 
-func madeAt(metadata map[string]any) string {
-	made := text(metadata, "creationTimestamp")
-	if _, ok := timestamp(made); !ok {
-		return ""
-	}
-	return made
-}
+// The taints of a Node that is taken away or shut down on purpose: its not being ready is what is meant. karpenter.sh/disruption is Karpenter's before v1.
+var leavingTaints = []string{"ToBeDeletedByClusterAutoscaler", "karpenter.sh/disrupted", "karpenter.sh/disruption", "node.cloudprovider.kubernetes.io/shutdown"}
 
-// The taints of an autoscaler that takes a Node away: its not being ready is what is meant.
-var leavingTaints = []string{"ToBeDeletedByClusterAutoscaler", "karpenter.sh/disrupted"}
+// The conditions of a Node's pressure and what each is short of, in the order they are named.
+var pressures = []struct{ condition, short string }{{"MemoryPressure", "memory"}, {"DiskPressure", "disk"}, {"PIDPressure", "process ids"}, {"NetworkUnavailable", ""}}
 
 func nodeProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	if metadata["deletionTimestamp"] != nil {
@@ -104,21 +95,53 @@ func nodeProblems(object, metadata map[string]any, facts map[string]resource.Fac
 			return
 		}
 	}
-	made := madeAt(metadata)
+	made := readableTime(metadata["creationTimestamp"])
 	if ready, ok := conditionSaid(object, "Ready"); ok && ready.status != "True" {
-		putProblem(facts, NodeNotReady, map[string]string{"status": ready.status, "reason": ready.reason, "since": ready.since, "made": made})
+		cordoned := ""
+		if spec["unschedulable"] == true {
+			cordoned = "true"
+		}
+		putProblem(facts, NodeNotReady, map[string]string{"status": ready.status, "reason": ready.reason, "since": ready.since, "made": made, "cordoned": cordoned})
 	}
-	var longest said
-	var which string
-	for _, kind := range [...]string{"MemoryPressure", "DiskPressure", "PIDPressure", "NetworkUnavailable"} {
-		// The API writes every time in one form, so the earlier one is the lesser text. One with no time gives way to one that has it.
-		if condition, ok := conditionSaid(object, kind); ok && condition.status == "True" && (which == "" || condition.since != "" && (longest.since == "" || condition.since < longest.since)) {
-			longest, which = condition, kind
+	var short []string
+	since, network := "", false
+	for _, pressure := range pressures {
+		condition, ok := conditionSaid(object, pressure.condition)
+		if !ok || condition.status != "True" {
+			continue
+		}
+		if pressure.short == "" {
+			network = true
+		} else {
+			short = append(short, pressure.short)
+		}
+		// The API writes every time in one form, so the earlier one is the lesser text.
+		if condition.since != "" && (since == "" || condition.since < since) {
+			since = condition.since
 		}
 	}
-	if which != "" {
-		putProblem(facts, NodePressure, map[string]string{"condition": which, "since": longest.since, "made": made})
+	if detail := pressureText(short, network); detail != "" {
+		putProblem(facts, NodePressure, map[string]string{"detail": detail, "since": since, "made": made})
 	}
+}
+
+// pressureText says what a Node is short of, and that it has no network.
+func pressureText(short []string, network bool) string {
+	var said []string
+	switch len(short) {
+	case 0:
+	case 1:
+		said = append(said, "is short of "+short[0])
+	default:
+		said = append(said, "is short of "+strings.Join(short[:len(short)-1], ", ")+" and "+short[len(short)-1])
+	}
+	if network {
+		said = append(said, "has no network")
+	}
+	if len(said) == 0 {
+		return ""
+	}
+	return "The Node " + strings.Join(said, " and ") + "."
 }
 
 // A provisioner was asked for a claim's volume where either annotation is there. A claim that waits for its first consumer has neither.
@@ -130,8 +153,15 @@ func claimProblems(object, metadata map[string]any, facts map[string]resource.Fa
 		return
 	}
 	annotations, _ := metadata["annotations"].(map[string]any)
-	if slices.ContainsFunc(provisionerAnnotations, func(name string) bool { return annotations[name] != nil }) {
-		putProblem(facts, ClaimAsked, map[string]string{"made": madeAt(metadata)})
+	asked, since := false, ""
+	for _, name := range provisionerAnnotations {
+		if annotations[name] != nil {
+			asked, since = true, max(since, fieldSince(metadata, "metadata", "annotations", name))
+		}
+	}
+	// The annotation is written when the volume is asked for: of a claim that waited for its first Pod, long after it was made.
+	if asked {
+		putProblem(facts, ClaimAsked, map[string]string{"since": since})
 	}
 }
 
@@ -160,21 +190,31 @@ func reasonOf(condition said) string {
 	return condition.reason
 }
 
+// What each condition of a Namespace that is being deleted means.
+var holds = map[string]string{
+	"NamespaceContentRemaining":                   "objects remain in it",
+	"NamespaceFinalizersRemaining":                "finalizers remain",
+	"NamespaceDeletionContentFailure":             "its objects cannot be deleted",
+	"NamespaceDeletionDiscoveryFailure":           "an API cannot be discovered",
+	"NamespaceDeletionGroupVersionParsingFailure": "an API version cannot be read",
+}
+
 func namespaceProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	if metadata["deletionTimestamp"] == nil {
 		return
 	}
-	since := text(metadata, "deletionTimestamp")
-	if _, ok := timestamp(since); !ok {
-		since = ""
-	}
+	since := readableTime(metadata["deletionTimestamp"])
 	status, _ := object["status"].(map[string]any)
 	conditions, _ := status["conditions"].([]any)
-	// Every condition a Namespace has while it is deleted says, when True, what holds it. Their messages count what is left and change; their names do not.
+	// Every condition a Namespace has while it is deleted says, when True, what holds it. Their messages count what is left and change; what they are does not.
 	var held []string
 	for _, value := range conditions {
 		if condition, _ := value.(map[string]any); condition["status"] == "True" {
-			held = append(held, text(condition, "type"))
+			kind := text(condition, "type")
+			if words := holds[kind]; words != "" {
+				kind = words
+			}
+			held = append(held, kind)
 		}
 	}
 	slices.Sort(held)
@@ -204,6 +244,7 @@ func serviceProblems(object, metadata map[string]any, facts map[string]resource.
 	status, _ := object["status"].(map[string]any)
 	balancer, _ := status["loadBalancer"].(map[string]any)
 	if ingress, _ := balancer["ingress"].([]any); len(ingress) == 0 {
-		putProblem(facts, ServiceNoAddress, map[string]string{"made": madeAt(metadata)})
+		// A Service can become a LoadBalancer long after it was made.
+		putProblem(facts, ServiceNoAddress, map[string]string{"since": fieldSince(metadata, "spec", "type")})
 	}
 }
