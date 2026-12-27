@@ -1680,6 +1680,22 @@ describe('the run', () => {
     delete fake.state[DETAIL]; delete fake.state[RUN];
   });
 
+  it('keeps the word for how a run ended at the top when the cluster goes away after it, and for one that goes on says none', async () => {
+    const state = () => drawnIn(document.querySelector('header'));
+    await open(runs.stoppedInHook, pending);
+    expect(state()).toContain('Stopped');
+    await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+    expect(state()).toContain('Stopped');
+    expect(state()).not.toContain('Unknown');
+    expect(status()).toContain('Stopped in Omniview');
+    expect(status()).toContain('May still run: Job web-hook');
+    cleanup();
+    fake.state[RUN] = undefined;
+    await open(runs.applying, pending);
+    await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+    expect(state()).toContain('Unknown');
+  });
+
   describe('while the login is gone', () => {
     const refused = { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } };
     async function signedOut(run: string) {
