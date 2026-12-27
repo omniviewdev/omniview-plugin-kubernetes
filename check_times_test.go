@@ -96,8 +96,8 @@ func timeSources() []timeSource {
 		{"deployment.rollout-stuck", "apps", "deployments", "Deployment", state, condition("Progressing", "False", "ProgressDeadlineExceeded", nil)},
 		{"job.failed", "batch", "jobs", "Job", window, condition("Failed", "True", "BackoffLimitExceeded", nil)},
 		{"cronjob.failing", "batch", "cronjobs", "CronJob", lasting, func(began time.Duration) map[string]any {
-			// It last succeeded just before the run that began to fail.
-			return object(map[string]any{"uid": "daily-" + began.String()}, nil, map[string]any{"lastSuccessfulTime": ago(began + time.Second), "lastScheduleTime": ago(began)})
+			// It last succeeded just before the run that began to fail, and the next run is due now.
+			return object(nil, map[string]any{"schedule": "@every " + began.String()}, map[string]any{"lastSuccessfulTime": ago(began + time.Second), "lastScheduleTime": ago(0)})
 		}},
 		{"cert-manager.not-ready", "cert-manager.io", "certificates", "Certificate", lasting, ready()},
 		{"external-secrets.not-ready", "external-secrets.io", "externalsecrets", "ExternalSecret", lasting, ready()},

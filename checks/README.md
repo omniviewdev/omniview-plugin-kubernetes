@@ -28,7 +28,7 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `deployment.cannot-create-pods` | `ReplicaFailure` turned `True` |
 | `deployment.rollout-stuck` | no time: the deadline has passed already |
 | `job.failed` | `Failed` turned `True`; a window of a day |
-| `cronjob.failing` | `lastScheduleTime` of the first run the plugin saw not succeed; no schedule is read |
+| `cronjob.failing` | the first run `spec.schedule` had due after `lastSuccessfulTime`, or after it was made |
 | `cert-manager.not-ready` | `Ready` turned `False`; when it was made, for one that never reported |
 | `external-secrets.not-ready` | the same |
 | `flux-helm.not-ready` | `Released` turned `False` during retries, else `Ready`; a second failed attempt is told at once |

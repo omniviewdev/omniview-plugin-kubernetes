@@ -454,7 +454,7 @@ checks:
   - id: kubernetes/cronjob.failing
     version: 1.0.0
     title: A CronJob does not succeed
-    description: The runs of the CronJob have not succeeded for five minutes or longer, counted from the first run that was seen not to. A suspended one is left alone.
+    description: A run that was due before the latest one is over, and no run has succeeded since. It counts from the first run due after the last success, or after the CronJob was made. A run that still goes is waited for. A suspended CronJob is left alone, and one whose schedule cannot be read is not known.
     category: reliability
     class: workloads.cronjob.failing
     severity: warning

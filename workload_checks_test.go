@@ -1,7 +1,6 @@
 package kubernetes_test
 
 import (
-	"strconv"
 	"testing"
 	"time"
 
@@ -46,21 +45,20 @@ func TestWorkloadsThatPodsDoNotExplain(t *testing.T) {
 	job := func(metadata map[string]any, conditions ...any) map[string]any {
 		return map[string]any{"metadata": madeAgo(old, metadata), "status": map[string]any{"conditions": conditions}}
 	}
-	seen := 0
-	cronjob := func(suspend bool, status map[string]any) map[string]any {
-		seen++
-		return map[string]any{"metadata": madeAgo(48*time.Hour, map[string]any{"uid": "cronjob-" + strconv.Itoa(seen)}), "spec": map[string]any{"suspend": suspend}, "status": status}
+	cronjob := func(schedule string, status map[string]any) map[string]any {
+		return map[string]any{"metadata": madeAgo(48*time.Hour, map[string]any{"name": "report"}), "spec": map[string]any{"schedule": schedule}, "status": status}
 	}
-	going := map[string]any{"name": "a"}
-	run := func(scheduled, succeeded time.Duration, active ...any) map[string]any {
+	const halfHourly = "@every 30m"
+	run := func(scheduled, succeeded time.Duration) map[string]any {
 		status := map[string]any{"lastScheduleTime": ago(scheduled)}
 		if succeeded >= 0 {
 			status["lastSuccessfulTime"] = ago(succeeded)
 		}
-		if len(active) > 0 {
-			status["active"] = active
-		}
 		return status
+	}
+	suspended := func(object map[string]any) map[string]any {
+		object["spec"].(map[string]any)["suspend"] = true
+		return object
 	}
 	const never = -1
 	manual := func(metadata map[string]any) map[string]any {
@@ -142,16 +140,17 @@ func TestWorkloadsThatPodsDoNotExplain(t *testing.T) {
 			"being deleted":           {job(deleting, condition("Failed", "True", "BackoffLimitExceeded", old)), check.OutcomeClear},
 			"since no one knows when": {job(nil, map[string]any{"type": "Failed", "status": "True"}), check.OutcomeUnknown},
 		}},
-		// A CronJob that is seen once; what its runs before say is in TestCronJobRuns.
+		// Which runs were due, and which still go, is in facts' TestCronJobFailing.
 		{"cronjob.failing", "batch", "cronjobs", "CronJob", map[string]judgedCase{
-			"its last run did not succeed": {cronjob(false, run(time.Hour, 119*time.Minute)), check.OutcomeFire},
-			"no run ever succeeded":        {cronjob(false, run(time.Hour, never)), check.OutcomeFire},
-			"succeeded":                    {cronjob(false, run(time.Hour, 59*time.Minute)), check.OutcomeClear},
-			"a run under way":              {cronjob(false, run(time.Hour, 119*time.Minute, going)), check.OutcomeClear},
-			"a first failure just now":     {cronjob(false, run(90*time.Second, time.Hour)), check.OutcomeClear},
-			"suspended":                    {cronjob(true, run(time.Hour, 25*time.Hour)), check.OutcomeClear},
-			"never ran":                    {cronjob(false, map[string]any{}), check.OutcomeClear},
-			"run no one knows when":        {cronjob(false, map[string]any{"lastScheduleTime": "soon"}), check.OutcomeUnknown},
+			"its last runs did not succeed":  {cronjob(halfHourly, run(time.Hour, 119*time.Minute)), check.OutcomeFire},
+			"no run ever succeeded":          {cronjob(halfHourly, run(time.Hour, never)), check.OutcomeFire},
+			"succeeded":                      {cronjob(halfHourly, run(time.Hour, 59*time.Minute)), check.OutcomeClear},
+			"one failed run":                 {cronjob(halfHourly, run(time.Hour, 80*time.Minute)), check.OutcomeClear},
+			"failing for under five minutes": {cronjob("@every 1m", run(30*time.Second, 150*time.Second)), check.OutcomeClear},
+			"suspended":                      {suspended(cronjob(halfHourly, run(time.Hour, 25*time.Hour))), check.OutcomeClear},
+			"never ran":                      {cronjob(halfHourly, map[string]any{}), check.OutcomeClear},
+			"run no one knows when":          {cronjob(halfHourly, map[string]any{"lastScheduleTime": "soon"}), check.OutcomeUnknown},
+			"a schedule no one can read":     {cronjob("whenever", run(time.Hour, 119*time.Minute)), check.OutcomeUnknown},
 		}},
 	} {
 		for name, tc := range kind.cases {
@@ -159,42 +158,6 @@ func TestWorkloadsThatPodsDoNotExplain(t *testing.T) {
 				assert.Equal(t, tc.want, judged(t, kind.id, kind.group, kind.resource, kind.kind, tc.object))
 			})
 		}
-	}
-}
-
-// A CronJob's object holds its latest run only: what is seen of the runs before tells a failure from a run that is under way.
-func TestCronJobRuns(t *testing.T) {
-	type seen struct {
-		scheduled, succeeded time.Duration
-		going                int
-	}
-	const never = -1
-	for name, tc := range map[string]struct {
-		runs []seen
-		want check.Outcome
-	}{
-		"failing every minute, one run going":          {[]seen{{20 * time.Minute, time.Hour, 1}, {time.Minute, time.Hour, 1}, {0, time.Hour, 1}}, check.OutcomeFire},
-		"failing while many of its runs are retried":   {[]seen{{8 * time.Minute, never, 1}, {time.Minute, never, 7}, {0, never, 8}}, check.OutcomeFire},
-		"failing daily, while its next run goes":       {[]seen{{25 * time.Hour, 49 * time.Hour, 0}, {time.Hour, 49 * time.Hour, 1}}, check.OutcomeFire},
-		"failing every minute for two minutes":         {[]seen{{2 * time.Minute, time.Hour, 1}, {time.Minute, time.Hour, 1}, {0, time.Hour, 1}}, check.OutcomeClear},
-		"healthy runs that are longer than their rest": {[]seen{{10 * time.Minute, 12 * time.Minute, 1}, {5 * time.Minute, 7 * time.Minute, 1}, {0, 2 * time.Minute, 1}}, check.OutcomeClear},
-		"a success after failures":                     {[]seen{{20 * time.Minute, time.Hour, 0}, {10 * time.Minute, 9 * time.Minute, 0}}, check.OutcomeClear},
-		"the run after a success that followed":        {[]seen{{30 * time.Minute, time.Hour, 0}, {20 * time.Minute, 19 * time.Minute, 0}, {10 * time.Minute, 19 * time.Minute, 1}}, check.OutcomeClear},
-		"failing again after a success":                {[]seen{{30 * time.Minute, time.Hour, 0}, {20 * time.Minute, 19 * time.Minute, 0}, {10 * time.Minute, 19 * time.Minute, 0}}, check.OutcomeFire},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var object map[string]any
-			for _, run := range tc.runs {
-				status := map[string]any{"lastScheduleTime": ago(run.scheduled), "active": make([]any, run.going)}
-				if run.succeeded != never {
-					status["lastSuccessfulTime"] = ago(run.succeeded)
-				}
-				object = map[string]any{"metadata": madeAgo(48*time.Hour, map[string]any{"uid": name}), "status": status}
-				// Each is observed, as a watch gives it.
-				judged(t, "cronjob.failing", "batch", "cronjobs", "CronJob", object)
-			}
-			assert.Equal(t, tc.want, judged(t, "cronjob.failing", "batch", "cronjobs", "CronJob", object))
-		})
 	}
 }
 

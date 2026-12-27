@@ -231,17 +231,21 @@ func TestChecksOnObjectsOfARealCluster(t *testing.T) {
 		})
 	}
 
-	// A CronJob that runs every minute and fails each time, at two of its schedules, and one that succeeds.
+	// A CronJob that runs every minute and fails each time, and one that succeeds.
 	t.Run("cronjob.failing", func(t *testing.T) {
 		const id = "cronjob.failing"
-		first, next := recorded(t, "cronjob-failing"), recorded(t, "cronjob-failing-next")
-		assert.Empty(t, said(t, id, first, "2026-12-27T02:36:00Z"), "a run under way, and nothing seen before it")
-		assert.Empty(t, said(t, id, next, "2026-12-27T02:35:00Z"), "for five minutes and no longer")
-		assert.Equal(t, cronjob, said(t, id, next, "2026-12-27T02:36:00Z"))
+		going, over := recorded(t, "cronjob-failing"), recorded(t, "cronjob-failing-next")
+		assert.Empty(t, said(t, id, going, "2026-12-27T02:36:00Z"), "every run since it was made still goes")
+		// The first run gives up, and the controller takes it from status.active.
+		status := over["status"].(map[string]any)
+		status["active"] = status["active"].([]any)[1:]
+		assert.Empty(t, said(t, id, over, "2026-12-27T02:30:00Z"), "for five minutes and no longer")
+		assert.Equal(t, cronjob, said(t, id, over, "2026-12-27T02:31:00Z"))
 		assert.Empty(t, said(t, id, recorded(t, "cronjob-fine"), "2026-12-27T02:40:00Z"))
-		put("status", "lastSuccessfulTime", "2026-12-27T02:31:30Z")(next)
-		assert.Empty(t, said(t, id, next, "2026-12-27T02:40:00Z"), "a success ends it")
-		put("spec", "suspend", true)(first)
-		assert.Empty(t, said(t, id, first, "2026-12-27T02:40:00Z"), "suspended")
+		put("status", "lastSuccessfulTime", "2026-12-27T02:31:30Z")(over)
+		assert.Empty(t, said(t, id, over, "2026-12-27T02:40:00Z"), "a success ends it")
+		put("spec", "suspend", true)(going)
+		assert.Empty(t, said(t, id, going, "2026-12-27T02:40:00Z"), "suspended")
 	})
+
 }

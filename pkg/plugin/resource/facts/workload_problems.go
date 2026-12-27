@@ -3,7 +3,6 @@ package facts
 import (
 	"slices"
 	"strings"
-	"sync"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -193,65 +192,4 @@ func jobProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	if failed, ok := conditionSaid(object, "Failed"); ok && failed.status == "True" {
 		putProblem(facts, Outcome, map[string]string{"reason": reasonOf(failed), "since": failed.since})
 	}
-}
-
-// cronRuns is what is remembered of a CronJob whose latest run has not succeeded. Its object holds the time of its latest run only, and the one before tells a
-// failure from a run that is under way.
-type cronRuns struct {
-	// first is when the first run that was seen not to have succeeded was scheduled, and last and before the two latest.
-	first, before, last string
-}
-
-// maxCronJobs bounds what is remembered. A CronJob that is deleted is not told of, so what is remembered of it stays until then.
-const maxCronJobs = 4096
-
-var cronJobs = struct {
-	sync.Mutex
-	byUID map[string]cronRuns
-}{byUID: map[string]cronRuns{}}
-
-// runsOf takes the latest run of a CronJob into what is remembered of it, or forgets the CronJob where it has succeeded since.
-func runsOf(uid, scheduled, succeeded string) cronRuns {
-	cronJobs.Lock()
-	defer cronJobs.Unlock()
-	// The API writes every time in one form, so the earlier one is the lesser text.
-	if succeeded >= scheduled {
-		delete(cronJobs.byUID, uid)
-		return cronRuns{}
-	}
-	runs := cronJobs.byUID[uid]
-	switch {
-	case runs.first == "" || succeeded >= runs.first:
-		runs = cronRuns{first: scheduled, last: scheduled}
-	case scheduled > runs.last:
-		runs.before, runs.last = runs.last, scheduled
-	}
-	if len(cronJobs.byUID) >= maxCronJobs {
-		clear(cronJobs.byUID)
-	}
-	cronJobs.byUID[uid] = runs
-	return runs
-}
-
-// cronJobProblems puts a CronJob whose latest runs did not succeed, with when the first of them was scheduled. A run that has ended without success is one; while
-// a run is under way, the one before it is: its success would have come after it was scheduled. So the fault stays through the runs that follow it, at any
-// schedule, and no schedule is read.
-func cronJobProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
-	spec, _ := object["spec"].(map[string]any)
-	status, _ := object["status"].(map[string]any)
-	scheduled := text(status, "lastScheduleTime")
-	if metadata["deletionTimestamp"] != nil || spec["suspend"] == true || scheduled == "" {
-		return
-	}
-	if readableTime(scheduled) == "" {
-		putProblem(facts, LastRun, map[string]string{})
-		return
-	}
-	succeeded := text(status, "lastSuccessfulTime")
-	runs := runsOf(text(metadata, "uid"), scheduled, succeeded)
-	active, _ := status["active"].([]any)
-	if runs.first == "" || len(active) > 0 && (runs.before == "" || succeeded >= runs.before) {
-		return
-	}
-	putProblem(facts, LastRun, map[string]string{"since": runs.first})
 }

@@ -37,7 +37,7 @@ var problemKinds = map[groupResource]problemKind{
 		problemField(Outcome, "While a Job that no CronJob made has given up: reason and since when."),
 	}, jobProblems},
 	{"batch", "cronjobs"}: {[]resource.FactField{
-		problemField(LastRun, "While the latest runs of a CronJob have not succeeded: when the first of them that was seen was scheduled."),
+		problemField(LastRun, "While a CronJob has not succeeded since a run that was due before its latest one, and that is over: when the first run after its last success was due."),
 	}, cronJobProblems},
 	{"", "nodes"}: {[]resource.FactField{
 		problemField(NodeNotReady, "While the Node is not ready: status (False, or Unknown when it does not answer), reason, since when, when the Node was made, and cordoned while it is."),
