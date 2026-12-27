@@ -491,6 +491,26 @@ describe('the menu of a connection', () => {
   });
 });
 
+describe('a start that a person takes back', () => {
+  it('offers Cancel in the place of Connect while the connection starts, where the host can take a start back', () => {
+    const { connections } = mount(Home, ready(connection('north', 'connecting', { word: 'Logging in' }), connection('south', 'disconnected')));
+    const labels = (name: string) => {
+      const shown = openMenu(name).map((entry) => entry.textContent);
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      return shown;
+    };
+    expect(labels('north')).toContain('Connect');
+    expect(labels('north')).not.toContain('Cancel');
+
+    const cancel = vi.fn(() => Promise.resolve());
+    Object.assign(connections, { cancel });
+    expect(labels('south')).not.toContain('Cancel');
+    expect(labels('north')).not.toContain('Connect');
+    fireEvent.click(item('north', 'Cancel'));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('north');
+  });
+});
+
 describe('what other plugins add to the menu of a connection', () => {
   const OBSERVED = '2026-11-25T11:56:00Z';
   const said = (value: string) => ({ state: 'current' as const, value, observedAt: OBSERVED });
