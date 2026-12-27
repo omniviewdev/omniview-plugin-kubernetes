@@ -163,6 +163,9 @@ func Fields(group, resourceName string) []resource.FactField {
 	if readyKinds[group] != nil {
 		fields = append(fields, readyField)
 	}
+	if nodeKinds[key] {
+		fields = append(fields, controlsNodeField)
+	}
 	fields = append(fields, statusKinds[key].fields...)
 	fields = append(fields, problemKinds[key].fields...)
 	return append(fields, linkKinds[key].fields...)
@@ -194,6 +197,8 @@ type Native struct {
 	template    []string
 	workload    bool
 	secret      bool
+	// exposed says that the kind is judged by whether it can take over its node.
+	exposed bool
 	// revisions says that the kind keeps the tag and digest of its images.
 	revisions bool
 	// readiness says that a check reads the Ready condition of the group's objects, and ready how this kind tells it.
@@ -216,7 +221,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	native := &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		secret: key == secrets, revisions: key == deployments, status: statusKinds[key].derive, problems: problemKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		secret: key == secrets, exposed: nodeKinds[key], revisions: key == deployments, status: statusKinds[key].derive, problems: problemKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
 		readiness: readyKinds[group] != nil, ready: readyKinds[group][resourceName],
 	}
 	if native.secret {
@@ -270,6 +275,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	if !hasCreation {
 		size--
 	}
+	if n.exposed {
+		size-- // Few can take over their node.
+	}
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
@@ -309,6 +317,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 			template, _ = template[step].(map[string]any)
 		}
 		spec, _ := template["spec"].(map[string]any)
+		if n.exposed && runsOnNode(object.Object, metadata, n.template == nil) {
+			controlsNode(spec, facts)
+		}
 		templateMetadata, _ := template["metadata"].(map[string]any)
 		annotations, _ := templateMetadata["annotations"].(map[string]any)
 		defaultName, _ := annotations[defaultContainerAnnotation].(string)

@@ -221,14 +221,9 @@ function useReads<T>(): readonly [ReadonlyMap<string, T>, (of: string, value: T)
   return [all, read];
 }
 
-/** A new object is not all there as it should be: within its first minute, and a Deployment for as long as its first progress deadline runs. */
-function beingMade(metadata: unknown, status: unknown, now: number): boolean {
-  if (now - Date.parse(text(member(metadata, 'creationTimestamp')) ?? '') < 60_000) {
-    return true;
-  }
-
-  const revision = text(member(member(metadata, 'annotations'), 'deployment.kubernetes.io/revision'));
-  return (revision === undefined || revision === '1') && objects(member(status, 'conditions'))?.some((condition) => condition.type === 'Progressing' && condition.status === 'True' && condition.reason !== 'NewReplicaSetAvailable') === true;
+/** A new object is not all there as it should be: within its first minute. */
+function beingMade(metadata: unknown, now: number): boolean {
+  return now - Date.parse(text(member(metadata, 'creationTimestamp')) ?? '') < 60_000;
 }
 
 /** How many rows of Pods a workload whose state word is a fault will have, as far as its status says: none while some of its Pods are still of the template before. */
@@ -333,7 +328,7 @@ export function workloadProblem({ kind, wanted, broken, faults, row }: WorkloadS
     const probes = useMemo(() => shownPods.filter((pod) => probed(pod.record, pod.found) !== undefined), [shownPods]);
     const [kubelet, readKubelet] = useReads<Problem | undefined>();
 
-    const places = unwell && !beingMade(metadata, status, now) ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
+    const places = unwell && !beingMade(metadata, now) ? rowsToCome(row(shown).status?.role, wanted(spec, status), status) : 0;
 
     // A Pod that was not made has no words of its own.
     const denied = unwell && answer === 'denied';
