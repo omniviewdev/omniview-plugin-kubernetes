@@ -28,8 +28,7 @@ func nativeHealth(group, resourceName string, body resourcev2.Value) (*resourcev
 	switch role {
 	case "healthy", "running", "stopped":
 		health.Status = resourcev2.HealthHealthy
-	case "progress", "info":
-		// "info" is the word of one that is being deleted and has not been so for long.
+	case "progress":
 		health.Status = resourcev2.HealthDegraded
 	case "attention":
 		// "Unknown" needs a look, and is not known to be degraded.

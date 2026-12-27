@@ -39,7 +39,12 @@ export function rowModel<TRow extends KindRow>(
       const since = ownDeletion ? undefined : leavingSince(host.record.body);
       if (since !== undefined) {
         // The role is read when it is drawn: nothing in the object changes when its deletion has taken long.
-        Object.defineProperties(found, { leaving: { enumerable: true, value: since }, status: { enumerable: true, get: () => leavingStatus(since, Date.now()) } });
+        const reported = Object.getOwnPropertyDescriptor(found, 'status');
+        Object.defineProperties(found, {
+          leaving: { enumerable: true, value: since },
+          reported: reported === undefined || reported.get === undefined ? { enumerable: true, value: reported?.value as unknown } : { enumerable: true, get: () => (reported.get as () => unknown)() },
+          status: { enumerable: true, get: () => leavingStatus(since, Date.now()) },
+        });
       }
 
       rowOf.set(host, found);

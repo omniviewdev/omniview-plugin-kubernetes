@@ -126,6 +126,14 @@ describe('each state of the rule, as the rows say it', () => {
     }
   });
 
+  it('keeps how long a Job took while it is being deleted', () => {
+    const { object } = found('batch/nightly-report');
+    const deleted = { ...object, metadata: { ...object.metadata, deletionTimestamp: '2026-11-21T08:30:00Z' } };
+    expect(jobOverview(record(deleted)).state?.word).toBe('Deleting');
+    expect(duration(deleted)).toBe(duration(object));
+    expect(duration(object)).toBeDefined();
+  });
+
   it('says a Job that is deleted while it runs as Deleting, with no Duration', () => {
     const { object } = found('states/running');
     const deleted = { ...object, metadata: { ...object.metadata, deletionTimestamp: '2026-11-21T08:30:00Z' } };

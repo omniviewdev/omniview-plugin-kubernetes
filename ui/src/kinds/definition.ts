@@ -1,3 +1,4 @@
+import type { KindStatus } from './status';
 import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
@@ -31,6 +32,8 @@ export type Resolve = (ref: ObjectRef) => LinkTarget | undefined;
 export type KindRow = {
   /** When the object was asked to go, for a kind that says no word of its own for that: its `status` is then `Deleting` (`leaving.ts`). */
   readonly leaving?: number | undefined;
+  /** The status the object reports of itself, on a row that is `leaving`: what every sum reads (`leaving.ts` `reportOf`). */
+  readonly reported?: KindStatus | undefined;
   /** `HostRecord.key`, the host's identity of the record. Neither the name nor any field mints one. */
   readonly key: string;
   /** The observed address and UID, without its resource body. */

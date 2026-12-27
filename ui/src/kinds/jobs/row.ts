@@ -22,8 +22,8 @@ export type JobRow = KindRow & {
 
 /**
  * kubectl's STATUS column for a Job, as the API server prints it (`printJob`, k8s.io/kubernetes pkg/printers/internalversion/printers.go, v1.35.0): the first that holds of the Complete and Failed
- * conditions, a deletion in progress (Terminating), the Suspended condition (a request to suspend, `spec.suspend`, is Running until the controller says so), the two conditions of a Job that is
- * finishing (FailureTarget, SuccessCriteriaMet), else Running. The goldens in golden.test.ts are its output.
+ * conditions, the Suspended condition (a request to suspend, `spec.suspend`, is Running until the controller says so), the two conditions of a Job that is
+ * finishing (FailureTarget, SuccessCriteriaMet), else Running. A deletion in progress is not told here: the row says `Deleting` over this state (`../leaving.ts`). The goldens in golden.test.ts are its output.
  */
 export function jobState(job: JobObject): string {
   const has = (type: string) => job.status?.conditions?.some((condition) => condition.type === type && condition.status === 'True') === true;

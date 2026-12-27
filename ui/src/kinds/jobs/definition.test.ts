@@ -89,7 +89,7 @@ describe('the filters', () => {
     expect(state.read(row({ status: {} }))).toBeUndefined();
     expect(state.read(job({}, condition('FailureTarget')))).toBeUndefined();
     expect(state.read(job({}, condition('SuccessCriteriaMet')))).toBeUndefined();
-    expect(state.read(row({ metadata: { deletionTimestamp: START }, spec: {}, status: {} }))).toBeUndefined();
+    expect(state.read(row({ metadata: { deletionTimestamp: START }, spec: {}, status: {} }))).toBe('deleting');
   });
 
   it('reads the exact completion mode and distinguishes an explicit false suspend request from a missing flag', () => {

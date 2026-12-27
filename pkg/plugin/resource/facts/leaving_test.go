@@ -38,7 +38,7 @@ func TestAnObjectBeingDeletedSaysDeletingWhateverItsReportSays(t *testing.T) {
 		{"", "nodes", "Node"}, {"batch", "jobs", "Job"}, {"", "configmaps", "ConfigMap"}, {"networking.k8s.io", "ingresses", "Ingress"},
 	} {
 		word, role := stateOf(t, kind.group, kind.resource, kind.kind, leavingObject(justNow, ready))
-		assert.Equal(t, "Deleting info", word+" "+role, kind.resource)
+		assert.Equal(t, "Deleting progress", word+" "+role, kind.resource)
 		word, role = stateOf(t, kind.group, kind.resource, kind.kind, leavingObject(longAgo, ready))
 		assert.Equal(t, "Deleting attention", word+" "+role, kind.resource)
 		assert.True(t, declares(Fields(kind.group, kind.resource), Status), kind.resource)
@@ -59,7 +59,15 @@ func TestTheHealthOfADeploymentBeingDeletedIsNotTheHealthItReports(t *testing.T)
 	word, role, ok := StatusOf("apps", "deployments", leavingObject(justNow, map[string]any{"spec": map[string]any{"replicas": int64(1)}, "status": map[string]any{"readyReplicas": int64(1), "availableReplicas": int64(1), "updatedReplicas": int64(1)}}).Object)
 
 	assert.True(t, ok)
-	assert.Equal(t, "Deleting info", word+" "+role)
+	assert.Equal(t, "Deleting progress", word+" "+role)
+}
+
+func TestTheWordForDeletionKeepsTheFailureTheReportSays(t *testing.T) {
+	broken := map[string]any{"status": map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False"}}}}
+	for _, deleted := range []string{justNow, longAgo} {
+		word, role := stateOf(t, "", "nodes", "Node", leavingObject(deleted, broken))
+		assert.Equal(t, "Deleting error", word+" "+role)
+	}
 }
 
 func declares(fields []resource.FactField, name string) bool {
