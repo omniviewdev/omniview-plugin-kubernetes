@@ -1,0 +1,66 @@
+# A fact that does not say what it is there for, and a TLS Secret whose certificate cannot be read: the check cannot tell.
+types:
+- type: "k8s:/resourcequotas"
+  displayName: ResourceQuota
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: quotaFull, kind: stringMap, track: none}]
+- type: "k8s:policy/poddisruptionbudgets"
+  displayName: PodDisruptionBudget
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: budgetBlocks, kind: stringMap, track: none}]
+- type: "k8s:autoscaling/horizontalpodautoscalers"
+  displayName: HorizontalPodAutoscaler
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: autoscalerAtLimit, kind: stringMap, track: none}]
+- type: "k8s:/secrets"
+  displayName: Secret
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: secretType, kind: string, track: none}, {name: certNotBefore, kind: number, track: none}, {name: certNotAfter, kind: number, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: quota
+  type: "k8s:/resourcequotas"
+  provider: kubernetes
+  address: {id: quota, scope: {namespace: shop}}
+  facts: {"quotaFull": {}}
+- id: budget
+  type: "k8s:policy/poddisruptionbudgets"
+  provider: kubernetes
+  address: {id: budget, scope: {namespace: shop}}
+  facts: {"budgetBlocks": {}}
+- id: autoscaler
+  type: "k8s:autoscaling/horizontalpodautoscalers"
+  provider: kubernetes
+  address: {id: autoscaler, scope: {namespace: shop}}
+  facts: {"autoscalerAtLimit": {"max": "5"}}
+- id: unreadable
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: unreadable, scope: {namespace: shop}}
+  facts: {"secretType": "kubernetes.io/tls"}
+expect:
+- {subject: quota, check: kubernetes/quota.full, outcome: unknown}
+- {subject: budget, check: kubernetes/budget.blocks-drain, outcome: unknown}
+- {subject: autoscaler, check: kubernetes/autoscaler.at-limit, outcome: unknown}
+- {subject: unreadable, check: kubernetes/certificate.expired, outcome: unknown}
+- {subject: unreadable, check: kubernetes/certificate.expires-soon, outcome: unknown}

@@ -128,6 +128,14 @@ func timeSources() []timeSource {
 		{"statefulset.controls-node", "apps", "statefulsets", "StatefulSet", state, nil},
 		{"cronjob.controls-node", "batch", "cronjobs", "CronJob", state, nil},
 		{"pod.controls-node", "", "pods", "Pod", state, nil},
+		{"quota.full", "", "resourcequotas", "ResourceQuota", state, nil},
+		{"budget.blocks-drain", "policy", "poddisruptionbudgets", "PodDisruptionBudget", state, nil},
+		{"autoscaler.at-limit", "autoscaling", "horizontalpodautoscalers", "HorizontalPodAutoscaler", lasting, func(began time.Duration) map[string]any {
+			return object(nil, map[string]any{"maxReplicas": int64(3)}, map[string]any{"conditions": []any{is("ScalingLimited", "True", "TooManyReplicas", began)}})
+		}},
+		// A certificate says its own end: there is no wait to count.
+		{"certificate.expired", "", "secrets", "Secret", state, nil},
+		{"certificate.expires-soon", "", "secrets", "Secret", state, nil},
 	}
 }
 
