@@ -20,7 +20,7 @@ export const componentStatusOverview = overviewModel((host): KindOverview => {
       row.status === undefined ? undefined : cellFact('status', 'Status', statusCell(row.status, '')),
       textFact('message', 'Message', row.message, { wide: true }),
       textFact('error', 'Error', row.error, { wide: true }),
-      textFact('api', 'API', 'Deprecated since Kubernetes 1.19'),
+      textFact('api', 'API', 'Deprecated since Kubernetes 1.19', { tip: 'Unreliable when managed' }),
     ),
     conditions: [],
     labels: labelModels(labels),

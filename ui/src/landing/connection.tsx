@@ -54,7 +54,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
             <Notice tone="error" live="alert" actions={<Button size="compact" busy={refreshing} onClick={refresh}>Retry</Button>}>{FAILED_WORDS}</Notice>
           ) : (
             <Stack gap={12} align="center">
-              <EmptyState icon="server" title="Connection removed" hint="" action={settingsAction(settings)} />
+              <EmptyState icon="server" title="Connection not found" hint="" action={settingsAction(settings)} />
               <Link to={{ page: CONNECTIONS_PAGE }}>Back to Connections</Link>
             </Stack>
           )}

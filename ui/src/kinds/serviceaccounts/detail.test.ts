@@ -36,7 +36,7 @@ describe('the page of a ServiceAccount', () => {
 
   it('says that the token is mounted when the account does not say, and says that it is the platform\'s word', () => {
     const [fact] = serviceAccountOverview(record({ metadata })).details;
-    expect(fact).toMatchObject({ label: 'Automount token', cell: { kind: 'text', text: 'Yes', tip: expect.stringContaining('Not stated') } });
+    expect(fact).toMatchObject({ label: 'Automount token', cell: { kind: 'text', text: 'Yes', tip: expect.stringContaining('Kubernetes default') } });
     expect(serviceAccountOverview(record({ metadata, automountServiceAccountToken: true })).details[0]?.cell).toEqual({ kind: 'text', text: 'Yes' });
   });
 

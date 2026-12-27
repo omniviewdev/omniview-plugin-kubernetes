@@ -17,7 +17,7 @@ export const ChartChips = ({ library, deprecated, children }: { readonly library
 /** How the installed releases of a chart stand to it. */
 function InstalledMark({ installed, update }: { readonly installed: number; readonly update: boolean }) {
   if (!installed) return null;
-  return update ? <Chip size="small" tone="info" icon="arrow-up" tip={`${installed} installed, older`}>Update</Chip> : <Chip size="small" tone="success" icon="check" tip={`${installed} installed`}>Installed</Chip>;
+  return update ? <Chip size="small" tone="info" icon="arrow-up" tip={`${installed} installed, some older`}>Update</Chip> : <Chip size="small" tone="success" icon="check" tip={`${installed} installed`}>Installed</Chip>;
 }
 
 /** The repository of a chart on Artifact Hub, and its host. The mark is about these two, and never about the name that a publisher gives itself. The host is there whole, so the name of the repository goes where the host says it, or `named`: the name of the publisher stands beside it. */

@@ -118,7 +118,7 @@ function ValueView({ name, value, origin, onVariable, covering, overridden }: { 
 }
 
 /** The mark of a value that an object may have given after the container's run began: the container may run with what the object said before. It says that the value may have changed, which is what the stamp of a write says (it is of everything its manager owns). */
-const DRIFT = 'May have changed';
+const DRIFT = 'Changed since start?';
 
 function OriginView({ origin, namespace, resolve, drift }: { readonly origin: EnvOrigin; readonly namespace: string | undefined; readonly resolve: Resolve; readonly drift: boolean }) {
   const visualOf = useObjectVisual();

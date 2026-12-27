@@ -347,8 +347,8 @@ describe('CPU and memory on the page of a workload', () => {
 
     // The Pods on screen were made long ago: told as the page opens.
     expect(found().map(({ id, title }) => [id, title])).toEqual([
-      ['history-cpu', 'CPU: mixed clusters'],
-      ['history-memory', 'Memory: mixed clusters'],
+      ['history-cpu', 'CPU: maybe mixed clusters'],
+      ['history-memory', 'Memory: maybe mixed clusters'],
     ]);
     // The charts stay, empty: nothing under them moves.
     expect(found().map((each) => each.kind === 'chart' && [each.series[0]!.points.length, each.thresholds?.length])).toEqual([[0, 2], [0, 2]]);

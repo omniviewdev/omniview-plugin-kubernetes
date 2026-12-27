@@ -128,8 +128,8 @@ it('rejects an empty name limit rather than presenting it as unrestricted access
 
 it.each([
   ['FORBIDDEN', 403, 'Permission to read rules denied'],
-  ['RESOURCE_LIMIT', 429, 'Too many permissions'],
-  ['UNAUTHORIZED', 401, 'Sign in'],
+  ['RESOURCE_LIMIT', 429, 'Too many to show'],
+  ['UNAUTHORIZED', 401, 'Sign-in needed'],
   ['NOT_FOUND', 404, 'Resource no longer found'],
   ['CONFLICT', 409, 'Rules changed'],
 ] as const)('never retries unchanged evidence on %s', async (code, status, title) => {

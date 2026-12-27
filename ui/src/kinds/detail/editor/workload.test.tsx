@@ -1264,7 +1264,7 @@ it('does not reveal a clean Pod manifest replayed after a 403', async () => {
 });
 
 it.each([
-  ['a 401', 'needs-sign-in', 'Sign in'],
+  ['a 401', 'needs-sign-in', 'Sign-in needed'],
   ['a 403', 'denied', 'No access'],
 ] as const)('keeps the draft private after %s until a readable Pod returns', async (_label, kind, title) => {
   const page = await mountEditor(<Page />);

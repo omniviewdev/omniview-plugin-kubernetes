@@ -3878,7 +3878,7 @@ it('says which connection is gone on the list of releases, and reads none', asyn
   fake.gone = 'work is not in the kubeconfig any more. Choose another connection.';
   await show('helm-releases');
   expect(said()).toContain(fake.gone);
-  expect(said()).not.toContain('Connection removed');
+  expect(said()).not.toContain('Connection not found');
   fake.gone = undefined;
 });
 

@@ -46,7 +46,7 @@ export function aggregationCard(body: unknown, labels: Readonly<Record<string, s
     'aggregation',
     'Aggregation',
     [
-      rule === undefined ? undefined : textFact('managed', 'Rules', 'Filled in by the control plane'),
+      rule === undefined ? undefined : textFact('managed', 'Rules', 'Filled in by the control plane', { tip: 'Edits overwritten' }),
       ...selectors.map((tags, index) => tagsFact(`selector-${index}`, selectors.length === 1 ? 'Aggregates roles with' : `Aggregates roles with (${index + 1})`, tags, { wide: true })),
       tagsFact('feeds', 'Offers its rules to', aggregateToTags(labels), { wide: true }),
     ],

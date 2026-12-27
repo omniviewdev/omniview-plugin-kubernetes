@@ -308,7 +308,7 @@ function useChangedAt(of: string, listed: Listed | undefined): number {
 const overfull = (pods: readonly HostRecord[]): readonly DetailSection[] =>
   RESOURCES.map((resource) => ({
     ...historyChart(resource, [], together(pods, 'requests', resource.id), together(pods, 'limits', resource.id), ''),
-    title: `${resource.label}: mixed clusters`,
+    title: `${resource.label}: maybe mixed clusters`,
   }));
 
 const subjectOf = (pluginID: string, record: HostRecord): SignalSubjectRequest => ({ pluginId: pluginID, route: record.route, reference: record.record.reference });
