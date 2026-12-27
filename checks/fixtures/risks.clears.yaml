@@ -43,6 +43,12 @@ subjects:
   provider: kubernetes
   address: {id: quota, scope: {namespace: shop}}
   facts: {}
+# It stopped allowing a moment ago, as in a rollout, a scale or a deletion.
+- id: just-blocked
+  type: "k8s:policy/poddisruptionbudgets"
+  provider: kubernetes
+  address: {id: just-blocked, scope: {namespace: shop}}
+  facts: {"budgetBlocks": {"rule": "maxUnavailable 1", "since": "2026-11-30T23:57:00Z"}}
 - id: budget
   type: "k8s:policy/poddisruptionbudgets"
   provider: kubernetes
@@ -86,6 +92,7 @@ subjects:
 expect:
 - {subject: quota, check: kubernetes/quota.full, outcome: clear}
 - {subject: budget, check: kubernetes/budget.blocks-drain, outcome: clear}
+- {subject: just-blocked, check: kubernetes/budget.blocks-drain, outcome: clear}
 - {subject: autoscaler, check: kubernetes/autoscaler.at-limit, outcome: clear}
 - {subject: just-limited, check: kubernetes/autoscaler.at-limit, outcome: clear}
 - {subject: fresh, check: kubernetes/certificate.expires-soon, outcome: clear}

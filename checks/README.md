@@ -49,7 +49,7 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `cronjob.controls-node` | no time: a state |
 | `pod.controls-node` | no time: a state |
 | `quota.full` | no time: a state |
-| `budget.blocks-drain` | no time: a state |
+| `budget.blocks-drain` | `DisruptionAllowed` turned `False` |
 | `autoscaler.at-limit` | the later of `ScalingLimited` turning `True` and `status.lastScaleTime` |
 | `certificate.expired` | no wait: the certificate's end |
 | `certificate.expires-soon` | no wait: the certificate's end |

@@ -65,7 +65,7 @@ var problemKinds = map[groupResource]problemKind{
 		problemField(QuotaFull, "While some resource of the quota is used up: the first of them by name. Empty where a quantity cannot be read."),
 	}, quotaProblems},
 	{"policy", "poddisruptionbudgets"}: {[]resource.FactField{
-		problemField(BudgetBlocks, "While the budget lets no Pod be moved, though every Pod it covers is healthy: the rule it sets. Or that the cluster cannot work it out."),
+		problemField(BudgetBlocks, "While the budget lets no Pod be moved, though every Pod it covers is healthy: the rule it sets, or that the cluster cannot work it out, and since when."),
 	}, budgetProblems},
 	{"", "namespaces"}: {[]resource.FactField{
 		problemField(NamespaceDeleting, "While the Namespace is being deleted: since when, and the conditions that say what holds it."),
@@ -278,9 +278,15 @@ func budgetProblems(object, metadata map[string]any, facts map[string]resource.F
 	if metadata["deletionTimestamp"] != nil {
 		return
 	}
-	if allows, ok := conditionSaid(object, "DisruptionAllowed"); ok && allows.status == "False" && allows.reason == "SyncFailed" {
-		putProblem(facts, BudgetBlocks, map[string]string{"rule": "the cluster cannot work it out"})
-		return
+	// It counts from when the budget stopped allowing. The eviction that takes the last one away writes the number and not the condition.
+	allows, _ := conditionSaid(object, "DisruptionAllowed")
+	since := ""
+	if allows.status == "False" {
+		since = allows.since
+		if allows.reason == "SyncFailed" {
+			putProblem(facts, BudgetBlocks, map[string]string{"rule": "the cluster cannot work it out", "since": since})
+			return
+		}
 	}
 	status, _ := object["status"].(map[string]any)
 	allowed, counted := integer(status["disruptionsAllowed"])
@@ -298,7 +304,7 @@ func budgetProblems(object, metadata map[string]any, facts map[string]resource.F
 			rule = field + " " + fmt.Sprint(value)
 		}
 	}
-	putProblem(facts, BudgetBlocks, map[string]string{"rule": rule})
+	putProblem(facts, BudgetBlocks, map[string]string{"rule": rule, "since": since})
 }
 
 // metricsDown says that the autoscaler lacks its metrics because the API that serves them does not answer, which apiservice.unavailable says.

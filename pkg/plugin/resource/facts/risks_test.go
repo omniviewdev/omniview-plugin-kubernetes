@@ -85,6 +85,27 @@ func TestWhatWillBreak(t *testing.T) {
 		})
 	}
 
+	// A budget counts from when it stopped allowing: its condition turned False. The eviction that takes the last one away writes the number and not the condition.
+	for _, row := range []struct {
+		name, status, since, want string
+	}{
+		{"it stopped allowing then", "False", "2026-03-01T08:00:00Z", "2026-03-01T08:00:00Z"},
+		{"its condition still says it allows", "True", "2026-03-01T08:00:00Z", unknown},
+		{"since no one knows when", "False", "", unknown},
+	} {
+		t.Run("budget since: "+row.name, func(t *testing.T) {
+			condition := map[string]any{"type": "DisruptionAllowed", "status": row.status, "reason": "InsufficientPods"}
+			if row.since != "" {
+				condition["lastTransitionTime"] = row.since
+			}
+			counted := status(0, 3, 3)
+			counted["conditions"] = []any{condition}
+			if got := said("policy", "poddisruptionbudgets", "PodDisruptionBudget", BudgetBlocks, "since", budget(map[string]any{"minAvailable": 3}, counted, false)); got != row.want {
+				t.Errorf("since %q, want %q", got, row.want)
+			}
+		})
+	}
+
 	condition := func(kind, status, reason, since string) map[string]any {
 		out := map[string]any{"type": kind, "status": status, "reason": reason}
 		if since != "" {

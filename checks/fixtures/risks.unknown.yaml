@@ -47,7 +47,7 @@ subjects:
   type: "k8s:policy/poddisruptionbudgets"
   provider: kubernetes
   address: {id: budget, scope: {namespace: shop}}
-  facts: {"budgetBlocks": {}}
+  facts: {"budgetBlocks": {"rule": "minAvailable 3"}}
 - id: autoscaler
   type: "k8s:autoscaling/horizontalpodautoscalers"
   provider: kubernetes

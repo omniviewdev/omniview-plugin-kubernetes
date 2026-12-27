@@ -129,7 +129,10 @@ func timeSources() []timeSource {
 		{"cronjob.controls-node", "batch", "cronjobs", "CronJob", state, nil},
 		{"pod.controls-node", "", "pods", "Pod", state, nil},
 		{"quota.full", "", "resourcequotas", "ResourceQuota", state, nil},
-		{"budget.blocks-drain", "policy", "poddisruptionbudgets", "PodDisruptionBudget", state, nil},
+		{"budget.blocks-drain", "policy", "poddisruptionbudgets", "PodDisruptionBudget", lasting, func(began time.Duration) map[string]any {
+			return object(nil, map[string]any{"minAvailable": int64(1)}, map[string]any{"disruptionsAllowed": int64(0), "currentHealthy": int64(1), "expectedPods": int64(1),
+				"conditions": []any{is("DisruptionAllowed", "False", "InsufficientPods", began)}})
+		}},
 		{"autoscaler.at-limit", "autoscaling", "horizontalpodautoscalers", "HorizontalPodAutoscaler", lasting, func(began time.Duration) map[string]any {
 			return object(nil, map[string]any{"maxReplicas": int64(3)}, map[string]any{"conditions": []any{is("ScalingLimited", "True", "TooManyReplicas", began)}})
 		}},
