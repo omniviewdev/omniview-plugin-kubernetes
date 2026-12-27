@@ -126,7 +126,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
         </div>
         : <>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
-          <Names release={release} change={next => { typed.rename(next, proposed); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
+          <Names release={release} change={next => { typed.rename(next, proposed); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} run={run} openRun={act.openRun} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
           {copying && source && <CopiedValues {...copying} source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />}
           <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help}
             beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />

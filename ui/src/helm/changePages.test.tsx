@@ -3415,7 +3415,7 @@ describe('an upgrade and an install', () => {
 
     it.each([
       [installed.planNameTaken, 'Taken, r1 deployed', 'Open release', 'helm-release'], [installed.planHistoryKept, 'Taken, r3 uninstalled', 'Open release', 'helm-release'],
-      [{ ...installed.planNameTaken, taken: { storage: 'secret', revision: 1, status: 'pending-install' } }, 'Taken, r1 pending install', 'Review recovery…', 'helm-recovery'],
+      [{ ...installed.planNameTaken, taken: { storage: 'secret', revision: 1, status: 'pending-install' } }, 'Taken, r1 pending install', 'Open release', 'helm-release'],
     ])('says that the name is taken and by what, and leads there', async (plan, word, way, page) => {
       const { opened } = await openReal(plan);
       expect(said()).toContain(word);
@@ -3425,6 +3425,25 @@ describe('an upgrade and an install', () => {
       await press('Review');
       expect(said()).toContain(`Release name · ${word}`);
       expect(isOff('Install')).toBe(true);
+    });
+
+    it('says of a name whose install runs that it runs, and leads there and to no recovery until it left its record open', async () => {
+      const plan = { ...installed.planNameTaken, taken: { storage: 'secret', revision: 1, status: 'pending-install' } }, run = { ...installed.waiting, metadata: plan.release } as unknown as Told;
+      const { opened } = await openReal(plan);
+      await tell(RUN, run);
+      for (const word of ['Install running', 'Another run in progress']) {
+        if (word !== 'Install running') await press('Review');
+        expect(said()).toContain(word);
+        expect(said()).not.toContain('Taken');
+        expect(buttons('Review recovery…')).toHaveLength(0);
+        await press('Open run');
+        expect(opened.at(-1)).toEqual({ page: 'helm-run', params: plan.release });
+      }
+      expect(isOff('Install')).toBe(true);
+      await tell(RUN, { ...installed.hookFailed, metadata: plan.release, recovery: { possible: true } } as unknown as Told);
+      expect(said()).toContain('Taken, r1 pending install');
+      await press('Review recovery…');
+      expect(opened.at(-1)).toEqual({ page: 'helm-recovery', params: plan.release });
     });
 
     it('makes a missing namespace a choice, in the values and in the review', async () => {
