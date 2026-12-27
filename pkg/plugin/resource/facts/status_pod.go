@@ -47,7 +47,9 @@ func podStatus(object map[string]any, facts map[string]resource.FactValue) {
 			ready, _ := container["ready"].(bool)
 			if countContainers {
 				allReady = allReady && ready
-				n, _ := count(container, "restartCount")
+				n, ok := count(container, "restartCount")
+				_, said := container["restartCount"]
+				reported = reported && said && ok
 				restarts += n
 			}
 			if state.readContainers {

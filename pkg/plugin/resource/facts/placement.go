@@ -16,7 +16,8 @@ const (
 
 var services = groupResource{"", "services"}
 
-// placementKinds are the kinds that declare placement facts.
+// placementKinds are the kinds that declare placement facts. Each is a field of a set the point package publishes to other plugins
+// (ui/extension-points/index.ts): what it means is fixed for the set's major, not only its name and kind.
 var placementKinds = map[groupResource]statusKind{
 	pods: {[]resource.FactField{
 		{Name: NodeName, Kind: resource.FactKindString, Track: resource.FactTrackNone, Description: "Node the Pod is scheduled to (spec.nodeName)."},
