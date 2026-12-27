@@ -107,7 +107,8 @@ func reachesNode(spec map[string]any, volume, held string) string {
 				reached, writable := path.Join(held, part), mount["readOnly"] != true
 				// What is only read of the node's configuration and processes may tell secrets, which is another thing than owning the node.
 				readingOnly := !writable && (reached == "/etc" || reached == "/proc")
-				if readingOnly || !holdsOne(reached, nodeFiles) && !(writable && holdsOne(reached, programFiles)) {
+				gives := holdsOne(reached, nodeFiles) || writable && holdsOne(reached, programFiles)
+				if !gives || readingOnly {
 					continue
 				}
 				if part == "" {
