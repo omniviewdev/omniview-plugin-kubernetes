@@ -121,6 +121,8 @@ export function useFresh({ plan, making, refused, renew }: Pick<Planning<ChangeP
 type Reviewing<T> = {
   readonly plugin: string; readonly planning: Planning<T>; readonly subject: Subject | undefined; readonly facts: ReleaseFacts | undefined; readonly run: Run | undefined; readonly reach: Reach; readonly clock: string;
   readonly openRun: (plan?: string) => void;
+  /** A run of this plan was started: what was typed for it is in it. */
+  readonly taken?: (() => void) | undefined;
   /** What the plan is asked with. */
   readonly input: object | undefined;
   /** How long each wait may take. It goes with the start, so another limit makes no other plan. */
@@ -133,7 +135,7 @@ type Reviewing<T> = {
   readonly follows?: ((run: LiveRun) => boolean) | undefined;
 };
 /** A plan as it stands on its page: what was sent, what changed since, and what a person accepted. The person who approved it goes with it to its run, once. */
-export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, timeout, noted, about, follows }: Reviewing<T>) {
+export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, taken, input, timeout, noted, about, follows }: Reviewing<T>) {
   const note = useNote(noted ?? ''), limit = useLimit(timeout);
   const { plan, execute } = planning, sent = useSent(plan?.id);
   const news = useNews(planning.making ? undefined : plan, about, input, movedBetween);
@@ -146,9 +148,9 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   // A yes that no check of this plan has any more is for something else.
   const given = plan?.options.accept?.filter(yes => plan.checks.some(({ accept }) => accept === yes)) ?? [];
   const own = run?.source === 'live' && run.plan === plan?.id ? run : undefined, mine = own !== undefined && sent !== undefined && (follows?.(own) ?? true), went = useRef(false);
-  const open = useRef(openRun);
-  useEffect(() => { open.current = openRun; });
-  useEffect(() => { if (mine && !went.current) { went.current = true; open.current(plan?.id); } }, [mine, plan?.id]);
+  const open = useRef(openRun), took = useRef(taken);
+  useEffect(() => { open.current = openRun; took.current = taken; });
+  useEffect(() => { if (mine && !went.current) { went.current = true; took.current?.(); open.current(plan?.id); } }, [mine, plan?.id]);
   // The host takes a plan before the check at its start. When that check refuses it, only the run says so, and a page that stays says it in the place of the start.
   const refused = own?.state === 'refused' && follows?.(own) === false ? own : undefined;
   const told: Sent | undefined = refused && sent && !(sent.state === 'over' && sent.outcome.status === 'error')
