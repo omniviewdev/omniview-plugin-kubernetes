@@ -582,7 +582,9 @@ func acquireSourceHealth(ctx context.Context, client *clients.ClientSet, watched
 
 // observeWatches returns the current resource version of every watched informer
 // and whether any informer already present in previous has moved since.
-// Informers seen for the first time only establish a baseline.
+// Informers seen for the first time only establish a baseline, and so does the
+// first version of one that had none: an informer can report itself synced a
+// moment before it publishes the version of its first list.
 func (m *sourceHealthMonitor) observeWatches(previous map[watchProgress]string) (map[watchProgress]string, bool) {
 	sourceHealthMonitors.Lock()
 	informers := make([]watchProgress, 0, len(m.watched))
@@ -595,7 +597,7 @@ func (m *sourceHealthMonitor) observeWatches(previous map[watchProgress]string) 
 	for _, informer := range informers {
 		version := informer.LastSyncResourceVersion()
 		current[informer] = version
-		if before, known := previous[informer]; known && before != version {
+		if before := previous[informer]; before != "" && before != version {
 			progressed = true
 		}
 	}
