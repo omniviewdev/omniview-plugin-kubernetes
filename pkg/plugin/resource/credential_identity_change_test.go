@@ -573,7 +573,7 @@ func TestABoundStartThatIsReplacedWhileItBuildsEndsItsHolder(t *testing.T) {
 	close(release)
 
 	require.Error(t, awaitErr(t, late, "the replaced start did not end"))
-	assert.Equal(t, during-1, reading, "the replaced start closed its holder's watch before it returned")
+	assert.Equal(t, during-1, reading, "the holder of the replaced start stopped following the host before it returned")
 	assert.ErrorContains(t, refused, "The credential of this connection is not available.", "and wiped its token: its clients send nothing")
 }
 

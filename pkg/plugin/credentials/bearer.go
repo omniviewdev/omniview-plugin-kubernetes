@@ -79,7 +79,8 @@ func (*token) GoString() string { return "[REDACTED]" }
 // the host as a rejection of the lease, after two of them.
 //
 // It lives as long as the generation: Close, which the generation's destroy calls, ends its watch, wipes its
-// token and returns when no goroutine of it is left.
+// token and returns once the watch is over, its stream closed, and its reports are done. A goroutine of it can still be on
+// its way out then.
 type Bearer struct {
 	source credential.Source
 	log    logging.Logger

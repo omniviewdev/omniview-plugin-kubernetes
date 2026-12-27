@@ -4,8 +4,9 @@ import { podSpecModel } from '../../podspec/model';
 import type { PodSpecDetail } from '../../podspec/object';
 import { conditionRows, type ConditionInput } from '../detail/conditions';
 import { annotationModels, labelModels } from '../detail/metadata';
-import { conditionInputs, controllerOf, detailMeta, podTemplateOf, selectorOf, templateSpecOf, type DetailMeta } from '../detail/object';
+import { conditionInputs, detailMeta, podTemplateOf, selectorOf, templateSpecOf, type DetailMeta } from '../detail/object';
 import { facts, overviewModel, refFact, tagsFact, textFact, type KindOverview } from '../detail/overview';
+import { controllerFact } from '../detail/provenance';
 import { selectorItems, type SelectorDetail } from '../detail/text';
 import { isObject, type Json } from '../object';
 
@@ -49,7 +50,6 @@ const REVISION = 'deployment.kubernetes.io/revision';
 export const replicaSetOverview = overviewModel((host, resolve): KindOverview => {
   const row = replicaSetRow(host);
   const { metadata, spec, status } = replicaSetDetail(host);
-  const owner = controllerOf(metadata.ownerReferences);
   const account = spec.serviceAccountName;
   return {
     state: row.status,
@@ -58,7 +58,7 @@ export const replicaSetOverview = overviewModel((host, resolve): KindOverview =>
     details: facts(
       // The Replicas row was the line that led the first screen, without the state (the chip says it): `2/3 ready`. A ReplicaSet that does not state its counts has no row, as the list says none (`./row.ts`).
       textFact('replicas', 'Replicas', row.desired === undefined || row.ready === undefined ? undefined : `${row.ready}/${row.desired} ready`),
-      refFact('owner', 'Owner', owner === undefined ? undefined : { kind: owner.kind, name: owner.name, namespace: metadata.namespace }, { resolve }),
+      controllerFact(metadata, resolve),
       textFact('revision', 'Revision', metadata.annotations[REVISION]),
       refFact('serviceAccount', 'Service account', account === undefined ? undefined : { kind: 'ServiceAccount', name: account, namespace: metadata.namespace }, { text: account, resolve }),
       tagsFact('selector', 'Selector', selectorItems(spec.selector), { wide: true }),

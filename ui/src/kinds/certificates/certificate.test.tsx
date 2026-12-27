@@ -80,6 +80,28 @@ describe("cert-manager's Certificate", () => {
     }
   });
 
+  it('turns Expired within a minute of the computer waking past the end', () => {
+    vi.useFakeTimers({ now: Date.parse('2026-12-01T00:00:00Z') });
+    try {
+      recording.mockReturnValue({ kind: 'reading' });
+      binding.mockReturnValue({ data: undefined, state: { phase: 'idle' }, generation: 0, refresh: vi.fn() } as never);
+      const shown = record(issued());
+      const overview = certificateDefinition.detail!.overview!(shown);
+      let state: string | undefined;
+      renderHook(() => {
+        useCertificateIssuance({ graph: undefined, pluginID: 'kubernetes', shown, record: shown, target: undefined, resolve: detailTarget });
+        state = overview.state?.word;
+      });
+
+      // The clock is past the end, months on, and the timer has counted none of it.
+      vi.setSystemTime(Date.parse('2027-03-01T00:00:00Z'));
+      act(() => { vi.advanceTimersByTime(60_000); });
+      expect(state).toBe('Expired');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("links an owner by its group: another project's Certificate is not this one", () => {
     const owner = (apiVersion: string) => certificateDefinition.detail!.overview!(record({ ...issued(), metadata: { name: 'web', namespace: 'shop', ownerReferences: [{ apiVersion, kind: 'Certificate', name: 'web', controller: true }] } }), detailTarget).details.find((row) => row.label === 'Owner')?.cell;
 
