@@ -16,6 +16,12 @@ subjects:
   provider: kubernetes
   address: {id: healthy, scope: {namespace: shop}}
   facts: {"restarts": 0}
+# A Pod of which only some containers have reported says no count of restarts, and is not listed for one.
+- id: half-reported
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: half-reported, scope: {namespace: shop}}
+  facts: {}
 # The first moments of a start are no problem, whatever they look like.
 - id: first-pull
   type: "k8s:/pods"
@@ -49,6 +55,12 @@ expect:
 - {subject: healthy, check: kubernetes/pod.crash-loop, outcome: clear}
 - {subject: healthy, check: kubernetes/pod.oom-killed, outcome: clear}
 - {subject: healthy, check: kubernetes/pod.unschedulable, outcome: clear}
+- {subject: half-reported, check: kubernetes/pod.restarts, outcome: clear}
+- {subject: half-reported, check: kubernetes/pod.image-pull, outcome: clear}
+- {subject: half-reported, check: kubernetes/pod.container-config, outcome: clear}
+- {subject: half-reported, check: kubernetes/pod.crash-loop, outcome: clear}
+- {subject: half-reported, check: kubernetes/pod.oom-killed, outcome: clear}
+- {subject: half-reported, check: kubernetes/pod.unschedulable, outcome: clear}
 - {subject: first-pull, check: kubernetes/pod.restarts, outcome: clear}
 - {subject: first-pull, check: kubernetes/pod.image-pull, outcome: clear}
 - {subject: first-pull, check: kubernetes/pod.container-config, outcome: clear}
