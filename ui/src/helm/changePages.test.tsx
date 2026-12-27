@@ -1670,7 +1670,7 @@ describe('the run', () => {
   });
 
   it('tells apart what is left and what nobody could look for', async () => {
-    const left = (more: object) => ({ metadata: answers.release, source: 'live', run: 'RUN-ONE', plan: 'PLAN', operation: 'uninstall', state: 'stopped', phase: 'result', text: '', from: 8, result: 8, options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' }, started: '2026-12-23T19:10:00Z', ended: '2026-12-23T19:10:09Z', steps: [], waiting: null, stop: { possible: false }, record: null, rollout: null,
+    const left = (more: { readonly code?: string; readonly applied?: number; readonly notApplied?: number; readonly left?: readonly string[]; readonly unread?: readonly string[] }) => ({ metadata: answers.release, source: 'live', run: 'RUN-ONE', plan: 'PLAN', operation: 'uninstall', state: 'stopped', phase: 'result', text: '', from: 8, result: 8, options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' }, started: '2026-12-23T19:10:00Z', ended: '2026-12-23T19:10:09Z', steps: [], waiting: null, stop: { possible: false }, record: null, rollout: null,
       outcome: { code: 'takenOver', text: 'Another client changed the release, so Omniview stopped.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], lostData: [], left: [], unread: [], ...more } });
     await open(left({}));
     expect(said()).not.toMatch(/left in cluster|Left in cluster|not read/i);
@@ -1678,6 +1678,15 @@ describe('the run', () => {
     expect(said()).toContain('1 left in cluster');
     expect(said()).toContain('1 not read');
     expect(said()).toMatch(/ConfigMap a.*Secret token.*Not read/);
+    expect(status()).toContain('Nothing deleted');
+    await tell(RUN, left({ applied: 1 }));
+    expect(status()).not.toContain('Nothing deleted');
+    // After an error inside Omniview nobody knows what went out.
+    await tell(RUN, left({ code: 'internal' }));
+    expect(status()).not.toContain('Nothing deleted');
+    // Only records were to go, and one of them may have.
+    await tell(RUN, left({ code: 'historyLeft', notApplied: 0 }));
+    expect(status()).not.toContain('Nothing deleted');
   });
 
   it('has a place for the rollback after a failure from the start, and goes there by no step', async () => {
