@@ -207,10 +207,9 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   // It is followed again. Whether it is whole comes with the next read of all of it.
   useEffect(() => { if (awake) void refreshView().catch(() => undefined); }, [awake, refreshView]);
 
-  // The binding and readiness share a check. Rechecking a disconnected route does
-  // not start it again.
-  const { connect } = readiness, expired = phase === 'unauthorized' || isExpired(state), signIn = useCallback(async () => { await connect(); await refreshView(); }, [connect, refreshView]);
-  const { refresh, asking, failed } = useRefresh(expired ? signIn : phase === 'connected' ? refreshView : readiness.retry);
+  // A check of a connection that is not there starts nothing, and a person who asks again wants it there.
+  const { connect } = readiness, expired = phase === 'unauthorized' || isExpired(state), start = useCallback(async () => { await connect(); await refreshView(); }, [connect, refreshView]);
+  const { refresh, asking, failed } = useRefresh(expired || phase !== 'connected' ? start : refreshView);
   let problem: string | undefined;
   if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';
   else if (reach === 'away' && phase === 'disconnected') problem = 'Disconnected';
