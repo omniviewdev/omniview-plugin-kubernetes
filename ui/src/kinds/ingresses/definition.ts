@@ -5,6 +5,7 @@ import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { useIngressCertificates } from './certificates';
 import { ingressOverview } from './detail';
 import { ingressRecord, ingressRow, ingressRows, ingressSearchText, type IngressRow } from './row';
 
@@ -86,6 +87,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
     page: 'ingress',
     identity: ['namespace', 'name'],
     overview: ingressOverview,
+    useSections: useIngressCertificates,
     hostDelete: true,
     placeExtensions: ingressPlacement,
     tabPoints: [ingressTabs.id],

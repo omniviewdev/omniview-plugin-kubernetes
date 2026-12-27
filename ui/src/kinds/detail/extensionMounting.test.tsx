@@ -29,7 +29,7 @@ import * as read from './useKindObject';
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { useFakeBinding } = await import('../../history/fakeBinding');
-  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), useBinding: useFakeBinding };
+  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), useBinding: useFakeBinding, useResourceTypes: () => ({ resourceTypes: { data: [] } }) };
 });
 vi.mock('./useKindObject', () => ({ useKindObject: vi.fn() }));
 

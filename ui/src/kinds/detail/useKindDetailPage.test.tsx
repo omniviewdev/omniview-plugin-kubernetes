@@ -567,6 +567,14 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
     expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target, resolve, onRefresh: expect.any(Function) });
   });
 
+  it('draws a section of an id the kind\'s own page has in that section\'s place, once', () => {
+    const overview = () => ({ ...EMPTY, sections: [{ ...section, title: 'As read' }, { ...section, id: 'last' }] });
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    const drawn = mount({}, { ...WITH, detail: { ...WITH.detail, overview } } as DetailedKind).result.current.source.view?.tabs.overview;
+
+    expect(drawn?.kind === 'overview' && drawn.sections.map(({ id, title }) => `${id} ${title}`)).toEqual(['access Access', 'last Access']);
+  });
+
   it('lets the hook hear the person\'s Refresh, before the object is read again: a read that nothing follows is read again with it, and nothing hears it once it has let go', async () => {
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     const { source } = mount({}, WITH).result.current;
