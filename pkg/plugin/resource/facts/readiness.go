@@ -99,9 +99,11 @@ func readiness(rule readyRule, object, metadata map[string]any, facts map[string
 			said = "False"
 		}
 	case byKustomization:
-		applied := text(status, "lastAppliedRevision") != ""
-		// While it tries again, one that has not succeeded with what it holds is not known to be well: what was found of it stays.
-		if succeeded, ok := integer(status["observedGeneration"]); said == "Unknown" && (!applied || ok && succeeded < generation) {
+		revision := text(status, "lastAppliedRevision")
+		applied := revision != ""
+		// While it tries again, one that has not succeeded with what it holds is not known to be well: what was found of it stays. The revision it attempted
+		// stands through a retry: the controller writes it once it has the source, before it builds and applies.
+		if succeeded, ok := integer(status["observedGeneration"]); said == "Unknown" && (!applied || text(status, "lastAttemptedRevision") != revision || ok && succeeded < generation) {
 			notReported()
 			return
 		}

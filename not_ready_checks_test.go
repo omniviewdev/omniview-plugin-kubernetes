@@ -157,7 +157,7 @@ func TestACustomResourceThatStaysNotReady(t *testing.T) {
 		return judgement{"flux-kustomize.not-ready", kustomize, "kustomizations", "Kustomization", object, want}
 	}
 	failing := conditions(nil, conditionOf("Ready", "False", "Failed", old))
-	applied := map[string]any{"lastAppliedRevision": "main@sha1:aaaa", "observedGeneration": int64(2)}
+	applied := map[string]any{"lastAppliedRevision": "main@sha1:aaaa", "lastAttemptedRevision": "main@sha1:aaaa", "observedGeneration": int64(2)}
 	retried := conditionOf("Reconciling", "True", "ProgressingWithRetry", fresh)
 	trying := conditionOf("Ready", "Unknown", "Progressing", fresh)
 	justFailed := conditionOf("Ready", "False", "ArtifactFailed", fresh)
@@ -201,6 +201,7 @@ func TestACustomResourceThatStaysNotReady(t *testing.T) {
 		"a kustomization that stays False":           kustomization(custom(old, nil, failing), check.OutcomeFire),
 		"broken after it applied, between two tries": kustomization(custom(old, nil, conditions(applied, justFailed, retried)), check.OutcomeFire),
 		"a routine reconciliation":                   kustomization(custom(old, nil, conditions(applied, trying)), check.OutcomeClear),
+		"a new revision that has not applied, tried": kustomization(custom(old, nil, conditions(map[string]any{"lastAppliedRevision": "main@sha1:aaaa", "lastAttemptedRevision": "main@sha1:bbbb", "observedGeneration": int64(2)}, trying)), check.OutcomeUnknown),
 		"a new spec that has not applied, trying":    kustomization(custom(old, nil, conditions(map[string]any{"lastAppliedRevision": "main@sha1:aaaa", "observedGeneration": int64(1)}, trying)), check.OutcomeUnknown),
 		"never applied, while it tries again":        kustomization(custom(old, nil, conditions(map[string]any{"observedGeneration": int64(-1)}, trying)), check.OutcomeUnknown),
 		"never applied, between two tries":           kustomization(custom(old, nil, conditions(nil, justFailed, retried)), check.OutcomeFire),
