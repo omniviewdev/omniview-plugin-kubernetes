@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
@@ -76,6 +77,20 @@ func TestDeploymentPausedFixResumesAndCanBeUndone(t *testing.T) {
 	}
 }
 
+// Pod Security and the memory limits are off until a person turns them on: over public charts they are true nearly everywhere.
+func TestPostureChecksAreOff(t *testing.T) {
+	var off []string
+	for _, pack := range packsOfManifest(t) {
+		for _, c := range pack.Checks {
+			if strings.HasSuffix(c.ID, ".pod-security") || strings.HasSuffix(c.ID, ".no-memory-limit") {
+				off = append(off, c.ID)
+				require.Equal(t, check.MaturityIncubating, c.Maturity, c.ID)
+			}
+		}
+	}
+	require.Len(t, off, 7)
+}
+
 func TestWorkloadChecksManifest(t *testing.T) {
 	manifest, err := os.Open("plugin.yaml")
 	require.NoError(t, err)
@@ -87,8 +102,8 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	require.Equal(t, []string{"checks/workloads.yaml", "checks/cluster.yaml", "checks/security.yaml", "checks/risks.yaml"}, meta.Checks.Packs)
 	require.Empty(t, check.Validate(meta.ID, packsOfManifest(t)...))
 	require.Len(t, clusterPack(t).Checks, 8)
-	require.Len(t, packsOfManifest(t)[2].Checks, 6)
-	require.Len(t, packsOfManifest(t)[3].Checks, 5)
+	require.Len(t, packsOfManifest(t)[2].Checks, 10)
+	require.Len(t, packsOfManifest(t)[3].Checks, 8)
 
 	file, err := os.OpenInRoot(".", meta.Checks.Packs[0])
 	require.NoError(t, err)
