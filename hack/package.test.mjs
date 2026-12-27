@@ -41,6 +41,7 @@ test('a packed archive holds the plugin and says what it uses', () => {
     'contract.json',
     'README.md',
     platform.startsWith('windows') ? 'bin/plugin.exe' : 'bin/plugin',
+    'checks/cluster.yaml',
     'checks/workloads.yaml',
     ...visuals(),
     ...built.files.map((file) => file.path),
