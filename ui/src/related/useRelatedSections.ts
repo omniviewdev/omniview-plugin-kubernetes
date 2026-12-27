@@ -7,7 +7,7 @@ import { kindNameOf } from '../history/kindNames';
 import type { PageGraph } from '../history/pageGraph';
 import { followedOf } from '../history/recording';
 import { useNamed } from '../history/useNamed';
-import { useRecording } from '../history/useRecording';
+import { hadHistory, hasHistory, useRecording } from '../history/useRecording';
 import type { ObjectRef } from '../kinds/detail/overview';
 
 import { usedByKindSection } from './byKind';
@@ -45,10 +45,10 @@ export function useRelatedSections(source: DetailSource, { graph: given, referen
   const followed = recording.kind === 'ready' && reference !== undefined ? followedOf(recording.info, reference.address.type) : undefined;
   const clearing = followed?.state === 'clearing';
   const usersFollowed = recording.kind === 'ready' && followedOf(recording.info, POD_TYPE) !== undefined;
-  // The card of a row for each kind says of what the host does not record that it is not; the list of users is drawn only where it records the object's kind. Neither is drawn where the connection has no history at all, as no other card of it is.
+  // The card of a row for each kind stands from the page's first frame and says of what the host does not record that it is not; the list of users is drawn only where the host records the object's kind. Neither is drawn where the connection has no
+  // history at all, as no other card of it is: until the host has answered, the card goes by what it said last, so that it does not come and go.
   const byKind = plan?.byKind === true;
-  const info = recording.kind === 'ready' && (recording.info.recording !== undefined || recording.info.reason === 'file') ? recording.info : undefined;
-  const offered = plan !== undefined && source.view !== undefined && graph !== undefined && (byKind ? info !== undefined : followed !== undefined);
+  const offered = plan !== undefined && source.view !== undefined && graph !== undefined && (byKind ? (recording.kind === 'ready' ? hasHistory(recording.info) : hadHistory(graph)) : followed !== undefined);
   const { read, retry } = useUsedBy({ graph, reference, enabled: offered && followed !== undefined && (byKind || usersFollowed) && !clearing, mayBeAbsent: byKind });
   const overview = source.view?.tabs.overview;
   if (!offered || overview?.kind !== 'overview' || source.view === undefined) {
@@ -59,9 +59,9 @@ export function useRelatedSections(source: DetailSource, { graph: given, referen
   const toggle = () => {
     setShown((held) => ({ key, all: held.key === key ? !held.all : true }));
   };
-  const card = byKind && info !== undefined
+  const card = byKind
     ? usedByKindSection({
-        info,
+        recording,
         followed: followed !== undefined,
         clearing,
         read,

@@ -78,10 +78,10 @@ const used = (users: readonly ResourceReference[], coverage: Partial<GraphNeighb
   );
 
 describe('the card of a certificate', () => {
-  it('stands with its three rows while what uses the Secret is read, and links each name to its page', async () => {
+  it('stands with its three rows from the first frame, and links each name to its page', async () => {
     const history = createPageGraph();
     const { result } = mount(history);
-    expect(card(result.current)).toBeUndefined();
+    expect(rows(result.current)).toEqual({ Ingresses: 'Reading…', Gateways: 'Reading…', Others: 'Reading…' });
 
     await know(history);
     expect(rows(result.current)).toEqual({ Ingresses: 'Reading…', Gateways: 'Reading…', Others: 'Reading…' });
@@ -141,12 +141,45 @@ describe('the card of a certificate', () => {
     const off = createPageGraph();
     const a = mount(built);
     const b = mount(off);
-    await know(built, { available: false, reason: 'notBuilt', historyStart: '', neighbourhoodDepth: 0 } as unknown as GraphPageInfo);
+    await know(built, { available: false, reason: 'notInBuild', historyStart: '', neighbourhoodDepth: 0 } as unknown as GraphPageInfo);
     await know(off, { ...infoOf([]), recording: undefined } as unknown as GraphPageInfo);
 
     for (const { result } of [a, b, mount(undefined)]) {
       expect(card(result.current)).toBeUndefined();
     }
+  });
+
+  it('does not come and go: a connection the host said has no history has no card from the first frame, and in a build with none no connection has one', async () => {
+    const answered = async (info: GraphPageInfo) => {
+      const history = createPageGraph();
+      const mounted = mount(history);
+      const first = card(mounted.result.current) !== undefined;
+      await know(history, info);
+      return { history, first };
+    };
+    const recorded = infoOf(EVERY);
+    const off = { ...infoOf([]), recording: undefined } as unknown as GraphPageInfo;
+    const notInBuild = { available: false, reason: 'notInBuild', historyStart: '', neighbourhoodDepth: 0 } as unknown as GraphPageInfo;
+    await answered(recorded);
+
+    // Recording off for one connection says nothing of another.
+    const { history } = await answered(off);
+    expect(card(mount(history).result.current)).toBeUndefined();
+    expect((await answered(notInBuild)).first).toBe(true);
+    // The build has none: the next connection does not show a card and take it back.
+    expect((await answered(recorded)).first).toBe(false);
+    expect((await answered(recorded)).first).toBe(true);
+  });
+
+  it('says what it could not ask where the host does not answer what it records', async () => {
+    const history = createPageGraph();
+    const { result } = mount(history);
+    await act(async () => {
+      history.readsOf('info')[0]?.fail({ code: 'INTERNAL', title: 'Failed', message: 'no' });
+      await Promise.resolve();
+    });
+
+    expect(rows(result.current)).toEqual({ Ingresses: 'Not read', Gateways: 'Not read', Others: 'Not read' });
   });
 
   it('says None of a Secret that does not exist yet and is named by nothing, and only where Secrets are observed whole', async () => {
@@ -169,6 +202,13 @@ describe('the card of a certificate', () => {
     await know(partial, infoOf([recordedOf(SECRET, { state: 'interrupted' }), recordedOf(POD), recordedOf(INGRESS_TYPE), recordedOf(GATEWAY_TYPE)]));
     await absent(partial);
     expect(rows(b.result.current)).toEqual({ Ingresses: 'Not known', Gateways: 'Not known', Others: 'Not known' });
+
+    // The empty answer names no type it could not read: a type the host stopped reading is one the person may not list, as on a certificate that is issued.
+    const refused = createPageGraph();
+    const c = mount(refused);
+    await know(refused, infoOf([recordedOf(SECRET), recordedOf(POD), recordedOf(INGRESS_TYPE, { state: 'stopped' }), recordedOf(GATEWAY_TYPE)]));
+    await absent(refused);
+    expect(rows(c.result.current)).toEqual({ Ingresses: 'Not permitted', Gateways: 'None', Others: 'None' });
   });
 
   it('keeps an Ingress that something owns as the Ingress that names the Secret, and lists every user when asked, the count said once', async () => {

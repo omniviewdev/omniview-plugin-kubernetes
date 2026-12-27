@@ -3,6 +3,7 @@ import type { DetailKvSection, DetailListSection } from '@omniviewdev/runtime/ui
 import type { GraphCoverage, GraphPageInfo } from '@omniviewdev/runtime/ui/v2';
 
 import { kindNameOf } from '../history/kindNames';
+import type { Recording } from '../history/useRecording';
 import { PROVIDER } from '../kinds/definition';
 import type { ObjectRef } from '../kinds/detail/overview';
 
@@ -34,8 +35,8 @@ type Gap = (typeof GAPS)[number];
 const UNKNOWN: Readonly<Record<Gap, string>> = { refused: 'Not permitted', unrecorded: 'Not recorded', pending: 'Not read yet', partial: 'Not known' };
 
 export type ByKindCard = {
-  /** What the host says it records of the connection: the card is drawn only where it records one. */
-  readonly info: GraphPageInfo;
+  /** What the host says it records of the connection, once it has answered. */
+  readonly recording: Recording;
   /** The host records the object's own kind: without it nothing is read. */
   readonly followed: boolean;
   readonly clearing: boolean;
@@ -72,6 +73,9 @@ function gapOf(row: (typeof ROWS)[number], info: GraphPageInfo, coverage: GraphC
       if (required.includes(type)) {
         gaps.add('unrecorded');
       }
+    } else if (absent && entry.state === 'stopped') {
+      // An empty answer names no type it could not read. A type the host stopped reading is one the person may not list: an answer that is not empty says so of it.
+      gaps.add('refused');
     } else if (entry.state === 'stopped' || entry.state === 'noEnvironment' || entry.state === 'overLimit' || entry.state === 'unsupportedScope') {
       gaps.add('unrecorded');
     } else if (entry.partial || entry.state !== 'recording') {
@@ -111,10 +115,12 @@ function targetOf(user: User, card: ByKindCard): LinkTarget {
 
 /** The card for what the page holds. Its rows stand from the start: three, and two where the cluster has no Gateways. All of them asked for, it is a list. */
 export function usedByKindSection(card: ByKindCard): DetailKvSection | DetailListSection {
-  const { info, read, expanded } = card;
+  const { recording, read, expanded } = card;
   const shown = card.gateways ? ROWS : ROWS.filter((row) => row.id !== 'gateways');
   const base = { id: 'usedby', title: 'Used by', placement: 'main', priority: card.priority ?? 85 } as const;
   const all = (cell: Cell): DetailKvSection => ({ ...base, kind: 'kv', rows: shown.map(({ id, label }) => ({ id, label, cell, wide: true })) });
+  if (recording.kind !== 'ready') return all(said(recording.kind === 'reading' ? 'Reading…' : 'Not read'));
+  const { info } = recording;
   if (card.clearing) return all(said('Being cleared'));
   if (!card.followed) return all(said('Not recorded'));
   switch (read.kind) {
