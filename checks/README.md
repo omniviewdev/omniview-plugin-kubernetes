@@ -1,0 +1,37 @@
+# Checks
+
+## From when a check counts
+
+A check that waits counts from when **the fault began**, never from when the host first saw it:
+
+1. the time of the condition that says the fault, or of the field the object dates it by;
+2. where no condition does, the `managedFields` time of the field whose change made the fault (`fieldSince`);
+3. where something else had to end first, the end of that.
+
+Where the object states no such time the fact has none, and the check is **unknown**, not clear and not firing. The time an object was made counts only where the fault is as old as the object.
+
+`TestEveryCheckCountsFromWhenTheFaultBegan` holds every check to this: an old object with a fault of a moment ago is not told. A new check adds its row there and here.
+
+| Check | Counts from |
+|---|---|
+| `pod.restarts` | no time: a count |
+| `pod.image-pull` | `ContainersReady` (else `Ready`) turned `False` |
+| `pod.container-config` | `ContainersReady` (else `Ready`) turned `False` |
+| `pod.crash-loop` | the container's last end; a window of 10 minutes, not a wait |
+| `pod.oom-killed` | the container's last end; a window of an hour, not a wait |
+| `pod.unschedulable` | `PodScheduled` turned `False` |
+| `pod.not-ready` | the later of `Ready` turning `False` and the start of a running container |
+| `deployment.paused` | no time: a state |
+| `cert-manager.not-ready` | `Ready` turned `False`; when it was made, for one that never reported |
+| `external-secrets.not-ready` | the same |
+| `flux-helm.not-ready` | `Released` turned `False` during retries, else `Ready`; a second failed attempt is told at once |
+| `flux-kustomize.not-ready` | `Ready` turned `False`; when it was made, for one that never applied; a failure that is retried is told at once |
+| `flux-source.not-ready` | `FetchFailed` turned `True`, else `Ready` turned `False` |
+| `node.not-ready` | `Ready` turned `False` or `Unknown` |
+| `node.pressure` | the first of the pressure conditions turned `True` |
+| `claim.lost` | no time: a state |
+| `claim.no-volume` | the provisioner annotation was written (`managedFields`) |
+| `autoscaler.cannot-scale` | the condition turned `False` |
+| `namespace.stuck` | `deletionTimestamp` |
+| `apiservice.unavailable` | `Available` turned `False` |
+| `service.no-address` | `spec.type` was last written (`managedFields`) |

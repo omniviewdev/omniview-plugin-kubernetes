@@ -60,7 +60,7 @@ subjects:
   type: "k8s:/nodes"
   provider: kubernetes
   address: {id: node, scope: {}}
-  facts: {"nodeNotReady": {"status": "False", "made": "2026-11-01T00:00:00Z"}, "nodePressure": {"condition": "DiskPressure", "made": "2026-11-01T00:00:00Z"}}
+  facts: {"nodeNotReady": {"status": "False", "made": "2026-11-01T00:00:00Z"}, "nodePressure": {"detail": "The Node is short of disk.", "made": "2026-11-01T00:00:00Z"}}
 - id: claim-no-status
   type: "k8s:/persistentvolumeclaims"
   provider: kubernetes

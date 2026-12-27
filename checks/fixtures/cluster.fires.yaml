@@ -65,7 +65,7 @@ subjects:
   type: "k8s:/nodes"
   provider: kubernetes
   address: {id: node-full, scope: {}}
-  facts: {"nodePressure": {"condition": "DiskPressure", "since": "2026-11-30T23:00:00Z", "made": "2026-11-01T00:00:00Z"}}
+  facts: {"nodePressure": {"detail": "The Node is short of disk.", "since": "2026-11-30T23:00:00Z", "made": "2026-11-01T00:00:00Z"}}
 - id: claim-lost
   type: "k8s:/persistentvolumeclaims"
   provider: kubernetes
@@ -75,7 +75,7 @@ subjects:
   type: "k8s:/persistentvolumeclaims"
   provider: kubernetes
   address: {id: claim-waits, scope: {namespace: shop}}
-  facts: {"status": "Pending", "claimAsked": {"made": "2026-11-30T23:48:00Z"}}
+  facts: {"status": "Pending", "claimAsked": {"since": "2026-11-30T23:48:00Z"}}
 - id: autoscaler-blind
   type: "k8s:autoscaling/horizontalpodautoscalers"
   provider: kubernetes
@@ -85,7 +85,7 @@ subjects:
   type: "k8s:/namespaces"
   provider: kubernetes
   address: {id: namespace-held, scope: {}}
-  facts: {"namespaceDeleting": {"since": "2026-11-30T23:00:00Z", "held": "NamespaceContentRemaining"}}
+  facts: {"namespaceDeleting": {"since": "2026-11-30T23:00:00Z", "held": "objects remain in it"}}
 - id: api-silent
   type: "k8s:apiregistration.k8s.io/apiservices"
   provider: kubernetes
@@ -95,14 +95,14 @@ subjects:
   type: "k8s:/services"
   provider: kubernetes
   address: {id: service-waits, scope: {namespace: shop}}
-  facts: {"serviceNoAddress": {"made": "2026-11-30T23:00:00Z"}}
+  facts: {"serviceNoAddress": {"since": "2026-11-30T23:00:00Z"}}
 expect:
 - {subject: node-silent, check: kubernetes/node.not-ready, outcome: fire, message: "The Node is not ready (NodeStatusUnknown).", evidence: {"status": "Unknown", "reason": "NodeStatusUnknown"}}
-- {subject: node-full, check: kubernetes/node.pressure, outcome: fire, message: "DiskPressure is True.", evidence: {"condition": "DiskPressure"}}
+- {subject: node-full, check: kubernetes/node.pressure, outcome: fire, message: "The Node is short of disk.", evidence: {"detail": "The Node is short of disk."}}
 - {subject: claim-lost, check: kubernetes/claim.lost, outcome: fire, message: "The volume of the claim no longer exists."}
 - {subject: claim-waits, check: kubernetes/claim.no-volume, outcome: fire, message: "No volume has been made for the claim."}
 - {subject: autoscaler-blind, check: kubernetes/autoscaler.cannot-scale, outcome: fire, message: "It cannot scale (FailedGetResourceMetric).", evidence: {"reason": "FailedGetResourceMetric"}}
-- {subject: namespace-held, check: kubernetes/namespace.stuck, outcome: fire, message: "It is still being deleted: NamespaceContentRemaining.", evidence: {"held": "NamespaceContentRemaining"}}
+- {subject: namespace-held, check: kubernetes/namespace.stuck, outcome: fire, message: "It is still being deleted: objects remain in it.", evidence: {"held": "objects remain in it"}}
 - {subject: api-silent, check: kubernetes/apiservice.unavailable, outcome: fire, message: "It is not available (MissingEndpoints).", evidence: {"reason": "MissingEndpoints"}}
 - {subject: service-waits, check: kubernetes/service.no-address, outcome: fire, message: "No load balancer has given it an address."}
 - {subject: claim-waits, check: kubernetes/claim.lost, outcome: clear}
