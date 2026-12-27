@@ -12,8 +12,8 @@ import { LiveCard, type LiveReading } from './live';
 import { LifeCard } from './life';
 import type { Life } from './living';
 import { FactsCard, Masked, Unknown, When, Word } from './parts';
-import { chartLine, headFace, isRunning } from './standing';
-import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, runningWord, statusProps, when } from './words';
+import { busyWord, chartLine, headFace, hooksOf } from './standing';
+import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, statusProps, when } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
 const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
@@ -26,7 +26,7 @@ const changedColumns: readonly DataTableColumn<ChangedObject>[] = [
 ];
 
 function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, shown: Revision): readonly DataTableColumn<Revision>[] {
-  const { deployed, head, now } = facts, busy = isRunning(facts) ? runningWord(head.status) : undefined;
+  const { deployed, head, now } = facts, busy = busyWord(facts);
   return [
     { id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, text: row => rev(row.number), sortKind: 'number', sortKey: row => row.number,
       cell: row => <IdentityCell name={rev(row.number)} to={link.tab('history', { to: rev(row.number) })} marks={row === shown ? [{ icon: 'eye', label: 'Shown below' }] : undefined} /> },
@@ -94,7 +94,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
         meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}
-        actions={<>{change?.withheld && <Masked label="Values withheld" />}{rollback && back && from && <Button size="row" variant="ghost" icon="undo" disabledReason={isRunning(facts) ? runningWord(head.status) : undefined} onClick={() => { rollback(back.number); }}>{`Review rollback to ${rev(back.number)}…`}</Button>}</>}>
+        actions={<>{change?.withheld && <Masked label="Values withheld" />}{rollback && back && from && <Button size="row" variant="ghost" icon="undo" disabledReason={busyWord(facts)} onClick={() => { rollback(back.number); }}>{`Review rollback to ${rev(back.number)}…`}</Button>}</>}>
         {told && <Stack gap={8} pad={12}>
           {(several || rows.length > 0) && <KeyValue rows={[
             ...(several ? [{ label: 'Compare with', value: <Select width="normal" label={`Compare ${rev(shown.number)} with`} value={from ? rev(from.number) : ''} placeholder="Choose a revision"
@@ -114,7 +114,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
         <KeyValue rows={[
           ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
             ...(shown.comment ? [{ label: 'Note', value: shown.comment }] : []), ...(shown.note || !shown.comment ? [{ label: 'Message', value: shown.note }] : []), { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
-          ...(shown.hooks ?? []).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
+          ...hooksOf(facts, shown).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
         ]} />
       </FactsCard>,
     })}

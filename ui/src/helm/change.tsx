@@ -11,7 +11,7 @@ import { useNow, useRun, type Reach } from './source';
 import { copy, listTarget, useRelease, written } from './useRelease';
 import type { AskedText } from './views/compared';
 import { known, type Asked, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
-import { isActive, isOver, movedBetween, NOTE_LIMIT, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
+import { heardOf, isActive, isOver, movedBetween, NOTE_LIMIT, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
 import { MissingRelease } from './views/release';
 import { rev } from './views/words';
 
@@ -26,21 +26,21 @@ export function useChange(props: ReleaseProps, counting = false, looks = true) {
 export function useChangeOf({ context, objectVisual }: ReleaseProps, counting = false, looks = true) {
   const { plugin, route: { params }, openPage, setParams } = context;
   const { namespace = '', name = '' } = params;
-  const read = useRelease(context, objectVisual, counting, looks), { id, facts, snapshot, needs, refresh, readAgain, reach } = read;
+  const read = useRelease(context, objectVisual, counting, looks), { id, facts: stored, snapshot, needs, refresh, readAgain, reach } = read;
   const followed = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach);
-  const release = useMemo(() => ({ namespace, name }), [namespace, name]);
+  const release = useMemo(() => ({ namespace, name }), [namespace, name]), { run } = followed, facts = useMemo(() => stored && heardOf(stored, run), [stored, run]);
   const act = {
     copy, openReleases: () => { openPage?.(listTarget(id)); }, openRelease: () => { openPage?.({ page: RELEASE_PAGE, params: release }); },
     openRun: (plan?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...release, plan }) }); }, review: (to: number) => { openPage?.({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
     upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },
     // What storage says of an operation of another client is no reason yet: it can be at work.
-    recover: (facts?.pending?.stuck || (followed.run?.source === 'live' && followed.run.recoverable)) && !isActive(followed.run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
+    recover: (facts?.pending?.stuck || (run?.source === 'live' && run.recoverable)) && !isActive(run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
     setParams: (next: Params) => { setParams(written({ ...params, ...next })); },
     readAgain: () => { refresh?.(); readAgain(); followed.refresh(); },
   };
-  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} signIn={isLoginGone(snapshot)} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(followed.run, act.openRun)} />
+  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} signIn={isLoginGone(snapshot)} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, act.openRun)} />
     : <LoadingBody label="Release" columns={2} />;
-  return { ...read, ...followed, plugin, params, release, act, missing };
+  return { ...read, ...followed, facts, plugin, params, release, act, missing };
 }
 
 /** The uninstall that explains why there is no release. */

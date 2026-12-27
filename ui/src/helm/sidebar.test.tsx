@@ -85,6 +85,18 @@ it('keeps what runs apart from what needs a look, until nothing was heard of it 
   vi.useRealTimers();
 });
 
+it('counts an operation whose run ended without a result as stuck at once', () => {
+  vi.useFakeTimers({ now: new Date('2026-12-23T19:10:00Z') });
+  const row = release('now', 'pending-upgrade'), told = (over?: true) => ({ ...row, record: { ...row.record, ...tellBody(jsonToValue({ metadata: { namespace: 'shop', name: 'now' }, revision: 9, status: 'pending-upgrade', updated: '2026-12-23T19:09:00Z', ...(over ? { over } : {}) })) } });
+  for (const [data, label] of [[told(), '1+ running'], [told(true), '1+ stuck']] as const) {
+    cleanup();
+    answers(() => ({ data: [data], state: complete }));
+    const { result } = renderHook(() => useHelm({ ...question, home: 'shop', open: true }));
+    expect(summaryOf(result.current)?.label).toBe(label);
+  }
+  vi.useRealTimers();
+});
+
 it('lists at most five, always the one whose page is open, and leads to the list that holds them all', () => {
   holds(['calm', 'deployed', judged('ready', 1, 1)], ['waits', 'superseded', judged('ready', 1, 1)], ...Array.from({ length: 6 }, (_, index): Release => [`bad-${index}`, 'failed', judged('ready', 1, 1)]));
   const labels = (open?: { readonly namespace: string; readonly name: string }) => attention(open)?.children?.map(({ label }) => label);
