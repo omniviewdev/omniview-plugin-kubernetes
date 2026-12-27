@@ -19,6 +19,7 @@ import { PROVIDER, rowTarget, typeKeyOf, type KindDefinition } from './definitio
 import { deploymentDefinition } from './deployments/definition';
 import type { ObjectRef } from './detail/overview';
 import { detailPage } from './detail/page';
+import { certificateDefinition } from './certificates/certificate';
 import { certificateRequestDefinition, certificateSigningRequestDefinition } from './certificates/definitions';
 import { withPage } from './detail/plain';
 import { hasOverview } from './detail/useKindDetailPage';
@@ -106,7 +107,7 @@ export const SIDEBAR_GROUPS = [
 export const KINDS: readonly AnyKind[] = [...CLUSTER, ...WORKLOADS, ...CONFIG, ...NETWORK, ...STORAGE, ...ACCESS, ...ADMISSION].map(withPage);
 
 /** Every kind that has pages: those of the sidebar's groups, and a custom resource the plugin draws itself, which the sidebar lists among the custom resources. */
-export const PAGED_KINDS: readonly AnyKind[] = [...KINDS, ...[certificateRequestDefinition].map(withPage)];
+export const PAGED_KINDS: readonly AnyKind[] = [...KINDS, ...[certificateDefinition, certificateRequestDefinition].map(withPage)];
 
 /** The types of the kinds, which the sidebar counts and a prefetch asks the size of: one array, so that both read one binding. */
 export const KIND_TYPES: readonly string[] = KINDS.map(({ type }) => type);
@@ -179,8 +180,9 @@ export function sidebarNodes(counts?: SidebarCounts, served?: ReadonlySet<string
  * Where a reference to another object goes: the page of the kind it names, when the plugin has one, with the object's identity. A kind with no page has no link, so no reference leads nowhere. (The Pod's page is
  * the plugin's own, and is a page like any other here.)
  */
-export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget | undefined {
-  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind);
+export function detailTarget({ group, kind, name, namespace }: ObjectRef): LinkTarget | undefined {
+  // A reference that says its group names a kind of that group alone. A custom resource's page needs the group said: `Certificate` is a kind of more than one project.
+  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind && (group === undefined ? KINDS.includes(candidate) : candidate.identity.group === group));
   return rowTarget(found?.detail, { name, namespace });
 }
 

@@ -251,7 +251,7 @@ describe("the sidebar of the mock (K61.2): the kinds this plugin lists so far, i
       ...detailed.map((kind) => kind.detail?.page),
     ]);
     // cert-manager's requests have pages and no place among the kinds of the sidebar.
-    expect(PAGED_KINDS.filter((kind) => !KINDS.includes(kind)).map((kind) => kind.kind)).toEqual(['CertificateRequest']);
+    expect(PAGED_KINDS.filter((kind) => !KINDS.includes(kind)).map((kind) => kind.kind)).toEqual(['Certificate', 'CertificateRequest']);
     for (const kind of PAGED_KINDS) {
       expect(pages[kind.page]?.kind, kind.page).toBe('filter-list');
     }
