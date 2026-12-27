@@ -12,6 +12,7 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/operate"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -43,7 +44,7 @@ func followReleases(ctx context.Context, c *Client, req resource.SourceRequest, 
 	}
 	f := &following{
 		client: c, format: target.Representation, from: origin{target.Provider, target.Authority, target.Type}, emit: emit, scopes: len(scopes),
-		sent: make(map[releases.Key]releases.Release),
+		sent: make(map[releases.Key]releases.Release), open: make(map[releases.Key]releases.Release),
 	}
 	var one releases.Key
 	if opened(f.format) {
@@ -67,6 +68,9 @@ func followReleases(ctx context.Context, c *Client, req resource.SourceRequest, 
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	go f.kindsChange(ctx)
+	if f.lists() {
+		go f.runsEnd(ctx)
+	}
 	for keys := range slices.Chunk(f.watch.Stored(), frameRows) {
 		changes, err := f.changes(ctx, keys, true)
 		if err != nil {
@@ -100,6 +104,8 @@ type following struct {
 	overview *releases.Overview // of the health format
 	scopes   int
 	sent     map[releases.Key]releases.Release
+	// open are the rows that were told again because their run ended without a result.
+	open map[releases.Key]releases.Release
 	// body is the live state as it was last sent.
 	body map[string]any
 	// due is when the live state may be sent again.
@@ -130,6 +136,25 @@ func (f *following) kindsChange(ctx context.Context) {
 		case <-changed:
 			f.kinds.Store(true)
 			f.watch.Poke()
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// lists says that the rows tell of runs that ended without a result.
+func (f *following) lists() bool { return !opened(f.format) && f.client.operations != nil }
+
+// runsEnd has the rows looked at again when a run ends: one that stored no result leaves its record as it was.
+func (f *following) runsEnd(ctx context.Context) {
+	changed, leave := f.client.operations.Watch()
+	defer leave()
+	for {
+		select {
+		case <-changed:
+			if slices.ContainsFunc(f.client.operations.Runs(), (*operate.Run).Unsure) {
+				f.watch.Poke()
+			}
 		case <-ctx.Done():
 			return
 		}
@@ -282,6 +307,15 @@ func (f *following) stamped(frame []resource.SourceChange) []resource.SourceChan
 func (f *following) others(ctx context.Context, done []releases.Key) []releases.Key {
 	out := f.later
 	f.later = nil
+	if f.lists() {
+		for _, run := range f.client.operations.Runs() {
+			sent := f.sent[run.Key]
+			if sent != (releases.Release{}) && f.open[run.Key] != sent && f.client.operations.LeftOpen(run.Key, sent.Revision) {
+				f.open[run.Key] = sent
+				out = append(out, run.Key)
+			}
+		}
+	}
 	switch {
 	case f.kinds.Swap(false) && f.format != indexFormat.ID:
 		if f.overview != nil {

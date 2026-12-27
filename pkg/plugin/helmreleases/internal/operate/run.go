@@ -120,6 +120,8 @@ type Run struct {
 	hooksOut []string
 	// left is what an install made, or an uninstall has to delete, and what is still there.
 	left []made_
+	// unread are those that could not be looked for at the end.
+	unread []string
 	// undo is the rollback that followed a failure. It never locks this run, so this one may ask it while it is locked.
 	undo *Run
 	// sees is the shared watches of the connection. rolls follows the Pods with them, and rollout is what it saw last.
@@ -601,6 +603,12 @@ func (r *Run) Object() map[string]any {
 }
 
 func (r *Run) unsettled() bool { return !r.settled && (pending(r.status) || r.status == unknown) }
+
+// LeftOpen says that a run ended and that the record of this revision has no result of it.
+func (o *Operations) LeftOpen(k Key, revision int) bool {
+	r := o.Run(k)
+	return r != nil && r.last().plan.result() == revision && r.Unsure()
+}
 
 // Unsure says that a run ended and nobody knows what the store holds of it.
 func (r *Run) Unsure() bool {

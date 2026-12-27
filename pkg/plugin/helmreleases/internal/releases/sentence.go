@@ -20,7 +20,7 @@ import (
 var (
 	helmSentence = regexp.MustCompile(`^(?:Install complete|Upgrade complete|Dry run complete|Uninstallation complete|Preparing upgrade|` +
 		`Initial install underway|Deletion in progress \(or silently failed\)|Rollback to [0-9]{1,9})$`)
-	helmFailure = regexp.MustCompile(`(?s)^(Release|Upgrade|Rollback) "([^"]*)" failed: (.*)$`)
+	helmFailure = regexp.MustCompile(`(?s)^(Release|Upgrade|Rollback|Uninstall) "([^"]*)" failed: (.*)$`)
 	// What a failure is about, the most telling first.
 	failures = []string{
 		// What Omniview itself stores of a rollback that it ended.

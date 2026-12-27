@@ -574,10 +574,54 @@ func (x *execution) deletes(going []built) (how, why string) {
 
 // recounts looks at what was deleted before the run ended, and can be gone by now.
 func (x *execution) recounts() {
+	if x.plan.op == uninstalls {
+		x.countsLeft()
+		return
+	}
 	for _, made := range slices.Clone(x.built) {
-		asked := x.plan.op == uninstalls || x.who[placeOf(made.Info)].uid == ""
+		asked := x.who[placeOf(made.Info)].uid == ""
 		if asked && made.uid != "" && x.isGone(made.Info, made.uid) {
 			x.loses(made.Info)
+		}
+	}
+}
+
+// countsLeft reads each object that an uninstall was about once more: it ends early when another client takes the release,
+// and that one can have deleted them. What cannot be read is not told as left.
+func (x *execution) countsLeft() {
+	open := slices.DeleteFunc(slices.Clone(x.toDelete), func(info *resource.Info) bool {
+		return !slices.ContainsFunc(x.left, func(it made_) bool { return it.id == placeOf(info) })
+	})
+	uids := make(map[string]string, len(open))
+	for _, info := range open {
+		uids[placeOf(info)] = x.who[placeOf(info)].uid
+	}
+	for _, made := range x.built { // Once its deletion was asked for, the plan expects nothing at its place.
+		uids[placeOf(made.Info)] = made.uid
+	}
+	const there, away, unsure = 1, 2, 0
+	found := make([]int, len(open))
+	ctx, cancel := context.WithTimeout(x.reads.ends, readFor)
+	defer cancel()
+	_ = each(ctx, len(open), func(i int) { // What was not asked stays unsure.
+		again, err := x.reads.info(open[i])
+		if err != nil {
+			return
+		}
+		live, err := read(again)
+		if apierrors.IsNotFound(err) || err == nil && identityOf(live).uid != uids[placeOf(open[i])] {
+			found[i] = away
+		} else if err == nil {
+			found[i] = there
+		}
+	})
+	for i, info := range open {
+		if found[i] == there {
+			continue
+		}
+		x.loses(info)
+		if found[i] == unsure {
+			x.change(func() { x.unread = append(x.unread, objectName(info)) })
 		}
 	}
 }
