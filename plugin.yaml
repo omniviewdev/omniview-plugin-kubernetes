@@ -3,6 +3,7 @@ version: 0.21.2
 min_ide_version: 0.37.0
 name: Kubernetes
 icon: SiKubernetes
+icon_url: assets/icon.svg
 description: Kubernetes is an open-source system for automating deployment, scaling, and management of containerized applications.
 repository: https://github.com/omniviewdev/omniview-plugin-kubernetes
 website: kubernetes.io
