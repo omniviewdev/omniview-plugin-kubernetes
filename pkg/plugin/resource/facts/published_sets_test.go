@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"testing"
 
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
 // The sets the point package publishes to other plugins (`ui/extension-points/index.ts`) name facts of this catalog. A field that the catalog does not
