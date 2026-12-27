@@ -2,7 +2,6 @@ package helmsources
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -15,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -315,25 +315,27 @@ func dropOwnLogin(ctx context.Context, host string, mark ownLogin) (gone bool, _
 	return gone && err == nil, err
 }
 
-// listed is the name of the user that a helper has for a server, or nothing. The helper is not asked for the password: that
+// listed are the names that a helper has for a server. The helper is not asked for the password: that
 // of macOS then asks the person, when another program stored it.
-func listed(ctx context.Context, helper, server string) (string, error) {
+func listed(ctx context.Context, helper, server string) ([]string, error) {
 	said, err := exec.CommandContext(ctx, "docker-credential-"+helper, "list").Output() //nolint:gosec // viaHelper looked at the name.
 	if text := bytes.TrimSpace(said); err != nil && len(text) != 0 {
-		return "", errors.New(string(text))
+		return nil, errors.New(string(text))
 	} else if err != nil {
-		return "", err
+		return nil, err
 	}
 	var users map[string]string
 	if json.Unmarshal(said, &users) != nil {
-		return "", errHelper
+		return nil, errHelper
 	}
+	var out []string
 	for name, user := range users {
 		if hostOf(name) == hostOf(server) {
-			return cmp.Or(user, "?"), nil
+			out = append(out, name+" "+user)
 		}
 	}
-	return "", nil
+	slices.Sort(out)
+	return out, nil
 }
 
 // changing has a helper write. One that fails can have written, or deleted what was there: that of macOS deletes first. It
@@ -347,7 +349,7 @@ func changing(ctx context.Context, helper, server string, write func() error) er
 	}
 	after, still := listed(ctx, helper, server)
 	var mute *exec.ExitError
-	if before == after && !errors.As(unread, &mute) && (unread == nil && still == nil || unread != nil && still != nil && unread.Error() == still.Error()) {
+	if slices.Equal(before, after) && !errors.As(unread, &mute) && (unread == nil && still == nil || unread != nil && still != nil && unread.Error() == still.Error()) {
 		return errUntouched
 	}
 	return err
@@ -396,8 +398,12 @@ func dropLogin(ctx context.Context, host string) error {
 	if helper := file.helper(server); helper != "" {
 		return viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
 			err := changing(ctx, helper, server, func() error { return store.Delete(ctx, server) })
-			if err != nil { // Many helpers fail for a login that they do not have.
-				if user, unread := listed(ctx, helper, server); unread == nil && user == "" {
+			if err == nil {
+				return nil
+			}
+			// Many helpers fail for a login that they do not have. A list can leave one out, so only then it is read.
+			if all, unread := listed(ctx, helper, server); unread == nil && len(all) == 0 {
+				if held, unread := store.Get(ctx, server); unread == nil && held == auth.EmptyCredential {
 					return nil
 				}
 			}
