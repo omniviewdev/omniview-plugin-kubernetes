@@ -66,6 +66,7 @@ func TestCronJobFailing(t *testing.T) {
 		{name: "off overnight, the late run goes", schedule: "@hourly", due: "2026-03-02T08:00:00Z", success: "2026-03-01T18:00:20Z", active: []string{"2026-03-02T08:00:00Z"}, started: "2026-03-02T08:30:00Z"},
 		{name: "off overnight, the late run failed", schedule: "@hourly", due: "2026-03-02T08:00:00Z", success: "2026-03-01T18:00:20Z", started: "2026-03-02T08:30:00Z", want: "2026-03-01T19:00:00Z"},
 		{name: "hourly, failing, the latest run started on time", schedule: "@hourly", due: "2026-03-02T08:00:00Z", success: "2026-03-01T18:00:20Z", active: []string{"2026-03-02T08:00:00Z"}, started: "2026-03-02T08:00:01Z", want: "2026-03-01T19:00:00Z"},
+		// Accepted, not wanted: a late run that still goes when the next is due cannot be told from runs that fail.
 		{name: "off overnight, two runs go", schedule: "@hourly", due: "2026-03-02T09:00:00Z", success: "2026-03-01T18:00:20Z", active: []string{"2026-03-02T08:00:00Z", "2026-03-02T09:00:00Z"}, started: "2026-03-02T09:05:00Z", want: "2026-03-01T19:00:00Z"},
 		// Runs that fail after longer than the time between them: an earlier one ends while the latest goes, and the status is written then.
 		{name: "every seven minutes, the run before ended after the latest was due", schedule: "*/7 * * * *", due: "10:21", success: "10:00:04", active: []string{"10:21"}, started: "10:24:30", want: "10:07"},

@@ -42,3 +42,8 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `namespace.stuck` | `deletionTimestamp` |
 | `apiservice.unavailable` | `Available` turned `False` |
 | `service.no-address` | `spec.type` was last written (`managedFields`) |
+
+Known limits:
+
+- `cronjob.failing` can show for a healthy CronJob after its cluster was off (a sleeping laptop), while the first run after the gap goes: at a period under half an hour, with `startingDeadlineSeconds` (the late run is skipped), or where that run still goes when the next is due. A run that succeeds ends it.
+- `autoscaler.cannot-scale` says nothing while the metrics API does not answer.
