@@ -540,12 +540,16 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 	}
 
 	// watchProfiles watches the profile files whose directory is there, and says whether all of them are. One that is not
-	// (no ~/.aws before the first sign-in is set up) cannot be watched, and is no fault to warn of.
+	// (no ~/.aws before the first sign-in is set up) cannot be watched, and is no fault to warn of. A path that is there
+	// and is no regular file (AWS_CONFIG_FILE=/dev/null, which switches the file off) says nothing of a sign-in.
 	watchProfiles := func() bool {
 		all := true
 		for _, path := range profiles {
 			if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
 				all = false
+				continue
+			}
+			if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
 				continue
 			}
 			addWatch(path)
@@ -673,11 +677,19 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 				pushRefresh()
 
 			case ev := <-w.Events:
+				ofKubeconfig := false
 				for _, p := range configured() {
 					ep, _ := sdkutils.ExpandTilde(p)
 					if filepath.Dir(ep) == filepath.Dir(ev.Name) || ep == ev.Name {
+						ofKubeconfig = true
 						addWatch(p)
 					}
+				}
+				// A folder that is watched for a profile file alone may be a busy one, and every trigger starts the wait
+				// again: only the file counts there.
+				ofProfiles := slices.ContainsFunc(profiles, func(path string) bool { return filepath.Dir(path) == filepath.Dir(ev.Name) })
+				if !ofKubeconfig && ofProfiles && !slices.Contains(profiles, ev.Name) {
+					continue
 				}
 				if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) != 0 {
 					trigger()
