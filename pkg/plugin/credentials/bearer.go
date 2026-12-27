@@ -326,8 +326,8 @@ func reason(err error) string {
 	}
 }
 
-// watch follows the source until the generation ends or the source is gone. It runs on its own goroutine, which
-// ends before Close returns.
+// watch follows the source until the generation ends or the source is gone. It runs on its own goroutine. Close returns once
+// the watch is over and its stream closed, which can be a moment before the goroutine is gone.
 func (b *Bearer) watch(stream credential.ReplacementStream) {
 	defer close(b.stopped)
 	defer func() { _ = stream.Close() }()
