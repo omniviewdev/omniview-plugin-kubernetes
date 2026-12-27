@@ -1,6 +1,7 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
 import type { KindRow } from './definition';
+import { standsFor } from './rows';
 
 // The host's list keeps what a person is doing to a row by the row's object: it dismisses the menu that is open on a row when that row is not among the rows it is given next, and the table keeps its own state by them. The rows of one publication are
 // made from the records of that publication, so a publication that makes new records of members that did not change replaces every row. A following source does so (it makes a record of every member of a snapshot it publishes), and the snapshot that
@@ -82,6 +83,7 @@ export function stableRows<TRow extends KindRow>(rows: readonly TRow[], records:
     const kept = standing.get(row);
     if (kept !== undefined) {
       moved = true;
+      standsFor(kept, records[at]);
       return kept as TRow;
     }
 
@@ -99,6 +101,7 @@ export function stableRows<TRow extends KindRow>(rows: readonly TRow[], records:
     }
 
     standing.set(row, previous);
+    standsFor(previous, record);
     moved = true;
     return previous;
   });

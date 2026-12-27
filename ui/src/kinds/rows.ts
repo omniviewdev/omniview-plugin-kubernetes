@@ -14,6 +14,14 @@ export function identityOf(host: HostRecord, object: { readonly metadata?: Objec
   return { key: host.key, resourceReference: host.record.reference, name, namespace: object.metadata?.namespace ?? '', nameTail: generated ? nameTail(name) : 0, createdAt: createdAt(object) };
 }
 
+/** The record a kept row is made from now, where the list was handed over to a newer publication (`stableRows`). */
+const handedOn = new WeakMap<KindRow, HostRecord>();
+
+/** Says that `row` stands for `record` from now on. What acts on a row acts on its record, and the one the row was made from goes with the view it came from. */
+export const standsFor = (row: KindRow, record: HostRecord): void => {
+  handedOn.set(row, record);
+};
+
 /**
  * A kind's row model. Rows are derived once per record OBJECT, never in render: the source view keeps every unchanged record as the same object, so a live update derives only the records
  * that changed (18 µs a Pod, plan 2.2), and an unchanged array of records gives the same array of rows. `searchParts` are what a person can read in a row; the text of a row is built once.
@@ -76,6 +84,9 @@ export function rowModel<TRow extends KindRow>(
 
       return found;
     },
-    record: (target) => recordOf.get(target),
+    record: (target) => {
+      const made = recordOf.get(target);
+      return made === undefined ? undefined : handedOn.get(target) ?? made;
+    },
   };
 }

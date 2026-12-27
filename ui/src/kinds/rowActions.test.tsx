@@ -12,6 +12,7 @@ import { deploymentDefinition } from './deployments/definition';
 import { nodeDefinition } from './nodes/definition';
 import { podDefinition } from './pods/definition';
 import { useRowActions, type ListPage } from './rowActions';
+import { stableRows } from './stable';
 import { hostRecord } from './testing';
 
 vi.mock('@omniviewdev/runtime/ui/v2', async (load) => ({
@@ -150,6 +151,24 @@ describe('the menus of the other rows', () => {
   });
 
   const worker = () => identified(hostRecord({ metadata: { name: 'worker', uid: 'n' }, status: { nodeInfo: { kubeletVersion: 'v1.34.0', operatingSystem: 'linux' } } }, 'node:worker', nodeDefinition.type), 'n');
+
+  // A list that was read again (after an outage) keeps the row of a member that did not change. What acts is of the record that the row is made from now: the old one's collection is gone, and nothing opens on it.
+  it('acts on the record of the list that was read again, for a row that was kept through it', () => {
+    const before = worker();
+    const after = worker();
+    const root = Object.freeze({}) as runtime.ExtensionRootV1;
+    vi.mocked(runtime.extensionRootOf).mockImplementation((record) => (record === after ? root : undefined));
+    const earlier = { rows: nodeDefinition.model.rows([before]), records: [before] };
+    const [kept] = stableRows(nodeDefinition.model.rows([after]), [after], earlier);
+    expect(kept).toBe(earlier.rows[0]);
+    mount(nodeDefinition.type, { records: [after] });
+
+    const menu = nodeDefinition.list.rowMenu!(kept!);
+
+    expect(actions(menu).find((item) => 'label' in item && item.label === 'Node shell…')).not.toHaveProperty('disabled');
+    press(menu, 'Node shell…');
+    expect(openShell.mock.calls[0]![0].record).toBe(after);
+  });
 
   it('opens the terminal of the clicked Node and leaves the question to the host', async () => {
     const node = worker();
