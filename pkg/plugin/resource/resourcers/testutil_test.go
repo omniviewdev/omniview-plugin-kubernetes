@@ -1,10 +1,8 @@
 package resourcers
 
 import (
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"testing"
-
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -47,15 +45,6 @@ func defaultGVRListKinds() map[schema.GroupVersionResource]string {
 	}
 }
 
-func mustTestValue(t testing.TB, data []byte) resource.Value {
-	t.Helper()
-	value, err := resource.JSONToValue(data)
-	if err != nil {
-		t.Fatalf("invalid native test body: %v", err)
-	}
-	return value
-}
-
 func testWatchTarget() resource.ReadTarget {
 	return resource.ReadTarget{Route: resource.AccessRoute{Connection: "test-route"}, Provider: "kubernetes", Authority: "host-issued-test-authority", Type: "opaque-pod-type", Representation: "native", Scope: resource.QueryScope{}}
 }
@@ -63,4 +52,3 @@ func testWatchTarget() resource.ReadTarget {
 func testWatchRepresentation() resource.Representation {
 	return resource.Representation{ID: "native", Revision: "test-schema-revision"}
 }
-

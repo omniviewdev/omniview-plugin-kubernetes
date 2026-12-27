@@ -1,6 +1,8 @@
 package resource
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/facts"
@@ -8,6 +10,7 @@ import (
 )
 
 // nativeHealth is the health of an object of a kind, told from the state word that the list shows for it and the role of that word, with the object's conditions.
+// An agent reads it, so where the word says less than the object of what is wrong the object wins: nothing at fault is told healthy.
 func nativeHealth(group, resourceName string, body resourcev2.Value) (*resourcev2.ResourceHealth, error) {
 	native, err := resourcev2.NativeFromValue(body)
 	if err != nil {
@@ -37,17 +40,111 @@ func nativeHealth(group, resourceName string, body resourcev2.Value) (*resourcev
 	}
 	status, _ := object["status"].(map[string]any)
 	conditions, _ := status["conditions"].([]any)
+	switch {
+	case group == "" && resourceName == "pods":
+		podHealth(health, status)
+	case group == "" && resourceName == "nodes":
+		nodeHealth(health, conditions)
+	case group == "apps":
+		replicaHealth(health, resourceName, object)
+	}
 	for _, value := range conditions {
-		condition, _ := value.(map[string]any)
+		each, _ := value.(map[string]any)
 		text := func(key string) string {
-			said, _ := condition[key].(string)
+			said, _ := each[key].(string)
 			return said
 		}
-		each := resourcev2.HealthCondition{Type: text("type"), Status: text("status"), Reason: text("reason"), Message: text("message")}
+		one := resourcev2.HealthCondition{Type: text("type"), Status: text("status"), Reason: text("reason"), Message: text("message")}
 		if since, err := time.Parse(time.RFC3339, text("lastTransitionTime")); err == nil {
-			each.LastTransitionTime = &since
+			one.LastTransitionTime = &since
 		}
-		health.Conditions = append(health.Conditions, each)
+		health.Conditions = append(health.Conditions, one)
 	}
 	return health, nil
+}
+
+// podHealth holds a Pod to its phase, its readiness and its gates: a failed one is unhealthy whatever word it has, a running one that is not ready is degraded,
+// and one that a scheduling gate holds is pending.
+func podHealth(health *resourcev2.ResourceHealth, status map[string]any) {
+	switch status["phase"] {
+	case "Failed":
+		health.Status = resourcev2.HealthUnhealthy
+	case "Running":
+		if condition(status, "Ready")["status"] == "False" {
+			degrade(health)
+		}
+	case "Pending":
+		if condition(status, "PodScheduled")["reason"] == "SchedulingGated" {
+			health.Status = resourcev2.HealthPending
+		}
+	}
+}
+
+// nodeHealth degrades a Node that is short of memory, disk or process ids, which its word does not say, and names what it is short of.
+func nodeHealth(health *resourcev2.ResourceHealth, conditions []any) {
+	var short []string
+	for _, value := range conditions {
+		each, _ := value.(map[string]any)
+		switch each["type"] {
+		case "MemoryPressure", "DiskPressure", "PIDPressure":
+			if each["status"] == "True" {
+				kind, _ := each["type"].(string)
+				short = append(short, kind)
+			}
+		}
+	}
+	if len(short) != 0 {
+		degrade(health)
+		health.Message = strings.Join(short, ", ")
+	}
+}
+
+// replicaHealth says the counts of a workload, and tells one whose update is held on purpose healthy while its replicas are all there.
+func replicaHealth(health *resourcev2.ResourceHealth, resourceName string, object map[string]any) {
+	spec, _ := object["spec"].(map[string]any)
+	status, _ := object["status"].(map[string]any)
+	desired := number(spec, "replicas", 1)
+	switch resourceName {
+	case "deployments":
+		health.Message = fmt.Sprintf("%d/%d replicas available", number(status, "availableReplicas", 0), desired)
+	case "statefulsets":
+		health.Message = fmt.Sprintf("%d/%d replicas ready", number(status, "readyReplicas", 0), desired)
+	case "daemonsets":
+		health.Message = fmt.Sprintf("%d/%d nodes ready", number(status, "numberReady", 0), number(status, "desiredNumberScheduled", 0))
+	}
+	// "Progressing" is all replicas there and not all of the new revision: what a partition or OnDelete holds so until a person moves it.
+	strategy, _ := spec["updateStrategy"].(map[string]any)
+	rolling, _ := strategy["rollingUpdate"].(map[string]any)
+	if health.Reason == "Progressing" && resourceName != "deployments" && (strategy["type"] == "OnDelete" || number(rolling, "partition", 0) > 0) {
+		health.Status = resourcev2.HealthHealthy
+	}
+}
+
+// degrade makes a healthy answer degraded, and leaves a worse one.
+func degrade(health *resourcev2.ResourceHealth) {
+	if health.Status == resourcev2.HealthHealthy {
+		health.Status = resourcev2.HealthDegraded
+	}
+}
+
+// condition is the condition of a status of one type, or nil.
+func condition(status map[string]any, kind string) map[string]any {
+	conditions, _ := status["conditions"].([]any)
+	for _, value := range conditions {
+		if each, _ := value.(map[string]any); each["type"] == kind {
+			return each
+		}
+	}
+	return nil
+}
+
+// number is a count of an object, or otherwise where it says none. JSON's numbers are floats here.
+func number(object map[string]any, key string, otherwise int64) int64 {
+	switch value := object[key].(type) {
+	case int64:
+		return value
+	case float64:
+		return int64(value)
+	}
+	return otherwise
 }
