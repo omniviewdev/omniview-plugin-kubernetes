@@ -68,7 +68,7 @@ function answer(answers: Readonly<Record<string, unknown>>) {
     return jsonToValue(JSON.parse(JSON.stringify(value)) as Parameters<typeof jsonToValue>[0]);
   });
 }
-const refusal = (code: string, field?: string) => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: 'Refused' } } : {}) });
+const refusal = (code: string, field?: string, said = 'Refused') => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: said } } : {}) });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
 /** A long readme is drawn a part at a time, each after the one before, until no more comes. */
 const allParts = async () => { for (let drawn = -1; drawn !== document.querySelectorAll('section').length;) { drawn = document.querySelectorAll('section').length; await settle(); } };
@@ -741,6 +741,9 @@ describe('what changes from one version to another', () => {
     expect(row('Objects')).toEqual(['Needs valuesauth.password', '5']);
     expect(row('App')).toEqual(['3', '4']);
     expect(row('Data')).toBeUndefined();
+    cleanup();
+    await open(refusal('UNAVAILABLE', '/login', 'Login needed'), outline());
+    expect(said()).toContain('Login needed');
     cleanup();
     await open(refusal('UNAVAILABLE'), outline());
     expect(said()).toContain('Source not responding');

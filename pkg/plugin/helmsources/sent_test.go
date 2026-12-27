@@ -17,6 +17,15 @@ import (
 func TestAWriteOnThisMachineTakesTheProof(t *testing.T) {
 	w := newWorld(t)
 	w.helperProgram("fake")
+	for name, script := range map[string]string{"locked": "echo 'The user name or passphrase you entered is not correct.'; exit 1", "reads": `[ "$1" = get ] && echo "credentials not found in native keychain"; exit 1`, "loses": `[ "$1" = get ] && [ ! -f ` + w.home + `/lost ] && echo "{\"Username\":\"u\",\"Secret\":\"old\"}" && exit 0; [ "$1" = store ] && : > ` + w.home + `/lost; echo "credentials not found in native keychain"; exit 1`} {
+		require.NoError(t, os.WriteFile(filepath.Join(w.home, "bin", "docker-credential-"+name), []byte("#!/bin/sh\n"+script+"\n"), 0o700)) //nolint:gosec // A program of the test.
+	}
+	var failed error
+	refusedBy := func(ctx context.Context, helper string) error {
+		failed = storeLogin(ctx, "a.example", "u", "p", helper)
+		require.ErrorContains(t, failed, "credential helper")
+		return nil
+	}
 	server := repository(t, false)
 	w.repositories("repositories:\n- {name: a, url: '" + server.URL + "/'}\n")
 	file, same := filepath.Join(w.home, "config", "one.yaml"), filepath.Join(w.home, "config", "same.yaml")
@@ -42,17 +51,19 @@ func TestAWriteOnThisMachineTakesTheProof(t *testing.T) {
 			require.Equal(t, map[string]string{"repo:a": "ok"}, came)
 			return err
 		}, false},
-		"what a look found": {func(context.Context) error { w.m.store.remember("a", check{}); return nil }, true},
-		"a login":           {func(ctx context.Context) error { return storeLogin(ctx, "a.example", "u", "p", "fake") }, false},
-		"a login that the helper refuses": {func(ctx context.Context) error {
-			_ = storeLogin(ctx, "a.example", "u", "p", "missing")
-			return nil
-		}, false},
+		"what a look found":                      {func(context.Context) error { w.m.store.remember("a", check{}); return nil }, true},
+		"a login":                                {func(ctx context.Context) error { return storeLogin(ctx, "a.example", "u", "p", "fake") }, false},
+		"a login that a locked keychain refuses": {func(ctx context.Context) error { return refusedBy(ctx, "locked") }, true},
+		"a login whose helper is not there":      {func(ctx context.Context) error { return refusedBy(ctx, "missing") }, true},
+		"a login that a helper refuses to write": {func(ctx context.Context) error { return refusedBy(ctx, "reads") }, true},
+		// That of macOS deletes the login that was there before it writes the new one.
+		"a login whose helper lost the one before": {func(ctx context.Context) error { return refusedBy(ctx, "loses") }, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx, sent := writeoutcome.Watch(t.Context())
+			failed = errors.New("away")
 			require.NoError(t, c.do(ctx))
-			require.Equal(t, c.proven, resource.IsWriteRefused(sent.Prove(errors.New("away"), false)))
+			require.Equal(t, c.proven, resource.IsWriteRefused(sent.Prove(failed, false)))
 		})
 	}
 }

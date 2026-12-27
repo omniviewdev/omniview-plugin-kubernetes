@@ -286,7 +286,7 @@ func TestARegistryTellsTheVersionsOfOneChartOrWhyNot(t *testing.T) {
 	for i, want := range []struct {
 		code  int
 		state string
-	}{{401, "denied"}, {403, "denied"}, {404, "notFound"}, {405, "notListed"}, {400, "notListed"}} {
+	}{{401, "login"}, {403, "login"}, {404, "notFound"}, {405, "notListed"}, {400, "notListed"}} {
 		mu.Lock()
 		code = want.code
 		mu.Unlock()

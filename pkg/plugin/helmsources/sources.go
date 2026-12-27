@@ -430,10 +430,11 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 	case source.kind == registryKind:
 		known = by.logins.of(source.host())
 	}
-	last, asked := by.checks[source.id]
+	last := by.checks[source.id]
 	if last.Address != source.address() {
-		last, asked = check{}, false
+		last = check{}
 	}
+	asked := !last.At.IsZero()
 	state, fetched, charts := "never", time.Time{}, last.Charts
 	if source.kind == repositoryKind {
 		charts = nil
@@ -455,7 +456,7 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 			known.state = refusedLogin
 		}
 	}
-	if asked && last.Without && known.state == helperLogin {
+	if last.Without && known.state == helperLogin {
 		known.state, known.helper, known.place = noLogin, "", ""
 	}
 	checkedAt := last.At

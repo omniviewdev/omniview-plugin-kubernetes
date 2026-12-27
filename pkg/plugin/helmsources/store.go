@@ -43,10 +43,11 @@ type ownSource struct {
 // check is what came of the last request to a source.
 type check struct {
 	// Address is where it went. The same name can stand for another place since.
-	Address string    `json:"address"`
-	At      time.Time `json:"at"`
-	Cause   string    `json:"cause,omitempty"`
-	Charts  *int      `json:"charts,omitempty"`
+	Address string `json:"address"`
+	// At is zero where only its login was asked for, and not the source.
+	At     time.Time `json:"at"`
+	Cause  string    `json:"cause,omitempty"`
+	Charts *int      `json:"charts,omitempty"`
 	// Without says that no login was found, also not by the helper.
 	Without bool `json:"without,omitempty"`
 }

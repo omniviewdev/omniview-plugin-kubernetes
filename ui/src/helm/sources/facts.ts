@@ -131,13 +131,15 @@ export type Found = {
   readonly place?: string | undefined;
   /** A login was typed, and the server asks for none. */
   readonly open: boolean;
+  /** A registry that gives nothing without a login, which says too little: one with public charts answers so too. */
+  readonly unsure: boolean;
   /** Another server that it led to and that wants a login. */
   readonly at?: string | undefined;
 };
 export function foundIn(body: unknown): Found | undefined {
   const fields = members(body), address = textOf(fields?.address);
   if (!fields || !address || !isKind(fields.kind)) return undefined;
-  return { kind: fields.kind, address, clear: textOf(fields.clear) ?? address, name: textOf(fields.name) ?? '', cause: textOf(fields.cause) ?? '', charts: amountOf(fields.charts), exists: textOf(fields.exists), imitates: textOf(fields.imitates), plainHttp: fields.plainHttp === true, store: textOf(fields.store) ?? '', storePlain: fields.storePlain === true, check: textOf(fields.check), place: textOf(fields.place), open: fields.open === true, at: textOf(fields.at) };
+  return { kind: fields.kind, address, clear: textOf(fields.clear) ?? address, name: textOf(fields.name) ?? '', cause: textOf(fields.cause) ?? '', charts: amountOf(fields.charts), exists: textOf(fields.exists), imitates: textOf(fields.imitates), plainHttp: fields.plainHttp === true, store: textOf(fields.store) ?? '', storePlain: fields.storePlain === true, check: textOf(fields.check), place: textOf(fields.place), open: fields.open === true, unsure: fields.unsure === true, at: textOf(fields.at) };
 }
 export type Tried = { readonly cause: string; readonly address: string; readonly store: string; readonly check?: string | undefined; readonly at?: string | undefined };
 export function triedIn(body: unknown): Tried | undefined {

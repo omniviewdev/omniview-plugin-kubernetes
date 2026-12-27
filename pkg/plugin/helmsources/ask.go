@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	neturl "net/url"
 	"os"
@@ -59,6 +60,7 @@ const (
 const (
 	askTime      = 90 * time.Second
 	countTime    = 20 * time.Second
+	greetTime    = 2 * time.Second
 	maxManifest  = 4 << 20
 	maxNames     = 2000
 	maxLookedAt  = 50
@@ -147,6 +149,8 @@ type answer struct {
 	charts *int
 	// used says that a login went with the request, and open that the server asked for none.
 	used, open bool
+	// unsure says that the registry gave nothing without a login, as those do that have public charts too.
+	unsure bool
 	// from is where the answer came from, after every redirect.
 	from *neturl.URL
 	// place puts the index that was fetched where Helm has it.
@@ -472,8 +476,50 @@ func (m *Manager) askRegistry(ctx context.Context, source configured, given auth
 	} else if closed && !strings.HasPrefix(challenge, "bearer") {
 		return fail(status{http.StatusUnauthorized})
 	}
+	refused, clear := false, false
+	if closed && !out.used {
+		if refused, clear = refusesAnybody(ctx, server, source.path()); clear {
+			return fail(status{http.StatusUnauthorized})
+		}
+	}
 	out.charts = chartsOf(ctx, server, source.path())
+	out.unsure = refused && out.charts == nil
 	return out
+}
+
+// refusesAnybody says whether a registry gives nothing below a path without a login, and whether that is clear: the server
+// of its tokens wants to know who asks, for that very path. One that forbids it has something private there, or nothing: a
+// public registry answers so too for a path that is only the beginning of its charts.
+func refusesAnybody(ctx context.Context, server *remote.Registry, place string) (refused, clear bool) {
+	var err error
+	if held, wrong := server.Repository(ctx, place); place != "" && wrong == nil {
+		err = held.Tags(ctx, "", func([]string) error { return nil })
+	} else {
+		err, place = server.Ping(ctx), ""
+	}
+	var answered *errcode.ErrorResponse
+	if !errors.As(err, &answered) || answered.StatusCode != http.StatusUnauthorized && answered.StatusCode != http.StatusForbidden {
+		return false, false
+	}
+	ofTokens := answered.URL != nil && !strings.HasPrefix(answered.URL.Path, "/v2/"+place)
+	return true, place != "" && ofTokens && answered.StatusCode == http.StatusUnauthorized
+}
+
+// encrypts says whether a registry on this machine has a certificate. Nothing is sent to it but the greeting of TLS.
+func encrypts(ctx context.Context, host string) bool {
+	ctx, cancel := context.WithTimeout(ctx, greetTime)
+	defer cancel()
+	dialer := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // Only whether there is one. It is verified when the registry is asked.
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		host = net.JoinHostPort(strings.Trim(host, "[]"), "443")
+	}
+	connection, err := dialer.DialContext(ctx, "tcp", host)
+	if err == nil {
+		_ = connection.Close()
+		return true
+	}
+	var told *net.OpError // It speaks TLS, and wants a certificate of the client.
+	return errors.As(err, &told) && told.Op == "remote error"
 }
 
 // chartsOf counts the charts below a path of a registry. Many registries do not tell what they have, and what they tell

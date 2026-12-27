@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net/http"
@@ -89,10 +90,22 @@ func TestAPackageComesWithWhatItsSourceSays(t *testing.T) {
 		require.Equal(t, want, resource.ErrorCode(err))
 		require.NotContains(t, err.Error(), "hunter2")
 	}
+	code = 401
+	_, err = FetchChart(t.Context(), web)
+	require.Empty(t, fieldsOf(err), "its login was sent, and refused")
+	configured(t, &repo.Entry{Name: "lab", URL: server.URL + "/charts"}, &repo.ChartVersion{URLs: []string{"web-1.0.0.tgz"}})
+	_, err = FetchChart(t.Context(), web)
+	require.Equal(t, map[string]string{"/login": "Login needed"}, fieldsOf(err), "none was sent")
 	for name, ref := range map[string]host.ChartRef{"version": {Repository: "lab", Chart: "web", Version: "9.0.0"}, "chart": {Repository: "lab", Chart: "x", Version: "1.0.0"}, "repository": {Repository: "x", Chart: "web", Version: "1.0.0"}} {
 		_, err := FetchChart(t.Context(), ref)
 		require.Equal(t, "NOT_FOUND", resource.ErrorCode(err), name)
 	}
+}
+
+func fieldsOf(err error) map[string]string {
+	var refused *resource.ResourceOperationError
+	_ = errors.As(err, &refused)
+	return refused.Fields
 }
 
 // signedBy has the form of a provenance file of Helm.
@@ -256,6 +269,10 @@ func TestAChartOfARegistry(t *testing.T) {
 	_, err = FetchChart(t.Context(), web)
 	require.Equal(t, "UNAUTHORIZED", resource.ErrorCode(err))
 	require.NotContains(t, err.Error(), "wrong-login")
+	require.Empty(t, fieldsOf(err))
+	configured(t, &repo.Entry{Name: "lab", URL: place}, &repo.ChartVersion{})
+	_, err = FetchChart(t.Context(), web)
+	require.Equal(t, map[string]string{"/login": "Login needed"}, fieldsOf(err))
 
 	server = registryServer(t, []byte("package"), true)
 	place = strings.Replace(server.URL, "http://", "oci://", 1)

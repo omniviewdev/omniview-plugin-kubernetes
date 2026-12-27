@@ -147,7 +147,7 @@ func RegistryVersions(ctx context.Context, reference string) (versions []string,
 		case way.bounded.tooLarge.Load(), code == http.StatusMethodNotAllowed, code == http.StatusNotImplemented, code == http.StatusBadRequest:
 			return nil, false, ErrNoTags
 		default:
-			return nil, false, fetchFailure(ctx, err, code)
+			return nil, false, fetchFailure(ctx, err, code, way.bounded.login.Load())
 		}
 	}
 	out := make([]string, 0, len(found))

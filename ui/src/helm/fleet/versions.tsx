@@ -14,7 +14,7 @@ import type { Fleet } from './clusters';
 import { healthAt, uncheckedIn, unknownIn, unknownWord, type Checked, type HealthCheck } from './health';
 import { holdRefusal, type Holds } from './holds';
 import { releaseIn } from './links';
-import { emptyOf, graspOfFleet, factsOf, HoldNotice, standWord, useClusters } from './parts';
+import { emptyOf, graspOfFleet, factsOf, HoldNotice, isWhole, standWord, useClusters } from './parts';
 import { tile, Views } from './releases';
 import { appsIn, chartsIn, isKnown, standOf, type AppCell, type Cluster, type FleetRow, type Homes } from './rows';
 import { compareVersions } from './semver';
@@ -45,7 +45,7 @@ export function Versions(props: VersionsProps) {
       commands={apps && control.connected ? { secondary: [{ id: 'health', label: 'Check health', icon: 'heart-pulse', busy: health.checking, onSelect: health.check }] } : undefined} />
     <HoldNotice holds={holds} refused={notHeld} />
     <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{countWord(graspOfFleet(fleet), rows.length, 'release')}</Text></WorkspaceToolbar>
-    <Grid {...props} notKnown={notKnown} setNotHeld={setNotHeld} apps={apps} empty={emptyOf(fleet, control, 'No Helm releases')} />
+    <Grid {...props} notKnown={notKnown} setNotHeld={setNotHeld} apps={apps} whole={isWhole(fleet)} empty={emptyOf(fleet, control, 'No Helm releases')} />
     {control.sheet}
   </div>;
 }
@@ -116,7 +116,7 @@ function columnsOf(clusters: readonly Cluster[], places: VersionsProps['places']
   });
 }
 
-function Grid({ plugin, fleet: { clusters, now }, rows, homes, holds: { holdOf, hold }, health: { found }, places, params, setParams, setNotHeld, notKnown, apps, empty }: VersionsProps & { readonly notKnown: string | undefined; readonly setNotHeld: (why: string | undefined) => void; readonly apps: boolean; readonly empty: DataViewState }) {
+function Grid({ plugin, fleet: { clusters, now }, rows, homes, holds: { holdOf, hold }, health: { found }, places, params, setParams, setNotHeld, notKnown, apps, whole, empty }: VersionsProps & { readonly whole: boolean; readonly notKnown: string | undefined; readonly setNotHeld: (why: string | undefined) => void; readonly apps: boolean; readonly empty: DataViewState }) {
   const charts = useMemo(() => apps ? undefined : chartsIn(rows, homes, holdOf), [apps, rows, homes, holdOf]);
   const byApp = useMemo(() => appsIn(apps ? rows : [], homes, holdOf), [apps, rows, homes, holdOf]);
   const unwell = useMemo(() => new Set([...byApp.values()].filter(({ cells }) => [...cells.values()].some(({ row }) => isUnwell(healthAt(found, row)))).map(({ app }) => app)), [byApp, found]);
@@ -161,12 +161,14 @@ function Grid({ plugin, fleet: { clusters, now }, rows, homes, holds: { holdOf, 
   }), [columns, heads, cell]);
   if (!all.length) return empty.kind === 'loading' ? <LoadingBody label="Chart versions" columns={2} />
     : <div className={styles.message}><EmptyState icon="list-ordered" title={empty.kind === 'empty' && empty.title ? empty.title : 'Connections not read'} action={empty.kind === 'empty' ? empty.action : undefined} /></div>;
-  const noun = apps ? 'apps' : 'charts', count = (test: (line: (typeof all)[number]) => boolean) => amount(all.filter(test).length);
+  const noun = apps ? 'apps' : 'charts', apart = all.filter(line => line.differs).length, count = (test: (line: (typeof all)[number]) => boolean) => amount(all.filter(test).length);
+  // None is said only where every release was read.
+  const differs = whole ? `Differs ${amount(apart)}` : apart ? `Differs ${amount(apart)} known` : 'Differs not known';
   return <div className={styles.fill} data-grid="">
     <WorkspaceToolbar label={apps ? 'Apps' : 'Charts'} end={<div className={styles.facts}>
       {places.size > 0 && <SegmentedControl label="Columns" value={folded ? 'places' : 'clusters'} onValueChange={next => { setParams({ place: next === 'places' ? '1' : undefined }); }} options={[{ value: 'clusters', label: 'Clusters' }, { value: 'places', label: 'Environments' }]} />}
       <SegmentedControl label={`Which ${noun}`} value={only} onValueChange={next => { setParams({ differs: next === 'differs' ? '1' : undefined, unwell: next === 'unwell' ? '1' : undefined }); }}
-        options={[{ value: 'all', label: `All ${amount(all.length)}` }, { value: 'differs', label: `Differs ${count(line => line.differs)}` }, ...(apps && found.size ? [{ value: 'unwell', label: `Not healthy ${count(line => line.unwell)}${notKnown ? ` · ${notKnown}` : ''}` }] : [])]} />
+        options={[{ value: 'all', label: `All ${amount(all.length)}` }, { value: 'differs', label: differs }, ...(apps && found.size ? [{ value: 'unwell', label: `Not healthy ${count(line => line.unwell)}${notKnown ? ` · ${notKnown}` : ''}` }] : [])]} />
     </div>}>
       <Stack direction="row" align="center" gap={8}>
         <SegmentedControl label="Rows" value={apps ? 'apps' : 'charts'} onValueChange={next => { setParams({ by: next === 'apps' ? 'apps' : undefined, unwell: undefined }); }} options={[{ value: 'charts', label: 'Charts' }, { value: 'apps', label: 'Apps' }]} />
@@ -174,6 +176,6 @@ function Grid({ plugin, fleet: { clusters, now }, rows, homes, holds: { holdOf, 
       </Stack>
     </WorkspaceToolbar>
     {shown.length ? <Matrix label={`Chart versions by ${folded ? 'environment' : 'cluster'}`} corner={apps ? 'App' : 'Chart'} layout="expanded" columnSizing={folded ? 'stretch' : 'content'} markAlign="start" rows={heads} columns={sized} cell={cell} viewport={{ height: 'fill', resetKey: `${needle} ${only} ${noun} ${String(folded)}` }} />
-      : <div className={styles.message}><EmptyState icon="search-x" title={`No matching ${noun}`} action={{ label: 'Clear filters', onSelect: () => { setParams({ q: undefined, differs: undefined, unwell: undefined }); } }} /></div>}
+      : <div className={styles.message}><EmptyState icon="search-x" title={whole ? `No matching ${noun}` : `No matching ${noun} known`} action={{ label: 'Clear filters', onSelect: () => { setParams({ q: undefined, differs: undefined, unwell: undefined }); } }} /></div>}
   </div>;
 }
