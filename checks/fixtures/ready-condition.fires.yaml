@@ -74,6 +74,6 @@ subjects:
 expect:
 - {subject: cert-manager-failed, check: kubernetes/cert-manager.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
 - {subject: external-secrets-failed, check: kubernetes/external-secrets.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
-- {subject: flux-helm-failed, check: kubernetes/flux-helm.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
-- {subject: flux-kustomize-failed, check: kubernetes/flux-kustomize.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
-- {subject: flux-source-failed, check: kubernetes/flux-source.not-ready, outcome: fire, message: "Ready has been False for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: flux-helm-failed, check: kubernetes/flux-helm.not-ready, outcome: fire, message: "The release is failing (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: flux-kustomize-failed, check: kubernetes/flux-kustomize.not-ready, outcome: fire, message: "The kustomization is failing (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}
+- {subject: flux-source-failed, check: kubernetes/flux-source.not-ready, outcome: fire, message: "The source has failed for more than five minutes (SecretSyncedError).", evidence: {"reason": "SecretSyncedError"}}

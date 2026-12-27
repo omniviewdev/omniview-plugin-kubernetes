@@ -125,7 +125,8 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 		break
 	}
 	if status["phase"] == "Running" {
-		if detail, since := notReady(status); since != "" {
+		spec, _ := object["spec"].(map[string]any)
+		if detail, since := notReady(status, text(spec, "nodeName")); since != "" {
 			put(NotReady, map[string]string{"detail": detail, "since": since})
 		}
 	}
@@ -136,8 +137,9 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 
 // notReady is what keeps a running Pod from being ready where nothing else says it, and since when: the latest of the Ready condition's change and of the start of
 // a running container, so that the time its init containers took is not counted. It says nothing of a Pod that is starting (a container whose startup probe has
-// not passed) or finishing, or of one with a container that is not running, which has causes and checks of its own.
-func notReady(status map[string]any) (detail, since string) {
+// not passed) or finishing, or of one with a container that is not running, which has causes and checks of its own. Where no container says that it is the one, the
+// detail names the Pod's node: it is what such Pods share when a node is lost.
+func notReady(status map[string]any, node string) (detail, since string) {
 	conditions, _ := status["conditions"].([]any)
 	for _, value := range conditions {
 		if condition, _ := value.(map[string]any); condition["type"] == "Ready" && condition["status"] == "False" {
@@ -182,6 +184,9 @@ func notReady(status map[string]any) (detail, since string) {
 	}
 	if detail == "" {
 		detail = "The Pod is not ready."
+		if node != "" {
+			detail = "The Pod on node " + node + " is not ready."
+		}
 	}
 	return factText(detail), since
 }

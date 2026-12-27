@@ -1,7 +1,7 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/pod.restarts
-    version: 1.1.0
+    version: 1.2.0
     title: Pod reports more than five container restarts in total
     description: The count is cumulative across the pod's regular containers. It does not show when they restarted. A Pod whose container is failing now is listed by that cause instead.
     category: reliability
@@ -16,6 +16,7 @@ checks:
       && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
       && !has(self.facts.containerConfig)
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
+      && !(has(self.facts.notReady) && now - timestamp(self.facts.notReady.since) > duration('5m'))
     tests:
       fires: [fixtures/pod-problems.fires.yaml]
       clears: [fixtures/pod-problems.clears.yaml]
@@ -197,7 +198,10 @@ checks:
       type: "k8s:cert-manager.io/*"
     clock: 1m
     when: >-
-      self.facts.readyCondition.status == 'False' && now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
     evidence:
       reason: self.facts.readyCondition.reason
     message: 'Ready has been False for more than five minutes ({evidence.reason}).'
@@ -217,7 +221,10 @@ checks:
       type: "k8s:external-secrets.io/*"
     clock: 1m
     when: >-
-      self.facts.readyCondition.status == 'False' && now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
     evidence:
       reason: self.facts.readyCondition.reason
     message: 'Ready has been False for more than five minutes ({evidence.reason}).'
@@ -228,7 +235,7 @@ checks:
   - id: kubernetes/flux-helm.not-ready
     version: 1.0.0
     title: A Flux Helm release is not ready
-    description: The Ready condition has been False for five minutes or longer. This reads HelmReleases; one that is suspended is left alone.
+    description: The Ready condition has been False for five minutes or longer, or Flux is retrying a release that failed. This reads HelmReleases; one that is suspended is left alone.
     category: availability
     severity: warning
     maturity: stable
@@ -237,10 +244,13 @@ checks:
       type: "k8s:helm.toolkit.fluxcd.io/*"
     clock: 1m
     when: >-
-      self.facts.readyCondition.status == 'False' && now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
     evidence:
       reason: self.facts.readyCondition.reason
-    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    message: 'The release is failing ({evidence.reason}).'
     tests:
       fires: [fixtures/ready-condition.fires.yaml]
       clears: [fixtures/ready-condition.clears.yaml]
@@ -248,7 +258,7 @@ checks:
   - id: kubernetes/flux-kustomize.not-ready
     version: 1.0.0
     title: A Flux kustomization is not ready
-    description: The Ready condition has been False for five minutes or longer. This reads Kustomizations; one that is suspended is left alone.
+    description: The Ready condition has been False for five minutes or longer, or Flux is retrying a reconciliation that failed. This reads Kustomizations; one that is suspended is left alone.
     category: availability
     severity: warning
     maturity: stable
@@ -257,10 +267,13 @@ checks:
       type: "k8s:kustomize.toolkit.fluxcd.io/*"
     clock: 1m
     when: >-
-      self.facts.readyCondition.status == 'False' && now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
     evidence:
       reason: self.facts.readyCondition.reason
-    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    message: 'The kustomization is failing ({evidence.reason}).'
     tests:
       fires: [fixtures/ready-condition.fires.yaml]
       clears: [fixtures/ready-condition.clears.yaml]
@@ -268,7 +281,7 @@ checks:
   - id: kubernetes/flux-source.not-ready
     version: 1.0.0
     title: A Flux source is not ready
-    description: The Ready condition has been False for five minutes or longer. This reads Git, Helm and OCI repositories and buckets; one that is suspended is left alone.
+    description: The source has been failing for five minutes or longer, because its artifact cannot be fetched or its Ready condition stays False. This reads Git, Helm and OCI repositories and buckets; one that is suspended is left alone.
     category: availability
     severity: warning
     maturity: stable
@@ -277,10 +290,13 @@ checks:
       type: "k8s:source.toolkit.fluxcd.io/*"
     clock: 1m
     when: >-
-      self.facts.readyCondition.status == 'False' && now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      has(self.facts.readyCondition.status) || now - timestamp(self.facts.readyCondition.since) > duration('5m')
+      ? self.facts.readyCondition.status == 'False'
+        && (has(self.facts.readyCondition.retrying) || now - timestamp(self.facts.readyCondition.since) > duration('5m'))
+      : false
     evidence:
       reason: self.facts.readyCondition.reason
-    message: 'Ready has been False for more than five minutes ({evidence.reason}).'
+    message: 'The source has failed for more than five minutes ({evidence.reason}).'
     tests:
       fires: [fixtures/ready-condition.fires.yaml]
       clears: [fixtures/ready-condition.clears.yaml]
