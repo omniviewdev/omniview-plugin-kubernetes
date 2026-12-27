@@ -46,6 +46,8 @@ export type ByKindCard = {
   readonly pluginID: string;
   readonly connection: string;
   readonly namespace: string;
+  /** The connection's cluster has the Gateway API, or it is not known that it has not. */
+  readonly gateways: boolean;
   readonly expanded: boolean;
   readonly toggle: () => void;
   readonly retry: () => void;
@@ -105,11 +107,12 @@ function targetOf(user: User, card: ByKindCard): LinkTarget {
   );
 }
 
-/** The card for what the page holds. Its three rows stand from the start. */
+/** The card for what the page holds. Its rows stand from the start: three, and two where the cluster has no Gateways. */
 export function usedByKindSection(card: ByKindCard): DetailKvSection {
   const { recording, read, expanded } = card;
+  const shown = card.gateways ? ROWS : ROWS.filter((row) => row.id !== 'gateways');
   const base = { id: 'usedby', kind: 'kv', title: 'Used by', placement: 'main', priority: 85 } as const;
-  const all = (cell: Cell): DetailKvSection => ({ ...base, rows: ROWS.map(({ id, label }) => ({ id, label, cell, wide: true })) });
+  const all = (cell: Cell): DetailKvSection => ({ ...base, rows: shown.map(({ id, label }) => ({ id, label, cell, wide: true })) });
   if (recording === undefined) return all(said('Not recorded'));
   if (recording.kind !== 'ready') return all(said(recording.kind === 'reading' ? 'Reading…' : 'Not read'));
   if (card.clearing) return all(said('Being cleared'));
@@ -129,7 +132,7 @@ export function usedByKindSection(card: ByKindCard): DetailKvSection {
   let total = 0;
   let whole = true;
   let longest = 0;
-  const rows = ROWS.map((row) => {
+  const rows = shown.map((row) => {
     const types: readonly string[] = row.types;
     // What is of no other row's kind is one of the others, whatever it is.
     const named = users.filter((user) => (row.id === 'others' ? user.type !== INGRESS_TYPE && user.type !== GATEWAY_TYPE : types.includes(user.type)));

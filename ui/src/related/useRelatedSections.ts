@@ -13,7 +13,7 @@ import type { ObjectRef } from '../kinds/detail/overview';
 import { usedByKindSection } from './byKind';
 import type { UsedByPlan } from './plan';
 import { usedBySection } from './section';
-import { POD_TYPE } from './usedBy';
+import { GATEWAY_TYPE, POD_TYPE } from './usedBy';
 import { useUsedBy } from './useUsedBy';
 
 // What the page of an object adds to its Overview from the host's history of the connection: the cards that follow the OTHER objects of the connection, which the page's own object does not hold. Today the one card is "Used by". The history is the host's
@@ -28,10 +28,13 @@ export type RelatedInput = {
   /** The card of this object, or nothing when its kind has none (the kind's definition says so) or the object is bound to none. */
   readonly usedBy: UsedByPlan | undefined;
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
+  /** The types the connection's catalog lists, and the notable API groups its cluster has installed, each once known: what says that a kind does not exist there. */
+  readonly catalog?: ReadonlyArray<{ readonly type: string }> | undefined;
+  readonly capabilities?: readonly string[] | undefined;
 };
 
 /** The page's source with the cards the history gives it added to its Overview, and the source as it was when there is none to add. */
-export function useRelatedSections(source: DetailSource, { graph: given, reference: renewed, usedBy: plan, resolve }: RelatedInput): DetailSource {
+export function useRelatedSections(source: DetailSource, { graph: given, reference: renewed, usedBy: plan, resolve, catalog, capabilities }: RelatedInput): DetailSource {
   // A kind with no card (no plan) holds no graph: it reads nothing of it, not even what it records.
   const graph = plan === undefined ? undefined : given;
   const recording = useRecording(graph);
@@ -68,6 +71,8 @@ export function useRelatedSections(source: DetailSource, { graph: given, referen
         toggle,
         retry,
         resolve,
+        // A kind the cluster does not have has no row. The catalog is read before the object is, so the row does not come and go; a group that is installed and does not answer is in the capabilities and not in the catalog.
+        gateways: catalog === undefined || catalog.some(({ type }) => type === GATEWAY_TYPE) || capabilities?.includes('gateway-api') === true,
       })
     : usedBySection({ read, subject: plan.subject, scope: plan.scope, qualified: plan.qualified, usersFollowed, clearing, expanded, toggle, retry, kindName: kindNameOf, resolve });
   return { ...source, view: { ...source.view, tabs: { ...source.view.tabs, overview: { ...overview, sections: [...overview.sections, card] } } } };

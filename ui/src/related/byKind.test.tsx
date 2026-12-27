@@ -29,9 +29,12 @@ const EVERY = [recordedOf(SECRET), recordedOf(POD), recordedOf(INGRESS_TYPE), re
 const OVERVIEW = { kind: 'overview', sections: [] } as const;
 const SOURCE: DetailSource = { state: { kind: 'ready' }, view: { tabs: { overview: OVERVIEW } }, refreshing: false, refresh: async () => undefined };
 
-function mount(history: PageGraphDouble | undefined, plan: UsedByPlan = PLAN) {
+type Cluster = { readonly catalog?: ReadonlyArray<{ readonly type: string }> | undefined; readonly capabilities?: readonly string[] | undefined };
+
+function mount(history: PageGraphDouble | undefined, plan: UsedByPlan = PLAN, cluster: Cluster = {}) {
   return renderHook(() =>
     useRelatedSections(SOURCE, {
+      ...cluster,
       graph: history?.page,
       reference: CERTIFICATE,
       usedBy: plan,
@@ -130,6 +133,23 @@ describe('the card of a certificate', () => {
       expect(rows(source)).toEqual({ Ingresses: 'Not recorded', Gateways: 'Not recorded', Others: 'Not recorded' });
     }
     expect(history.readsOf('neighbourhood')).toHaveLength(0);
+  });
+
+  it('has no row for Gateways where the catalog is known and serves none, and keeps its place where that is not known', async () => {
+    const history = createPageGraph();
+    const without = mount(history, PLAN, { catalog: [{ type: INGRESS_TYPE }] });
+    expect(rows(without.result.current)).toEqual({ Ingresses: 'Reading…', Others: 'Reading…' });
+    await know(history, infoOf([recordedOf(SECRET), recordedOf(POD), recordedOf(INGRESS_TYPE)]));
+    await answer(history, used([]));
+    expect(rows(without.result.current)).toEqual({ Ingresses: 'None', Others: 'None' });
+    expect(card(without.result.current).count).toBe(0);
+
+    // Installed and not answering now: the catalog has no type of it, and the cluster has the group.
+    const down = mount(undefined, PLAN, { catalog: [{ type: INGRESS_TYPE }], capabilities: ['gateway-api'] });
+    const unknown = mount(undefined);
+    for (const { result } of [down, unknown]) {
+      expect(Object.keys(rows(result.current))).toEqual(['Ingresses', 'Gateways', 'Others']);
+    }
   });
 
   it('keeps an Ingress that something owns as the Ingress that names the Secret, and shows four until asked for all', async () => {
