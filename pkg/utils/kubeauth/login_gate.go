@@ -95,6 +95,8 @@ type loginGate struct {
 	// busy is closed when the login that is being made or looked at is settled. running says that nothing is sent before.
 	busy    chan struct{}
 	running bool
+	// looks says that it is seen whether the cluster answers, and that no login is made meanwhile.
+	looks bool
 	// ended says that a person ended the program that runs for it.
 	ended bool
 	// settled counts the changes of the login. A request that began before the last one says nothing of it.
@@ -380,7 +382,7 @@ func (g *loginGate) endLocked() {
 
 // look looks for the cluster without a login.
 func (g *loginGate) look(l *login) error {
-	answers := l.reach(context.Background())
+	answers := g.finds(l)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.endLocked()
@@ -390,6 +392,18 @@ func (g *loginGate) look(l *login) error {
 	}
 	g.onLocked(clusterLost, "")
 	return errAway
+}
+
+// finds says whether the cluster answers. g.mu is not held.
+func (g *loginGate) finds(l *login) bool {
+	looks := func(now bool) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.looks = now
+	}
+	looks(true)
+	defer looks(false)
+	return l.reach(context.Background())
 }
 
 // check has a login made where there is none that lasts.
@@ -409,7 +423,7 @@ func (g *loginGate) login(l *login, by func() (string, bool, error)) error {
 	g.mu.Unlock()
 	header, ran, err := by()
 	quick := g.clock().Sub(began) < loginQuick
-	lost := err != nil && !l.reach(context.Background())
+	lost := err != nil && !g.finds(l)
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	defer g.endLocked()
@@ -528,7 +542,7 @@ func (g *loginGate) ask(l *login, settled uint64, request *http.Request, path st
 		header = used
 		quick := g.clock().Sub(began) < loginQuick
 		if err != nil {
-			lost := !l.reach(context.Background())
+			lost := !g.finds(l)
 			var failed unmade
 			g.mu.Lock()
 			switch {
@@ -611,7 +625,7 @@ func (g *loginGate) ask(l *login, settled uint64, request *http.Request, path st
 		began = g.clock()
 		made, err := l.renew()
 		quick = g.clock().Sub(began) < loginQuick
-		lost := err != nil && !l.reach(context.Background())
+		lost := err != nil && !g.finds(l)
 		g.mu.Lock()
 		err = g.madeLocked(made, err, lost, quick)
 		if err != nil || g.belief.owed == owedToPerson {

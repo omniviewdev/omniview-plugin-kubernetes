@@ -255,6 +255,12 @@ func (p *kubeConnectionProvider) checkInTime(ctx context.Context, conn *types.Co
 	return result, cause, err
 }
 
+// looksForCluster says that requests wait for the cluster and not for a login.
+func looksForCluster(conn *types.Connection) bool {
+	path, name, ok := contextOf(conn)
+	return ok && kubeauth.LooksForCluster(path, name)
+}
+
 func loginIsMade(conn *types.Connection) types.ConnectionStatus {
 	// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
 	return types.ConnectionStatus{
@@ -312,6 +318,10 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
 	})
 	if !sent {
+		if looksForCluster(conn) {
+			result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+			return result, "timeout", nil
+		}
 		return loginIsMade(conn), "login_pending", nil
 	}
 	var decode trace.Span

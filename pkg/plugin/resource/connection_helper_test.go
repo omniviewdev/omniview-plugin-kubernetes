@@ -5,6 +5,7 @@ package resource
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -22,6 +24,7 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -143,6 +146,41 @@ func TestACheckWithoutALimitSaysThatTheClusterIsSilent(t *testing.T) {
 	cancel()
 	_, err = new(kubeConnectionProvider).CheckConnection(gone, &types.Connection{ID: "id", Name: "dev"}, client)
 	require.ErrorIs(t, err, context.Canceled, "a caller who gave up is told nothing of the cluster")
+}
+
+// After a login program that failed, it is seen whether the cluster answers. A check whose time runs out then waits for the cluster, and not for a login.
+func TestAFailedLoginIsNoneThatIsMade(t *testing.T) {
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
+	config := clientcmdapi.NewConfig()
+	config.Clusters["c"] = &clientcmdapi.Cluster{Server: "https://" + silent.Addr().String(), InsecureSkipTLSVerify: true}
+	config.AuthInfos["u"] = &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
+		APIVersion: "client.authentication.k8s.io/v1", InteractiveMode: clientcmdapi.NeverExecInteractiveMode, Command: "/bin/sh", Args: []string{"-c", "exit 1"},
+	}}
+	config.Contexts["x"] = &clientcmdapi.Context{Cluster: "c", AuthInfo: "u"}
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+	connection := &types.Connection{ID: "id", Name: "dev", Data: map[string]any{"kubeconfig": path, connid.DataKeyContext: "x"}}
+	provider := &kubeConnectionProvider{answerBy: func(ctx context.Context) (context.Context, context.CancelFunc) {
+		own, cancel := context.WithCancel(ctx)
+		go func() {
+			if conn, err := silent.Accept(); err == nil {
+				t.Cleanup(func() { _ = conn.Close() })
+			}
+			cancel()
+		}()
+		return own, cancel
+	}}
+	client, err := provider.CreateClient(resourcev2.WithSession(t.Context(), resourcev2.Session{Connection: connection}))
+	require.NoError(t, err)
+
+	status, err := provider.CheckConnection(t.Context(), connection, client)
+
+	require.NoError(t, err)
+	assert.Equal(t, types.ConnectionStatusTimeout, status.Status)
+	assert.Equal(t, "dev does not answer.", status.Error)
+	assert.Empty(t, status.WaitsFor)
 }
 
 // A person closed the window that the login program waits for, and signs in again: the host stops the connection and starts it.
