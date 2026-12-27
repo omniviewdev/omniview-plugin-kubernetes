@@ -103,7 +103,7 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	require.Empty(t, check.Validate(meta.ID, packsOfManifest(t)...))
 	require.Len(t, clusterPack(t).Checks, 8)
 	require.Len(t, packsOfManifest(t)[2].Checks, 10)
-	require.Len(t, packsOfManifest(t)[3].Checks, 8)
+	require.Len(t, packsOfManifest(t)[3].Checks, 9)
 
 	file, err := os.OpenInRoot(".", meta.Checks.Packs[0])
 	require.NoError(t, err)

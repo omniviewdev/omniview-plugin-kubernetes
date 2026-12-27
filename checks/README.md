@@ -60,6 +60,7 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `quota.full` | no time: a state |
 | `budget.blocks-drain` | `DisruptionAllowed` turned `False` |
 | `autoscaler.at-limit` | the later of `ScalingLimited` turning `True` and `status.lastScaleTime` |
+| `definition.old-version-stored` | no time: a state |
 | `certificate.expired` | no wait: the certificate's end |
 | `certificate.expires-soon` | no wait: the certificate's end |
 
