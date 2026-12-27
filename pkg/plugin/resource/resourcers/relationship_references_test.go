@@ -3,6 +3,7 @@ package resourcers
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -64,9 +65,8 @@ func TestAnEndpointSliceIsMemberOfItsServiceAndExposesThePodsItsEndpointsNameAnd
 // Karpenter writes an owner reference that has no controller field, so what owns a Node and a NodeClaim is read by its kind.
 func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testing.T) {
 	const (
-		claims  = "k8s:karpenter.sh/nodeclaims"
-		pools   = "k8s:karpenter.sh/nodepools"
-		classes = "k8s:karpenter.k8s.aws/ec2nodeclasses"
+		claims = "k8s:karpenter.sh/nodeclaims"
+		pools  = "k8s:karpenter.sh/nodepools"
 	)
 	for _, tc := range []struct {
 		name, source, object string
@@ -93,17 +93,7 @@ func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testin
 		{
 			"a NodeClaim", claims,
 			`{"metadata":{"name":"c","ownerReferences":[{"kind":"NodePool","name":"default"}]},"spec":{"nodeClassRef":{"group":"karpenter.k8s.aws","kind":"EC2NodeClass","name":"al2023"}}}`,
-			map[string][]string{pools: {"owned by: default"}, classes: {"uses: al2023"}},
-		},
-		{
-			"a NodeClaim of another node class", claims,
-			`{"metadata":{"name":"c"},"spec":{"nodeClassRef":{"group":"karpenter.kwok.sh","kind":"KWOKNodeClass","name":"default"}}}`,
-			map[string][]string{},
-		},
-		{
-			"a NodePool", pools,
-			`{"metadata":{"name":"default"},"spec":{"template":{"spec":{"nodeClassRef":{"group":"karpenter.k8s.aws","kind":"EC2NodeClass","name":"al2023"}}}}}`,
-			map[string][]string{classes: {"uses: al2023"}},
+			map[string][]string{pools: {"owned by: default"}},
 		},
 	} {
 		got := found(t, RelationshipTable()[tc.source], tc.object)
@@ -118,6 +108,45 @@ func TestKarpentersObjectsNameWhatTheyAreOwnedByAndTheNodeClassTheyUse(t *testin
 			t.Errorf("a Node %s its NodePool", descriptor.Type)
 		}
 	}
+}
+
+// The node classes a cluster serves, each as its CRD names it. Two share a kind across groups, so that the group of a reference is read too.
+var servedClasses = []NodeClass{
+	{Type: "k8s:karpenter.k8s.aws/ec2nodeclasses", Group: "karpenter.k8s.aws", Kind: "EC2NodeClass"},
+	{Type: "k8s:eks.amazonaws.com/nodeclasses", Group: "eks.amazonaws.com", Kind: "NodeClass"},
+	{Type: "k8s:other.example/nodeclasses", Group: "other.example", Kind: "NodeClass"},
+	{Type: "k8s:karpenter.azure.com/aksnodeclasses", Group: "karpenter.azure.com", Kind: "AKSNodeClass"},
+	{Type: "k8s:karpenter.k8s.gcp/gcenodeclasses", Group: "karpenter.k8s.gcp", Kind: "GCENodeClass"},
+}
+
+// A pool and a claim use the class their nodeClassRef names by group and kind, and a Node the one Karpenter's label of that group and kind names.
+func TestPoolsClaimsAndNodesUseTheNodeClassOfAnyCloud(t *testing.T) {
+	for _, class := range servedClasses {
+		reference := `{"group":"` + class.Group + `","kind":"` + class.Kind + `","name":"default"}`
+		want := map[string][]string{class.Type: {"uses: default"}}
+		for source, object := range map[string]string{
+			"k8s:karpenter.sh/nodeclaims": `{"spec":{"nodeClassRef":` + reference + `}}`,
+			"k8s:karpenter.sh/nodepools":  `{"spec":{"template":{"spec":{"nodeClassRef":` + reference + `}}}}`,
+			"k8s:/nodes":                  `{"metadata":{"labels":{"` + class.Group + `/` + strings.ToLower(class.Kind) + `":"default"}}}`,
+		} {
+			assert.Equal(t, want, found(t, NodeClassRelationships(source, servedClasses), object), "%s of %s", source, class.Type)
+		}
+	}
+	// A reference to a class the cluster does not serve, and a Node with no such label, use none.
+	assert.Empty(t, found(t, NodeClassRelationships("k8s:karpenter.sh/nodeclaims", servedClasses), `{"spec":{"nodeClassRef":{"group":"karpenter.kwok.sh","kind":"KWOKNodeClass","name":"default"}}}`))
+	assert.Empty(t, found(t, NodeClassRelationships("k8s:/nodes", servedClasses), `{"metadata":{"labels":{"karpenter.sh/nodepool":"default"}}}`))
+	assert.Empty(t, NodeClassRelationships("k8s:/pods", servedClasses))
+}
+
+// A v1beta1 reference names no group: it names the class where only one kind the cluster serves has its name.
+func TestAReferenceWithoutAGroupUsesTheOnlyClassOfItsKind(t *testing.T) {
+	claim := func(reference string) map[string][]string {
+		return found(t, NodeClassRelationships("k8s:karpenter.sh/nodeclaims", servedClasses), `{"spec":{"nodeClassRef":`+reference+`}}`)
+	}
+	assert.Equal(t, map[string][]string{"k8s:karpenter.k8s.aws/ec2nodeclasses": {"uses: old"}}, claim(`{"apiVersion":"karpenter.k8s.aws/v1beta1","kind":"EC2NodeClass","name":"old"}`))
+	// Two kinds are called NodeClass here: which one is not said. A group that is none of them names neither.
+	assert.Empty(t, claim(`{"kind":"NodeClass","name":"old"}`))
+	assert.Empty(t, claim(`{"group":"elsewhere.example","kind":"EC2NodeClass","name":"old"}`))
 }
 
 // A binding registers the Pods of a Service in a target group that the cloud holds. The Service is named by `spec.serviceRef.name`, in the namespace of the binding, and a binding that names none uses none.

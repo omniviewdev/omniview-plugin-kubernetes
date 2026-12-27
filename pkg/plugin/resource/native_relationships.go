@@ -2,6 +2,8 @@ package resource
 
 import (
 	"context"
+	"slices"
+	"strings"
 
 	"github.com/omniview/kubernetes/pkg/diag"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -18,7 +20,7 @@ func (p *kubernetesProvider) GetRelationships(ctx context.Context, route resourc
 		if _, native := snapshot.bindings[token]; !native && !snapshot.catalogLists(token) {
 			return resourcev2.NewError("NOT_FOUND", "Resource type is not present in this connection catalog")
 		}
-		relationships = p.relationships[token]
+		relationships = p.declaredRelationships(snapshot, token)
 		if relationships == nil {
 			relationships = []resourcev2.RelationshipDescriptor{}
 		}
@@ -26,6 +28,29 @@ func (p *kubernetesProvider) GetRelationships(ctx context.Context, route resourc
 	})
 	diag.RelationshipDeclaration(err)
 	return relationships, err
+}
+
+// declaredRelationships are what the plugin's table says of a type, and what it declares of the node classes this cluster serves.
+func (p *kubernetesProvider) declaredRelationships(snapshot *nativeCatalogSnapshot, token string) []resourcev2.RelationshipDescriptor {
+	if _, uses := resourcers.NodeClassSources[token]; !uses {
+		return p.relationships[token]
+	}
+	return slices.Concat(p.relationships[token], resourcers.NodeClassRelationships(token, snapshot.nodeClasses()))
+}
+
+// nodeClasses are the kinds of the catalog that a nodeClassRef can name: cluster-scoped kinds of a group whose name ends in "NodeClass", where Karpenter's pools are served.
+func (s *nativeCatalogSnapshot) nodeClasses() []resourcers.NodeClass {
+	if _, karpenter := s.bindings["k8s:karpenter.sh/nodepools"]; !karpenter {
+		return nil
+	}
+	var classes []resourcers.NodeClass
+	for token, binding := range s.bindings {
+		if binding.GVR.Group != "" && !binding.API.Namespaced && strings.HasSuffix(binding.API.Kind, "NodeClass") {
+			classes = append(classes, resourcers.NodeClass{Type: token, Group: binding.GVR.Group, Kind: binding.API.Kind})
+		}
+	}
+	slices.SortFunc(classes, func(a, b resourcers.NodeClass) int { return strings.Compare(a.Type, b.Type) })
+	return classes
 }
 
 // Static types (Helm and audit) have no native binding. They are appended
