@@ -47,7 +47,6 @@ test('a packed archive holds the plugin and says what it uses', () => {
     'checks/risks.yaml',
     'checks/security.yaml',
     'checks/workloads.yaml',
-    'assets/icon.svg',
     ...visuals(),
     ...built.files.map((file) => file.path),
   ].toSorted());
