@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/repo"
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // These are in no answer, no error, no question and no file of the plugin.
@@ -267,7 +268,7 @@ func TestARegistryWithALogin(t *testing.T) {
 			require.Equal(t, id, w.do("", addAction, map[string]any{"address": address, "name": "team", "untested": true})["id"])
 			registries, whole := w.m.Registries()
 			require.True(t, whole)
-			require.Equal(t, []Registry{{id, "team", address}}, registries)
+			require.Equal(t, []Registry{{id, "team", address, ""}}, registries)
 
 			checked := w.do(id, checkAction, map[string]any{"username": user, "password": secret})
 			require.Equal(t, helper == "", checked["storePlain"])
@@ -361,8 +362,8 @@ func TestARegistryThatGivesNoTokenWithoutALogin(t *testing.T) {
 	}
 }
 
-// The address of one chart is what many projects write down. Its source is the place above it, where the chart has its name.
-func TestTheAddressOfAChartIsThatOfItsRegistry(t *testing.T) {
+// The address of one chart is what many projects write down. It stays as the person wrote it, and the source is that chart.
+func TestASourceThatIsAChart(t *testing.T) {
 	for name, address := range map[string]string{"in a path": "/team/web", "at the top": "/web"} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -383,22 +384,31 @@ func TestTheAddressOfAChartIsThatOfItsRegistry(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			above := strings.TrimSuffix(ociOf(server)+address, "/web")
-			found := w.do("", probeAction, map[string]any{"address": ociOf(server) + address})
-			require.Equal(t, []any{"", above, "web"}, []any{found["cause"], found["address"], found["chart"]})
-			require.NotEqual(t, "web", found["name"], "it is no name of the registry")
-			id := "oci:" + strings.TrimPrefix(above, "oci://")
-			require.Equal(t, id, w.do("", addAction, map[string]any{"address": ociOf(server) + address, "name": "lab"})["id"])
-			require.Equal(t, []string{id}, keysOf(w.sources()))
-			require.Equal(t, id, w.do("", probeAction, map[string]any{"address": ociOf(server) + address})["exists"])
+			typed := ociOf(server) + address
+			id := "oci:" + strings.TrimPrefix(typed, "oci://")
+			found := w.do("", probeAction, map[string]any{"address": typed + ":1.0.0"})
+			require.Equal(t, []any{"", typed, "web", "1.0.0"}, []any{found["cause"], found["address"], found["chart"], found["version"]})
+			itself := func() string {
+				all, _ := w.m.Registries()
+				require.Len(t, all, 1)
+				require.Equal(t, []string{id, "lab", typed}, []string{all[0].ID, all[0].Name, all[0].Address}, "nothing moves it")
+				return all[0].Chart
+			}
+			require.Equal(t, id, w.do("", addAction, map[string]any{"address": typed, "name": "lab"})["id"])
+			require.Equal(t, "web", itself())
+			w.do(id, logoutAction, nil)
+			require.Equal(t, "web", itself(), "a log out does not change what it is")
 			w.do(id, removeAction, nil)
 
-			// One that was added before anybody could read it moves when it is read.
-			old, _ := w.do("", addAction, map[string]any{"address": ociOf(server) + address, "name": "lab", "untested": true})["id"].(string)
-			require.NotEqual(t, id, old)
-			w.do("", refreshAction, map[string]any{"sources": []any{old}})
-			require.Equal(t, []string{id}, keysOf(w.sources()))
-			require.Equal(t, []any{"lab", "ok"}, []any{w.sources()[id]["name"], w.sources()[id]["state"]})
+			// One that was added before anybody could read it is known when it is read, and stays known when it is away.
+			w.do("", addAction, map[string]any{"address": typed, "name": "lab", "untested": true})
+			require.Empty(t, itself())
+			w.do("", refreshAction, map[string]any{"sources": []any{id}})
+			require.Equal(t, "web", itself())
+			server.Close()
+			_, err := w.try("", refreshAction, map[string]any{"sources": []any{id}})
+			require.Error(t, err)
+			require.Equal(t, "web", itself())
 		})
 	}
 }
@@ -688,6 +698,7 @@ func TestARegistryInBothListsIsOne(t *testing.T) {
 func TestAddresses(t *testing.T) {
 	for given, want := range map[string]string{
 		"ghcr.io/Team": "https://ghcr.io/Team", " OCI://GHCR.io:443/team// ": "oci://ghcr.io/team", "https://a.example.com/x/index.yaml": "https://a.example.com/x",
+		"oci://ghcr.io/team/web:1.0.0-RC": "oci://ghcr.io/team/web", "oci://ghcr.io/team/web:1@sha256:0a": "oci://ghcr.io/team/web", "oci://a.example.com:5000/web@sha256:0a": "oci://a.example.com:5000/web",
 		"http://a.example.com:80/": "http://a.example.com", "http://a.example.com:443": "http://a.example.com:443", "https://xn--e1awd7f.com": "https://xn--e1awd7f.com", "https://\u0435xample.com": "https://xn--xample-2of.com",
 	} {
 		got, wrong := readAddress(given)
@@ -706,6 +717,19 @@ func TestAddresses(t *testing.T) {
 		place, _ := readAddress(address)
 		require.Equal(t, name, proposedName(place), address)
 	}
+}
+
+// Two forms can wait for one address. The question names no login, so after the yes to one no older login takes its place.
+func TestTheLoginThatWasTriedLastIsStored(t *testing.T) {
+	var a attempts
+	for _, name := range []string{"first", "second"} {
+		_, err := a.keep(attempt{tried: connection{address: "oci://ghcr.io/team"}, given: auth.Credential{Username: name, Password: "x"}})
+		require.NoError(t, err)
+	}
+	require.Equal(t, "second", a.last("oci://ghcr.io/team").given.Username)
+	require.Nil(t, a.last("oci://ghcr.io/team"))
+	place, _ := readAddress("ghcr.io/team/web:1.0.0")
+	require.Equal(t, target{registryKind, "oci://ghcr.io/team/web", "ghcr.io", "team/web", "1.0.0"}, place.as(registryKind))
 }
 
 func TestANameThatLooksLikeAnother(t *testing.T) {

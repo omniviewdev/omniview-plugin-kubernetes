@@ -50,6 +50,8 @@ type check struct {
 	Charts *int      `json:"charts,omitempty"`
 	// Without says that no login was found, also not by the helper.
 	Without bool `json:"without,omitempty"`
+	// Itself says that the address is that of one chart.
+	Itself bool `json:"itself,omitempty"`
 }
 
 type stored struct {

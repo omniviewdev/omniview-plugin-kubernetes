@@ -19,6 +19,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -258,17 +259,26 @@ func (m *Manager) find(id string) (configured, stored, error) {
 	return configured{}, held, resource.NewError("NOT_FOUND", "This source is not configured any more.")
 }
 
-// Registry is a registry of the list. Its address is one to show.
-type Registry struct{ ID, Name, Address string }
+// Registry is a registry of the list. Its address is one to show. Chart is the name of the one chart that it is, where the
+// address is that of a chart.
+type Registry struct{ ID, Name, Address, Chart string }
+
+// chartOf is the name of the chart that a registry source is itself, as its last answer about charts said, or nothing.
+func chartOf(source configured, last check) string {
+	if !last.Itself || last.Address != source.address() {
+		return ""
+	}
+	return path.Base(source.path())
+}
 
 // Registries are those of both lists that could be read. whole says that these are all.
 func (m *Manager) Registries() (out []Registry, whole bool) {
 	list, _, err := m.all()
-	_, own := m.store.read()
+	held, own := m.store.read()
 	whole = err == nil && (own == nil || missingStore(m.options.Store))
 	for _, source := range list {
 		if source.kind == registryKind {
-			out = append(out, Registry{source.id, source.entry.Name, source.shown()})
+			out = append(out, Registry{source.id, source.entry.Name, source.shown(), chartOf(source, held.Checks[source.id])})
 		}
 	}
 	return out, whole
@@ -287,6 +297,9 @@ func (m *Manager) Whole(reference string) (whole string, ok bool) {
 	for _, source := range list {
 		if source.kind != registryKind {
 			continue
+		}
+		if reference == "oci://"+strings.TrimPrefix(source.id, "oci:") { // It is itself the chart.
+			return "oci://" + source.place(), true
 		}
 		if chart, found := strings.CutPrefix(reference, "oci://"+strings.TrimPrefix(source.id, "oci:")+"/"); found {
 			return "oci://" + source.place() + "/" + chart, true
@@ -507,7 +520,11 @@ func (m *Manager) keep(source configured, came *answer) {
 	if came.cause == causeStopped {
 		return
 	}
-	m.store.remember(source.id, check{Address: source.address(), At: time.Now(), Cause: came.cause, Charts: came.charts, Without: !came.used})
+	held, _ := m.store.read()
+	last := held.Checks[source.id]
+	// An answer that says nothing of the charts leaves what was known.
+	itself := came.itself || came.charts == nil && last.Itself && last.Address == source.address()
+	m.store.remember(source.id, check{Address: source.address(), At: time.Now(), Cause: came.cause, Charts: came.charts, Without: !came.used, Itself: itself})
 	m.tell()
 }
 
@@ -520,32 +537,11 @@ func (m *Manager) Refresh(ctx context.Context, id string) (string, error) {
 	return m.refresh(ctx, source), nil
 }
 
-// raise moves a source whose address is that of a chart to the registry that has it, unless there is one already.
-func (m *Manager) raise(source configured) configured {
-	next, _ := source.above()
-	list, _, err := m.all()
-	if err != nil || freeAddress(list, next, source.id) != nil {
-		return source
-	}
-	if m.store.change(func(held *stored) error {
-		one := ownOf(next)
-		held.replace(source.id, &one)
-		delete(held.Checks, source.id)
-		return nil
-	}) != nil {
-		return source
-	}
-	return next
-}
-
 func (m *Manager) refresh(ctx context.Context, source configured) string {
 	came := m.ask(ctx, source, noCredential)
 	defer came.end()
 	if came.place != nil && came.place() != nil {
 		came.cause = causeFiles
-	}
-	if came.itself && source.own && !source.helm && !source.stranger {
-		source = m.raise(source)
 	}
 	m.keep(source, came)
 	// One that wants a login for its first address can still say the versions of a public chart.

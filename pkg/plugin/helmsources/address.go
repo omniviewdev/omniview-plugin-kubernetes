@@ -27,6 +27,8 @@ type target struct {
 	address string
 	host    string // With the port.
 	path    string // Without slashes around it.
+	// version is the tag or the digest that stood behind the address of a chart. The source has every version.
+	version string
 }
 
 func (t target) hostname() string {
@@ -45,11 +47,23 @@ func (t target) as(kind string) target {
 	switch {
 	case kind == registryKind:
 		scheme = "oci"
+		if place, version := withoutTag(t.path); version != "" {
+			out.path, out.version = place, version
+		}
 	case strings.HasPrefix(t.address, "http://"):
 		scheme = "http"
 	}
-	out.address = strings.TrimSuffix(scheme+"://"+t.host+"/"+t.path, "/")
+	out.address = strings.TrimSuffix(scheme+"://"+t.host+"/"+out.path, "/")
 	return out
+}
+
+// withoutTag cuts the version or the digest off the path of a chart: a source has every version.
+func withoutTag(place string) (path, version string) {
+	name := strings.LastIndexByte(place, '/') + 1
+	if at := strings.IndexAny(place[name:], ":@"); at >= 0 {
+		return place[:name+at], place[name+at+1:]
+	}
+	return place, ""
 }
 
 // place is the host and the path, by which registries are told apart.
@@ -168,10 +182,13 @@ func readAddress(text string) (target, string) {
 		host += ":" + port
 	}
 	place := strings.Trim(path.Clean("/"+parsed.Path), "/")
-	if scheme != "oci" {
+	version := ""
+	if scheme == "oci" {
+		place, version = withoutTag(place)
+	} else {
 		place = strings.TrimSuffix(strings.TrimSuffix(place, "index.yaml"), "/")
 	}
-	out := target{host: host, path: place}
+	out := target{host: host, path: place, version: version}
 	switch {
 	case scheme == "oci":
 		out.kind = registryKind

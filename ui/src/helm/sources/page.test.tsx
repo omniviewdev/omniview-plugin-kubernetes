@@ -144,16 +144,17 @@ it('offers a login at once where a registry has public and private charts, and a
   expect(said()).not.toContain('May need a login');
 });
 
-it('names the chart that an address leads to, and adds the registry that has it', async () => {
+it('names the chart that an address is, and adds that address without its version', async () => {
   await show();
-  answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team/charts', name: 'team', cause: '', charts: 1, chart: 'web' };
+  answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team/charts/web', name: 'web', cause: '', charts: 1, chart: 'web', version: '1.0.0' };
   await press('Add source…');
-  await type('Address', 'oci://ghcr.io/team/charts/web');
+  await type('Address', 'oci://ghcr.io/team/charts/web:1.0.0');
   await press('Check');
   expect(said()).toContain('1 chart: web');
-  start.mockResolvedValue({ status: 'ok', value: jsonToValue({ id: 'oci:ghcr.io/team/charts' }) });
+  expect(said()).toContain('Every version, not only 1.0.0');
+  start.mockResolvedValue({ status: 'ok', value: jsonToValue({ id: 'oci:ghcr.io/team/charts/web' }) });
   await press('Add source');
-  expect(sent(start)).toEqual([{ action: 'helm.source.add', input: { address: 'oci://ghcr.io/team/charts', name: 'team' } }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.add', input: { address: 'oci://ghcr.io/team/charts/web', name: 'web' } }]);
 });
 
 it('sends the id of a source to a question only where another one has its name', async () => {

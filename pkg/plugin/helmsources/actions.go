@@ -67,17 +67,23 @@ func (a *attempts) place(word string) string {
 	return ""
 }
 
-// last takes the login that was tried last for an address, as it is shown. The older ones of that address are no use then.
+// last takes the login that was tried last for an address, as it is shown. The older ones of that address go with it: a second yes stores no older login
+// over a newer one.
 func (a *attempts) last(shown string) *attempt {
 	a.mu.Lock()
-	word, until := "", time.Time{}
-	for one, held := range a.held {
-		if held.given != auth.EmptyCredential && PublicAddress(held.tried.address) == shown && held.until.After(until) {
-			word, until = one, held.until
+	defer a.mu.Unlock()
+	var newest *attempt
+	for word, held := range a.held {
+		if held.given == auth.EmptyCredential || PublicAddress(held.tried.address) != shown {
+			continue
+		}
+		delete(a.held, word)
+		held.drop.Stop()
+		if held.until.After(time.Now()) && (newest == nil || held.until.After(newest.until)) {
+			newest = held
 		}
 	}
-	a.mu.Unlock()
-	return a.take(word)
+	return newest
 }
 
 func (a *attempts) take(word string) *attempt {
@@ -154,14 +160,6 @@ func (c *configured) settle(ctx context.Context, options certificates) {
 	}
 }
 
-// above is the registry that a chart lies in, for an address that is that of the chart, and the name of the chart.
-func (c configured) above() (_ configured, chart string) {
-	place, chart := path.Split(c.path())
-	c.entry.URL = strings.TrimSuffix("oci://"+c.host()+"/"+place, "/")
-	c.id = idOfRegistry(c.place())
-	return c, chart
-}
-
 // fromTarget is a source at an address. An address that is not said to be a registry is one of a repository.
 func fromTarget(place target, name string) configured {
 	if place.kind != registryKind {
@@ -209,8 +207,7 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 	if err != nil {
 		return nil, err
 	}
-	own := strings.TrimSpace(name) == "" // Nobody typed one.
-	if name = strings.TrimSpace(name); own {
+	if name = strings.TrimSpace(name); name == "" {
 		name = proposedName(place)
 	}
 	first := place
@@ -251,13 +248,14 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 	}
 	chart := ""
 	if came.itself {
-		if found, chart = found.above(); own {
-			name = proposedName(target{address: found.address(), host: found.host(), path: found.path()})
-		}
+		chart = path.Base(found.path())
 	}
 	out := map[string]any{
 		"chart": chart, "kind": found.kind, "address": found.shown(), "id": found.id, "name": name, "cause": came.cause, "imitates": imitated(name, found.address()),
 		"plainHttp": found.plainHTTP || strings.HasPrefix(found.entry.URL, "http://"), "exists": "", "open": came.open, "unsure": came.unsure, "at": came.at(),
+	}
+	if found.kind == registryKind {
+		out["version"] = place.as(registryKind).version
 	}
 	for _, source := range list {
 		if source.address() == found.address() {
@@ -392,12 +390,6 @@ func (m *Manager) add(ctx context.Context, text, word, name string, options cert
 		defer came.end()
 		if came.cause != "" {
 			return "", failure(ctx, came.cause)
-		}
-		if came.itself {
-			next, _ = next.above()
-			if err := free(); err != nil {
-				return "", err
-			}
 		}
 	}
 	if next.kind == registryKind {
@@ -786,7 +778,11 @@ func (m *Manager) logout(ctx context.Context, id string) error {
 		}
 	}
 	_ = m.store.change(func(held *stored) error {
-		delete(held.Checks, id)
+		if last := held.Checks[id]; last.Itself { // What it is does not go with the login.
+			held.Checks[id] = check{Address: last.Address, Itself: true}
+		} else {
+			delete(held.Checks, id)
+		}
 		delete(held.Allowed, id)
 		for _, one := range without {
 			last := held.Checks[one.id]
