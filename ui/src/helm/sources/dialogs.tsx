@@ -81,6 +81,7 @@ const Result = ({ found }: { readonly found: Found }) => {
     {found.at && <span className={styles.code}>{found.at}</span>}
     <div className={styles.group}>
       {found.open && <Chip size="small">No login needed</Chip>}
+      {found.unsure && <Chip size="small" icon="key-round">May need a login</Chip>}
       {found.plainHttp && <Chip size="small" tone="warning" icon="shield-alert">No encryption</Chip>}
       {found.imitates && <Chip size="small" tone="warning" icon="copy">{`Not the known ${found.imitates}`}</Chip>}
     </div>
@@ -116,7 +117,7 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     find(next); blame(wrong);
     if (next) keep(next);
     if (next && wantsLogin(next.cause)) { setAsked(true); if (next.cause === 'refused') blame({ text: causeWord('refused'), field: 'password' }); }
-    if (next?.cause === '') typed.forget();
+    if (next?.cause === '') { typed.forget(); setAsked(next.unsure); }
   }
   async function store() {
     if (busy || !found) return;
@@ -134,7 +135,7 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     <Stack gap={16}>
       <Field label="Address" layout="stacked" message={said(fault, 'address') ?? (exists ? { kind: 'warning', text: 'Already added' } : undefined)}>
         <TextInput width="fill" mono placeholder="https:// or oci://" value={address} onValueChange={lead} onCommit={() => { void check(); }} /></Field>
-      {(asked || user !== '') && !exists && !good && <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={place?.store ?? ''} plain={place?.storePlain ?? false} />}
+      {(asked || user !== '') && !exists && (!good || found.unsure) && <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={place?.store ?? ''} plain={place?.storePlain ?? false} />}
       {line}
       {found && <Result found={found} />}
       {found && !exists && <Field label="Name" layout="stacked" message={said(fault, 'name')}><TextInput width="fill" maxLength={63} value={draft.name} onValueChange={next => { setName(next); blame(undefined); }} /></Field>}

@@ -110,7 +110,7 @@ export function useSources(plugin: string, connection: string | undefined, { rep
     const { route, record: { reference } } = owner;
     setFetched({ of: owner });
     void runAction({ pluginID: plugin, request: { route, reference, action: 'refresh-repository', input: jsonToValue({}) } }).then(async outcome => {
-      if (outcome.status !== 'ok') { setFetched({ of: owner, fault: outcome.status === 'error' ? notFetched[outcome.code] ?? Object.values(outcome.fields ?? {})[0] ?? outcome.message : 'Refresh cancelled' }); return; }
+      if (outcome.status !== 'ok') { setFetched({ of: owner, fault: outcome.status === 'error' ? outcome.fields?.['/login'] ?? notFetched[outcome.code] ?? Object.values(outcome.fields ?? {})[0] ?? outcome.message : 'Refresh cancelled' }); return; }
       await refresh().catch(() => undefined);
       setFetched(undefined);
       setTurn(last => last + 1);

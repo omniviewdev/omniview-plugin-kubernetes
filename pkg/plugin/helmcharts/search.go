@@ -15,6 +15,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/helmsources"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
@@ -398,6 +399,9 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 func stateOf(err error) string {
 	if errors.Is(err, helm.ErrNoTags) {
 		return notListed
+	}
+	if helmsources.NeedsLogin(err) {
+		return needsLogin
 	}
 	switch resource.ErrorCode(err) {
 	case "UNAUTHORIZED":

@@ -3,9 +3,12 @@ package helmsources
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -205,7 +208,8 @@ func TestARepositoryWithALogin(t *testing.T) {
 	require.Equal(t, "repository", found["kind"])
 
 	_, err := w.try("", addAction, map[string]any{"address": server.URL, "name": "shop"})
-	require.Equal(t, "UNAUTHORIZED", resource.ErrorCode(err))
+	require.True(t, NeedsLogin(err))
+	require.Equal(t, "UNAVAILABLE", resource.ErrorCode(err), "of a refused login the host shows its own text alone")
 	require.NoFileExists(t, cli.New().RepositoryConfig, "a source that does not answer is not stored by itself")
 	require.Equal(t, "repo:shop", w.do("", addAction, map[string]any{"address": server.URL, "name": "shop", "untested": true})["id"])
 
@@ -284,6 +288,18 @@ func TestARegistryWithALogin(t *testing.T) {
 				w.quiet(w.read(filepath.Join(w.own, file)))
 			}
 			w.do(id, logoutAction, nil)
+			login, _ = w.sources()[id]["login"].(map[string]any)
+			require.Equal(t, "none", login["state"], "its helper was asked, and has none")
+			require.Equal(t, "never", w.sources()[id]["state"], "the registry was not asked again")
+			other, _ := w.do("", addAction, map[string]any{"address": ociOf(server) + "/other", "name": "other", "untested": true})["id"].(string)
+			w.do(other, testAction, nil)
+			checked = w.do(id, checkAction, map[string]any{"username": user, "password": secret})
+			w.do(id, loginAction, map[string]any{"check": checked["check"], "address": address, "store": checked["store"]})
+			login, _ = w.sources()[other]["login"].(map[string]any)
+			require.NotEqual(t, "none", login["state"], "a login is that of all sources of its registry")
+			require.Equal(t, "failing", w.sources()[other]["state"], "what its last answer was still stands")
+			w.do(other, removeAction, nil)
+			w.do(id, logoutAction, nil)
 			w.quiet(w.read(config))
 			kept, err := os.ReadDir(w.helper)
 			require.NoError(t, err)
@@ -293,6 +309,87 @@ func TestARegistryWithALogin(t *testing.T) {
 			require.Empty(t, w.sources())
 		})
 	}
+}
+
+// tokenRegistry gives a token without a login as code says, for a repository or, with "", for none.
+func tokenRegistry(t *testing.T, code func(repository string) int) string {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+		switch {
+		case r.URL.Path == "/token":
+			_, scope, _ := strings.Cut(r.URL.Query().Get("scope"), ":")
+			if one := code(strings.TrimSuffix(scope, ":pull")); one != http.StatusOK {
+				w.WriteHeader(one)
+				return
+			}
+			_, _ = w.Write([]byte(`{"token":"t"}`))
+		case r.Header.Get("Authorization") != "Bearer t":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+server.URL+`/token",service="lab"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path != "/v2/":
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return ociOf(server)
+}
+
+// Many public registries refuse a token for no chart, or for a path that is only the beginning of one, as they do for a
+// private one: ghcr.io with 403, quay.io and Azure with 401 where no path is named.
+func TestARegistryThatGivesNoTokenWithoutALogin(t *testing.T) {
+	always := func(code int) func(string) int { return func(string) int { return code } }
+	for name, c := range map[string]struct {
+		path   string
+		code   func(string) int
+		cause  string
+		unsure bool
+	}{
+		"refused for its path":            {"/team", always(http.StatusUnauthorized), "login", false},
+		"refused, private or not a chart": {"/team", always(http.StatusForbidden), "", true},
+		"refused where no path is named":  {"", always(http.StatusUnauthorized), "", true},
+		"given for its path alone":        {"/team", func(repository string) int { return map[bool]int{true: 200, false: 401}[repository == "team"] }, "", false},
+		"given for everything":            {"", always(http.StatusOK), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			found := w.do("", probeAction, map[string]any{"address": tokenRegistry(t, c.code) + c.path})
+			require.Equal(t, c.cause, found["cause"])
+			require.Equal(t, c.unsure, found["unsure"])
+		})
+	}
+}
+
+// On this machine a registry has mostly no certificate. One that has it is asked over it.
+func TestARegistryOnThisMachineWithACertificate(t *testing.T) {
+	w := newWorld(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+	}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	t.Cleanup(server.Close)
+	address := strings.Replace(server.URL, "https://", "oci://", 1)
+	found := w.do("", probeAction, map[string]any{"address": address})
+	require.Equal(t, "certificate", found["cause"], "nobody knows its certificate")
+	require.Equal(t, false, found["plainHttp"])
+	w.m.options.Client = func(*repo.Entry, *neturl.URL) (*http.Client, error) { return server.Client(), nil }
+	require.Equal(t, "", w.do("", probeAction, map[string]any{"address": address})["cause"])
+	id, _ := w.do("", addAction, map[string]any{"address": address, "name": "lab"})["id"].(string)
+	tls, _ := w.sources()[id]["tls"].(map[string]any)
+	require.Equal(t, false, tls["plainHttp"])
+	require.Equal(t, "", w.do(id, testAction, nil)["cause"])
+}
+
+func TestTheGreetingOfTLS(t *testing.T) {
+	plain := registryServer(t, false)
+	require.False(t, encrypts(t.Context(), strings.TrimPrefix(plain.URL, "http://")))
+	require.False(t, encrypts(t.Context(), "127.0.0.1:1"))
+	closed := httptest.NewUnstartedServer(http.NotFoundHandler())
+	closed.Config.ErrorLog = log.New(io.Discard, "", 0)
+	closed.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MaxVersion: tls.VersionTLS12} //nolint:gosec // The server that is asked for.
+	closed.StartTLS()
+	t.Cleanup(closed.Close)
+	require.True(t, encrypts(t.Context(), strings.TrimPrefix(closed.URL, "https://")), "it wants a certificate of the client")
 }
 
 func TestALoginIsNotSentInTheClear(t *testing.T) {

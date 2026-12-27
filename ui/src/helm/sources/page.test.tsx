@@ -127,6 +127,23 @@ it('sends a typed login to no other address', async () => {
   expect(field('Password or token').value).toBe('');
 });
 
+it('offers a login at once where a registry has public and private charts, and adds it without one too', async () => {
+  await show();
+  answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team', name: 'team', cause: '', unsure: true, store: 'Credential helper vault', storePlain: false };
+  await press('Add source…');
+  await type('Address', 'oci://ghcr.io/team');
+  await press('Check');
+  expect(said()).toContain('May need a login');
+  expect(field('User name')).toBeTruthy();
+  expect(button('Add source')).toBeTruthy();
+  await type('User name', USER);
+  await type('Password or token', SECRET);
+  answers['helm.source.probe'] = { ...answers['helm.source.probe'] as object, unsure: false, check: 'WORD' };
+  await press('Check');
+  expect(sent(call).at(-1)).toEqual({ action: 'helm.source.probe', input: { address: 'oci://ghcr.io/team', username: USER, password: SECRET } });
+  expect(said()).not.toContain('May need a login');
+});
+
 it('looks at an address before it adds it, and stores its login as a second step', async () => {
   const page = await show();
   answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team', id: 'oci:ghcr.io/team', name: 'team', cause: 'login', store: 'Credential helper vault', storePlain: false };

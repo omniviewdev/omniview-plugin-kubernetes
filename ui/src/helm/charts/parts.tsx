@@ -51,6 +51,8 @@ export function Copied({ text, label, children }: { readonly text: string; reado
 }
 
 function faultWords({ code, field, message }: Refused, source: string): { readonly title: string; readonly tone: 'warning' | 'error' } {
+  // No login was sent, so none was refused.
+  if (field === '/login') return { tone: 'warning', title: message };
   switch (code) {
     case 'CONFLICT': return { tone: 'error', title: field === '/source' ? 'Source changed' : field === '/version' || field === '/name' ? 'Package is another chart' : 'Digest does not match' };
     case 'NOT_FOUND': return { tone: 'warning', title: field === '/source' || field === '/repository' ? isHub(source) ? 'Artifact Hub removed' : 'Source removed' : field === '/name' ? 'Chart not found' : 'Version not found' };

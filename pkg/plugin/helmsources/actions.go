@@ -3,6 +3,7 @@ package helmsources
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	neturl "net/url"
 	"os"
 	"path"
@@ -133,6 +134,13 @@ func (c certificates) into(source *configured) error {
 	return nil
 }
 
+// settle looks whether a registry on this machine has a certificate after all, where the person said nothing of it.
+func (c *configured) settle(ctx context.Context, options certificates) {
+	if c.kind == registryKind && c.plainHTTP && options.plainHTTP == nil && encrypts(ctx, c.host()) {
+		c.plainHTTP = false
+	}
+}
+
 // fromTarget is a source at an address. An address that is not said to be a registry is one of a repository.
 func fromTarget(place target, name string) configured {
 	if place.kind != registryKind {
@@ -200,6 +208,7 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 		if err := options.into(&candidate); err != nil {
 			return nil, err
 		}
+		candidate.settle(ctx, options)
 		if given != auth.EmptyCredential {
 			if err := validLogin(candidate, username, password); err != nil {
 				return nil, err
@@ -220,7 +229,7 @@ func (m *Manager) probe(ctx context.Context, text, name string, options certific
 	}
 	out := map[string]any{
 		"kind": found.kind, "address": found.shown(), "id": found.id, "name": name, "cause": came.cause, "imitates": imitated(name, found.address()),
-		"plainHttp": found.plainHTTP || strings.HasPrefix(found.entry.URL, "http://"), "exists": "", "open": came.open, "at": came.at(),
+		"plainHttp": found.plainHTTP || strings.HasPrefix(found.entry.URL, "http://"), "exists": "", "open": came.open, "unsure": came.unsure, "at": came.at(),
 	}
 	for _, source := range list {
 		if source.address() == found.address() {
@@ -335,6 +344,7 @@ func (m *Manager) add(ctx context.Context, text, word, name string, options cert
 	if err := options.into(&next); err != nil {
 		return "", err
 	}
+	next.settle(ctx, options)
 	free := func() error {
 		list, _, err := m.all()
 		if err != nil {
@@ -666,8 +676,18 @@ func (m *Manager) login(ctx context.Context, id, word, address, words string) (s
 		})
 	} else {
 		err = storeLogin(ctx, source.host(), held.given.Username, held.given.Password, helper)
-		if err == nil && helper == "" { // Without this mark the login stays when the source is removed.
+		if err == nil {
 			_ = m.store.change(func(kept *stored) error {
+				for id, last := range kept.Checks { // Every source of this registry has it now.
+					if place, _ := readAddress(last.Address); last.Without && serverOf(place.host) == serverOf(source.host()) {
+						last.Without = false
+						kept.Checks[id] = last
+					}
+				}
+				if helper != "" {
+					return nil
+				}
+				// Without this mark the login stays when the source is removed.
 				if kept.Logins == nil {
 					kept.Logins = map[string]ownLogin{}
 				}
@@ -714,7 +734,28 @@ func (m *Manager) logout(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	_ = m.store.change(func(held *stored) error { delete(held.Checks, id); delete(held.Allowed, id); return nil })
+	var without []configured
+	if !source.hasLogin() { // A helper is asked once: nobody else knows that it has none now.
+		left, err := loginFor(ctx, source.host())
+		if list, _, unread := m.all(); err == nil && left == auth.EmptyCredential && unread == nil {
+			without = slices.DeleteFunc(list, func(other configured) bool {
+				return other.kind != registryKind || other.hasLogin() || serverOf(other.host()) != serverOf(source.host())
+			})
+		}
+	}
+	_ = m.store.change(func(held *stored) error {
+		delete(held.Checks, id)
+		delete(held.Allowed, id)
+		for _, one := range without {
+			last := held.Checks[one.id]
+			if last.Address != one.address() {
+				last = check{Address: one.address()}
+			}
+			last.Without = true
+			held.Checks[one.id] = last
+		}
+		return nil
+	})
 	return nil
 }
 
@@ -786,6 +827,23 @@ func (m *Manager) allow(id, address string) error {
 	return nil
 }
 
+const loginField = "/login"
+
+// NoLogin is for a source that got no login: none was refused. The host has a text of its own for every UNAUTHORIZED and
+// drops this one, so the code is another.
+func NoLogin(text string) error {
+	return &resource.ResourceOperationError{Code: "UNAVAILABLE", Message: text, Fields: map[string]string{loginField: text}}
+}
+
+// LoginNeeded is NoLogin where the source has none.
+func LoginNeeded() error { return NoLogin("Login needed") }
+
+// NeedsLogin says that an error is of a source that got no login.
+func NeedsLogin(err error) bool {
+	var refused *resource.ResourceOperationError
+	return errors.As(err, &refused) && refused.Fields[loginField] != ""
+}
+
 // failure is a cause as an error, for a caller that has no place for a cause.
 func failure(ctx context.Context, cause string) error {
 	switch cause {
@@ -794,7 +852,9 @@ func failure(ctx context.Context, cause string) error {
 			return ctx.Err()
 		}
 		return context.Canceled
-	case causeLogin, causeRefused, causeHelper:
+	case causeLogin:
+		return LoginNeeded()
+	case causeRefused, causeHelper:
 		return resource.NewError("UNAUTHORIZED", "The source refuses the login.")
 	case causeTimeout:
 		return resource.NewError("TIMEOUT", "The source did not answer in time.")

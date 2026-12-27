@@ -67,11 +67,11 @@ const yes = (field: unknown) => field === true;
 
 // ---- Search ----
 
-const states = ['ready', 'reading', 'notFetched', 'unreadable', 'tooLarge', 'notListed', 'notFound', 'denied', 'unreachable', 'paused'] as const;
+const states = ['ready', 'reading', 'notFetched', 'unreadable', 'tooLarge', 'notListed', 'notFound', 'login', 'denied', 'unreachable', 'paused'] as const;
 /** What is known of a source, or of the versions of a chart in it. `notListed`: a registry that does not say what it has. */
 export type SourceState = (typeof states)[number];
 export const stateWords: Readonly<Record<Exclude<SourceState, 'ready'>, string>> = {
-  reading: 'Reading', notFetched: 'Not fetched', unreadable: 'Index unreadable', tooLarge: 'Index too large', notListed: 'No listing', notFound: 'Not found', denied: 'Login refused', unreachable: 'Not responding', paused: 'Paused',
+  reading: 'Reading', notFetched: 'Not fetched', unreadable: 'Index unreadable', tooLarge: 'Index too large', notListed: 'No listing', notFound: 'Not found', login: 'Login needed', denied: 'Login refused', unreachable: 'Not responding', paused: 'Paused',
 };
 /** Whether a person can do something about it. That a registry lists nothing is how registries are. */
 export const isFault = (state: SourceState) => state !== 'ready' && state !== 'reading' && state !== 'notListed';

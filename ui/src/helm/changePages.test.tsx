@@ -2368,6 +2368,17 @@ describe('an upgrade and an install', () => {
       expect(said()).toContain('No plan: Registry login refused');
     });
 
+    it('says that a login is needed where none was sent', async () => {
+      serve(rejection('UNAVAILABLE', 'Login needed', { '/login': 'Login needed' }));
+      await show('helm-upgrade');
+      await pick('Registry');
+      await field('Reference', 'oci://registry.example.com/charts/checkout');
+      await field('Version', '2.10.0');
+      await press('Values');
+      expect(said()).toContain('No plan: Login needed');
+      expect(said()).not.toContain('refused');
+    });
+
     it('leads back to the chart when the version is not in the index', async () => {
       serve(rejection('NOT_FOUND', 'x', { '/version': 'northstar has no checkout 2.10.0.' }));
       await show('helm-upgrade');

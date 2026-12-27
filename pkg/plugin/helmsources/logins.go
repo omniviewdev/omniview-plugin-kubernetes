@@ -37,8 +37,9 @@ const (
 )
 
 var (
-	errHelper   = errors.New("the credential helper failed")
-	errRegistry = resource.NewError("UNAVAILABLE", "Helm's logins for registries cannot be read.")
+	errHelper    = errors.New("the credential helper failed")
+	errUntouched = errors.New("the credential helper failed and changed nothing")
+	errRegistry  = resource.NewError("UNAVAILABLE", "Helm's logins for registries cannot be read.")
 )
 
 // loginFile is what Omniview understands of a file of logins, which Helm has in the format of Docker.
@@ -255,7 +256,11 @@ func viaHelper(ctx context.Context, name string, call func(context.Context, cred
 		if ctx.Err() != nil {
 			return resource.NewError("TIMEOUT", "The credential helper did not answer in time.")
 		}
-		return resource.NewError("UNAVAILABLE", "The credential helper refused. Open your keychain and try again.")
+		refused := resource.NewError("UNAVAILABLE", "The credential helper refused. Open your keychain and try again.")
+		if errors.Is(err, errUntouched) {
+			return resource.WriteRefused(refused)
+		}
+		return refused
 	}
 	return nil
 }
@@ -320,8 +325,19 @@ func storeLogin(ctx context.Context, host, username, password, helper string) er
 		return changeLogins(ctx, func(_, auths map[string]json.RawMessage) { auths[server] = held })
 	}
 	err := viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
-		writeoutcome.Elsewhere() // A helper that fails can have done it.
-		return store.Put(ctx, server, auth.Credential{Username: username, Password: password})
+		before, err := store.Get(ctx, server)
+		if err != nil { // A locked keychain refuses this already, and nothing was written.
+			return err
+		}
+		writeoutcome.Elsewhere()
+		err = store.Put(ctx, server, auth.Credential{Username: username, Password: password})
+		if err != nil {
+			// A helper that fails can have written, or deleted what was there. It has not when it still says the same.
+			if after, unread := store.Get(ctx, server); unread == nil && after == before {
+				return errUntouched
+			}
+		}
+		return err
 	})
 	if err != nil {
 		return err
