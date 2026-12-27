@@ -28,6 +28,26 @@ func TestAChangeOfALoginReadsNoPassword(t *testing.T) {
 	require.NotContains(t, w.read(filepath.Join(w.home, "asked")), "get")
 }
 
+// The list of the helper of macOS leaves out what has not the label of Docker, and several entries can be of one host.
+func TestARefusedLogOutIsNotDone(t *testing.T) {
+	w := newWorld(t)
+	helper := func(list, get string) {
+		script := "#!/bin/sh\ncase \"$1\" in list) echo '" + list + "';; get) echo '" + get + "'; [ '" + get + "' != 'credentials not found in native keychain' ];; *) echo no; exit 1;; esac\n"
+		require.NoError(t, os.WriteFile(filepath.Join(w.home, "bin", "docker-credential-odd"), []byte(script), 0o700)) //nolint:gosec // A program of the test.
+	}
+	w.write(cli.New().RegistryConfig, `{"credsStore":"odd"}`)
+	helper("{}", `{"Username":"u","Secret":"p"}`)
+	require.Error(t, dropLogin(t.Context(), "a.example"), "it is still there")
+	helper("{}", "credentials not found in native keychain")
+	require.NoError(t, dropLogin(t.Context(), "a.example"), "there was none")
+	helper(`{"https://a.example/v1":"b","https://a.example":"a","https://b.example":"c"}`, "")
+	for range 20 {
+		all, err := listed(t.Context(), "odd", "a.example")
+		require.NoError(t, err)
+		require.Equal(t, []string{"https://a.example a", "https://a.example/v1 b"}, all)
+	}
+}
+
 // No request stands for what is written on this machine, so each of those writes says itself that it was made.
 func TestAWriteOnThisMachineTakesTheProof(t *testing.T) {
 	w := newWorld(t)
