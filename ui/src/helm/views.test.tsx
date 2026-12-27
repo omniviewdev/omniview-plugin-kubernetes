@@ -31,7 +31,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', why: undefined as string | undefined, started: 0,
+const host = vi.hoisted(() => ({ gaps: undefined as unknown, answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', why: undefined as string | undefined, started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -47,7 +47,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   // One answer for each connection, as the host keeps it.
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
   // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
-  callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); if (host.refused === request.action) return Promise.reject(new Error('refused')); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
+  callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); if (host.refused === request.action) return Promise.reject(new Error('refused')); if (host.gaps && request.action === 'helm.releases.gaps') return Promise.resolve(jsonToValue({ gaps: host.gaps } as never)); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
   useConnectionReadiness: () => ({ phase: host.connection, message: host.why, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
@@ -83,7 +83,7 @@ beforeEach(async () => {
   vi.stubGlobal('navigator', navigatorOfWindow);
   vi.stubGlobal('ClipboardItem', undefined);
   box = document.body.appendChild(document.createElement('div')); root = createRoot(box);
-  Object.assign(host, { asked: [], refreshed: [], called: [], newer: undefined, refused: '', connection: 'connected', why: undefined, started: 0 });
+  Object.assign(host, { gaps: undefined, asked: [], refreshed: [], called: [], newer: undefined, refused: '', connection: 'connected', why: undefined, started: 0 });
   tasks.length = 0; opened.length = 0;
 });
 afterEach(leave);
@@ -366,9 +366,62 @@ describe('the list', () => {
     expect(page).toContain('shop only');
     host.asked = [];
     // The binding that stood in for all of them ends here.
-    expect(pageOf(releases, { read: 'payments' })).toContain('No Helm releases');
+    expect(pageOf(releases, { read: 'payments' })).toContain('No releases in payments');
     expect(host.asked.map(namespacesIn)).toContainEqual(['payments']);
     expect(host.asked.map(namespacesIn)).not.toContain('any');
+  });
+
+  it('says of nothing found where it looked, however it came to look there', () => {
+    const only = (...allowed: string[]) => { answers(asked => asked === 'any' || asked.some(name => !allowed.includes(name)) ? { state: { phase: 'denied' } } : { state: { phase: 'ready' }, data: [] }); };
+    const look = (params: Params) => { const page = pageOf(releases, params); expect(page).not.toContain('No Helm releases'); return page; };
+    // `shop` is the namespace of the context. Nobody chose it, and the rest is refused.
+    only('shop');
+    const page = look({});
+    expect(page).toContain('No releases in shop');
+    expect(page).toContain('shop only');
+    expect(page).toContain('Partial coverage');
+    expect(page).toContain('Not known');
+    only('payments');
+    expect(look({ read: 'payments' })).toContain('No releases in payments');
+    only('shop', 'payments');
+    expect(look({ read: 'shop,payments' })).toContain('No releases in 2 namespaces');
+    // A new login brings the page back to the same question.
+    host.connection = 'connecting';
+    look({});
+    host.connection = 'connected';
+    only('shop');
+    expect(look({})).toContain('No releases in shop');
+    // The right to all of them came back, and the cluster answered anew.
+    answers(() => ({ state: { phase: 'ready' }, data: [], generation: 2 }));
+    expect(pageOf(releases, {})).toContain('No Helm releases');
+  });
+
+  it('does not say of a cluster that went quiet that it has no release', () => {
+    answers(() => ({ state: { phase: 'ready', coverage: 'unknown' }, data: [] }));
+    for (const params of [{}, { read: 'shop' }]) {
+      const page = pageOf(releases, params);
+      expect(page).not.toContain('No Helm releases');
+      expect(page).not.toContain('No releases');
+      expect(page).toContain('Not known');
+    }
+  });
+
+  it('offers to read an incomplete answer again, also where it is followed', () => {
+    answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: [] }));
+    expect(pageOf(releases, { read: 'shop' })).toContain('Incomplete answer');
+    press('Retry');
+    expect(host.refreshed.map(namespacesIn)).toEqual([['shop']]);
+  });
+
+  it.each(['error', 'disconnected'])('starts a connection that is not there at Retry (%s)', connection => {
+    answers(() => ({ state: { phase: 'idle' } }));
+    host.connection = 'connecting';
+    pageOf(releases, {});
+    host.connection = connection;
+    pageOf(releases, {});
+    const before = host.started;
+    press('Retry');
+    expect(host.started).toBe(before + 1);
   });
 
   it('says in which storages the releases of the list are, and why there is none when Helm keeps them in a database', () => {
@@ -383,12 +436,20 @@ describe('the list', () => {
     expect(page).not.toContain('No Helm releases');
   });
 
-  it('does not say that a namespace was listed when the answer had gaps', () => {
+  it('names what did not answer, and the right that is missing', async () => {
     answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: rows }));
     const page = pageOf(releases, { read: 'shop,payments' });
     expect(page).toContain('Incomplete');
     press('Partial coverage');
-    expect(said()).toContain('Not answeredpaymentsNeeds list secrets in payments');
+    expect(said()).not.toContain('Needs list');
+    host.gaps = [{ namespace: 'shop', resource: 'configmaps', refused: true }, { namespace: 'payments', resource: 'configmaps', refused: true }, { namespace: 'payments', resource: 'secrets', refused: false }];
+    leave();
+    box = document.body.appendChild(document.createElement('div')); root = createRoot(box);
+    pageOf(releases, { read: 'shop,payments' });
+    press('Partial coverage');
+    await vi.waitFor(() => { act(() => undefined); expect(said()).toContain('Needs list configmaps in shop, payments'); });
+    expect(said()).toContain('Not answeredSecrets in payments');
+    expect(said()).not.toContain('list secrets');
     answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: [] }));
     pageOf(releases, { read: 'shop,payments' });
     expect(said()).toContain('Incomplete answer');

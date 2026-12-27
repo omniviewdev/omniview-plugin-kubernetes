@@ -4,7 +4,7 @@ import { useResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, type ReactNode } from 'react';
 
 import { refusalOf, type Subject } from './operate';
-import { ALL_RELEASES_PAGE, RELEASE_TYPE } from './releases';
+import { ALL_RELEASES_PAGE, RELEASE_TYPE, type ReleaseBinding } from './releases';
 import { useReach } from './source';
 import { usePageConnection } from './useRelease';
 import styles from './views/views.module.css';
@@ -23,7 +23,11 @@ export function useCarried(context: CustomPageContextV1, aside?: { readonly labe
 
 /** The type of releases in one namespace, which is what an install is about: there is no release yet. */
 export function useTypeIn(plugin: string, connection: string | undefined, namespace: string | undefined): { readonly subject?: Subject | undefined; readonly refused?: ReturnType<typeof refusalOf> | undefined } {
-  const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: RELEASE_TYPE, scope: useMemo(() => [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace ?? ''] }], [namespace]), enabled: connection !== undefined && namespace !== undefined });
+  return useTypeOver(plugin, connection, useMemo(() => namespace === undefined ? undefined : [{ dimension: 'namespace', match: 'oneOf' as const, values: [namespace] }], [namespace]));
+}
+/** The same over the scope of a list. */
+export function useTypeOver(plugin: string, connection: string | undefined, scope: ReleaseBinding['scope'] | readonly [ReleaseBinding['scope'][0]] | undefined): { readonly subject?: Subject | undefined; readonly refused?: ReturnType<typeof refusalOf> | undefined } {
+  const { data, error } = useResolvedResourceTarget({ pluginID: plugin, route: { connection: connection ?? '' }, type: RELEASE_TYPE, scope: scope ?? [], enabled: connection !== undefined && scope !== undefined });
   return useMemo(() => {
     if (!data) return { refused: error ? refusalOf(error) : undefined };
     const { route, provider, authority, type, scope } = data.target;

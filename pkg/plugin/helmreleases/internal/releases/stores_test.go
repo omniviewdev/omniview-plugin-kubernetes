@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
@@ -140,4 +141,56 @@ func TestAViewOfBothStoragesEndsOnWhatIsStored(t *testing.T) {
 	cancel()
 	readers.Wait()
 	eventually(t, "a watch is left", func() bool { return server.Watches() == 0 })
+}
+
+// A login can hold every read for longer than a list waits for the second storage. That says nothing of that storage, and
+// one that does not answer beside a first one that does is still said.
+func TestALoginThatTakesLongHidesNoStorage(t *testing.T) {
+	for name, c := range map[string]struct {
+		login  time.Duration
+		silent bool
+	}{
+		"a long login": {20 * time.Second, false}, "a login a little shorter than the look": {lookFor - 500*time.Millisecond, false},
+		"ConfigMaps that do not answer": {time.Hour, true},
+	} {
+		silent := c.silent
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := kubetest.Unserved(t)
+				server.Put(helmtest.Release("team", "app", 1, "deployed", nil))
+				const answers = 50 * time.Millisecond // of the API server, once there is a login
+				signedIn := make(chan struct{})
+				config := kubetest.Local(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if !silent || strings.Contains(r.URL.Path, "configmaps") {
+						select {
+						case <-signedIn:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					if time.Sleep(answers); strings.Contains(r.URL.Path, "configmaps") {
+						time.Sleep(time.Second)
+					}
+					server.ServeHTTP(w, r)
+				}))
+				from, err := helmtest.Connect(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.AfterFunc(c.login, func() { close(signedIn) })
+				begun := time.Now()
+				view, err := Open(from, false).Follow(t.Context(), []Scope{{Namespace: "team"}}, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer view.Close()
+				if missed := view.Missed(); (missed != "") != silent {
+					t.Errorf("said of the ConfigMaps: %q", missed)
+				}
+				if waited := time.Since(begun); silent && waited > lookFor+answers {
+					t.Errorf("the first rows waited %s", waited)
+				}
+			})
+		})
+	}
 }
