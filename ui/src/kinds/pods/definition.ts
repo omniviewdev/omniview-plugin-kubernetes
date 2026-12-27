@@ -115,12 +115,6 @@ const filters = resourceFilters(
   {
     primary: 'state',
     pinned: ['state', 'node'],
-    legacy: {
-      running: { field: 'state', value: 'running' },
-      pending: { field: 'state', value: 'pending' },
-      failed: { field: 'state', value: 'failed' },
-      completed: { field: 'state', value: 'completed' },
-    },
   },
 );
 

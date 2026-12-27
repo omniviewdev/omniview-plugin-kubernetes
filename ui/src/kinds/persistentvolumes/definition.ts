@@ -58,14 +58,6 @@ const filters = resourceFilters(
       read: ({ storageClass }) => storageClass,
     },
   ],
-  {
-    legacy: {
-      available: { field: 'state', value: 'available' },
-      bound: { field: 'state', value: 'bound' },
-      released: { field: 'state', value: 'released' },
-      failed: { field: 'state', value: 'failed' },
-    },
-  },
 );
 
 export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {

@@ -99,17 +99,6 @@ func ID(kind Kind, locator, contextName string) string {
 	return slug(contextName) + "-" + hex.EncodeToString(sum[:hashBytes])
 }
 
-// FromLegacyID returns the ID that a connection has today, given the ID it had
-// before IDs were derived and the source it was found in. Before, the ID of a
-// connection was its context name, so this is ID(kind, locator, legacyID).
-//
-// State that was stored under a legacy ID (saved routes, per-connection
-// settings) is moved to the new one by calling this, so that a migration has one
-// documented entry point and never re-derives the format.
-func FromLegacyID(legacyID string, kind Kind, locator string) string {
-	return ID(kind, locator, legacyID)
-}
-
 // ContextFromData returns the exact kubeconfig context name that the public data
 // of a connection carries under DataKeyContext. A name that is missing, not a
 // string or empty is ErrNoContext: an empty name would make client-go use the

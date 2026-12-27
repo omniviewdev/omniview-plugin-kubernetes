@@ -104,12 +104,6 @@ func TestFileLocatorFoldsCaseOnlyOnWindows(t *testing.T) {
 		ID(KindFile, FileLocator("/users/alice/.kube/config", "linux"), "prod"))
 }
 
-func TestFromLegacyIDIsTheIDOfTheContextNameInTheSource(t *testing.T) {
-	// Before this scheme the ID of a connection was its context name.
-	assert.Equal(t, "prod-ea252c86a6", FromLegacyID("prod", KindFile, "/home/alice/.kube/config"))
-	assert.Equal(t, ID(KindFile, "/x", "kind-dev"), FromLegacyID("kind-dev", KindFile, "/x"))
-}
-
 func TestSlug(t *testing.T) {
 	for _, tt := range []struct{ name, in, want string }{
 		{"already a slug", "prod", "prod"},

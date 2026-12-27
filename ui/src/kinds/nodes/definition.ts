@@ -61,13 +61,6 @@ const filters = resourceFilters(
     },
     problemFilter<NodeRow>(nodeRule, ['/spec/unschedulable', '/status/conditions/*/type', '/status/conditions/*/status']),
   ],
-  {
-    legacy: {
-      ready: { field: 'state', value: 'ready' },
-      notready: { field: 'state', value: 'notready' },
-      cordoned: { field: 'state', value: 'cordoned' },
-    },
-  },
 );
 
 /** The kubelet version as the mock says it: three numbers (`v1.31.4`), with the whole version in the tip when it says more (`v1.31.4-eks-aeac579`). */
