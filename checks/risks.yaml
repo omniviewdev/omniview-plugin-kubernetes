@@ -67,7 +67,7 @@ checks:
   - id: kubernetes/definition.old-version-stored
     version: 1.0.0
     title: An old version of a kind is still stored
-    description: The CustomResourceDefinition lists a version as stored that it no longer writes. The API server refuses an update of the definition that drops such a version, which stops an upgrade of what it belongs to. The version leaves the list by hand, once every object was written anew.
+    description: The CustomResourceDefinition lists a version as stored that it no longer writes. The API server refuses an update of the definition that drops such a version, which stops an upgrade of what it belongs to. The version leaves the list once every object was written anew and somebody, or the controller it belongs to, takes it out.
     category: reliability
     class: definitions.old-version-stored
     severity: info
