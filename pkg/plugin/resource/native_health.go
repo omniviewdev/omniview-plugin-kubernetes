@@ -70,7 +70,8 @@ func podHealth(health *resourcev2.ResourceHealth, status map[string]any) {
 	case "Failed":
 		health.Status = resourcev2.HealthUnhealthy
 	case "Running":
-		if condition(status, "Ready")["status"] == "False" {
+		// Anything but True: Unknown is a kubelet that has stopped answering.
+		if ready := condition(status, "Ready"); ready != nil && ready["status"] != "True" {
 			degrade(health)
 		}
 	case "Pending":
@@ -99,7 +100,7 @@ func nodeHealth(health *resourcev2.ResourceHealth, conditions []any) {
 	}
 }
 
-// replicaHealth says the counts of a workload, and tells one whose update is held on purpose healthy while its replicas are all there.
+// replicaHealth says the counts of a workload, and tells one whose update is held on purpose healthy once all its replicas are there and all that are not held are updated.
 func replicaHealth(health *resourcev2.ResourceHealth, resourceName string, object map[string]any) {
 	spec, _ := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
@@ -115,7 +116,10 @@ func replicaHealth(health *resourcev2.ResourceHealth, resourceName string, objec
 	// "Progressing" is all replicas there and not all of the new revision: what a partition or OnDelete holds so until a person moves it.
 	strategy, _ := spec["updateStrategy"].(map[string]any)
 	rolling, _ := strategy["rollingUpdate"].(map[string]any)
-	if health.Reason == "Progressing" && resourceName != "deployments" && (strategy["type"] == "OnDelete" || number(rolling, "partition", 0) > 0) {
+	// A partition holds the replicas below it: those above it are to be updated, and while they are not the rollout is under way.
+	partition := number(rolling, "partition", 0)
+	held := strategy["type"] == "OnDelete" || partition > 0 && number(status, "updatedReplicas", 0) >= desired-partition
+	if health.Reason == "Progressing" && resourceName != "deployments" && held {
 		health.Status = resourcev2.HealthHealthy
 	}
 }

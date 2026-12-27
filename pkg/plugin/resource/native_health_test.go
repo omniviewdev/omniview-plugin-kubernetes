@@ -61,6 +61,7 @@ func TestNativeHealthAnswersWithTheListsWord(t *testing.T) {
 		{"a StatefulSet with some there", "apps", "statefulsets", workload(`"replicas":3`, counts("1", "3")), degraded, "Partially ready"},
 		{"a StatefulSet with none there", "apps", "statefulsets", workload(`"replicas":3`, counts("0", "3")), unhealthy, "Unavailable"},
 		{"a StatefulSet held at a partition", "apps", "statefulsets", workload(`"replicas":3,"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"partition":2}}`, counts("3", "1")), healthy, "Progressing"},
+		{"a StatefulSet still updating above its partition", "apps", "statefulsets", workload(`"replicas":3,"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"partition":1}}`, counts("3", "1")), degraded, "Progressing"},
 		{"a StatefulSet that updates on delete", "apps", "statefulsets", workload(`"replicas":3,"updateStrategy":{"type":"OnDelete"}`, counts("3", "1")), healthy, "Progressing"},
 		{"a StatefulSet held at a partition with one missing", "apps", "statefulsets", workload(`"replicas":3,"updateStrategy":{"rollingUpdate":{"partition":2}}`, counts("1", "1")), degraded, "Partially ready"},
 		{"a DaemonSet that updates on delete", "apps", "daemonsets", `{"spec":{"updateStrategy":{"type":"OnDelete"}},"status":{"desiredNumberScheduled":3,"numberReady":3,"numberAvailable":3,"updatedNumberScheduled":1}}`, healthy, "Progressing"},
@@ -78,6 +79,7 @@ func TestNativeHealthAnswersWithTheListsWord(t *testing.T) {
 		{"a container being made", "", "pods", pod("", waiting("Pending", "ContainerCreating")), degraded, "ContainerCreating"},
 		{"restarted often, running", "", "pods", pod("", `"phase":"Running","containerStatuses":[{"name":"app","ready":true,"restartCount":10,"state":{"running":{}}}]`), healthy, "Running"},
 		{"running and not ready", "", "pods", pod("", `"phase":"Running","conditions":[`+condition("Ready", "False")+`],"containerStatuses":[{"name":"app","ready":false,"state":{"running":{}}}]`), degraded, "Running"},
+		{"running and of unknown readiness", "", "pods", pod("", `"phase":"Running","conditions":[`+condition("Ready", "Unknown")+`],"containerStatuses":[{"name":"app","ready":true,"state":{"running":{}}}]`), degraded, "Running"},
 		// A failed Pod is unhealthy whatever its word says.
 		{"a failed Pod whose containers were terminated", "", "pods", pod("", `"phase":"Failed","containerStatuses":[{"name":"app","state":{"terminated":{"reason":"Terminated","exitCode":0}}}]`), unhealthy, "Terminated"},
 		{"a failed Pod whose container completed", "", "pods", pod("", `"phase":"Failed","containerStatuses":[{"name":"app","state":{"terminated":{"reason":"Completed","exitCode":0}}}]`), unhealthy, "Completed"},
