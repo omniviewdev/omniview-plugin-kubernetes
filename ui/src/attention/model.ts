@@ -1,7 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionFindingsV1, ConnectionFindingV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
 
-import { CLUSTER_WIDE, nounOf, typeWords, wholeWords } from './words';
+import { CLUSTER_WIDE, countedNoun, nounOf, typeWords, wholeWords } from './words';
 
 // What needs attention, on the cluster Overview and on a Namespace's page: what the plugin's checks found, as the host answers it (`ctx.findings.connection`). No page judges an object of its own here. A pure function of the answer
 // and of what the page itself could not read, so every state is a value to look at. An empty list says that nothing needs attention only where the host says that all was checked.
@@ -19,9 +19,6 @@ export type AttentionRow = {
   readonly detail?: Words | undefined;
   /** A row with none is not a link. */
   readonly to?: LinkTarget | undefined;
-  /** How many objects the row stands for, when more than one. */
-  readonly members?: number | undefined;
-  readonly tip?: string | undefined;
 };
 
 export type Attention = {
@@ -29,7 +26,7 @@ export type Attention = {
   readonly found: readonly AttentionRow[];
   /** What stands beside it and stays in sight: what was not checked, what could not be read, or that nothing needs attention. */
   readonly said: readonly AttentionRow[];
-  /** How many findings there are, when all was checked. Nothing when none is (no zero is made up) and nothing while the figure is only a floor. */
+  /** How many rows of what was found there are, when all was checked: what a person counts on the card. Nothing when none is (no zero is made up), and nothing while there may be more than the rows say. */
   readonly count: number | undefined;
   /** Asks again every read of the page that failed and can be asked again. */
   readonly retry: (() => void) | undefined;
@@ -71,10 +68,9 @@ function foundRow({ id, severity, title, sentence, name, target, members, stale 
     id: `finding:${id}`,
     mark: severity === 'warning' ? 'attention' : 'error',
     title: title === '' ? sentence : title,
-    detail: { text: [name, namespace, stale ? 'not confirmed' : undefined].filter(Boolean).join(' \u00b7 ') },
+    // A row that stands for several says how many, and of what.
+    detail: { text: [name, namespace, members > 1 ? `${grouped(members)} ${countedNoun(target?.reference.address.type)}` : undefined, stale ? 'not confirmed' : undefined].filter(Boolean).join(' \u00b7 ') },
     to: target === undefined ? undefined : linkTo(target),
-    members: members > 1 ? members : undefined,
-    tip: sentence,
   };
 }
 
@@ -113,7 +109,6 @@ export function attentionOf({ supported, findings, cluster }: AttentionRead, { n
   const rows = [...listed, ...wide].map((finding) => foundRow(finding, namespaces));
   // Errors first; the sort is stable, so the host's order holds beside it.
   const found = wide.length === 0 ? rows : rows.sort((a, b) => Number(b.mark === 'error') - Number(a.mark === 'error'));
-  const total = (findings.state === 'ready' ? findings.total : 0) + membersOf(wide);
   const more = findings.state === 'ready' ? findings.total - membersOf(listed) : 0;
   const said: AttentionRow[] = [];
   if (reads.some((answer) => answer.state === 'unavailable')) {
@@ -143,10 +138,11 @@ export function attentionOf({ supported, findings, cluster }: AttentionRead, { n
     said.push({ id: 'clear', mark: 'healthy', title: 'Nothing needs attention', detail: { text: 'Everything checked' } });
   }
 
+  const whole = more <= 0 && reads.every(counted) && unreadable.every(({ denied }) => denied) && !said.some(({ id }) => id === 'cluster-more');
+  const count = whole && found.length > 0 ? found.length : undefined;
   if (more > 0) {
     found.push({ id: 'more', mark: 'attention', title: `${grouped(more)} more ${more === 1 ? 'finding' : 'findings'}` });
   }
 
-  const whole = reads.every(counted) && unreadable.every(({ denied }) => denied) && !said.some(({ id }) => id === 'cluster-more');
-  return { found, said, count: total > 0 && whole ? total : undefined, retry };
+  return { found, said, count, retry };
 }

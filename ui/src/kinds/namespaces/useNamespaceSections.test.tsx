@@ -30,9 +30,8 @@ describe('Needs attention on a Namespace page', () => {
     const { result } = mount(host.host);
 
     expect(host.asked).toEqual([{ connection: SHOP.route.connection, scope: { dimension: 'namespace', values: [NAME] } }]);
-    expect(lines(attention(result.current.sections))).toEqual([['A container keeps stopping', 'api']]);
-    expect(attention(result.current.sections)?.rows[0]?.meta).toEqual({ kind: 'text', text: '3' });
-    expect(attention(result.current.sections)?.count).toBe(3);
+    expect(lines(attention(result.current.sections))).toEqual([['A container keeps stopping', 'api \u00b7 3 Pods']]);
+    expect(attention(result.current.sections)?.count).toBe(1);
   });
 
   it('says that checks are off, and never that nothing is wrong', () => {

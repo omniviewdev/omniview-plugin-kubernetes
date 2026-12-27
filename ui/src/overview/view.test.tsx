@@ -13,7 +13,7 @@ import { overviewView } from './view';
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
 
 const FOUND: readonly AttentionRow[] = [
-  { id: 'finding:api-1', mark: 'error', title: 'A container keeps stopping', detail: { text: 'api-1 · shop' }, to: { page: 'pods' }, members: 3, tip: 'Container app keeps stopping.' },
+  { id: 'finding:api-1', mark: 'error', title: 'A container keeps stopping', detail: { text: 'api-1 · shop' }, to: { page: 'pods' } },
   { id: 'finding:api', mark: 'attention', title: 'A rollout does not end', detail: { text: 'api · shop' }, to: { page: 'deployment', params: { namespace: 'shop', name: 'api' } } },
 ];
 const SAID: readonly AttentionRow[] = [
@@ -135,12 +135,11 @@ describe('Needs attention', () => {
     expect(listOf(overviewView(model({ attention: needs({ count: undefined }) }))).count).toBeUndefined();
   });
 
-  it('has a row for what was found and then for what stands beside it, keyed by each, the objects of a row that stands for several as its value', () => {
+  it('has a row for what was found and then for what stands beside it, keyed by each, and no tip that says a row again', () => {
     const { rows } = listOf(overviewView(model()));
 
     expect(rows.map((row) => row.id)).toEqual(ATTENTION.map((row) => row.id));
-    expect(rows[0]).toMatchObject({ meta: { kind: 'text', text: '3' }, tip: 'Container app keeps stopping.' });
-    expect(rows[1]?.meta).toBeUndefined();
+    expect(rows.slice(0, 3).filter((row) => row.tip !== undefined || row.meta !== undefined)).toEqual([]);
   });
 
   const rowsOf = (count: number): AttentionRow[] => Array.from({ length: count }, (_, at) => ({ ...(FOUND[0] as AttentionRow), id: `row-${String(at)}` }));
@@ -160,7 +159,8 @@ describe('Needs attention', () => {
     const toggle = vi.fn();
     const few = attentionOf(rowsOf(6), { all: false, toggle });
     expect(few.rows.map((row) => row.id)).toEqual(['row-0', 'row-1', 'row-2', 'row-3']);
-    expect(few.action).toMatchObject({ label: 'Show all 6' });
+    // No number beside the heading's: the two would be compared.
+    expect(few.action).toMatchObject({ label: 'Show all' });
     few.action?.onSelect();
     expect(toggle).toHaveBeenCalledTimes(1);
 
@@ -174,7 +174,7 @@ describe('Needs attention', () => {
     const toggle = vi.fn();
     const forty = attentionOf(rowsOf(40), { all: false, toggle }, SAID);
     expect(forty.rows.map((row) => row.id)).toEqual(['row-0', 'row-1', 'jobs:unreadable', 'api-groups']);
-    expect(forty.action).toMatchObject({ label: 'Show all 42' });
+    expect(forty.action).toMatchObject({ label: 'Show all' });
 
     // With more of them than places, one place is left for what was found.
     const gaps = ['a', 'b', 'c', 'd', 'e'].map((id): AttentionRow => ({ id, mark: 'unchecked', title: id }));

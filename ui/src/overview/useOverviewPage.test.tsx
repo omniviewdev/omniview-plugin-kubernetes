@@ -433,13 +433,13 @@ describe('what the page says of a cluster', () => {
     facts();
     answer(TROUBLE);
 
-    expect(workloads(result.current)?.rows.map((row) => [row.id, row.status.label, row.status.role, say(row.failing.kind === 'missing' ? undefined : row.failing.text)])).toEqual([
-      ['pods', 'Needs attention', 'error', '2'],
-      ['deployments', 'Needs attention', 'attention', '1'],
-      ['statefulsets', 'Healthy', 'healthy', 'None failing'],
-      ['daemonsets', 'Healthy', 'healthy', 'None failing'],
-      ['jobs', 'Needs attention', 'error', '1'],
-      ['cronjobs', 'Healthy', 'healthy', 'None failing'],
+    expect(workloads(result.current)?.rows.map((row) => [row.id, row.status?.label, row.status?.role, say(row.failing.kind === 'missing' ? undefined : row.failing.text)])).toEqual([
+      ['pods', 'Needs attention', undefined, '2'],
+      ['deployments', 'Needs attention', undefined, '1'],
+      ['statefulsets', undefined, undefined, 'None failing'],
+      ['daemonsets', undefined, undefined, 'None failing'],
+      ['jobs', 'Needs attention', undefined, '1'],
+      ['cronjobs', undefined, undefined, 'None failing'],
     ]);
     expect(workloads(result.current)?.rows.map((row) => (row.total.kind === 'text' ? row.total.text : '-'))).toEqual(['4', '2', '0', '0', '1', '0']);
   });
@@ -468,7 +468,7 @@ describe('what the page says of a cluster', () => {
     });
 
     const row = (id: string) => workloads(result.current)?.rows.find((candidate) => candidate.id === id);
-    expect(row('pods')).toMatchObject({ status: { role: 'error', label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
+    expect(row('pods')).toMatchObject({ status: { label: 'Needs attention' }, total: { text: '4+' }, failing: { kind: 'link', text: '2+' } });
     expect(row('statefulsets')).toMatchObject({ status: { role: 'progress', label: 'Loading' }, total: { text: '1+' }, failing: { kind: 'text', text: 'Not checked' } });
   });
 
@@ -1065,7 +1065,7 @@ describe('a cluster that stops answering under the open page', () => {
     const first = mount();
     facts();
     answer(TROUBLE);
-    const rows = () => [clusterRow(result.current, 'nodes'), clusterRow(result.current, 'namespaces'), ...(workloads(result.current)?.rows ?? []).map((row) => `${row.id} ${row.status.label} ${say(row.total as never)}`)];
+    const rows = () => [clusterRow(result.current, 'nodes'), clusterRow(result.current, 'namespaces'), ...(workloads(result.current)?.rows ?? []).map((row) => `${row.id} ${row.status?.label} ${say(row.total as never)}`)];
     let result = first.result;
     const before = rows();
     stops();
@@ -1131,10 +1131,11 @@ describe('Needs attention is what the checks found', () => {
   it('lists three Pods of one Deployment as one row that says 3, linked to one of them', () => {
     const { result } = open(host(() => checked({ findings: [finding('api', { members: 3 })] })).host, TROUBLE);
 
-    expect(lines(result.current)).toEqual([['A container keeps stopping', 'api · shop']]);
-    expect(attention(result.current)?.rows[0]?.meta).toEqual({ kind: 'text', text: '3' });
+    expect(lines(result.current)).toEqual([['A container keeps stopping', 'api · shop · 3 Pods']]);
+    expect(attention(result.current)?.rows[0]).not.toHaveProperty('meta');
+    expect(attention(result.current)?.rows[0]).not.toHaveProperty('tip');
     expect(attention(result.current)?.rows[0]?.to).toMatchObject({ resource: { plugin: 'kubernetes', connection: 'kind-a', reference: { address: { type: 'k8s:/pods', id: 'api' } } } });
-    expect(attention(result.current)?.count).toBe(3);
+    expect(attention(result.current)?.count).toBe(1);
   });
 
   it('asks for the namespaces chosen, and for the whole connection for what is in none: a Node that is down is not lost to a choice of namespaces', () => {

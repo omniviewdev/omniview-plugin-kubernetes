@@ -23,20 +23,18 @@ const LEADS: Readonly<Record<Mark, StatusCell>> = {
 };
 
 /** A fact that is not current says so: the age of its last read is the row's trailing value, kept current by the host's one age clock, and the instant is in the row's tip. */
-function listRow({ id, mark, title, detail, to, members, tip }: AttentionRow): DetailListRow {
+function listRow({ id, mark, title, detail, to }: AttentionRow): DetailListRow {
   const stale = detail?.stale;
   const read = stale?.at;
-  const said = stale === undefined ? tip : read === undefined ? 'Not current: last read at an unknown time' : `Not current: last read ${utcStamp(read) ?? ''}`;
-  const meta: Cell | undefined = stale !== undefined
-    ? (read === undefined ? none('Read at an unknown time') : { kind: 'age', at: read })
-    : members === undefined ? undefined : { kind: 'text', text: members.toLocaleString('en-US') };
+  const said = stale === undefined ? undefined : read === undefined ? 'Not current: last read at an unknown time' : `Not current: last read ${utcStamp(read) ?? ''}`;
+  const meta: Cell | undefined = stale === undefined ? undefined : read === undefined ? none('Read at an unknown time') : { kind: 'age', at: read };
   return {
     id,
     lead: LEADS[mark],
     title: { kind: 'text', text: title },
     detail: detail === undefined || detail.text === '' ? BLANK : detail.text,
     ...(meta === undefined ? {} : { meta }),
-    ...(said === undefined || said === '' ? {} : { tip: said }),
+    ...(said === undefined ? {} : { tip: said }),
     ...(to === undefined ? {} : { to }),
   };
 }
@@ -52,7 +50,7 @@ export function attentionSection({ found, said, count, retry }: Attention, { all
   const rows = (all ? [...found, ...said] : [...found.slice(0, PLACES - kept.length), ...kept]).map(listRow);
   // One action fits the heading. A read that failed is asked again by the page's Refresh too.
   const action = more
-    ? { label: all ? 'Show fewer' : `Show all ${total.toLocaleString('en-US')}`, onSelect: toggle }
+    ? { label: all ? 'Show fewer' : 'Show all', onSelect: toggle }
     : retry === undefined ? undefined : { label: 'Retry', icon: 'refresh' as const, onSelect: retry };
   const blank = Array.from({ length: Math.max(0, PLACES - rows.length) }, (_, at): DetailListRow => ({ id: `blank-${String(at)}`, title: { kind: 'text', text: BLANK }, detail: BLANK }));
   return {

@@ -27,10 +27,20 @@ function figureCell(figure: Figure): Cell {
   }
 }
 
+/** A state with its mark, the word alone where the row has none, and the dash for a kind of which there is nothing. */
+function statusCellOf(status: WorkloadRow['status']): Cell {
+  if (status === undefined) {
+    return none('None');
+  }
+
+  const { role, label } = status;
+  return role === undefined ? { kind: 'text', text: label } : { kind: 'status', label, role };
+}
+
 // The widths are the mock's worksheet (7.2 px a character plus the cell's padding): the longest status here is `Needs attention` with its glyph, the longest figure `None failing`.
 const COLUMNS: ReadonlyArray<DetailTableColumn<WorkloadRow>> = [
   { id: 'kind', header: 'Kind', cell: (row) => ({ kind: 'ref', text: row.label, to: row.to }) },
-  { id: 'status', header: 'Status', width: 157, cell: (row) => ({ kind: 'status', label: row.status.label, role: row.status.role }) },
+  { id: 'status', header: 'Status', width: 157, cell: ({ status }) => statusCellOf(status) },
   { id: 'total', header: 'Total', width: 96, align: 'end', cell: (row) => figureCell(row.total) },
   { id: 'failing', header: 'Failing', width: 120, align: 'end', cell: (row) => figureCell(row.failing) },
 ];

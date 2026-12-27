@@ -71,5 +71,8 @@ const NOUNS = new Map([
 
 export const nounOf = (type: string): string => NOUNS.get(type) ?? type.slice(type.lastIndexOf('/') + 1);
 
+/** The word after a count of objects of a type; `objects` for one that is not here, or not known. */
+export const countedNoun = (type: string | undefined): string => (type === undefined ? undefined : NOUNS.get(type)) ?? 'objects';
+
 /** The types whose objects are in no namespace, which a choice of namespaces does not narrow. */
 export const CLUSTER_WIDE: ReadonlySet<string> = new Set(['k8s:/nodes', 'k8s:/namespaces', 'k8s:apiregistration.k8s.io/apiservices', 'k8s:rbac.authorization.k8s.io/clusterrolebindings', 'k8s:cert-manager.io/clusterissuers']);

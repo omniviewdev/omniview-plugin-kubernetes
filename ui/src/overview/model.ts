@@ -25,7 +25,11 @@ export type WorkloadRow = {
   readonly id: string;
   readonly label: string;
   readonly to: LinkTarget;
-  readonly status: { readonly role: StatusRole; readonly label: string };
+  /**
+   * Nothing for a kind of which there is no object: none of it is not healthy. Objects that fail are said with no mark of how badly: that is the checks' to say (Needs attention), and a mark made here from the lists' state words could say
+   * another thing of the same object.
+   */
+  readonly status: { readonly role?: StatusRole; readonly label: string } | undefined;
   readonly total: Figure;
   readonly failing: Figure;
 };
@@ -209,21 +213,25 @@ function failingFigure(observation: Observation): Figure {
   return loaded > 0 || complete ? { kind: 'text', text: 'Not checked' } : unknownFigure(observation);
 }
 
-/** What is known first: what fails, then what could not be read, then what is on its way, then that nothing is wrong. */
-function statusOf({ failing, problem, complete, unread }: Observation): WorkloadRow['status'] {
+/** What is known first: what fails, then what could not be read, then what is on its way, then that nothing is wrong with what there is. */
+function statusOf({ failing, problem, complete, unread, loaded }: Observation): WorkloadRow['status'] {
   if (unread === true) {
     return { role: 'attention', label: NOT_READ_YET };
   }
 
   if (failing.length > 0) {
-    return { role: failing.some((item) => item.role === 'error') ? 'error' : 'attention', label: 'Needs attention' };
+    return { label: 'Needs attention' };
   }
 
   if (problem !== undefined) {
     return { role: 'error', label: problem.denied ? 'Access denied' : 'Read failed' };
   }
 
-  return complete ? { role: 'healthy', label: 'Healthy' } : { role: 'progress', label: 'Loading' };
+  if (!complete) {
+    return { role: 'progress', label: 'Loading' };
+  }
+
+  return loaded === 0 ? undefined : { role: 'healthy', label: 'Healthy' };
 }
 
 function workloadsOf(table: readonly Observation[]): Workloads | undefined {

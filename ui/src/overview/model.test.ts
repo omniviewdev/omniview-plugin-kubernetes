@@ -238,12 +238,16 @@ describe('Workloads: a row for each kind the cluster serves, as the mock\'s tabl
       expect(rowOf({})?.status).toEqual({ role: 'healthy', label: 'Healthy' });
     });
 
-    it('is Needs attention in the role of the worst of what fails: an error when one is, else attention', () => {
+    it('is nothing for a kind of which there is no object: none of it is not healthy', () => {
+      expect(rowOf({ cronJobs: observation(cronJobDefinition, { loaded: 0 }) }, 'cronjobs')?.status).toBeUndefined();
+    });
+
+    it('is Needs attention with no mark of how badly: the severity of a fault is the checks\' to say, and a mark from the lists\' words could differ from it', () => {
       const both = observation(podDefinition, { failing: [failingOf('Not ready', 'attention'), failingOf('Error', 'error')] });
       const some = observation(podDefinition, { failing: [failingOf('Not ready', 'attention')] });
 
-      expect(rowOf({ pods: both })?.status).toEqual({ role: 'error', label: 'Needs attention' });
-      expect(rowOf({ pods: some })?.status).toEqual({ role: 'attention', label: 'Needs attention' });
+      expect(rowOf({ pods: both })?.status).toEqual({ label: 'Needs attention' });
+      expect(rowOf({ pods: some })?.status).toEqual({ label: 'Needs attention' });
     });
 
     it('is Access denied for a kind the user may not list, and Read failed for one whose read failed: both errors', () => {

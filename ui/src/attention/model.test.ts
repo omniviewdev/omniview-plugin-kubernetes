@@ -58,10 +58,23 @@ describe('what the host says was not checked', () => {
 });
 
 describe('the count, and nothing wrong', () => {
-  it('counts the findings the host counts, and says how many rows are not listed', () => {
+  it('counts the rows a person sees, not the objects they stand for: a row of several says how many of what in its second line', () => {
+    const read = attentionOf(of({ findings: checked({ findings: [finding('api', { members: 3 }), finding('web')] }) }), { namespaces: true });
+
+    expect(read.count).toBe(2);
+    expect(read.found.map((row) => row.detail?.text)).toEqual(['api \u00b7 shop \u00b7 3 Pods', 'web \u00b7 shop']);
+  });
+
+  it('counts the objects of a type it has no word for as objects', () => {
+    const widgets = finding('api', { members: 2, target: { pluginID: 'kubernetes', route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'a1', type: 'k8s:example.com/widgets', scope: [], id: 'api' } } } });
+
+    expect(attentionOf(of({ findings: checked({ findings: [widgets] }) })).found[0]?.detail?.text).toBe('api \u00b7 2 objects');
+  });
+
+  it('says how many findings are not listed, and has no count: the rows are not all there are', () => {
     const read = attentionOf(of({ findings: checked({ findings: [finding('a', { members: 3 })], total: 205 }) }));
 
-    expect(read.count).toBe(205);
+    expect(read.count).toBeUndefined();
     expect(read.found.map((row) => row.title)).toEqual(['A container keeps stopping', '202 more findings']);
   });
 
@@ -90,6 +103,7 @@ describe('the count, and nothing wrong', () => {
   it('counts what is in no namespace beside the namespaces chosen, and says it is not all of it when the whole connection has more rows than are listed', () => {
     const whole = attentionOf(of({ cluster: checked({ findings: [onNode('n1'), finding('other')] }) }));
     expect(whole.count).toBe(1);
+    expect(whole.found).toHaveLength(1);
     expect(lines(whole)).toEqual([['A Node is not ready', 'n1']]);
 
     const cut = attentionOf(of({ cluster: checked({ findings: [onNode('n1')], total: 300 }) }));
