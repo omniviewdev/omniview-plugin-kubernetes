@@ -36,6 +36,8 @@ export type KindUsedBy = {
   readonly of?: (record: HostRecord) => UsedByOf | undefined;
   /** The card has a row for each kind that names the object (`./byKind.ts`) and is not the list of its users: for what certificates are kept in. */
   readonly byKind?: (record: HostRecord) => boolean;
+  /** Where the card of a row for each kind stands in its column, when it is not last: before a card of the page that comes later than it, which would push it down. */
+  readonly priority?: number;
 };
 
 /** The card for one object, as the hook reads it. */
@@ -49,6 +51,7 @@ export type UsedByPlan = {
   readonly qualified: boolean;
   /** A row for each kind that names it. */
   readonly byKind?: true | undefined;
+  readonly priority?: number | undefined;
 };
 
 /**
@@ -62,7 +65,7 @@ export function usedByPlan(spec: true | KindUsedBy | undefined, record: HostReco
   const given: KindUsedBy = spec === true ? {} : spec;
   const { of } = given;
   const reference = record.record.reference;
-  const byKind = given.byKind?.(record) === true ? ({ byKind: true } as const) : {};
+  const byKind = given.byKind?.(record) === true ? { byKind: true as const, priority: given.priority } : {};
   if (of === undefined) {
     const namespace = own.namespace ?? '';
     return { scope: namespace === '' ? 'this cluster' : namespace, subject: `this ${own.kind}`, reference, qualified: namespace === '', ...byKind };

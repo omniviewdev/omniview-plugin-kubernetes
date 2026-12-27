@@ -1,9 +1,8 @@
 import type { Cell, LinkTarget } from '@omniviewdev/kit';
-import type { DetailKvSection } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailKvSection, DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 import type { GraphCoverage, GraphPageInfo } from '@omniviewdev/runtime/ui/v2';
 
 import { kindNameOf } from '../history/kindNames';
-import type { Recording } from '../history/useRecording';
 import { PROVIDER } from '../kinds/definition';
 import type { ObjectRef } from '../kinds/detail/overview';
 
@@ -11,7 +10,7 @@ import { GATEWAY_TYPE, INGRESS_TYPE, POD_TYPE, type User } from './usedBy';
 import type { UsedByRead } from './useUsedBy';
 
 // The "Used by" card of what certificates are kept in (a TLS Secret, and the Certificate that fills one): a row for each kind that names it, so that the card is as tall when it is read as before. A row says `None` only when every kind it
-// stands for was observed whole; a kind the person may not list is `Not permitted`, and one the host does not record is `Not recorded`. Pure.
+// stands for was observed whole; a kind the person may not list is `Not permitted`, and one the host does not record is `Not recorded`. A row is one line, so the person who asks for all is shown the users as a list. Pure.
 
 /** The kinds that can name a Secret (`resourcers/relationship*.go`), by row. A type outside them that the host does not read takes nothing from this card. */
 const ROWS = [
@@ -25,8 +24,7 @@ const ROWS = [
   },
 ] as const;
 
-/** How many names a row shows before "View all". */
-export const NAMED = 4;
+const SECRET_TYPE = 'k8s:/secrets';
 
 /** How much of a kind is known, the worst first. */
 const GAPS = ['refused', 'unrecorded', 'pending', 'partial'] as const;
@@ -36,8 +34,8 @@ type Gap = (typeof GAPS)[number];
 const UNKNOWN: Readonly<Record<Gap, string>> = { refused: 'Not permitted', unrecorded: 'Not recorded', pending: 'Not read yet', partial: 'Not known' };
 
 export type ByKindCard = {
-  /** What the host says it records of the connection, or nothing where the window has no history for it. */
-  readonly recording: Recording | undefined;
+  /** What the host says it records of the connection: the card is drawn only where it records one. */
+  readonly info: GraphPageInfo;
   /** The host records the object's own kind: without it nothing is read. */
   readonly followed: boolean;
   readonly clearing: boolean;
@@ -49,6 +47,8 @@ export type ByKindCard = {
   /** The connection's cluster has the Gateway API, or it is not known that it has not. */
   readonly gateways: boolean;
   readonly expanded: boolean;
+  /** Its place in the column, when it is not last. */
+  readonly priority?: number | undefined;
   readonly toggle: () => void;
   readonly retry: () => void;
   readonly resolve: (ref: ObjectRef) => LinkTarget | undefined;
@@ -57,7 +57,7 @@ export type ByKindCard = {
 const said = (text: string): Cell => ({ kind: 'text', text });
 
 /** What keeps the answer for one row from being the whole, or nothing. */
-function gapOf(row: (typeof ROWS)[number], info: GraphPageInfo, coverage: GraphCoverage, cut: boolean): Gap | undefined {
+function gapOf(row: (typeof ROWS)[number], info: GraphPageInfo, coverage: GraphCoverage, cut: boolean, absent: boolean): Gap | undefined {
   const types: readonly string[] = row.types;
   const required: readonly string[] = row.required;
   const gaps = new Set<Gap>();
@@ -85,7 +85,9 @@ function gapOf(row: (typeof ROWS)[number], info: GraphPageInfo, coverage: GraphC
 
   // Gaps that no type is named for: a bound cut the answer, the connection is not observed now, or a part is missing that the answer does not say the type of.
   const unnamed = coverage.partial && (coverage.unread?.length ?? 0) === 0 && coverage.unobserved.length === 0;
-  if (cut || unnamed || coverage.skipped.length > 0 || coverage.unobservedTotal > coverage.unobserved.length || info.recording?.connected === false) {
+  // A Secret the history holds nothing of is named by nothing only where the host records every Secret: one it does not observe is not answered either.
+  const unseen = absent && info.recording?.types.some((entry) => entry.type === SECRET_TYPE && entry.state === 'recording' && !entry.partial) !== true;
+  if (cut || unnamed || unseen || coverage.skipped.length > 0 || coverage.unobservedTotal > coverage.unobserved.length || info.recording?.connected === false) {
     gaps.add('partial');
   }
 
@@ -107,14 +109,12 @@ function targetOf(user: User, card: ByKindCard): LinkTarget {
   );
 }
 
-/** The card for what the page holds. Its rows stand from the start: three, and two where the cluster has no Gateways. */
-export function usedByKindSection(card: ByKindCard): DetailKvSection {
-  const { recording, read, expanded } = card;
+/** The card for what the page holds. Its rows stand from the start: three, and two where the cluster has no Gateways. All of them asked for, it is a list. */
+export function usedByKindSection(card: ByKindCard): DetailKvSection | DetailListSection {
+  const { info, read, expanded } = card;
   const shown = card.gateways ? ROWS : ROWS.filter((row) => row.id !== 'gateways');
-  const base = { id: 'usedby', kind: 'kv', title: 'Used by', placement: 'main', priority: 85 } as const;
-  const all = (cell: Cell): DetailKvSection => ({ ...base, rows: shown.map(({ id, label }) => ({ id, label, cell, wide: true })) });
-  if (recording === undefined) return all(said('Not recorded'));
-  if (recording.kind !== 'ready') return all(said(recording.kind === 'reading' ? 'Reading…' : 'Not read'));
+  const base = { id: 'usedby', title: 'Used by', placement: 'main', priority: card.priority ?? 85 } as const;
+  const all = (cell: Cell): DetailKvSection => ({ ...base, kind: 'kv', rows: shown.map(({ id, label }) => ({ id, label, cell, wide: true })) });
   if (card.clearing) return all(said('Being cleared'));
   if (!card.followed) return all(said('Not recorded'));
   switch (read.kind) {
@@ -129,30 +129,41 @@ export function usedByKindSection(card: ByKindCard): DetailKvSection {
   }
 
   const { users, cut } = read.used;
-  let total = 0;
-  let whole = true;
-  let longest = 0;
   const rows = shown.map((row) => {
     const types: readonly string[] = row.types;
     // What is of no other row's kind is one of the others, whatever it is.
     const named = users.filter((user) => (row.id === 'others' ? user.type !== INGRESS_TYPE && user.type !== GATEWAY_TYPE : types.includes(user.type)));
-    const gap = gapOf(row, recording.info, read.coverage, cut);
-    total += named.length;
-    whole &&= gap === undefined;
-    longest = Math.max(longest, named.length);
-    if (named.length === 0) {
-      return { id: row.id, label: row.label, cell: said(gap === undefined ? 'None' : UNKNOWN[gap]), wide: true };
-    }
-
-    const items = (expanded ? named : named.slice(0, NAMED)).map((user) => {
-      const where = user.namespace === '' || user.namespace === card.namespace ? user.name : `${user.namespace}/${user.name}`;
-      return { text: row.id === 'others' ? `${kindNameOf(user.type)} ${where}` : where, to: targetOf(user, card) };
-    });
-    const left = named.length - items.length;
-    const more = left > 0 ? [{ text: `+${left.toLocaleString('en-US')}` }] : [];
-    return { id: row.id, label: row.label, cell: { kind: 'tags', items: [...items, ...more, ...(gap === undefined ? [] : [{ text: 'More may exist' }])] } satisfies Cell, wide: true };
+    return { ...row, named, gap: gapOf(row, info, read.coverage, cut, read.absent === true) };
   });
+  const whole = rows.every(({ gap }) => gap === undefined);
+  const count = whole ? { count: rows.reduce((total, { named }) => total + named.length, 0) } : {};
+  // A row is one line and cuts what does not fit it, which at a narrow width is its second name.
+  const many = rows.some(({ named }) => named.length > 1);
+  const action = many ? { action: { label: expanded ? 'Show fewer' : 'View all', onSelect: card.toggle } } : {};
+  const where = (user: User) => (user.namespace === '' || user.namespace === card.namespace ? user.name : `${user.namespace}/${user.name}`);
+  if (expanded && many) {
+    const notes = rows.flatMap(({ id, label, named, gap }) =>
+      gap === undefined ? [] : [{ id, title: { kind: 'text' as const, text: label }, detail: named.length === 0 ? UNKNOWN[gap] : 'More may exist' }],
+    );
+    const listed = rows.flatMap(({ named }) =>
+      named.map((user) => ({ id: user.id, title: { kind: 'text' as const, text: where(user) }, detail: user.type === GATEWAY_TYPE ? 'Gateway' : kindNameOf(user.type), to: targetOf(user, card) })),
+    );
+    return { ...base, kind: 'list', ...count, rows: [...notes, ...listed], ...action };
+  }
 
-  const action = longest > NAMED ? { label: expanded ? 'Show fewer' : 'View all', onSelect: card.toggle } : undefined;
-  return { ...base, ...(whole ? { count: total } : {}), rows, ...(action === undefined ? {} : { action }) };
+  return {
+    ...base,
+    kind: 'kv',
+    ...count,
+    ...action,
+    rows: rows.map(({ id, label, named, gap }) => {
+      if (named.length === 0) {
+        return { id, label, cell: said(gap === undefined ? 'None' : UNKNOWN[gap]), wide: true };
+      }
+
+      // Every name goes to the cell, which counts those its line does not hold. What says that there may be more stands first, where the line cannot cut it.
+      const items = named.map((user) => ({ text: id === 'others' ? `${kindNameOf(user.type)} ${where(user)}` : where(user), to: targetOf(user, card) }));
+      return { id, label, cell: { kind: 'tags', items: gap === undefined ? items : [{ text: 'More may exist' }, ...items] } satisfies Cell, wide: true };
+    }),
+  };
 }

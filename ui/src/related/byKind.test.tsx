@@ -1,4 +1,4 @@
-import type { DetailKvSection, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
+import type { DetailKvSection, DetailListSection, DetailSource } from '@omniviewdev/runtime/ui/pages/v1';
 import type { GraphNeighbourhood, GraphPageInfo, HostRecord, ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -63,6 +63,9 @@ const card = (source: DetailSource): DetailKvSection => {
   return found as DetailKvSection;
 };
 
+/** The card when all of it is asked for: the list of the users. */
+const list = (source: DetailSource) => card(source) as unknown as DetailListSection;
+
 /** Each row by its label: its words, or the words of its tags. */
 const rows = (source: DetailSource) =>
   Object.fromEntries(card(source).rows.map(({ label, cell }) => [label, cell.kind === 'tags' ? cell.items.map((item) => item.text) : cell.kind === 'text' ? cell.text : cell]));
@@ -75,12 +78,13 @@ const used = (users: readonly ResourceReference[], coverage: Partial<GraphNeighb
   );
 
 describe('the card of a certificate', () => {
-  it('stands with its three rows before anything is read, reads what uses the Secret, and links each name to its page', async () => {
+  it('stands with its three rows while what uses the Secret is read, and links each name to its page', async () => {
     const history = createPageGraph();
     const { result } = mount(history);
-    expect(rows(result.current)).toEqual({ Ingresses: 'Reading…', Gateways: 'Reading…', Others: 'Reading…' });
+    expect(card(result.current)).toBeUndefined();
 
     await know(history);
+    expect(rows(result.current)).toEqual({ Ingresses: 'Reading…', Gateways: 'Reading…', Others: 'Reading…' });
     expect(history.readsOf('neighbourhood')[0]?.request).toMatchObject({ target: { reference: { address: { type: SECRET, id: 'web-tls', scope: [{ dimension: 'namespace', value: 'shop' }] } } }, up: 3, down: 0 });
     await answer(history, used([FRONT, EDGE, referenceOf(DEPLOYMENT, 'hook')]));
 
@@ -120,55 +124,116 @@ describe('the card of a certificate', () => {
     await know(history, infoOf([recordedOf(SECRET), recordedOf(POD), recordedOf(INGRESS_TYPE, { partial: true })]));
     await answer(history, used([FRONT]));
 
-    expect(rows(result.current)).toEqual({ Ingresses: ['front', 'More may exist'], Gateways: 'Not recorded', Others: 'None' });
+    expect(rows(result.current)).toEqual({ Ingresses: ['More may exist', 'front'], Gateways: 'Not recorded', Others: 'None' });
   });
 
-  it('says it is not recorded, and reads nothing, where the host does not record Secrets and where the window has no history', async () => {
+  it('says it is not recorded, and reads nothing, where the host does not record Secrets', async () => {
     const history = createPageGraph();
     const { result } = mount(history);
     await know(history, infoOf([recordedOf(INGRESS_TYPE)]));
-    const none = mount(undefined);
 
-    for (const source of [result.current, none.result.current]) {
-      expect(rows(source)).toEqual({ Ingresses: 'Not recorded', Gateways: 'Not recorded', Others: 'Not recorded' });
-    }
+    expect(rows(result.current)).toEqual({ Ingresses: 'Not recorded', Gateways: 'Not recorded', Others: 'Not recorded' });
     expect(history.readsOf('neighbourhood')).toHaveLength(0);
   });
 
-  it('has no row for Gateways where the catalog is known and serves none, and keeps its place where that is not known', async () => {
-    const history = createPageGraph();
-    const without = mount(history, PLAN, { catalog: [{ type: INGRESS_TYPE }] });
-    expect(rows(without.result.current)).toEqual({ Ingresses: 'Reading…', Others: 'Reading…' });
-    await know(history, infoOf([recordedOf(SECRET), recordedOf(POD), recordedOf(INGRESS_TYPE)]));
-    await answer(history, used([]));
-    expect(rows(without.result.current)).toEqual({ Ingresses: 'None', Others: 'None' });
-    expect(card(without.result.current).count).toBe(0);
+  it('is not drawn where there is no history: none for the window, none in the build, or recording off', async () => {
+    const built = createPageGraph();
+    const off = createPageGraph();
+    const a = mount(built);
+    const b = mount(off);
+    await know(built, { available: false, reason: 'notBuilt', historyStart: '', neighbourhoodDepth: 0 } as unknown as GraphPageInfo);
+    await know(off, { ...infoOf([]), recording: undefined } as unknown as GraphPageInfo);
 
-    // Installed and not answering now: the catalog has no type of it, and the cluster has the group.
-    const down = mount(undefined, PLAN, { catalog: [{ type: INGRESS_TYPE }], capabilities: ['gateway-api'] });
-    const unknown = mount(undefined);
-    for (const { result } of [down, unknown]) {
-      expect(Object.keys(rows(result.current))).toEqual(['Ingresses', 'Gateways', 'Others']);
+    for (const { result } of [a, b, mount(undefined)]) {
+      expect(card(result.current)).toBeUndefined();
     }
   });
 
-  it('keeps an Ingress that something owns as the Ingress that names the Secret, and shows four until asked for all', async () => {
+  it('says None of a Secret that does not exist yet and is named by nothing, and only where Secrets are observed whole', async () => {
+    const absent = async (history: PageGraphDouble) => {
+      await act(async () => {
+        history.readsOf('neighbourhood')[0]?.fail({ code: 'NOT_FOUND', title: 'Not found', message: 'No such resource.' });
+        await Promise.resolve();
+      });
+    };
+    const whole = createPageGraph();
+    const a = mount(whole);
+    await know(whole);
+    await absent(whole);
+    expect(rows(a.result.current)).toEqual({ Ingresses: 'None', Gateways: 'None', Others: 'None' });
+    expect(card(a.result.current)).toMatchObject({ count: 0 });
+    expect(card(a.result.current).action).toBeUndefined();
+
+    const partial = createPageGraph();
+    const b = mount(partial);
+    await know(partial, infoOf([recordedOf(SECRET, { state: 'interrupted' }), recordedOf(POD), recordedOf(INGRESS_TYPE), recordedOf(GATEWAY_TYPE)]));
+    await absent(partial);
+    expect(rows(b.result.current)).toEqual({ Ingresses: 'Not known', Gateways: 'Not known', Others: 'Not known' });
+  });
+
+  it('keeps an Ingress that something owns as the Ingress that names the Secret, and lists every user when asked, the count said once', async () => {
     const history = createPageGraph();
     const { result } = mount(history);
     await know(history);
-    const names = ['a', 'b', 'c', 'd', 'e'].map((id) => referenceOf(INGRESS_TYPE, id));
+    const names = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => referenceOf(INGRESS_TYPE, id));
     const owner = referenceOf(DEPLOYMENT, 'operator');
     await answer(
       history,
       neighbourhoodOf(
         [{ reference: TLS, depth: 0 }, ...names.map((reference) => ({ reference, depth: -1 })), { reference: owner, depth: -2 }],
-        [...names.map((_, index) => ({ source: index + 1, target: 0, type: 'uses' })), { source: 6, target: 1, type: 'owns' }],
+        [...names.map((_, index) => ({ source: index + 1, target: 0, type: 'uses' })), { source: 7, target: 1, type: 'owns' }],
+        { coverage: { ...COVERAGE, partial: true, unread: [{ connection: 'north', type: GATEWAY_TYPE, reason: 'refused' }] } },
       ),
     );
 
-    expect(rows(result.current).Ingresses).toEqual(['a', 'b', 'c', 'd', '+1']);
+    // Every name goes to the row, which counts what it cannot fit: a count of the plugin's own would be counted as a name.
+    expect(rows(result.current).Ingresses).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(card(result.current).action?.label).toBe('View all');
+
     act(() => card(result.current).action?.onSelect());
-    expect(rows(result.current).Ingresses).toEqual(['a', 'b', 'c', 'd', 'e']);
+    expect(list(result.current)).toMatchObject({ kind: 'list', title: 'Used by', action: { label: 'Show fewer' } });
+    expect(list(result.current).rows).toMatchObject([
+      { title: { text: 'Gateways' }, detail: 'Not permitted' },
+      ...names.map((reference) => ({ title: { text: reference.address.id }, detail: 'Ingress', to: { page: 'ingress', params: { name: reference.address.id } } })),
+    ]);
+
+    act(() => list(result.current).action?.onSelect());
+    expect(card(result.current).kind).toBe('kv');
+  });
+
+  it('has no row for Gateways where the catalog is known and serves none, and keeps its place where that is not known', async () => {
+    const history = createPageGraph();
+    const without = mount(history, PLAN, { catalog: [{ type: INGRESS_TYPE }] });
+    await know(history, infoOf([recordedOf(SECRET), recordedOf(POD), recordedOf(INGRESS_TYPE)]));
+    expect(rows(without.result.current)).toEqual({ Ingresses: 'Reading…', Others: 'Reading…' });
+    await answer(history, used([]));
+    expect(rows(without.result.current)).toEqual({ Ingresses: 'None', Others: 'None' });
+    expect(card(without.result.current).count).toBe(0);
+
+    // Installed and not answering now: the catalog has no type of it, and the cluster has the group.
+    const installed = createPageGraph();
+    const unread = createPageGraph();
+    const down = mount(installed, PLAN, { catalog: [{ type: INGRESS_TYPE }], capabilities: ['gateway-api'] });
+    const unknown = mount(unread);
+    await know(installed);
+    await know(unread);
+    for (const { result } of [down, unknown]) {
+      expect(Object.keys(rows(result.current))).toEqual(['Ingresses', 'Gateways', 'Others']);
+    }
+  });
+
+  it('stands before the certificate card on a TLS Secret, which comes later and would push it down, and last on a Certificate', async () => {
+    const secretPlan = usedByPlan(secretDefinition.detail!.usedBy, recordOf(TLS, { type: 'kubernetes.io/tls' }), { kind: 'Secret', namespace: 'shop' })!;
+    const onSecret = createPageGraph();
+    const onCertificate = createPageGraph();
+    const a = mount(onSecret, secretPlan);
+    const b = mount(onCertificate);
+    await know(onSecret);
+    await know(onCertificate);
+
+    // The certificate card of a Secret has priority 15 (`certs/cards.ts`).
+    expect(card(a.result.current).priority).toBe(14);
+    expect(card(b.result.current).priority).toBe(85);
   });
 
   it('offers to read again when the read fails', async () => {

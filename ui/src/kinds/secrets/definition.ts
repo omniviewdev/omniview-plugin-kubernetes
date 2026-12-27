@@ -85,7 +85,8 @@ export const secretDefinition: KindDefinition<SecretRow> = {
     overview: secretOverview,
     hostDelete: true,
     // A TLS Secret is named by Ingresses and Gateways: it says so kind by kind.
-    usedBy: { byKind: (host) => member(host.record.body, 'type') === 'kubernetes.io/tls' },
+    // It stands before the certificate card (priority 15), which is read after it.
+    usedBy: { byKind: (host) => member(host.record.body, 'type') === 'kubernetes.io/tls', priority: 14 },
     data: secretDataSpec,
     useSections: useSecretSections,
   },
