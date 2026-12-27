@@ -742,6 +742,13 @@ describe('what changes from one version to another', () => {
     expect(row('App')).toEqual(['3', '4']);
     expect(row('Data')).toBeUndefined();
     cleanup();
+    // The host hands on the sentence of a read, and no field.
+    for (const sentence of ['Login needed', 'Login not sent: other address']) {
+      await open(Object.assign(refusal('UNAVAILABLE'), { message: sentence, detail: sentence }), outline());
+      expect(said()).toContain(sentence);
+      expect(said()).not.toContain('Source not responding');
+      cleanup();
+    }
     await open(refusal('UNAVAILABLE'), outline());
     expect(said()).toContain('Source not responding');
     expect(row('Objects')).toEqual(['', '5']);

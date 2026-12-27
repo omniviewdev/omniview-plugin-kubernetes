@@ -21,9 +21,6 @@ const refreshNothing = (): Promise<void> => Promise.resolve();
 const WAITING: ListSource<never> = { state: { kind: 'loading' }, rows: [], complete: false, refreshing: false, refresh: refreshNothing };
 /** The plugin has no connection (or is not installed): there is nothing to read, and nothing to retry. */
 const NO_CONNECTIONS: ListSource<never> = { ...WAITING, state: { kind: 'failed', message: NO_CONNECTIONS_TEXT } };
-/** The row facts hook of a kind that publishes none: the same function for every page that has no `list.useRowFacts`, so the hooks a page runs never change. */
-const noRowFacts: NonNullable<KindDefinition<KindRow>['list']['useRowFacts']> = () => undefined;
-
 /**
  * How the page sits in the frame: the tab, the status bar's path and the scope lane, as plain data. The lane is declared from the first render (`connectionFace`): the
  * connection the page reads, once the plugin's connections have answered, or the one the route names while they are on their way. A value the page learns from its data
@@ -67,10 +64,6 @@ export function useKindPage<TRow extends KindRow>(
   });
   const { state, connect } = view;
   useListMetrics(kind, plugin, chosen?.id, view.rows);
-  const useRowFacts = kind.list.useRowFacts ?? noRowFacts;
-  const { access, received } = view.filtering;
-  const authorized = access === 'readable' && received !== 'none';
-  useRowFacts({ plugin, connection: chosen?.id, ready: state.kind === 'loaded' && authorized });
   // What the rows' menus open (Logs, Shell) needs the page's panel and each row's record.
   const rowActions = useRowActions(kind.type, kind.list.rowMenu === undefined || chosen === undefined
     ? undefined

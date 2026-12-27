@@ -79,6 +79,7 @@ const (
 	notListed  = "notListed"
 	notFound   = "notFound"
 	denied     = "denied"
+	needsLogin = "login" // None was sent.
 	away       = "unreachable"
 )
 

@@ -39,7 +39,12 @@ const placed = (page: string, own: string, { cluster, here }: Where, params: Par
 export const chartTarget = ({ source, mark, name, version, ...where }: ChartRef, more: Params = {}) => placed(CHART_PAGE, CLUSTER_CHART_PAGE, where, { source, mark, name, version, ...more });
 /** The catalog that a page about charts came from. */
 export const catalogTarget = (where: Where, params: Params = {}) => placed(CHARTS_PAGE, CLUSTER_CHARTS_PAGE, where, params);
-const addressOf = ({ source, name }: ChartRef) => isRegistry(source) ? `oci://${placeOf(source)}/${name}` : `${placeOf(source)}/${name}`;
+/** The sources that are themselves one chart, with its name, as the plugin says beside what a page draws of them. */
+const alone = new Map<string, string>();
+export function learnAlone(source: unknown, chart: unknown) { if (typeof source === 'string' && isRegistry(source)) { if (typeof chart === 'string' && chart) alone.set(source, chart); else alone.delete(source); } }
+/** The registry behind which the name of a chart stands. That of a source that is itself the chart ends before the name. Links have this one, because another window did not read what the source is. */
+export const registryOf = ({ source, name }: Pick<ChartRef, 'source' | 'name'>) => alone.get(source) === name && source.endsWith(`/${name}`) ? source.slice(0, -name.length - 1) : source;
+const addressOf = (ref: ChartRef) => isRegistry(ref.source) ? `oci://${placeOf(registryOf(ref))}/${ref.name}` : `${placeOf(ref.source)}/${ref.name}`;
 /** Words of a command as a person pastes them. Whatever a shell could take for something else is quoted. */
 const command = (...words: readonly string[]) => words.map(word => /^[A-Za-z0-9@%+=:,./_-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`).join(' ');
 const versionArguments = ({ version }: ChartRef) => version ? ['--version', version] : [];
@@ -67,17 +72,17 @@ const yes = (field: unknown) => field === true;
 
 // ---- Search ----
 
-const states = ['ready', 'reading', 'notFetched', 'unreadable', 'tooLarge', 'notListed', 'notFound', 'denied', 'unreachable', 'paused'] as const;
+const states = ['ready', 'reading', 'notFetched', 'unreadable', 'tooLarge', 'notListed', 'notFound', 'login', 'denied', 'unreachable', 'paused'] as const;
 /** What is known of a source, or of the versions of a chart in it. `notListed`: a registry that does not say what it has. */
 export type SourceState = (typeof states)[number];
 export const stateWords: Readonly<Record<Exclude<SourceState, 'ready'>, string>> = {
-  reading: 'Reading', notFetched: 'Not fetched', unreadable: 'Index unreadable', tooLarge: 'Index too large', notListed: 'No listing', notFound: 'Not found', denied: 'Login refused', unreachable: 'Not responding', paused: 'Paused',
+  reading: 'Reading', notFetched: 'Not fetched', unreadable: 'Index unreadable', tooLarge: 'Index too large', notListed: 'No listing', notFound: 'Not found', login: 'Login needed', denied: 'Login refused', unreachable: 'Not responding', paused: 'Paused',
 };
 /** Whether a person can do something about it. That a registry lists nothing is how registries are. */
 export const isFault = (state: SourceState) => state !== 'ready' && state !== 'reading' && state !== 'notListed';
 
 export type Installs = 'known' | 'partial' | 'unknown';
-export type CatalogSource = { readonly id: string; readonly label: string; readonly state: SourceState; readonly charts: number; readonly matched: number; readonly fetched?: string | undefined };
+export type CatalogSource = { readonly id: string; readonly label: string; readonly state: SourceState; readonly charts: number; readonly matched: number; readonly fetched?: string | undefined; /** The one chart that a registry is itself. */ readonly chart?: string | undefined };
 /** What Artifact Hub says of a chart. */
 export type HubFacts = { /** What the publisher calls itself. Anybody can take any name. */ readonly publisher: string; /** The name of its repository there, which only one has, and the host of that. */ readonly repository: string; readonly host: string; readonly verified: boolean; readonly official: boolean; readonly stars: number; readonly signed: boolean; /** The address of its logo. */ readonly icon?: string | undefined };
 const hubFactsOf = (field: unknown): HubFacts | undefined => { const fields = members(field), publisher = textOf(fields?.publisher), repository = textOf(fields?.repository); return fields && publisher && repository ? { publisher, repository, host: textOf(fields.host) ?? '', verified: yes(fields.verified), official: yes(fields.official), stars: count(fields.stars), signed: yes(fields.signed), icon: textOf(fields.icon) } : undefined; };
@@ -103,7 +108,8 @@ export function catalogOf(body: unknown): CatalogPage | undefined {
     }),
     sources: each(fields.sources, item => {
       const id = textOf(item.id), state = oneOf(item.state, ...states);
-      return id && state ? { id, label: textOf(item.label) ?? sourceLabel(id), state, charts: count(item.charts), matched: count(item.matched), fetched: instant(item.fetched) } : undefined;
+      learnAlone(id, item.chart);
+      return id && state ? { id, label: textOf(item.label) ?? sourceLabel(id), state, charts: count(item.charts), matched: count(item.matched), fetched: instant(item.fetched), chart: textOf(item.chart) || undefined } : undefined;
     }),
   };
 }
@@ -138,6 +144,7 @@ const releaseIn = (item: Readonly<Record<string, unknown>>): InstalledRelease | 
 export function versionsOf(body: unknown): ChartVersions | undefined {
   const fields = members(body), state = oneOf(fields?.state, ...states), installs = oneOf(fields?.installs, 'known', 'partial', 'unknown');
   if (!fields || !state || !installs) return undefined;
+  learnAlone(fields.source, fields.chart);
   return {
     state, installs, hub: hubFactsOf(fields.hub), address: textOf(fields.address) ?? '', mark: textOf(fields.mark) ?? '', label: textOf(fields.label), icon: textOf(fields.icon), sources: texts(fields.sources), total: count(fields.total), partial: yes(fields.partial),
     items: each(fields.versions, item => { const version = textOf(item.version); return version ? { version, app: textOf(item.appVersion), kube: textOf(item.kubeVersion), fits: fitsOf(item.fits), created: instant(item.created), deprecated: yes(item.deprecated), installed: count(item.installed) } : undefined; }),

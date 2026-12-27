@@ -186,14 +186,14 @@ func TestAWordHoldsForTheConnectionThatWasTried(t *testing.T) {
 			w.do("repo:a", editAction, map[string]any{"revision": w.sources()["repo:a"]["revision"], "insecure": true})
 			return "repo:a"
 		},
-		"another source": func(*world) string { return "repo:b" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			server := repository(t, true)
 			w.repositories("repositories:\n- {name: a, url: '" + server.URL + "'}\n- {name: b, url: '" + server.URL + "'}\n")
 			checked := w.do("repo:a", checkAction, map[string]any{"username": user, "password": secret})
-			_, err := w.try(change(w), loginAction, map[string]any{"check": checked["check"], "address": server.URL, "store": checked["store"]})
+			change(w)
+			_, err := w.try("", loginAction, map[string]any{"address": server.URL, "store": checked["store"]})
 			require.Equal(t, "CONFLICT", resource.ErrorCode(err))
 			w.quiet(w.read(cli.New().RepositoryConfig))
 		})
@@ -274,7 +274,7 @@ func TestARemovalDeletesOnlyTheLoginThatOmniviewStored(t *testing.T) {
 			w.do("", addAction, map[string]any{"address": "oci://" + host + "/team", "name": "team", "untested": true})
 			if name != "helm wrote it" {
 				checked := w.do(p.id, checkAction, map[string]any{"username": user, "password": secret})
-				w.do(p.id, loginAction, map[string]any{"check": checked["check"], "address": checked["address"], "store": checked["store"]})
+				w.do("", loginAction, map[string]any{"address": checked["address"], "store": checked["store"]})
 			}
 			if one.after != nil {
 				one.after(p)
@@ -308,7 +308,7 @@ func TestOneFileOfLoginsForHelmAndDocker(t *testing.T) {
 		}
 		add()
 		checked := w.do(id, checkAction, map[string]any{"username": user, "password": secret})
-		w.do(id, loginAction, map[string]any{"check": checked["check"], "address": checked["address"], "store": checked["store"]})
+		w.do("", loginAction, map[string]any{"address": checked["address"], "store": checked["store"]})
 		login, _ := w.sources()[id]["login"].(map[string]any)
 		require.Equal(t, true, login["docker"])
 		require.Equal(t, true, w.do(id, removeAction, nil)["loginKept"])

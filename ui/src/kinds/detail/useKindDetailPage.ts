@@ -1,13 +1,11 @@
 import { compactAge, useAge, type LinkTarget } from '@omniviewdev/kit';
-import type { ContextV1, DetailPageViewV1, DetailSource, DetailState, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ContextV1, DetailPageViewV1, DetailSource, DetailState } from '@omniviewdev/runtime/ui/pages/v1';
 import { resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { createElement, Fragment, useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../../connection';
 import { eventsTab, workloadEventsTab } from '../../events/tab';
 import { useCapabilities } from '../../extensions/capabilities';
-import type { ObjectPlacement } from '../../extensions/details';
-import { locateObject } from '../../extensions/object';
 import { usePageGraph } from '../../history/pageGraph';
 import { useHistoryTabs } from '../../history/useHistoryTabs';
 import type { TemplateSubject } from '../../podspec/subject';
@@ -124,14 +122,6 @@ export function detailState(view: KindObjectView, words: ObjectWords): DetailSta
   }
 }
 
-/** The view with what the page places for contributors: the cards of the Overview are the Overview tab's own. */
-function placedView(view: DetailView, { overviewOutlets, ...placement }: ObjectPlacement): DetailView {
-  const overview = view.tabs.overview;
-  return overviewOutlets === undefined || overview?.kind !== 'overview'
-    ? { ...view, ...placement }
-    : { ...view, ...placement, tabs: { ...view.tabs, overview: { ...overview, outlets: overviewOutlets } } };
-}
-
 /** The page's own sections and the ones its hook adds: one of an id the page already has is that section read further, and takes its place. */
 function withAdded<S extends { readonly id: string }>(own: readonly S[], added: readonly S[]): readonly S[] {
   return [...own.map((section) => added.find(({ id }) => id === section.id) ?? section), ...added.filter(({ id }) => !own.some((section) => section.id === id))];
@@ -181,7 +171,7 @@ export function useKindDetailPage(
   // The key of the object's visual in the window's store, while the page shows the object.
   const visual = status.kind === 'ready' && record !== undefined ? resourceVisualKey(record.addressKey) : undefined;
   const { currentRecord } = view;
-  const { page, placeExtensions, primaryTab, secondaryTab } = kind.detail;
+  const { page, primaryTab, secondaryTab } = kind.detail;
   const selected = connection.chosen?.id;
   // The Containers tab of a kind that makes Pods: an element that holds nothing until the host shows the tab, and the number of containers its template lists.
   const containers = useMemo(
@@ -189,13 +179,12 @@ export function useKindDetailPage(
     [template, resolve, plugin, selected, kind.kind, namespace, name],
   );
   const usedBy = usedByPlan(kind.detail.usedBy, record, { kind: kind.kind, namespace });
-  // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind that places something of its own or whose Used by card names kinds a cluster may not have; not known (or not yet) is no fact, so a contributor's condition on it never matches.
-  const capabilities = useCapabilities(plugin, selected, (placeExtensions !== undefined || usedBy?.byKind === true) && status.kind === 'ready');
+  // What the object's cluster serves is read only for an object that is on screen and read, and only by a kind whose Used by card names kinds a cluster may not have.
+  const capabilities = useCapabilities(plugin, selected, usedBy?.byKind === true && status.kind === 'ready');
   const readableRoute = status.kind === 'ready' && route.page === page && !Object.hasOwn(route.params, 'connection');
   const actionable = readableRoute && !view.refreshing;
-  // Sessions and outlets still require the explicit route.
+  // Sessions still require the explicit route.
   const current = actionable && route.connection === selected;
-  const eligible = placeExtensions && plugin === 'kubernetes' && current;
   const useSessions = kind.detail.useSessions ?? noSessions;
   const sessions = useSessions({
     name,
@@ -212,10 +201,6 @@ export function useKindDetailPage(
     (inNamespace || !Object.hasOwn(route.params, 'namespace'));
   const deleteTarget = exactResource ? view.deleteTarget : undefined;
   const danger = kind.detail.hostDelete ? detailDeleteCommand(deleteResources, deleteTarget, terminating) : undefined;
-  const object = eligible
-    ? locateObject(currentRecord, route.connection, namespace, name, kind.type, kind.kind)
-    : undefined;
-  const placement = object && placeExtensions?.(object, capabilities);
   // What the backend says of the object, for a kind that has such sections: read only while the page can name the object's current version, as a tab is.
   const readable = readableRoute && connection.chosen !== undefined && view.readableRecord !== undefined && view.readableTarget !== undefined;
   // The person's Refresh reads the object's collection, and it is heard by the sections whose reads nothing follows, so that they are read again with it.
@@ -256,7 +241,7 @@ export function useKindDetailPage(
     ...(added.readAt === undefined ? {} : { readAt: added.readAt }),
     state: status,
     // The object is on screen while it is read, and after a failure that came once it was: a failure does not take away what was shown.
-    view: ordinary && placement ? placedView(ordinary, placement) : ordinary,
+    view: ordinary,
     refreshing: view.refreshing,
     refresh,
   };

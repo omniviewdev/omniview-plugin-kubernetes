@@ -11,5 +11,5 @@ export function calm(input: OfferInput<Offers['calm']>): OfferResult<Offers['cal
 }
 
 export function argo(input: OfferInput<Offers['argo']>): OfferResult<Offers['argo']> {
-  return { text: `Argo application ${input.appInstance ?? '(not named)'}` };
+  return { text: `${input.name ?? 'The Pod'} belongs to an Argo application` };
 }

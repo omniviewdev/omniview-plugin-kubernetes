@@ -22,6 +22,9 @@ var (
 		{Name: Status, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "The state word shown in the list."},
 		{Name: StatusRole, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "The list's role for the state word, absent for a word without a role."},
 	}
+	// Status, Phase and Restarts, and DesiredReplicas and ReadyReplicas of a Deployment below, are fields of the sets the point package publishes to other
+	// plugins (ui/extension-points/index.ts): what each means is fixed for the set's major, not only its name and kind.
+	//
 	// A phase is a state with a few values, and each change of it is an event
 	// worth a timeline. The restarts are a counter that grows with every crash
 	// loop: the last count is what a person looks for, so a version keeps it.

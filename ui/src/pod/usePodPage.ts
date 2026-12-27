@@ -5,9 +5,7 @@ import { useEffect, useMemo } from 'react';
 
 import { connectionFace, namespacesFace, useChosenConnection } from '../connection';
 import { eventsTab } from '../events/tab';
-import { useCapabilities } from '../extensions/capabilities';
 import { locateObject } from '../extensions/object';
-import { podPlacement } from '../extensions/pod';
 import { usePageGraph } from '../history/pageGraph';
 import { useHistoryTabs } from '../history/useHistoryTabs';
 import { detailTarget } from '../kinds';
@@ -164,13 +162,6 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
   );
   const shell = usePodShell(panel?.terminal, shellObject);
   const debug = useDebugContainer({ plugin, terminal: panel?.terminal, record: shellObject?.record });
-  // What the Pod's connection serves is read only for a Pod that is on screen and read; not known (or not yet) is no fact, so a contributor's condition on it never matches.
-  const capabilities = useCapabilities(plugin, selected, status.kind === 'ready');
-  // The three Pod points are placed for the located, current Pod and for no other state of the page: not while it loads, refreshes, has failed, shows a retained Pod or another route's. The page's scope key is the Pod's uid.
-  const placement = useMemo(
-    () => (shellObject === undefined ? undefined : podPlacement(shellObject, capabilities)),
-    [shellObject, capabilities],
-  );
   const logs =
     pod === undefined || record === undefined
       ? undefined
@@ -225,7 +216,8 @@ export function usePodPage(context: ContextV1): DetailPageViewV1 {
             coveredChecks(found, making),
           ),
           ...(containers === undefined ? {} : { containers }),
-          ...(placement === undefined ? {} : { placement }),
+          // The Pod's uid, for a Pod that is located, current and in the page's own route: what its shell sessions are opened with, and so what their menus are checked against.
+          ...(shellObject === undefined ? {} : { scopeKey: shellObject.uid }),
           secondaryTabs: {
             ...objectTabContent(podPermissionsTab, plugin, view, readableRoute, connection.chosen !== undefined),
             ...objectTabContent(eventsTab, plugin, view, readableRoute, connection.chosen !== undefined),

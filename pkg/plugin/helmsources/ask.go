@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	neturl "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -59,6 +61,7 @@ const (
 const (
 	askTime      = 90 * time.Second
 	countTime    = 20 * time.Second
+	greetTime    = 2 * time.Second
 	maxManifest  = 4 << 20
 	maxNames     = 2000
 	maxLookedAt  = 50
@@ -147,6 +150,10 @@ type answer struct {
 	charts *int
 	// used says that a login went with the request, and open that the server asked for none.
 	used, open bool
+	// unsure says that the registry gave nothing without a login, as those do that have public charts too.
+	unsure bool
+	// itself says whether the address of a registry is that of one chart in it. Nil: nobody could look.
+	itself *bool
 	// from is where the answer came from, after every redirect.
 	from *neturl.URL
 	// place puts the index that was fetched where Helm has it.
@@ -472,13 +479,56 @@ func (m *Manager) askRegistry(ctx context.Context, source configured, given auth
 	} else if closed && !strings.HasPrefix(challenge, "bearer") {
 		return fail(status{http.StatusUnauthorized})
 	}
-	out.charts = chartsOf(ctx, server, source.path())
+	refused, clear := false, false
+	if closed && !out.used {
+		if refused, clear = refusesAnybody(ctx, server, source.path()); clear {
+			return fail(status{http.StatusUnauthorized})
+		}
+	}
+	out.charts, out.itself = chartsOf(ctx, server, source.path())
+	out.unsure = refused && out.charts == nil
 	return out
 }
 
+// refusesAnybody says whether a registry gives nothing below a path without a login, and whether that is clear: the server
+// of its tokens wants to know who asks, for that very path. One that forbids it has something private there, or nothing: a
+// public registry answers so too for a path that is only the beginning of its charts.
+func refusesAnybody(ctx context.Context, server *remote.Registry, place string) (refused, clear bool) {
+	var err error
+	if held, wrong := server.Repository(ctx, place); place != "" && wrong == nil {
+		err = held.Tags(ctx, "", func([]string) error { return nil })
+	} else {
+		err, place = server.Ping(ctx), ""
+	}
+	var answered *errcode.ErrorResponse
+	if !errors.As(err, &answered) || answered.StatusCode != http.StatusUnauthorized && answered.StatusCode != http.StatusForbidden {
+		return false, false
+	}
+	ofTokens := answered.URL != nil && !strings.HasPrefix(answered.URL.Path, "/v2/"+place)
+	return true, place != "" && ofTokens && answered.StatusCode == http.StatusUnauthorized
+}
+
+// encrypts says whether a registry on this machine has a certificate. Nothing is sent to it but the greeting of TLS.
+func encrypts(ctx context.Context, host string) bool {
+	ctx, cancel := context.WithTimeout(ctx, greetTime)
+	defer cancel()
+	dialer := tls.Dialer{Config: &tls.Config{InsecureSkipVerify: true}} //nolint:gosec // Only whether there is one. It is verified when the registry is asked.
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		host = net.JoinHostPort(strings.Trim(host, "[]"), "443")
+	}
+	connection, err := dialer.DialContext(ctx, "tcp", host)
+	if err == nil {
+		_ = connection.Close()
+		return true
+	}
+	var told *net.OpError // It speaks TLS, and wants a certificate of the client.
+	return errors.As(err, &told) && told.Op == "remote error"
+}
+
 // chartsOf counts the charts below a path of a registry. Many registries do not tell what they have, and what they tell
-// can be images, so the number is missing unless every candidate was looked at.
-func chartsOf(ctx context.Context, server *remote.Registry, place string) *int {
+// can be images, so the number is missing unless every candidate was looked at. itself says whether the path is that of a
+// chart, where that is known. There can be others below it.
+func chartsOf(ctx context.Context, server *remote.Registry, place string) (_ *int, itself *bool) {
 	ctx, cancel := context.WithTimeout(ctx, countTime)
 	defer cancel()
 	var names []string
@@ -494,10 +544,11 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) *int {
 		}
 		return nil
 	})
-	total, listed := 0, err == nil
+	// Some tell a stranger an empty list, and that says nothing of what is there.
+	total, listed := 0, err == nil && len(names) != 0
 	if !listed {
 		if errors.Is(err, stop) || place == "" {
-			return nil
+			return nil, nil
 		}
 		names = []string{place} // The address can be that of one chart.
 	}
@@ -512,6 +563,9 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) *int {
 			mu.Lock()
 			defer mu.Unlock()
 			whole = whole && known
+			if known && name == place {
+				itself = &is
+			}
 			if is {
 				total++
 			}
@@ -519,9 +573,9 @@ func chartsOf(ctx context.Context, server *remote.Registry, place string) *int {
 	}
 	group.Wait()
 	if !whole || !listed && total == 0 {
-		return nil
+		return nil, itself
 	}
-	return &total
+	return &total, itself
 }
 
 // isChart looks at one version of what a registry has under a name.
@@ -533,8 +587,9 @@ func isChart(ctx context.Context, server *remote.Registry, name string) (is, kno
 	var tag string
 	stop := errors.New("enough")
 	err = held.Tags(ctx, "", func(tags []string) error {
-		if len(tags) != 0 {
-			tag = tags[0]
+		// Cosign keeps the signature of a chart beside it, under a tag of its own.
+		if at := slices.IndexFunc(tags, func(one string) bool { return !strings.HasPrefix(one, "sha256-") }); at >= 0 {
+			tag = tags[at]
 			return stop
 		}
 		return nil

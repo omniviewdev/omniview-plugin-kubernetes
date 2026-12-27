@@ -32,8 +32,8 @@ const (
 )
 
 // Registry is a source that the plugin keeps itself, because the Helm client has no list of them. Its address is one to
-// show.
-type Registry struct{ ID, Name, Address string }
+// show. Chart is the name of the one chart that it is, where the address is that of a chart.
+type Registry struct{ ID, Name, Address, Chart string }
 
 // source is a place that charts come from. It has one id everywhere.
 type source struct {
@@ -44,6 +44,8 @@ type source struct {
 	path string
 	// address is that of the repository, without a login.
 	address string
+	// chart is the name of the one chart that a registry is, where its address is that of the chart.
+	chart string
 	// mark tells the whole address of a repository from another one, and of a registry the one that is shown.
 	mark string
 }
@@ -62,6 +64,9 @@ func (s source) kind() string {
 
 // reference is the address of a chart in a registry, by the id of the registry: helm knows the whole of a masked one.
 func (s source) reference(name string) string {
+	if s.chart != "" && s.chart == name {
+		return "oci://" + strings.TrimPrefix(s.id, registryPrefix)
+	}
 	return "oci://" + strings.TrimPrefix(s.id, registryPrefix) + "/" + name
 }
 
@@ -106,13 +111,16 @@ func (m *Module) configured() ([]source, error) {
 		own, whole = m.registries()
 		for _, r := range own {
 			registry(r.ID, r.Name, r.Address)
+			if at := slices.IndexFunc(out, func(s source) bool { return s.id == r.ID }); at >= 0 {
+				out[at].chart = r.Chart
+			}
 		}
 	}
 	m.indexes.keep(paths)
 	registries := make([]string, 0, len(out))
 	for _, s := range out {
 		if s.registry() {
-			registries = append(registries, s.id)
+			registries = append(registries, strings.TrimSuffix(s.id, "/"+s.chart)) // The tags are kept by what lies above the chart.
 		}
 	}
 	if whole { // What cannot be read for a moment was not removed.

@@ -25,8 +25,8 @@ export const standsFor = (row: KindRow, record: HostRecord): void => {
 /**
  * A kind's row model. Rows are derived once per record OBJECT, never in render: the source view keeps every unchanged record as the same object, so a live update derives only the records
  * that changed (18 µs a Pod, plan 2.2), and an unchanged array of records gives the same array of rows. `searchParts` are what a person can read in a row; the text of a row is built once.
- * A kind that adds to a row's menu or opens a row's own page (`list.rowOutlet`, `detail.tabPoints`) asks to keep the record a row came from (`keepRecord`), because what it publishes of the object
- * is the object's, not the list's: `record` answers it, and only for a row this model made. Every other kind pays nothing for it.
+ * A kind whose rows' menus act on the object, or open a tab of its page (`rowDetail`, which names the object's incarnation), asks to keep the record a row came from (`keepRecord`): `record` answers it,
+ * and only for a row this model made. Every other kind pays nothing for it.
  * A row of an object that is being deleted says `Deleting` for its status, whatever `decode` made of the object, unless the kind has a word of its own for that (`ownDeletion`: a Pod's and a Namespace's `Terminating`).
  */
 export function rowModel<TRow extends KindRow>(

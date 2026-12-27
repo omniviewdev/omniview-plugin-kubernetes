@@ -1,5 +1,5 @@
 import type { MenuItem } from '@omniviewdev/kit';
-import { podActions, terminalActions } from '@omniviewdev/kubernetes-extension-points';
+import { terminalActions } from '@omniviewdev/kubernetes-extension-points';
 import type { PanelHostV1, TerminalMenuOriginV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -203,75 +203,18 @@ describe('Kubernetes session menu: the hit native shell, not the foreground page
       vi.mocked(useKindObject).mockReturnValue(source(current));
       const screen = renderHook(usePodTerminalMenu, { initialProps: origin() });
       expect(screen.result.current?.outlet).toEqual({ point: terminalActions.id, context: { kind: 'Pod' } });
-      const tab = renderHook(usePodTerminalMenu, { initialProps: { ...origin(), surface: 'session-tab' as const } });
-      expect(tab.result.current?.outlet.context).not.toHaveProperty('managedBy');
-      expect(tab.result.current?.outlet.context).toHaveProperty('labelKeys');
     }
   });
 
-  it('gives the tab of the session the menu of the Pod, with the facts of its Pod, and the screen the terminal\'s own: one verification, two points', () => {
+  it('gives the screen the terminal\'s own point and the tab of the session none: what a plugin adds to a Pod is at the host\'s points of a resource, which a session is not', () => {
     const current = pod();
     observed.add(current);
     vi.mocked(useKindObject).mockReturnValue(source(current));
-    const tab = { ...origin(), surface: 'session-tab' as const };
-    const { result, rerender } = renderHook(usePodTerminalMenu, { initialProps: tab });
-    expect(result.current).toEqual({
-      extensionScopeKey: 'first',
-      extensionRoot: root,
-      outlet: {
-        point: podActions.id,
-        context: {
-          name: 'api',
-          namespace: 'shop',
-          uid: 'first',
-          phase: 'Running',
-          status: 'Running',
-          containers: ['app'],
-          restarts: 0,
-          labelKeys: ['extensions.omniview.dev/managed-by', 'private'],
-          managedBy: 'operator',
-        },
-      },
-    });
-    expect(JSON.stringify(result.current)).not.toContain('not disclosed');
-    rerender(origin());
-    expect(result.current?.outlet.point).toBe(terminalActions.id);
-    // The tab has no menu for a Pod that is not the session's own live container either.
-    for (const other of [pod({ uid: 'new' }), pod({ containers: [{ ...app, containerRestart: '1' }] })]) {
-      observed.add(other);
-      vi.mocked(useKindObject).mockReturnValue(source(other));
-      rerender(tab);
-      expect(result.current).toBeUndefined();
-    }
-  });
-
-  it('tells the contributors of the session tab what the connection serves once that is known, and the screen\'s own menu reads nothing of the connection', () => {
-    const current = pod();
-    observed.add(current);
-    vi.mocked(useKindObject).mockReturnValue(source(current));
-    vi.mocked(runtime.useConnectionMetadata).mockReturnValue({
-      supported: true,
-      transportAvailable: true,
-      isLoading: false,
-      error: undefined,
-      snapshot: {
-        active: true,
-        refreshing: false,
-        entries: { 'kubernetes.capabilities': { state: 'current', value: 'argo,metrics', observedAt: '' } },
-      },
-      refresh: vi.fn(),
-    } as never);
-    const { result, rerender } = renderHook(usePodTerminalMenu, {
-      initialProps: { ...origin(), surface: 'session-tab' as const },
-    });
-    expect(result.current?.outlet.context).toMatchObject({ clusterCapabilities: ['argo', 'metrics'] });
-    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith(
-      expect.objectContaining({ connectionID: 'west', enabled: true }),
-    );
-    // The screen's menu has its own facts (`kind`, `managedBy`) and none of them is the connection's: it reads none of the connection's.
-    rerender(origin());
-    expect(result.current?.outlet.context).toEqual({ kind: 'Pod', managedBy: 'operator' });
-    expect(runtime.useConnectionMetadata).toHaveBeenLastCalledWith(expect.objectContaining({ enabled: false }));
+    const { result, rerender } = renderHook(usePodTerminalMenu, { initialProps: origin() });
+    expect(result.current?.outlet).toEqual({ point: terminalActions.id, context: { kind: 'Pod', managedBy: 'operator' } });
+    rerender({ ...origin(), surface: 'session-tab' as const });
+    expect(result.current).toBeUndefined();
+    expect(runtime.useConnectionMetadata).not.toHaveBeenCalled();
   });
 
   it('does not start a Pod read for another page, an absent selector, or an ambiguous envelope', () => {
@@ -398,7 +341,7 @@ describe('native Pod shell launch', () => {
     ]);
   });
 
-  it('keeps the name out of what the session\'s menu is verified against: the route handed to the host is accepted, field for field, by the Pod menu of both surfaces', () => {
+  it('keeps the name out of what the session\'s menu is verified against: the route handed to the host is accepted, field for field, by the menu of the terminal\'s screen', () => {
     const record = pod({ containers: [app, agent] });
     observed.add(record);
     vi.mocked(useKindObject).mockReturnValue(source(record));
@@ -408,10 +351,8 @@ describe('native Pod shell launch', () => {
     expect(request.title).toBe('api/agent');
     expect(Object.keys(request.route.params).sort()).toEqual(['container', 'containerID', 'containerRestart', 'name', 'namespace']);
     expect(request.params).toEqual(agent);
-    for (const surface of ['session-tab', 'terminal-body'] as const) {
-      const menu = renderHook(usePodTerminalMenu, { initialProps: { surface, route: request.route, connection: 'west', extensionScopeKey: 'first' } });
-      expect(menu.result.current?.extensionScopeKey, surface).toBe('first');
-    }
+    const menu = renderHook(usePodTerminalMenu, { initialProps: { surface: 'terminal-body' as const, route: request.route, connection: 'west', extensionScopeKey: 'first' } });
+    expect(menu.result.current?.extensionScopeKey).toBe('first');
   });
 
   it('offers the regular containers from the button of a Pod with several, in the spec\'s order, and none from the overflow menu', () => {

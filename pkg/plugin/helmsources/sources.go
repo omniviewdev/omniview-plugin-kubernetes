@@ -19,6 +19,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -258,17 +259,37 @@ func (m *Manager) find(id string) (configured, stored, error) {
 	return configured{}, held, resource.NewError("NOT_FOUND", "This source is not configured any more.")
 }
 
-// Registry is a registry of the list. Its address is one to show.
-type Registry struct{ ID, Name, Address string }
+// Registry is a registry of the list. Its address is one to show. Chart is the name of the one chart that it is, where the
+// address is that of a chart.
+type Registry struct{ ID, Name, Address, Chart string }
+
+// chartOf is the name of the chart that a registry source is itself, as its last answer about charts said, or nothing.
+func chartOf(source configured, last check) string {
+	if !last.Itself || last.Address != source.address() {
+		return ""
+	}
+	return path.Base(source.path())
+}
+
+// KnowChart asks a registry source whether its address is that of one chart, as a refresh does.
+func (m *Manager) KnowChart(ctx context.Context, id string) bool {
+	source, _, err := m.find(id)
+	if err != nil || source.kind != registryKind {
+		return false
+	}
+	m.refresh(ctx, source)
+	held, _ := m.store.read()
+	return chartOf(source, held.Checks[id]) != ""
+}
 
 // Registries are those of both lists that could be read. whole says that these are all.
 func (m *Manager) Registries() (out []Registry, whole bool) {
 	list, _, err := m.all()
-	_, own := m.store.read()
+	held, own := m.store.read()
 	whole = err == nil && (own == nil || missingStore(m.options.Store))
 	for _, source := range list {
 		if source.kind == registryKind {
-			out = append(out, Registry{source.id, source.entry.Name, source.shown()})
+			out = append(out, Registry{source.id, source.entry.Name, source.shown(), chartOf(source, held.Checks[source.id])})
 		}
 	}
 	return out, whole
@@ -287,6 +308,9 @@ func (m *Manager) Whole(reference string) (whole string, ok bool) {
 	for _, source := range list {
 		if source.kind != registryKind {
 			continue
+		}
+		if reference == "oci://"+strings.TrimPrefix(source.id, "oci:") { // It is itself the chart.
+			return "oci://" + source.place(), true
 		}
 		if chart, found := strings.CutPrefix(reference, "oci://"+strings.TrimPrefix(source.id, "oci:")+"/"); found {
 			return "oci://" + source.place() + "/" + chart, true
@@ -335,7 +359,11 @@ func (m *Manager) Access(reference string) Access {
 	longest := -1
 	for _, source := range list {
 		place := source.place()
-		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest || !source.speaksFor(strings.TrimPrefix(wanted.place(), place+"/")) {
+		chart := strings.TrimPrefix(wanted.place(), place+"/")
+		if chart == place { // The source can be itself the chart.
+			chart = path.Base(place)
+		}
+		if source.kind != registryKind || !strings.HasPrefix(wanted.place()+"/", place+"/") || len(place) <= longest || !source.speaksFor(chart) {
 			continue
 		}
 		found := source.entry
@@ -430,10 +458,11 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 	case source.kind == registryKind:
 		known = by.logins.of(source.host())
 	}
-	last, asked := by.checks[source.id]
+	last := by.checks[source.id]
 	if last.Address != source.address() {
-		last, asked = check{}, false
+		last = check{}
 	}
+	asked := !last.At.IsZero()
 	state, fetched, charts := "never", time.Time{}, last.Charts
 	if source.kind == repositoryKind {
 		charts = nil
@@ -455,7 +484,7 @@ func (m *Manager) facts(source configured, by around) map[string]any {
 			known.state = refusedLogin
 		}
 	}
-	if asked && last.Without && known.state == helperLogin {
+	if last.Without && known.state == helperLogin {
 		known.state, known.helper, known.place = noLogin, "", ""
 	}
 	checkedAt := last.At
@@ -506,7 +535,13 @@ func (m *Manager) keep(source configured, came *answer) {
 	if came.cause == causeStopped {
 		return
 	}
-	m.store.remember(source.id, check{Address: source.address(), At: time.Now(), Cause: came.cause, Charts: came.charts, Without: !came.used})
+	held, _ := m.store.read()
+	last := held.Checks[source.id]
+	itself := last.Itself && last.Address == source.address()
+	if came.itself != nil { // Without a look at the address the last one counts.
+		itself = *came.itself
+	}
+	m.store.remember(source.id, check{Address: source.address(), At: time.Now(), Cause: came.cause, Charts: came.charts, Without: !came.used, Itself: itself})
 	m.tell()
 }
 

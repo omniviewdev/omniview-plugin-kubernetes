@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { storageIn, takenBy } from './change';
 import { catalogTarget } from './charts/model';
 import { ClusterSheet } from './charts/clusters';
-import { installTarget } from './charts/model';
+import { installTarget, registryOf } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
 import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
@@ -55,7 +55,7 @@ export function useLayout({ columns }: CustomPageContextV1, scope: string = RELE
 }
 
 /** The review of an upgrade, with the newer chart filled in where one is known. */
-const upgradeParams = (release: Readonly<Record<'namespace' | 'name', string>>, to: Newer | undefined) => written({ ...release, ...(to ? { source: to.source, chart: to.name, version: to.version, mark: to.mark, digest: to.digest } : {}) });
+const upgradeParams = (release: Readonly<Record<'namespace' | 'name', string>>, to: Newer | undefined) => written({ ...release, ...(to ? { source: registryOf(to), chart: to.name, version: to.version, mark: to.mark, digest: to.digest } : {}) });
 
 export function Releases(props: ReleaseProps) {
   const { context } = props, { ask, dialog } = useUninstall(props);

@@ -11,8 +11,7 @@ import { usePodPage } from './usePodPage';
 
 /**
  * What the host draws of a Pod's page before it has read anything (the contribution contract's detail page): the kind and its tile, how a route names a Pod (its name, qualified
- * by its namespace when two tabs would read alike), the list it is read from (the crumb above it, and the sidebar entry that stays selected), the page's tabs and the tab points it places (`pod-tabs`, said
- * ahead of the data by the Pod's definition, which is also what lets a row of the Pods list open one of them).
+ * by its namespace when two tabs would read alike), the list it is read from (the crumb above it, and the sidebar entry that stays selected), and the page's tabs.
  */
 export const podPageDefinition = {
   kind: 'Pod',
@@ -20,7 +19,6 @@ export const podPageDefinition = {
   identity: { name: 'name', facets: ['namespace'] },
   list: { page: 'pods', label: 'Pods' },
   tabs: [{ id: 'overview', label: 'Overview' }, CONTAINERS_TAB, workloadPermissionsTab.tab, eventsTab.tab, EDITOR_TAB],
-  tabPoints: podDefinition.detail.tabPoints,
 } satisfies DetailPageDefinition;
 
 // The Pod page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's detail page draws, its one data hook and the read of its object ahead of it. `satisfies` is where the page's types

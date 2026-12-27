@@ -1,6 +1,4 @@
-import { ingressTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { ingressPlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -89,7 +87,5 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
     overview: ingressOverview,
     useSections: useIngressCertificates,
     hostDelete: true,
-    placeExtensions: ingressPlacement,
-    tabPoints: [ingressTabs.id],
   },
 };

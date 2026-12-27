@@ -87,7 +87,7 @@ it('sends a typed login once by the quiet lane, and has the word for it stored',
   await press('Log in');
   const checks = sent(call).filter(({ action }) => action === 'helm.source.login.check');
   expect(checks).toEqual([{ action: 'helm.source.login.check', input: { source: 'repo:vault', username: USER, password: SECRET } }]);
-  expect(sent(start)).toEqual([{ action: 'helm.source.login', input: { source: 'repo:vault', check: 'WORD', address: 'https://vault.example.com', store: 'Plain text in repositories.yaml' } }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.login', input: { address: 'https://vault.example.com', store: 'Plain text in repositories.yaml' } }]);
   expect(document.querySelector('dialog')).toBeNull();
   quiet(page.params());
 });
@@ -127,6 +127,50 @@ it('sends a typed login to no other address', async () => {
   expect(field('Password or token').value).toBe('');
 });
 
+it('offers a login at once where a registry has public and private charts, and adds it without one too', async () => {
+  await show();
+  answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team', name: 'team', cause: '', unsure: true, store: 'Credential helper vault', storePlain: false };
+  await press('Add source…');
+  await type('Address', 'oci://ghcr.io/team');
+  await press('Check');
+  expect(said()).toContain('May need a login');
+  expect(field('User name')).toBeTruthy();
+  expect(button('Add source')).toBeTruthy();
+  await type('User name', USER);
+  await type('Password or token', SECRET);
+  answers['helm.source.probe'] = { ...answers['helm.source.probe'] as object, unsure: false, check: 'WORD' };
+  await press('Check');
+  expect(sent(call).at(-1)).toEqual({ action: 'helm.source.probe', input: { address: 'oci://ghcr.io/team', username: USER, password: SECRET } });
+  expect(said()).not.toContain('May need a login');
+});
+
+it('names the chart that an address is, and adds that address without its version', async () => {
+  await show();
+  answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team/charts/web', name: 'web', cause: '', charts: 1, chart: 'web', version: '1.0.0' };
+  await press('Add source…');
+  await type('Address', 'oci://ghcr.io/team/charts/web:1.0.0');
+  await press('Check');
+  expect(said()).toContain('1 chart: web');
+  expect(said()).toContain('All versions');
+  answers['helm.source.probe'] = { ...answers['helm.source.probe'] as object, charts: 2 };
+  await type('Address', 'oci://ghcr.io/team/charts/web');
+  await press('Check');
+  expect(said()).toContain('2 charts');
+  expect(said()).not.toContain('2 charts: web');
+  start.mockResolvedValue({ status: 'ok', value: jsonToValue({ id: 'oci:ghcr.io/team/charts/web' }) });
+  await press('Add source');
+  expect(sent(start)).toEqual([{ action: 'helm.source.add', input: { address: 'oci://ghcr.io/team/charts/web', name: 'web' } }]);
+});
+
+it('sends the id of a source to a question only where another one has its name', async () => {
+  fake.rows = [facts('shop'), { ...facts('shop'), id: 'oci:shop.example.com', kind: 'registry' }];
+  await show({ source: 'repo:shop' });
+  start.mockResolvedValue({ status: 'denied' });
+  await press('More actions');
+  fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Remove…'))!);
+  expect(sent(start)).toEqual([{ action: 'helm.source.remove', input: { source: 'repo:shop', name: 'shop' } }]);
+});
+
 it('looks at an address before it adds it, and stores its login as a second step', async () => {
   const page = await show();
   answers['helm.source.probe'] = { kind: 'registry', address: 'oci://ghcr.io/team', id: 'oci:ghcr.io/team', name: 'team', cause: 'login', store: 'Credential helper vault', storePlain: false };
@@ -146,7 +190,7 @@ it('looks at an address before it adds it, and stores its login as a second step
   await press('Add source');
   expect(sent(start)).toEqual([
     { action: 'helm.source.add', input: { address: 'oci://ghcr.io/team', name: 'team', untested: true } },
-    { action: 'helm.source.login', input: { source: 'oci:ghcr.io/team', check: 'WORD', address: 'oci://ghcr.io/team', store: 'Credential helper vault' } },
+    { action: 'helm.source.login', input: { address: 'oci://ghcr.io/team', store: 'Credential helper vault' } },
   ]);
   expect(page.params()).toEqual({ source: 'oci:ghcr.io/team' });
   quiet(page.params());
@@ -269,7 +313,7 @@ it('names the address that got no login, and has the host ask before it does', a
   expect(said()).toContain('Docker');
   start.mockResolvedValue({ status: 'ok', value: jsonToValue({}) });
   await press('Send login…');
-  expect(sent(start)).toEqual([{ action: 'helm.source.login.allow', input: { source: 'repo:files', name: 'files', address: 'https://files.example.com/other' } }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.login.allow', input: { name: 'files', address: 'https://files.example.com/other' } }]);
 });
 
 it('shows the person an address that only can have a token, and copies and records the masked one', async () => {
@@ -299,7 +343,7 @@ it('has the host ask before it removes a source, and stays when the person said 
   await press('More actions');
   fireEvent.click([...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent.includes('Remove…'))!);
   await settle();
-  expect(sent(start)).toEqual([{ action: 'helm.source.remove', input: { source: 'repo:shop', name: 'shop' } }]);
+  expect(sent(start)).toEqual([{ action: 'helm.source.remove', input: { name: 'shop' } }]);
   expect(page.params()).toEqual({ source: 'repo:shop' });
   expect(said()).not.toContain('Paused');
   // The host asks nobody about the same for a while: the press must not look dead.
