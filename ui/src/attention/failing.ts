@@ -1,4 +1,4 @@
-import type { ConnectionFindingV1 } from '@omniviewdev/runtime/ui/v2';
+import type { ConnectionFindingV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
 
 // The objects that fail by the rules of the Overview's Workloads table (`../kinds/verdicts.ts`), and which of them no finding speaks of. Needs attention says that there are no findings only where there is none of these either, and
 // names each of them in a row of its own beside what the checks found.
@@ -16,6 +16,9 @@ export type Failing = {
   readonly controller?: { readonly kind: string; readonly name: string } | undefined;
   readonly address?: { readonly provider: string; readonly type: string; readonly scope: ReadonlyArray<{ readonly dimension: string; readonly value: string }>; readonly id: string } | undefined;
 };
+
+/** An object that has muted findings (snoozed or suppressed), of which the host says nothing else. The runtime that this is built against has no type for it yet. */
+export type MutedTarget = { readonly target: GraphResourceTarget; readonly count: number };
 
 /** A row for objects that no finding speaks of: one object, or the Pods of one owner that say the same word. */
 export type Uncovered = Failing & { readonly members: number };
@@ -37,24 +40,32 @@ function workloadOf({ controller }: Failing): { readonly type: string; readonly 
 
 const namespaceOf = (scope: ReadonlyArray<{ readonly dimension: string; readonly value: string }>): string => scope.find((part) => part.dimension === 'namespace')?.value ?? '';
 
+/** The type of a Pod's owner: of the Workloads table where it has one, else the kind that the Pod names. */
+const ownerKind = (pod: Failing): string | undefined => workloadOf(pod)?.type ?? pod.controller?.kind;
+
+const keyOf = ({ reference: { address: { type, scope, id } } }: GraphResourceTarget): string => `${type} ${namespaceOf(scope)} ${id}`;
+
 /**
- * The failing objects that none of `findings` speaks of. A finding speaks of the object it is on, a row of several of their owner too, and a finding on a Pod of the workload that the Pod is of. A Pod of a workload that fails itself
- * is said by that workload's row, and Pods of one owner that say one word are one row.
+ * The failing objects that none of `findings` speaks of and that have no muted finding (`muted`). A finding speaks of the object it is on, a row of several of the Pods of their owner too, and a finding on a Pod of the workload that the
+ * Pod is of. A Pod of a workload that fails itself is said by that workload's row, and Pods of one owner that say one word are one row.
  */
-export function uncovered(failing: readonly Failing[], findings: readonly ConnectionFindingV1[]): readonly Uncovered[] {
+export function uncovered(failing: readonly Failing[], findings: readonly ConnectionFindingV1[], muted: readonly MutedTarget[] = []): readonly Uncovered[] {
   if (failing.length === 0) {
     return [];
   }
 
-  const on = new Set<string>();
+  const on = new Set(muted.map(({ target }) => keyOf(target)));
+  const failingPods = new Map(failing.filter((one) => one.type === PODS).map((pod) => [`${PODS} ${pod.namespace} ${pod.name}`, pod]));
   const owners = new Set<string>();
   for (const { target, name, members } of findings) {
     if (target !== undefined) {
-      const { type, scope, id } = target.reference.address;
-      const namespace = namespaceOf(scope);
-      on.add(`${type} ${namespace} ${id}`);
-      if (members > 1) {
-        owners.add(`${namespace} ${name}`);
+      const key = keyOf(target);
+      on.add(key);
+      // A row of several names their owner and not its kind, which is that of the Pod it names. Where that Pod does not fail the kind is not known, and the owner speaks of none: two owners may have one name.
+      const named = members > 1 ? failingPods.get(key) : undefined;
+      const kind = named === undefined ? undefined : ownerKind(named);
+      if (kind !== undefined) {
+        owners.add(`${kind} ${namespaceOf(target.reference.address.scope)} ${name}`);
       }
     }
   }
@@ -62,8 +73,9 @@ export function uncovered(failing: readonly Failing[], findings: readonly Connec
   const spoken = ({ type, namespace, name }: { readonly type: string; readonly namespace: string; readonly name: string }): boolean => on.has(`${type} ${namespace} ${name}`);
   const coveredPod = (pod: Failing): boolean => {
     const workload = workloadOf(pod);
-    return spoken(pod) || (pod.controller !== undefined && owners.has(`${pod.namespace} ${pod.controller.name}`))
-      || (workload !== undefined && (owners.has(`${pod.namespace} ${workload.name}`) || spoken({ ...workload, namespace: pod.namespace })));
+    const kind = ownerKind(pod);
+    const owned = [pod.controller?.name, workload?.name].some((name) => name !== undefined && owners.has(`${kind!} ${pod.namespace} ${name}`));
+    return spoken(pod) || owned || (workload !== undefined && spoken({ ...workload, namespace: pod.namespace }));
   };
 
   const pods: Failing[] = [];
@@ -86,7 +98,7 @@ export function uncovered(failing: readonly Failing[], findings: readonly Connec
   const listed = new Set(failing.filter((one) => one.type !== PODS).map(({ type, namespace, name }) => `${type} ${namespace} ${name}`));
   const rows = new Map<string, Uncovered>();
   for (const one of workloads) {
-    if (!spoken(one) && !through.has(`${one.type} ${one.namespace} ${one.name}`) && !owners.has(`${one.namespace} ${one.name}`)) {
+    if (!spoken(one) && !through.has(`${one.type} ${one.namespace} ${one.name}`)) {
       rows.set(`${one.type} ${one.namespace} ${one.name}`, { ...one, members: 1 });
     }
   }

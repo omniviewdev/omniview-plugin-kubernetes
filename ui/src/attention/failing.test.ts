@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import { uncovered, type Failing } from './failing';
-import { finding } from './testing';
+import { finding, mutedOn } from './testing';
 
 // Which failing objects no finding speaks of.
 
-const PODS = 'k8s:/pods', DEPLOYMENTS = 'k8s:apps/deployments', JOBS = 'k8s:batch/jobs';
+const PODS = 'k8s:/pods', DEPLOYMENTS = 'k8s:apps/deployments', STATEFULSETS = 'k8s:apps/statefulsets', JOBS = 'k8s:batch/jobs';
 
 const failing = (type: string, name: string, over: Partial<Failing> = {}): Failing => ({ type, noun: 'object', name, namespace: 'shop', word: 'Failed', role: 'error', ...over });
 const podOf = (name: string, kind: string, owner: string): Failing => failing(PODS, name, { controller: { kind, name: owner } });
@@ -34,5 +34,20 @@ describe('uncovered', () => {
     const list = [failing(DEPLOYMENTS, 'api'), podOf('api-7d9-a', 'ReplicaSet', 'api-7d9'), podOf('agent-x', 'DaemonSet', 'agent'), podOf('agent-y', 'DaemonSet', 'agent'), failing(PODS, 'bare')];
 
     expect(names(uncovered(list, []))).toEqual([['api', 1], ['agent', 2], ['bare', 1]]);
+  });
+
+  it('matches an owner by its kind and name, the kind being that of the Pod that the row names', () => {
+    const found = [on(PODS, 'web-7d9-a', { name: 'web', members: 3 })];
+    const crashing = podOf('web-7d9-a', 'ReplicaSet', 'web-7d9');
+
+    expect(uncovered([failing(DEPLOYMENTS, 'web'), failing(STATEFULSETS, 'web'), crashing], found).map((one) => one.type)).toEqual([STATEFULSETS]);
+    expect(names(uncovered([crashing, podOf('web-7d9-b', 'ReplicaSet', 'web-7d9'), podOf('web-0', 'StatefulSet', 'web')], found))).toEqual([['web-0', 1]]);
+  });
+
+  it('leaves out what has a muted finding, and the workload of a muted Pod, and nothing else', () => {
+    const list = [failing(JOBS, 'reindex'), failing(JOBS, 'other'), failing(DEPLOYMENTS, 'api'), podOf('api-7d9-a', 'ReplicaSet', 'api-7d9'), failing(DEPLOYMENTS, 'web')];
+
+    expect(uncovered(list, [], [mutedOn('reindex', JOBS), mutedOn('api-7d9-a')]).map((one) => one.name)).toEqual(['other', 'web']);
+    expect(uncovered([failing(JOBS, 'reindex')], [], [mutedOn('reindex', JOBS, [{ dimension: 'namespace', value: 'batch' }])])).toHaveLength(1);
   });
 });

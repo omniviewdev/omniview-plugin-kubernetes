@@ -1,5 +1,7 @@
 import type { ConnectionFindingsOfV1, ConnectionFindingsV1, ConnectionFindingV1, FindingsHostV1, FindingsV1, NotCheckedV1 } from '@omniviewdev/runtime/ui/v2';
 
+import type { MutedTarget } from './failing';
+
 // The host's findings of a connection as the tests of the two pages give them: what it was asked, and the answer the test chooses, which it may change under a page that is up.
 
 export const finding = (id: string, over: Partial<ConnectionFindingV1> = {}): ConnectionFindingV1 => ({
@@ -15,9 +17,13 @@ export const finding = (id: string, over: Partial<ConnectionFindingV1> = {}): Co
   ...over,
 });
 
-type Ready = Partial<{ readonly findings: readonly ConnectionFindingV1[]; readonly total: number; readonly muted: number }>;
+type Ready = Partial<{ readonly findings: readonly ConnectionFindingV1[]; readonly total: number; readonly muted: number; readonly mutedTargets: readonly MutedTarget[] }>;
 
-const counts = ({ findings = [], total, muted = 0 }: Ready) => ({ findings, muted, total: total ?? findings.reduce((sum, one) => sum + one.members, 0) });
+/** A Pod of the namespace `shop`, or another object, that has muted findings: what a host that tells of them says. */
+export const mutedOn = (id: string, type = 'k8s:/pods', scope = [{ dimension: 'namespace', value: 'shop' }], count = 1): MutedTarget => ({ target: { pluginID: 'kubernetes', route: { connection: 'kind-a' }, reference: { address: { provider: 'kubernetes', authority: 'a1', type, scope, id } } }, count });
+
+// A host that does not tell them has no member at all, so none is made up here.
+const counts = ({ findings = [], total, muted, mutedTargets }: Ready) => ({ findings, muted: muted ?? mutedTargets?.reduce((sum, one) => sum + one.count, 0) ?? 0, total: total ?? findings.reduce((sum, one) => sum + one.members, 0), ...(mutedTargets === undefined ? {} : { mutedTargets }) });
 
 export const checked = (over: Ready = {}): ConnectionFindingsV1 => ({ state: 'ready', checked: true, ...counts(over) });
 

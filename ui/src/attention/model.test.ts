@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { attentionOf, type Attention, type AttentionRead, type Unread } from './model';
-import { checked, finding, unchecked } from './testing';
+import { checked, finding, mutedOn, unchecked } from './testing';
 
 // What Needs attention says of an answer of the host: never "nothing is wrong" where not all was checked.
 
@@ -90,6 +90,39 @@ describe('the count, and nothing wrong', () => {
     expect(lines(attentionOf(of({ findings: checked({ muted: 2 }) })))).toEqual([['2 muted findings', 'Snoozed or suppressed']]);
     expect(lines(attentionOf(of({ cluster: checked({ muted: 1 }) })))).toEqual([['Muted findings in this cluster', 'Snoozed or suppressed']]);
     expect(lines(attentionOf(of({ findings: checked() })))).toEqual([['No findings', '']]);
+  });
+
+  it('says what is muted beside the rows, and gives no row to what only a muted finding is on', () => {
+    const failing = [{ type: 'k8s:batch/jobs', noun: 'Job', name: 'reindex', namespace: 'shop', word: 'Failed', role: 'error' as const }];
+    const told = attentionOf(of({ findings: checked({ findings: [finding('api')], mutedTargets: [mutedOn('reindex', 'k8s:batch/jobs')] }) }), { failing });
+    expect(lines(told)).toEqual([['A container keeps stopping', 'api'], ['1 muted finding', 'Snoozed or suppressed']]);
+    expect(lines(attentionOf(of({ findings: checked({ mutedTargets: [mutedOn('reindex', 'k8s:batch/jobs')] }) }), { failing }))).toEqual([['1 muted finding', 'Snoozed or suppressed']]);
+
+    // A host that does not say what is muted: the row stays, and the muted line beside it.
+    expect(lines(attentionOf(of({ findings: checked({ findings: [finding('api')], muted: 1 }) }), { failing }))).toEqual([['A container keeps stopping', 'api'], ['Failed', 'reindex \u00b7 Job'], ['1 muted finding', 'Snoozed or suppressed']]);
+  });
+
+  it('counts, with namespaces chosen, the muted findings that are in none, and none of a namespace that is not chosen', () => {
+    const node = mutedOn('n1', 'k8s:/nodes', [], 2), elsewhere = mutedOn('p', 'k8s:/pods', [{ dimension: 'namespace', value: 'other' }]);
+    const none = checked({ mutedTargets: [] });
+
+    expect(lines(attentionOf(of({ findings: none, cluster: checked({ mutedTargets: [node, elsewhere] }) })))).toEqual([['2 muted findings', 'Snoozed or suppressed']]);
+    expect(lines(attentionOf(of({ findings: none, cluster: checked({ mutedTargets: [elsewhere] }) })))).toEqual([['No findings', '']]);
+    expect(lines(attentionOf(of({ findings: none, cluster: checked({ muted: 5, mutedTargets: [elsewhere] }) })))).toEqual([['Muted findings in this cluster', 'Snoozed or suppressed']]);
+  });
+
+  it('keeps what fails as an error and no finding speaks of, before the warnings, also where not all findings are listed', () => {
+    const found = [finding('bad'), ...Array.from({ length: 199 }, (_, at) => finding(`w${String(at)}`, { severity: 'warning' }))];
+    const failing = [
+      { type: 'k8s:apps/statefulsets', noun: 'StatefulSet', name: 'db', namespace: 'shop', word: 'Unavailable', role: 'error' as const },
+      { type: 'k8s:apps/deployments', noun: 'Deployment', name: 'slow', namespace: 'shop', word: 'Progressing', role: 'attention' as const },
+    ];
+    const read = attentionOf(of({ findings: checked({ findings: found, total: 300 }) }), { failing });
+
+    expect(read.found.slice(0, 2).map((row) => row.title)).toEqual(['A container keeps stopping', 'Unavailable']);
+    expect(read.found.map((row) => row.title)).not.toContain('Progressing');
+    expect(read.found).toHaveLength(200);
+    expect(read.found.at(-1)?.title).toBe('102 more findings');
   });
 
   // The host draws 200 rows of a list and cuts what is past them: what says how many are missing has to be among the 200.

@@ -1,7 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionFindingsV1, ConnectionFindingV1, FindingsV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
 
-import { uncovered, type Failing, type Uncovered } from './failing';
+import { uncovered, type Failing, type MutedTarget, type Uncovered } from './failing';
 import { CLUSTER_WIDE, countedNoun, nounOf, typeWords, wholeWords } from './words';
 
 // What needs attention, on the cluster Overview and on a Namespace's page: what the plugin's checks found, as the host answers it (`ctx.findings.connection`), and beside it what the page's own lists say is failing and no finding
@@ -120,7 +120,12 @@ const LIST_ROWS = 200;
 
 const membersOf = (findings: readonly ConnectionFindingV1[]): number => findings.reduce((total, finding) => total + finding.members, 0);
 
-const inNoNamespace = ({ target }: ConnectionFindingV1): boolean => target?.reference.address.scope.length === 0;
+const inNoNamespace = ({ target }: { readonly target?: ConnectionFindingV1['target'] }): boolean => target?.reference.address.scope.length === 0;
+
+/** The objects that an answer says have muted findings. An older host says none, and neither does an answer that is not in. */
+const mutedTargetsOf = (answer: ConnectionFindingsV1 | undefined): readonly MutedTarget[] => (answer?.state === 'ready' ? (answer as { readonly mutedTargets?: readonly MutedTarget[] }).mutedTargets ?? [] : []);
+
+const countOf = (muted: readonly MutedTarget[]): number => muted.reduce((total, { count }) => total + count, 0);
 
 /** Worst first, and among those as bad what is in no namespace (a Node) before what is in one: much may fail because of it. */
 const placeOf = (finding: ConnectionFindingV1): number => (finding.severity === 'warning' ? 2 : 0) + (inNoNamespace(finding) ? 0 : 1);
@@ -181,21 +186,27 @@ export function attentionOf({ supported, findings, cluster, at }: AttentionRead,
 
   const loading = answers.some((answer) => answer.state === 'loading');
   const total = (findings.state === 'ready' ? findings.total : 0) + membersOf(wide);
-  // Which failing objects a finding speaks of is known once the findings are in and all of them are listed: before that a row would come and go, and past the host's bound the row of what is not listed stands for them.
-  const bare = loading || total > membersOf(all) ? [] : uncovered(failing, all);
+  // Which failing objects a finding speaks of is known once the findings are in: before that a row would come and go. Past the host's bound some are not listed. It lists the worst first, so with a warning among the listed every error
+  // is listed, and what fails as an error and none speaks of is still a row of its own.
+  const partial = total > membersOf(all);
+  const bare = loading || (partial && !listed.some(({ severity }) => severity === 'warning')) ? []
+    : uncovered(failing, all, [...mutedTargetsOf(findings), ...mutedTargetsOf(cluster)]).filter((one) => !partial || one.role === 'error');
   if (loading || reading) {
     said.push({ id: 'loading', mark: 'checking', title: 'Looking for problems' });
   }
 
-  const none = first.length === 0 && all.length === 0;
-  if (none && findings.state === 'ready' && findings.muted > 0) {
-    said.push({ id: 'muted', mark: 'muted', title: `${grouped(findings.muted)} muted ${findings.muted === 1 ? 'finding' : 'findings'}`, detail: { text: 'Snoozed or suppressed' } });
-  } else if (none && cluster?.state === 'ready' && cluster.muted > 0) {
+  // What is muted is said beside whatever else is: of the second read, that of what is in no namespace.
+  const wideTargets = mutedTargetsOf(cluster);
+  const muted = (findings.state === 'ready' ? findings.muted : 0) + countOf(wideTargets.filter(inNoNamespace));
+  if (muted > 0) {
+    said.push({ id: 'muted', mark: 'muted', title: `${grouped(muted)} muted ${muted === 1 ? 'finding' : 'findings'}`, detail: { text: 'Snoozed or suppressed' } });
+  } else if (cluster?.state === 'ready' && cluster.muted > countOf(wideTargets)) {
     // Which of them are in no namespace is not told, so no number is said.
     said.push({ id: 'muted', mark: 'muted', title: 'Muted findings in this cluster', detail: { text: 'Snoozed or suppressed' } });
   }
 
   said.push(...unreadable.map(({ row }) => row), ...also);
+  const none = first.length === 0 && all.length === 0;
   if (none && said.length === 0 && failing.length === 0) {
     said.push({ id: 'clear', mark: 'clear', title: 'No findings' });
   }
