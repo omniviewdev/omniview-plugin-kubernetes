@@ -48,9 +48,16 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `statefulset.controls-node` | no time: a state |
 | `cronjob.controls-node` | no time: a state |
 | `pod.controls-node` | no time: a state |
+| `quota.full` | no time: a state |
+| `budget.blocks-drain` | `DisruptionAllowed` turned `False` |
+| `autoscaler.at-limit` | the later of `ScalingLimited` turning `True` and `status.lastScaleTime` |
+| `certificate.expired` | no wait: the certificate's end |
+| `certificate.expires-soon` | no wait: the certificate's end |
 
 Known limits:
 
 - `cronjob.failing` can show for a healthy CronJob after its cluster was off (a sleeping laptop), while the first run after the gap goes: at a period under half an hour, with `startingDeadlineSeconds` (the late run is skipped), or where that run still goes when the next is due. A run that succeeds ends it.
 - `autoscaler.cannot-scale` says nothing while the metrics API does not answer.
+- `autoscaler.at-limit` of an autoscaler whose minimum is its maximum never scales, so it can be told as soon as it wants more, not fifteen minutes later.
+- `budget.blocks-drain` also tells a budget that its owner made to let nothing go, such as an operator's budget of 1 for its one Pod. The note stays while the budget does.
 - `<kind>.controls-node` does not judge DaemonSets, a Pod that has a controller other than these kinds (a Job of no CronJob, a bare ReplicaSet, an operator's own kind) or a Windows `hostProcess` container. A read-only mount of `/etc` or `/proc` is not told, though what is in `/etc` can be read; nor is a path below `/etc/kubernetes` or `/var/lib/kubelet`. A Pod that carries the labels of this plugin's node shell is left out, whoever made it and for as long as it stays.
