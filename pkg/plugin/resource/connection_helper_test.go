@@ -148,6 +148,43 @@ func TestACheckWithoutALimitSaysThatTheClusterIsSilent(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled, "a caller who gave up is told nothing of the cluster")
 }
 
+// A connection that was on starts with the login that it had. The cluster refuses it, and then the login program runs: the request was sent, and it waits for a
+// person all the same.
+func TestAStartWhoseOldLoginIsRefusedSaysThatItWaitsForANewOne(t *testing.T) {
+	dir := t.TempDir()
+	waits, program := filepath.Join(dir, "waits"), filepath.Join(dir, "login")
+	writes := func(line string) {
+		require.NoError(t, os.WriteFile(program+".new", []byte("#!/bin/sh\n"+line+"\n"), 0o700))
+		require.NoError(t, os.Rename(program+".new", program))
+	}
+	writes(`echo '{"apiVersion":"client.authentication.k8s.io/v1","kind":"ExecCredential","status":{"token":"one"}}'`)
+	f := newStartAgainFixture(t, &clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{APIVersion: "client.authentication.k8s.io/v1", Command: program, InteractiveMode: clientcmdapi.NeverExecInteractiveMode}})
+	ctx := t.Context()
+	require.NoError(t, f.start(ctx))
+	require.NoError(t, f.list(ctx))
+	_, err := f.provider.StopConnection(ctx, "connection")
+	require.NoError(t, err)
+	t.Cleanup(func() { kubeauth.EndLogin(f.path, "context") })
+	require.NoError(t, syscall.Mkfifo(waits, 0o600))
+	writes("echo x > " + waits + "; exec sleep 100000")
+	f.takes.Store("two")
+	f.provider.connections.answerBy = func(ctx context.Context) (context.Context, context.CancelFunc) {
+		own, cancel := context.WithCancel(ctx)
+		go func() {
+			_, _ = os.ReadFile(waits) // The time is over once the program runs.
+			cancel()
+		}()
+		return own, cancel
+	}
+
+	err = f.start(ctx)
+
+	var failed *resourcev2.ResourceOperationError
+	require.ErrorAs(t, err, &failed)
+	assert.Equal(t, "CONFLICT", failed.Code)
+	assert.Equal(t, "The login command has not finished. Sign in, then connect again.", failed.Message)
+}
+
 // After a login program that failed, it is seen whether the cluster answers. A check whose time runs out then waits for the cluster, and not for a login.
 func TestAFailedLoginIsNoneThatIsMade(t *testing.T) {
 	silent, err := net.Listen("tcp", "127.0.0.1:0")

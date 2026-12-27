@@ -246,12 +246,6 @@ func (p *kubeConnectionProvider) checkInTime(ctx context.Context, conn *types.Co
 		result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
 		cause, err = "timeout", nil
 	}
-	if err == nil && result.Status == types.ConnectionStatusTimeout {
-		if path, name, ok := contextOf(conn); ok && kubeauth.MakesLogin(path, name) {
-			// The request was on its way when the login ran out, and waits for the next one.
-			return loginIsMade(conn), "login_pending", nil
-		}
-	}
 	return result, cause, err
 }
 
@@ -313,7 +307,7 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		Status:     types.ConnectionStatusUnknown,
 	}
 
-	response, sent := p.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
+	response, sent := p.ask(ctx, conn, client.RESTConfig, func(ctx context.Context) rest.Result {
 		// One request: client-go would ask a server that limits requests again until the check's time was over, and the check would read as unanswered.
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
 	})

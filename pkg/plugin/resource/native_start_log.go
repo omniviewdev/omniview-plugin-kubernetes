@@ -36,7 +36,7 @@ func (p *kubernetesProvider) loginPendingAt(ctx context.Context, connection *typ
 	if !kubeauth.RunsLoginCommand(client.RESTConfig) || client.DiscoveryClient == nil {
 		return false
 	}
-	_, sent := p.connections.ask(ctx, client.RESTConfig, func(ctx context.Context) rest.Result {
+	_, sent := p.connections.ask(ctx, connection, client.RESTConfig, func(ctx context.Context) rest.Result {
 		return client.DiscoveryClient.RESTClient().Get().AbsPath("/version").Do(ctx)
 	})
 	return !sent && !looksForCluster(connection)
