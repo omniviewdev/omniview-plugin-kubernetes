@@ -22,6 +22,13 @@ Where the object states no such time the fact has none, and the check is **unkno
 | `pod.unschedulable` | `PodScheduled` turned `False` |
 | `pod.not-ready` | the later of `Ready` turning `False` and the start of a running container |
 | `deployment.paused` | no time: a state |
+| `pod.stuck-creating` | the later of `PodScheduled` turning `True` and the end of the last init container |
+| `pod.stuck-terminating` | `deletionTimestamp`, which is when the grace time ends |
+| `pod.failed` | the last `Ready` or `DisruptionTarget` change or container end, else `status.startTime`; a window of a day |
+| `deployment.cannot-create-pods` | `ReplicaFailure` turned `True` |
+| `deployment.rollout-stuck` | no time: the deadline has passed already |
+| `job.failed` | `Failed` turned `True`; a window of a day |
+| `cronjob.failing` | the first run of the schedule after `lastSuccessfulTime`, else after the CronJob was made |
 | `cert-manager.not-ready` | `Ready` turned `False`; when it was made, for one that never reported |
 | `external-secrets.not-ready` | the same |
 | `flux-helm.not-ready` | `Released` turned `False` during retries, else `Ready`; a second failed attempt is told at once |

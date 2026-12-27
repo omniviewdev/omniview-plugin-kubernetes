@@ -3,8 +3,10 @@ package facts
 import (
 	"slices"
 	"strings"
+	"time"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"github.com/robfig/cron/v3"
 )
 
 // The workloads that their Pods do not explain, and the Pods that stay, for the checks of the workload pack. As for the cluster pack, a fact holds the times of the
@@ -18,17 +20,9 @@ const (
 	LastRun          = "lastRun"
 )
 
-// readableTime is value where it is a time, and empty where it is not.
-func readableTime(value any) string {
-	if _, ok := timestamp(value); !ok {
-		return ""
-	}
-	since, _ := value.(string)
-	return since
-}
-
-// stuckCreating says whether a Pending Pod was given a node and only waits for its containers to be made, which container, and since when. A Pod whose init
-// container is at work or restarting waits for that.
+// stuckCreating says whether a Pending Pod was given a node and only waits for its containers to be made, which container, and since when: since it was scheduled,
+// or since its last init container ended. A Pod whose init container is at work or restarting waits for that. One whose kubelet has reported no container waits
+// too.
 func stuckCreating(object, status map[string]any) (container, since string, ok bool) {
 	conditions, _ := status["conditions"].([]any)
 	scheduled := false
@@ -56,8 +50,16 @@ func stuckCreating(object, status map[string]any) (container, since string, ok b
 		init, _ := value.(map[string]any)
 		state, _ := init["state"].(map[string]any)
 		restarts, _ := count(init, "restartCount")
-		if restarts > 0 || state["running"] != nil && !slices.Contains(sidecars, text(init, "name")) {
+		sidecar := slices.Contains(sidecars, text(init, "name"))
+		if restarts > 0 || state["running"] != nil && !sidecar {
 			return "", "", false
+		}
+		if ended, done := state["terminated"].(map[string]any); done && !sidecar {
+			if finished := readableTime(ended["finishedAt"]); finished == "" {
+				since = ""
+			} else if since != "" {
+				since = max(since, finished)
+			}
 		}
 	}
 	statuses, _ := status["containerStatuses"].([]any)
@@ -69,7 +71,7 @@ func stuckCreating(object, status map[string]any) (container, since string, ok b
 			return text(each, "name"), since, true
 		}
 	}
-	return "", "", false
+	return "", since, len(statuses) == 0 && len(initStatuses) == 0
 }
 
 // stuckTerminating puts a Pod that is being deleted. The API server writes into deletionTimestamp when the grace time ends.
@@ -104,15 +106,23 @@ func failedPod(status, metadata map[string]any, facts map[string]resource.FactVa
 			ended = max(ended, readableTime(condition["lastTransitionTime"]))
 		}
 	}
+	cause := "Error"
 	statuses, _ := status["containerStatuses"].([]any)
 	for _, value := range statuses {
 		container, _ := value.(map[string]any)
 		state, _ := container["state"].(map[string]any)
 		terminated, _ := state["terminated"].(map[string]any)
 		ended = max(ended, readableTime(terminated["finishedAt"]))
+		if terminated["reason"] == "OOMKilled" {
+			cause = "OOMKilled"
+		}
+	}
+	// A Pod that its node turned away has no condition and no container: it ended when it was taken.
+	if ended == "" {
+		ended = readableTime(status["startTime"])
 	}
 	if reason == "" {
-		reason = "Error"
+		reason = cause
 	}
 	putProblem(facts, FailedPod, map[string]string{"reason": reason, "since": ended})
 	podOwner(metadata, facts)
@@ -136,7 +146,8 @@ func deploymentProblems(object, metadata map[string]any, facts map[string]resour
 	}
 	refused, _ := conditionSaid(object, "ReplicaFailure")
 	progressing, _ := conditionSaid(object, "Progressing")
-	cannot := refused.status == "True"
+	// FailedDelete refuses no new Pod.
+	cannot := refused.status == "True" && refused.reason != "FailedDelete"
 	// What refuses the Pods is why the rollout does not end, and says more.
 	stuck := !cannot && spec["paused"] != true && progressing.status == "False" && progressing.reason == "ProgressDeadlineExceeded"
 	if !cannot && !stuck {
@@ -172,8 +183,9 @@ func refusal(object map[string]any, kind string) string {
 }
 
 func jobProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
-	// The Job of a CronJob is the CronJob's to say.
-	if metadata["deletionTimestamp"] != nil || controllerKind(metadata) == "CronJob" {
+	// The Job of a CronJob is the CronJob's to say, but one that a person ran by hand, of which the CronJob's times say nothing.
+	annotations, _ := metadata["annotations"].(map[string]any)
+	if metadata["deletionTimestamp"] != nil || controllerKind(metadata) == "CronJob" && annotations["cronjob.kubernetes.io/instantiate"] != "manual" {
 		return
 	}
 	if failed, ok := conditionSaid(object, "Failed"); ok && failed.status == "True" {
@@ -181,17 +193,37 @@ func jobProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	}
 }
 
+// cronJobProblems puts a CronJob whose runs since its last success did not succeed, with the time of the first of them: that is when it began to fail, and it
+// stays through the runs that follow. One that never succeeded began with its first run.
 func cronJobProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	spec, _ := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
-	active, _ := status["active"].([]any)
 	scheduled := text(status, "lastScheduleTime")
-	if metadata["deletionTimestamp"] != nil || spec["suspend"] == true || len(active) > 0 || scheduled == "" {
-		return
-	}
+	succeeded := text(status, "lastSuccessfulTime")
 	// The API writes every time in one form, so the earlier one is the lesser text.
-	if succeeded := text(status, "lastSuccessfulTime"); succeeded >= scheduled {
+	if metadata["deletionTimestamp"] != nil || spec["suspend"] == true || scheduled == "" || succeeded >= scheduled {
 		return
 	}
-	putProblem(facts, LastRun, map[string]string{"since": readableTime(scheduled)})
+	from := succeeded
+	if from == "" {
+		from = text(metadata, "creationTimestamp")
+	}
+	after, afterErr := time.Parse(time.RFC3339, from)
+	last, lastErr := time.Parse(time.RFC3339, scheduled)
+	expression := text(spec, "schedule")
+	if zone := text(spec, "timeZone"); zone != "" {
+		expression = "CRON_TZ=" + zone + " " + expression
+	}
+	schedule, err := cron.ParseStandard(expression)
+	if afterErr != nil || lastErr != nil || err != nil {
+		putProblem(facts, LastRun, map[string]string{})
+		return
+	}
+	// The controller reads a schedule without a zone in UTC.
+	first := schedule.Next(after.UTC())
+	// A run that is going is judged when it ends: it says nothing unless one before it has already not succeeded.
+	if active, _ := status["active"].([]any); first.After(last) || len(active) > 0 && (!first.Before(last) || len(active) > 1) {
+		return
+	}
+	putProblem(facts, LastRun, map[string]string{"since": first.UTC().Format(time.RFC3339)})
 }

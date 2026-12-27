@@ -88,4 +88,4 @@ expect:
 - {subject: late, check: kubernetes/deployment.cannot-create-pods, outcome: clear}
 - {subject: late, check: kubernetes/deployment.rollout-stuck, outcome: fire, message: "The new version is past its deadline."}
 - {subject: gave-up, check: kubernetes/job.failed, outcome: fire, message: "It gave up (BackoffLimitExceeded).", evidence: {"reason": "BackoffLimitExceeded"}}
-- {subject: unsuccessful, check: kubernetes/cronjob.failing, outcome: fire, message: "Its last run did not succeed."}
+- {subject: unsuccessful, check: kubernetes/cronjob.failing, outcome: fire, message: "Its runs since the last success have not succeeded."}

@@ -83,6 +83,22 @@ func timeSources() []timeSource {
 			return pod(running(readyFalse(began), runs("app", false, madeLongAgo)))
 		}},
 		{"deployment.paused", "apps", "deployments", "Deployment", state, nil},
+		{"pod.stuck-creating", "", "pods", "Pod", lasting, func(began time.Duration) map[string]any {
+			return pod(map[string]any{"phase": "Pending", "conditions": []any{is("PodScheduled", "True", "", began)}})
+		}},
+		{"pod.stuck-terminating", "", "pods", "Pod", lasting, func(began time.Duration) map[string]any {
+			return object(map[string]any{"deletionTimestamp": ago(began)}, nil, map[string]any{})
+		}},
+		{"pod.failed", "", "pods", "Pod", window, func(began time.Duration) map[string]any {
+			return pod(map[string]any{"phase": "Failed", "conditions": []any{is("Ready", "False", "PodFailed", began)}})
+		}},
+		{"deployment.cannot-create-pods", "apps", "deployments", "Deployment", lasting, condition("ReplicaFailure", "True", "FailedCreate", nil)},
+		{"deployment.rollout-stuck", "apps", "deployments", "Deployment", state, condition("Progressing", "False", "ProgressDeadlineExceeded", nil)},
+		{"job.failed", "batch", "jobs", "Job", window, condition("Failed", "True", "BackoffLimitExceeded", nil)},
+		{"cronjob.failing", "batch", "cronjobs", "CronJob", lasting, func(began time.Duration) map[string]any {
+			// It ran every minute and last succeeded just before it began to fail.
+			return object(nil, map[string]any{"schedule": "* * * * *"}, map[string]any{"lastSuccessfulTime": ago(began + time.Second), "lastScheduleTime": ago(0)})
+		}},
 		{"cert-manager.not-ready", "cert-manager.io", "certificates", "Certificate", lasting, ready()},
 		{"external-secrets.not-ready", "external-secrets.io", "externalsecrets", "ExternalSecret", lasting, ready()},
 		{"flux-helm.not-ready", "helm.toolkit.fluxcd.io", "helmreleases", "HelmRelease", lasting, ready()},

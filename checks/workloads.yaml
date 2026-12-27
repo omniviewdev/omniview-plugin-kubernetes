@@ -316,8 +316,8 @@ checks:
       unknown: [fixtures/ready-condition.unknown.yaml]
   - id: kubernetes/pod.stuck-creating
     version: 1.0.0
-    title: A Pod is not made
-    description: The Pod has had a node for ten minutes and its containers are still to be made, most often for a volume or its network. Its events say why.
+    title: A Pod's containers are not made
+    description: The Pod has had a node, with its init containers done, for ten minutes and its containers are still to be made, most often for a volume or its network. Its events say why.
     category: availability
     class: workloads.pod.stuck-creating
     severity: warning
@@ -429,7 +429,7 @@ checks:
   - id: kubernetes/job.failed
     version: 1.0.0
     title: A Job failed
-    description: The Job gave up within the window. A Job of a CronJob is left to the CronJob.
+    description: The Job gave up within the window. A Job of a CronJob is left to the CronJob, unless a person ran it by hand.
     category: reliability
     class: workloads.job.failed
     severity: warning
@@ -454,7 +454,7 @@ checks:
   - id: kubernetes/cronjob.failing
     version: 1.0.0
     title: A CronJob does not succeed
-    description: The last run of the CronJob was scheduled more than five minutes ago, nothing runs, and it has not succeeded. A suspended one is left alone.
+    description: The runs of the CronJob have not succeeded for five minutes or longer, counted from the first run after its last success. A suspended one is left alone.
     category: reliability
     class: workloads.cronjob.failing
     severity: warning
@@ -465,7 +465,7 @@ checks:
     clock: 1m
     when: >-
       has(self.facts.lastRun) && now - timestamp(self.facts.lastRun.since) > duration('5m')
-    message: 'Its last run did not succeed.'
+    message: 'Its runs since the last success have not succeeded.'
     tests:
       fires: [fixtures/workload-problems.fires.yaml]
       clears: [fixtures/workload-problems.clears.yaml]
