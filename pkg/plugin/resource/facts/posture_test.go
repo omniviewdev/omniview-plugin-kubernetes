@@ -128,7 +128,7 @@ func TestPodSecurityKeepsNoMoreThanItsBound(t *testing.T) {
 	cache := newStandardsCache()
 	template := map[string]any{"spec": map[string]any{"containers": []any{}}}
 	for i := range maxStandards + 10 {
-		cache.of(map[string]any{"uid": strings.Repeat("u", 1+i%7) + string(rune(i)), "generation": int64(1)}, template)
+		cache.of(map[string]any{"uid": strings.Repeat("u", 1+i%7) + string(rune(i)), "generation": int64(1)}, template, true)
 	}
 	if size := cache.size(); size > maxStandards {
 		t.Errorf("%d kept, more than %d", size, maxStandards)
@@ -147,6 +147,8 @@ func TestContainersWithoutAMemoryLimit(t *testing.T) {
 		{"every one", map[string]any{"containers": []any{limited}}, ""},
 		{"two without", map[string]any{"containers": []any{limited, requested, bare}}, "b, c"},
 		{"an init container is not a regular one", map[string]any{"containers": []any{limited}, "initContainers": []any{bare}}, ""},
+		{"a sidecar runs as long as the Pod", map[string]any{"containers": []any{limited}, "initContainers": []any{map[string]any{"name": "proxy", "restartPolicy": "Always"}}}, "proxy"},
+		{"a limit of nothing is none", map[string]any{"containers": []any{map[string]any{"name": "z", "resources": map[string]any{"limits": map[string]any{"memory": "0"}}}}}, "z"},
 		{"a limit on the Pod holds them all", map[string]any{"containers": []any{bare}, "resources": map[string]any{"limits": map[string]any{"memory": "1Gi"}}}, ""},
 	} {
 		t.Run(row.name, func(t *testing.T) {

@@ -142,7 +142,7 @@ checks:
   - id: kubernetes/deployment.pod-security
     version: 1.0.0
     title: Its Pods fail the Pod Security Standards
-    description: The API server's own checks of the Pod Security Standards refuse the Pod template of the Deployment at the level that is set, baseline or restricted.
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the Deployment at the level that is set, baseline or restricted.
     category: security
     class: security.deployment.pod-security
     severity: info
@@ -170,7 +170,7 @@ checks:
   - id: kubernetes/statefulset.pod-security
     version: 1.0.0
     title: Its Pods fail the Pod Security Standards
-    description: The API server's own checks of the Pod Security Standards refuse the Pod template of the StatefulSet at the level that is set, baseline or restricted.
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the StatefulSet at the level that is set, baseline or restricted.
     category: security
     class: security.statefulset.pod-security
     severity: info
@@ -198,7 +198,7 @@ checks:
   - id: kubernetes/daemonset.pod-security
     version: 1.0.0
     title: Its Pods fail the Pod Security Standards
-    description: The API server's own checks of the Pod Security Standards refuse the Pod template of the DaemonSet at the level that is set, baseline or restricted.
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the DaemonSet at the level that is set, baseline or restricted.
     category: security
     class: security.daemonset.pod-security
     severity: info
@@ -226,7 +226,7 @@ checks:
   - id: kubernetes/cronjob.pod-security
     version: 1.0.0
     title: Its Pods fail the Pod Security Standards
-    description: The API server's own checks of the Pod Security Standards refuse the Pod template of the CronJob at the level that is set, baseline or restricted.
+    description: The newest Pod Security Standards that the plugin carries, which an older cluster or a namespace held to an older version may not apply, refuse the Pod template of the CronJob at the level that is set, baseline or restricted.
     category: security
     class: security.cronjob.pod-security
     severity: info

@@ -57,12 +57,13 @@ type judgedTemplate struct {
 
 func newStandardsCache() *standardsCache { return &standardsCache{byUID: map[string]judgedTemplate{}} }
 
-// of is the fact of a workload's template: nil where it passes restricted, and so baseline too, and empty where it cannot be read.
-func (c *standardsCache) of(metadata, template map[string]any) map[string]string {
+// of is the fact of a workload's template: nil where it passes restricted, and so baseline too, and empty where it cannot be read. What is said of a template
+// that is not stored is not kept, nor taken from what is.
+func (c *standardsCache) of(metadata, template map[string]any, stored bool) map[string]string {
 	uid := text(metadata, "uid")
 	// A workload that gives no generation does not say when its template changes.
 	generation, counted := integer(metadata["generation"])
-	kept := counted && generation > 0 && uid != ""
+	kept := stored && counted && generation > 0 && uid != ""
 	if kept {
 		c.mu.Lock()
 		entry, found := c.byUID[uid]
@@ -132,16 +133,24 @@ func podSecurity(said map[string]string, facts map[string]resource.FactValue) {
 	putProblem(facts, PodSecurity, values)
 }
 
-// memoryLimits puts the regular containers of a template that may use all the memory of their node. A limit on the Pod holds them all.
+// memoryLimits puts the containers of a template that may use all the memory of their node for as long as the Pod runs: the regular ones and the sidecars. A
+// limit on the Pod holds them all.
 func memoryLimits(spec map[string]any, facts map[string]resource.FactValue) {
 	if hasMemoryLimit(spec) {
 		return
 	}
 	var without []string
-	containers, _ := spec["containers"].([]any)
-	for _, value := range containers {
-		if container, _ := value.(map[string]any); !hasMemoryLimit(container) {
-			without = append(without, text(container, "name"))
+	for _, field := range [...]string{"initContainers", "containers"} {
+		containers, _ := spec[field].([]any)
+		for _, value := range containers {
+			container, _ := value.(map[string]any)
+			// An init container that ends before the Pod runs is not counted; one that is restarted always is a sidecar.
+			if field == "initContainers" && container["restartPolicy"] != "Always" {
+				continue
+			}
+			if !hasMemoryLimit(container) {
+				without = append(without, text(container, "name"))
+			}
 		}
 	}
 	if len(without) > 0 {
@@ -149,8 +158,10 @@ func memoryLimits(spec map[string]any, facts map[string]resource.FactValue) {
 	}
 }
 
+// hasMemoryLimit says whether a container or a Pod is held to some memory. A limit of 0 holds it to none.
 func hasMemoryLimit(holder map[string]any) bool {
 	resources, _ := holder["resources"].(map[string]any)
 	limits, _ := resources["limits"].(map[string]any)
-	return limits["memory"] != nil
+	limit, readable := readQuantity(limits["memory"])
+	return limits["memory"] != nil && (!readable || !limit.IsZero())
 }

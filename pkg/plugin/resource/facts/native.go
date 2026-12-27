@@ -278,6 +278,19 @@ func (n *Native) For(provider, authority string) *Extractor {
 type Extractor struct {
 	native              *Native
 	provider, authority string
+	// unstored says that the objects are not stored ones: see DryRun.
+	unstored bool
+}
+
+// DryRun returns the extractor for the cluster's answer to a dry run, which keeps nothing of the object and reads nothing kept: the answer has the UID of the
+// stored object and the generation that its next stored change will have.
+func (x *Extractor) DryRun() *Extractor {
+	if x == nil {
+		return nil
+	}
+	dry := *x
+	dry.unstored = true
+	return &dry
 }
 
 var _ resource.FactExtractor[*unstructured.Unstructured] = (*Extractor)(nil)
@@ -347,7 +360,7 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 			controlsNode(spec, facts)
 		}
 		if n.standards != nil {
-			podSecurity(n.standards.of(metadata, template), facts)
+			podSecurity(n.standards.of(metadata, template, !x.unstored), facts)
 		}
 		if n.limited {
 			memoryLimits(spec, facts)
