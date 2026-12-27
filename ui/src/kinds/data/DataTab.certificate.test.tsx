@@ -129,7 +129,7 @@ describe('when the backend cannot say', () => {
     expect(screen.getByRole('list', { name: 'Keys' })).toBeInTheDocument();
 
     fireEvent.click(within(card('tls.crt')).getByRole('button', { name: 'View certificate' }));
-    expect(within(screen.getByRole('dialog')).getByText('The cluster refused the read')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog')).getByText('Read refused')).toBeInTheDocument();
   });
 });
 

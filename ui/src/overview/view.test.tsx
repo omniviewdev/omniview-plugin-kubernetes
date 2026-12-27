@@ -312,10 +312,10 @@ describe('Cluster', () => {
     expect(cells(CLUSTER)[1]).toEqual({ kind: 'ref', text: '3 · 2 ready', to: { page: 'nodes' } });
   });
 
-  it('keeps the link of a count that could not be refreshed, and says so in its tip', () => {
-    const nodes: ClusterRow = { id: 'nodes', label: 'Nodes', value: { kind: 'link', text: '3 · 3 ready', to: { page: 'nodes' }, note: 'could not be refreshed' } };
+  it('keeps the link of a count that not refreshed, and says so in its tip', () => {
+    const nodes: ClusterRow = { id: 'nodes', label: 'Nodes', value: { kind: 'link', text: '3 · 3 ready', to: { page: 'nodes' }, note: 'not refreshed' } };
 
-    expect(cells([nodes])[0]).toEqual({ kind: 'ref', text: '3 · 3 ready', to: { page: 'nodes' }, tip: 'could not be refreshed' });
+    expect(cells([nodes])[0]).toEqual({ kind: 'ref', text: '3 · 3 ready', to: { page: 'nodes' }, tip: 'not refreshed' });
   });
 
   it('draws what is on its way as the loading state, in the progress role and its word', () => {

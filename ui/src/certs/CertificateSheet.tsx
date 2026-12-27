@@ -40,7 +40,7 @@ const KIND_ICONS: Readonly<Record<Block['kind'], IconName>> = {
 };
 
 const FAILURE_WORDS = {
-  refused: { title: 'The cluster refused the read', message: 'Your credentials may not read this object.' },
+  refused: { title: 'Read refused', message: 'No access' },
   changed: { title: 'The object changed', message: 'It is not the one that was shown. Close this and open it again.' },
   failed: { title: 'Certificates unavailable', message: 'They could not be read.' },
 } as const;

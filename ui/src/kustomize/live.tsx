@@ -31,7 +31,7 @@ const textOf = ({ object, field }: Row) => [titleOf(object), object.namespace, o
 const lastOf = ({ by, change }: FieldChange) => by && change !== 'kept' ? `Last by ${by}` : undefined;
 function InFiles({ of: { stands, field } }: { readonly of: Row }) { return stands === 'differs' ? field ? isMore(field) ? <Text tone="muted">–</Text> : liveSaid(field) ? <Text>Here</Text> : <FieldSide field={field} side="from" /> : null : <Text>Here</Text>; }
 function Live({ of: { stands, field, object: { state } } }: { readonly of: Row }) {
-  if (stands === 'differs') return field ? liveSaid(field) ? <span className={styles.line}><Text>{liveSaid(field)}</Text>{field.unsure && <Unknown why="Nobody can say whether an apply removes it" />}{lastOf(field) && <Text tone="muted">{lastOf(field)}</Text>}</span> : <FieldSide field={field} side="to" /> : null;
+  if (stands === 'differs') return field ? liveSaid(field) ? <span className={styles.line}><Text>{liveSaid(field)}</Text>{field.unsure && <Unknown why="Removal unknown" />}{lastOf(field) && <Text tone="muted">{lastOf(field)}</Text>}</span> : <FieldSide field={field} side="to" /> : null;
   const { word } = verdictOf(state);
   return stands === 'missing' ? <Text>{verdictOf('absent').word}</Text> : <span className={styles.line}><Unknown word />{word !== 'Unknown' && <Text tone="muted">{word}</Text>}</span>;
 }
@@ -87,7 +87,7 @@ export function LiveComparison({ plugin, folder, path, title, connection, connec
       {refused && <Status role="error">{refused}</Status>}
       {reading && isOpen && live && <Status role="progress">Reading</Status>}{reading && isOpen && <Button size="compact" icon="square" onClick={() => { stop(of); }}>Stop</Button>}{held && live && <Text tone="muted">Stopped</Text>}
     </div>
-    {problems.length > 0 && <><div className={styles.line}><Unknown word why="The kustomization has no result" /></div><div className={styles.problems}><Problems problems={problems} own="" label="" retry={refresh} show={() => undefined} /></div></>}
+    {problems.length > 0 && <><div className={styles.line}><Unknown word why="No result" /></div><div className={styles.problems}><Problems problems={problems} own="" label="" retry={refresh} show={() => undefined} /></div></>}
     {fault && isOpen ? <Notice tone="warning" live="status" title={fault} actions={<Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>} /> : problems.length ? null
       : live?.homeless ? <Home live={live} choose={setHome} /> : found ? <Table plugin={plugin} folder={folder} path={path} turn={turn} live={found} title={title} cluster={name} at={subject && { subject, home }} />
       : held ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} /> : isOpen ? <LoadingBody label="Differences" columns={4} /> : <EmptyState icon="git-compare" title="Not read" />}

@@ -27,7 +27,6 @@ const filters = resourceFilters(jobRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match the reported state of the Job.',
     kind: 'choice',
     options: [
       { value: 'running', label: 'Running', visual: { role: 'running' } },
@@ -54,7 +53,6 @@ const filters = resourceFilters(jobRecord, [
     id: 'completion-mode',
     label: 'Completion mode',
     visual: { icon: 'list-ordered', tone: 'blue' },
-    description: 'Match whether the Job assigns an index to each completion.',
     kind: 'choice',
     options: [
       { value: 'NonIndexed', label: 'Non-indexed' },
@@ -69,7 +67,6 @@ const filters = resourceFilters(jobRecord, [
   {
     id: 'suspend-request',
     label: 'Suspend request',
-    description: 'Match the requested suspension, even before the controller reports it.',
     kind: 'choice',
     options: [
       { value: 'true', label: 'Requested' },

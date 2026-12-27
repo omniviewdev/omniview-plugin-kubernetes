@@ -54,6 +54,6 @@ export function releaseFact(proven: PodRelease | undefined, labels: Readonly<Rec
 
   const instance = labels[INSTANCE] ?? '';
   return labels[MANAGED_BY] === 'Helm' && RELEASE_NAME.test(instance)
-    ? cellFact('instance', 'Instance label', { kind: 'ref', text: instance, to: releasesNamed(instance), tip: 'A label does not prove which release made the Pod. This looks for releases of the name.' })
+    ? cellFact('instance', 'Instance label', { kind: 'ref', text: instance, to: releasesNamed(instance), tip: 'Label, not proof' })
     : undefined;
 }

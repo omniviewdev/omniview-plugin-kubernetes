@@ -114,7 +114,7 @@ describe('the menu of a Pod row', () => {
     press(itemsOf(menu[0]!), 'All containers');
     expect(openShell).not.toHaveBeenCalled();
     expect(openLogs).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'web is no longer in the list' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'web left the list' })).toBeTruthy();
   });
 
   it('says why no shell opens in a Pod no container of which runs, and why one did not open', async () => {
@@ -194,7 +194,7 @@ describe('the menus of the other rows', () => {
     listed.records = [];
     press(menu, 'Node shell…');
     expect(openShell).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'worker is no longer in the list' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'worker left the list' })).toBeTruthy();
   });
 });
 

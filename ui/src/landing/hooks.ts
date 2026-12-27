@@ -255,7 +255,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
         const was = known?.name ?? row.name;
         setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, source: known?.sourceName, apply: (name) => rename(row.key, name) } });
       } else {
-        setAnswer({ tone: 'error', title: `Couldn't edit the tags of ${row.name}.`, text: sentence });
+        setAnswer({ tone: 'error', title: `${row.name}: tags unchanged`, text: sentence });
       }
     },
     [connections, identities, rename],

@@ -70,27 +70,27 @@ function NamedLookup({ namespace, lookup, at }: { readonly namespace: string; re
       <Button onClick={ask} disabledReason={name.trim() ? undefined : 'Enter a name'}>Find release</Button>
     </Stack>
     {record &&
-      <KeyValue rows={[{ label: 'Release', value: asked }, { label: 'Record', value: `${rev(record.revision)} · ${record.status}` }, { label: 'Chart', value: record.chart }, { label: 'Health', value: <Unknown word why="Only the record was read" /> }, { label: 'Read', value: <Clock at={at} /> }]} />}
+      <KeyValue rows={[{ label: 'Release', value: asked }, { label: 'Record', value: `${rev(record.revision)} · ${record.status}` }, { label: 'Chart', value: record.chart }, { label: 'Health', value: <Unknown word why="Only record read" /> }, { label: 'Read', value: <Clock at={at} /> }]} />}
     {found && !record && <Notice tone="warning" title="Not found" />}
   </Stack>;
 }
 
-const why = 'It lists the Helm releases there.';
+const askedFor = 'It lists the Helm releases there.';
 /** What the list does not hold, and the way to each part of it. */
 function CoverageSheet({ facts, act, close }: { readonly facts: ReleaseListFacts; readonly act: ReleaseListAct; readonly close: () => void }) {
   const { connection, namespaces: { listed, limited, narrowed, gaps }, now, reading, state } = facts;
   const at = reading && (reading.state === 'stale' ? reading.since : reading.at);
   return <Sheet title="Coverage" icon="shield" meta={[connection.label, at && clock(at, true)].filter(Boolean).join(' · ')} onClose={close}>
     <Stack gap={16}>
-      {state.kind === 'denied' && <Needs needs={state.needs} copy={act.copy} text={accessRequest(connection.label, state.needs, why)} />}
+      {state.kind === 'denied' && <Needs needs={state.needs} copy={act.copy} text={accessRequest(connection.label, state.needs, askedFor)} />}
       {narrowed && <Stack gap={8}><KeyValue rows={[{ label: 'Only', value: narrowed.to }]} /><Needs needs={narrowed.needs} copy={act.copy} text={accessRequest(connection.label, narrowed.needs, 'It lists the Helm releases of the whole cluster.')} /></Stack>}
       {gaps && gaps.silent.length > 0 && <KeyValue rows={[{ label: 'Not answered', value: gaps.silent.join(', ') }]} />}
-      {gaps?.needs.map(needs => <Needs key={needs} needs={needs} copy={act.copy} text={accessRequest(connection.label, needs, why)} />)}
-      {gaps && !gaps.silent.length && !gaps.needs.length && <Unknown word why="The answer was not complete" />}
+      {gaps?.needs.map(needs => <Needs key={needs} needs={needs} copy={act.copy} text={accessRequest(connection.label, needs, askedFor)} />)}
+      {gaps && !gaps.silent.length && !gaps.needs.length && <Unknown word why="Answer incomplete" />}
       {listed && !narrowed && state.kind !== 'denied' && <KeyValue rows={[{ label: plural(listed.length, 'namespace'), value: listed.join(', ') }]} />}
       {limited.map(({ name, access, needs }) => <SectionCard key={name} title={name} level={3} pad meta={access === 'by-name' ? 'By name only' : undefined}>
         {access === 'by-name' && act.lookup ? <NamedLookup namespace={name} lookup={act.lookup} at={at ?? now} />
-          : <Needs needs={needs} copy={act.copy} text={accessRequest(connection.label, needs, why)} />}
+          : <Needs needs={needs} copy={act.copy} text={accessRequest(connection.label, needs, askedFor)} />}
       </SectionCard>)}
     </Stack>
   </Sheet>;
@@ -163,7 +163,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   const empty: DataViewState = state.kind === 'loading' ? { kind: 'loading' }
     : state.kind === 'failed' && state.login ? { kind: 'empty', title: state.message, action: refresh && { label: 'Sign in', onSelect: refresh } }
     : state.kind === 'failed' ? { kind: 'error', message: state.message, onRetry: refresh }
-    : state.kind === 'denied' ? { kind: 'empty', title: 'No access', hint: `Needs ${state.needs}`, action: { label: 'Copy request', onSelect: () => { void act.copy(accessRequest(connection.label, state.needs, why)); } } }
+    : state.kind === 'denied' ? { kind: 'empty', title: 'No access', hint: `Needs ${state.needs}`, action: { label: 'Copy request', onSelect: () => { void act.copy(accessRequest(connection.label, state.needs, askedFor)); } } }
     : state.kind === 'ready' && !gaps && !complete ? { kind: 'empty', title: 'Not known', action: refresh && { label: 'Retry', onSelect: refresh } }
     : emptyState(gaps ? 'partly' : 'known', { kind: 'empty', title: !listed ? 'No Helm releases' : `No releases in ${listed.length === 1 ? listed[0] : plural(listed.length, 'namespace')}`, action: act.install && { label: 'Install chart…', onSelect: act.install } }, refresh && { label: 'Retry', onSelect: refresh });
   const close = () => { setPreview(undefined); };

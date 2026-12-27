@@ -234,7 +234,7 @@ function useLastWarnings(warnings: Warnings, { connection, login, unanswered, de
     return { ...last.value, retry: undefined, at: last.at };
   }
 
-  return !deaf ? warnings : { title: warnings.title, rows: [], note: 'Warnings were not read yet.', retry: undefined };
+  return !deaf ? warnings : { title: warnings.title, rows: [], note: 'Warnings not read', retry: undefined };
 }
 
 export function useOverviewPage({ plugin, route, scope: selection, findings }: ContextV1): DetailPageViewV1 {

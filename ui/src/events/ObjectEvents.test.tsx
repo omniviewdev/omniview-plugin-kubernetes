@@ -94,7 +94,7 @@ describe('the Events tab of an object', () => {
   it('says that the person may not read the events, and offers no retry', () => {
     read.answer = { phase: 'error', error: { type: 't', title: 't', status: 403, detail: 'secret words of the server', code: 'FORBIDDEN' } };
     show();
-    expect(screen.getByText('You do not have permission to read events here')).toBeTruthy();
+    expect(screen.getByText('No access to events')).toBeTruthy();
     expect(screen.queryByText(/secret words/)).toBeNull();
     expect(screen.queryByText('No events.')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();

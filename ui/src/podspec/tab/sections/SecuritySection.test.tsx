@@ -138,8 +138,8 @@ describe('how a container is secured', () => {
   it('says a value that the container takes from the Pod once, with an arrow and the words of it', () => {
     drawContainer({ securityContext: { allowPrivilegeEscalation: false } }, { securityContext: { runAsNonRoot: true } });
     const taken = check('Restricted', 'Non-root');
-    expect(taken).toHaveTextContent('Non-root, passed, true, Set on the Pod');
-    expect(taken).toHaveAttribute('data-ov-tip', 'true, Set on the Pod');
+    expect(taken).toHaveTextContent('Non-root, passed, true, From Pod');
+    expect(taken).toHaveAttribute('data-ov-tip', 'true, From Pod');
     expect(taken.querySelector('[data-ov-glyph="arrow-up"]')).not.toBeNull();
     expect(check('Restricted', 'Escalation').querySelector('[data-ov-glyph="arrow-up"]')).toBeNull();
   });
@@ -151,7 +151,7 @@ describe('how a container is secured', () => {
 
   it('has the check of the Pod where the container takes the value from it under the other profile only', () => {
     drawContainer({}, { os: { name: 'windows' }, securityContext: { seccompProfile: { type: 'RuntimeDefault' } } });
-    expect(words('Baseline')).toContain('Seccomp, passed, RuntimeDefault, Set on the Pod');
+    expect(words('Baseline')).toContain('Seccomp, passed, RuntimeDefault, From Pod');
     expect(words('Restricted')).toContain('Seccomp, failed, RuntimeDefault, Pod check');
   });
 
@@ -210,7 +210,7 @@ describe('what a tile says in words', () => {
     expect(tile.querySelector('[data-ov-glyph="arrow-up"]')).toBeNull();
     expect(tile).toHaveAttribute('data-ov-tip', 'true');
     expect(tile).toHaveTextContent('Non-root, passed, true');
-    expect(tile).not.toHaveTextContent('Set on the Pod');
+    expect(tile).not.toHaveTextContent('From Pod');
   });
 });
 
@@ -267,7 +267,7 @@ describe('the containers of a Pod, as a matrix of the controls', () => {
 
   it('says that a value is the Pod\'s in the words of its mark', () => {
     drawPod([{}, {}], { securityContext: { runAsNonRoot: true } });
-    expect(marks('c0', 'Non-root')[0]).toHaveAccessibleName('Non-root, Restricted, passed, true, Set on the Pod');
+    expect(marks('c0', 'Non-root')[0]).toHaveAccessibleName('Non-root, Restricted, passed, true, From Pod');
   });
 
   it('has a mark for each profile that checks a word: Seccomp is checked by Baseline and by Restricted', () => {

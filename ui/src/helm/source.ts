@@ -213,7 +213,7 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   const expired = phase === 'unauthorized' || isExpired(state), start = useCallback(async () => { await press(); await refreshView(); }, [press, refreshView]);
   const { refresh, asking, failed } = useRefresh(expired || phase !== 'connected' ? start : refreshView);
   let problem: string | undefined;
-  if (!connection) problem = pending ? undefined : unchosen ?? 'Connection removed';
+  if (!connection) problem = pending ? undefined : unchosen ?? 'Connection not found';
   else if (reach === 'away' && phase === 'disconnected') problem = 'Disconnected';
   else if (expired) problem = LOGIN_EXPIRED;
   else if (reach !== 'there') problem = readiness.message || 'Connection unavailable';

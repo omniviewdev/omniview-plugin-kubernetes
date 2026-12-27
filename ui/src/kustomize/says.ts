@@ -81,11 +81,11 @@ export type Said = { readonly tone: 'muted' | 'progress' | 'idle' | 'marks' | 'u
 function stateSaid(step: Step): Said {
   switch (step.state) {
     case 'changes': return { tone: 'marks', word: '' };
-    case 'nothing': return { tone: 'muted', word: 'Changes nothing', why: 'Same result without this entry' };
+    case 'nothing': return { tone: 'muted', word: 'Changes nothing', why: 'No effect' };
     case 'with': return { tone: 'muted', word: `Only with ${step.with ? called(step.with) : 'another entry'}` };
     case 'alone': return { tone: 'muted', word: 'Nothing alone', press: 'again' };
     case 'failed': return { tone: 'error', word: 'Does not build' };
-    case 'unknown': return { tone: 'unknown', word: 'Unknown', why: 'Nobody can say what it changes' };
+    case 'unknown': return { tone: 'unknown', word: 'Unknown', why: 'Effect unknown' };
   }
 }
 /** `own`: the file of this kustomization. A problem in another one is no fault of an entry here, though that can have the same field and place. */

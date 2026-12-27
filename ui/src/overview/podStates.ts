@@ -24,7 +24,7 @@ export function podStatesOf(pods: Observation, counts: ReadonlyMap<string, numbe
     return [];
   }
 
-  const note = pods.problem === undefined ? {} : { note: 'could not be refreshed' };
+  const note = pods.problem === undefined ? {} : { note: 'not refreshed' };
   if (counts.size === 0) {
     if (pods.complete && pods.problem === undefined) {
       return [{ id: 'none', label: 'Pods', value: { kind: 'text', text: 'None' } }];

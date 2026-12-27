@@ -34,7 +34,6 @@ export const endpointsDefinition: KindDefinition<EndpointsRow> = {
         id: 'ready-addresses',
         label: 'Ready addresses',
         visual: { icon: 'target', tone: 'blue' },
-        description: 'Match whether the Endpoints list shows at least one ready address.',
         kind: 'choice',
         options: [
           { value: 'yes', label: 'Has ready addresses' },

@@ -56,7 +56,6 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
         label: 'Type',
         aliases: ['Kind', 'Exposure'],
         visual: { icon: 'waypoints', tone: 'blue' },
-        description: 'Match the Service type declared in its spec.',
         kind: 'choice',
         options: [
           { value: 'ClusterIP', label: 'ClusterIP' },
@@ -71,7 +70,6 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
         id: 'headless',
         label: 'Headless',
         visual: { icon: 'waypoints', tone: 'blue' },
-        description: 'Headless Services set their cluster IP to None.',
         kind: 'choice',
         options: [
           { value: 'yes', label: 'Headless' },

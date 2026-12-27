@@ -16,8 +16,8 @@ const EMPTY: Readonly<Record<Filter, string>> = { all: 'No events.', warnings: '
 function problem({ phase, error, refresh }: SignalEvents): ReactNode {
   if (phase === 'error') {
     return error?.code === 'FORBIDDEN'
-      ? <EmptyState compact icon="lock" title="You do not have permission to read events here" />
-      : <EmptyState compact icon="activity" title="Events could not be read" action={{ label: 'Try again', onSelect: refresh }} />;
+      ? <EmptyState compact icon="lock" title="No access to events" />
+      : <EmptyState compact icon="activity" title="Events not read" action={{ label: 'Try again', onSelect: refresh }} />;
   }
 
   return undefined;
@@ -79,7 +79,7 @@ function EventsBody({ pluginID, record, makesPods = false }: Props) {
           </div>
           {stopped ? <Notice tone="warning" live="status">New events are not being followed. Trying again.</Notice> : null}
           {incomplete ? <Notice tone="warning" live="status">Some events are not listed.</Notice> : null}
-          {phase === 'ended' ? <Notice tone="info" title="New events are no longer followed." actions={<Button size="compact" onClick={refresh}>Try again</Button>} /> : null}
+          {phase === 'ended' ? <Notice tone="info" title="Events stopped" actions={<Button size="compact" onClick={refresh}>Try again</Button>} /> : null}
           <div className={styles.list}>
             <EventList aria-label="Events" events={shown} selectedId={selected?.id} onSelect={choose} emptyText={phase === 'loading' ? 'Loading events.' : EMPTY[filter]} />
           </div>

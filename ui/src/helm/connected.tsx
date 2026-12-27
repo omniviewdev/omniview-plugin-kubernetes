@@ -14,7 +14,7 @@ export function useCarried(context: CustomPageContextV1, aside?: { readonly labe
   const connection = usePageConnection(context), { id, label, pending, unchosen } = connection, { press, reach } = useReach(context.plugin, id, id !== undefined), { openPage } = context;
   const out = aside ?? { label: 'All releases', page: ALL_RELEASES_PAGE }, leave = () => { openPage?.({ page: out.page, params: out.params }); };
   const say = (title: string, action: string, onSelect: () => void, more?: ReactNode): ReactNode => <div className={styles.message}><EmptyState icon="plug" title={title} action={{ label: action, onSelect }} />{more}</div>;
-  const missing = id === undefined ? pending ? undefined : say(unchosen ?? 'Connection removed', out.label, leave)
+  const missing = id === undefined ? pending ? undefined : say(unchosen ?? 'Connection not found', out.label, leave)
     : reach === 'there' ? undefined : say(`${label || 'Cluster'} not connected`, 'Connect', () => { void press(); },
       // What the page says without the cluster is not taken away with it.
       aside && <Stack align="center"><Button variant="ghost" onClick={leave}>{aside.label}</Button></Stack>);

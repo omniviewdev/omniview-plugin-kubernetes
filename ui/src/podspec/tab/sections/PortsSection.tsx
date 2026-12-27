@@ -26,14 +26,14 @@ function Forward({ action }: { readonly action: PaneAction }) {
 
 /** What the chips of a port say, each with its words for the `+N` that lists the ones the cell has no room for: the container, the probes, a duplicate, the port on the node. A chip is 14 px of edge, and 30 with its glyph. */
 function moreOf({ port, container }: PortItem): readonly ChipRowItem[] {
-  const hostTip = port.hostPort === undefined ? '' : `Open on the node at ${port.hostIP === undefined || port.hostIP === '' ? '' : `${port.hostIP}:`}${String(port.hostPort)}`;
+  const hostTip = port.hostPort === undefined || port.hostIP === undefined || port.hostIP === '' ? undefined : `${port.hostIP}:${String(port.hostPort)}`;
   return [
     ...(container === undefined
       ? []
       : [{ key: 'container', label: container, chrome: 30, node: <Chip size="small" tone="muted" icon="box">{container}</Chip> }]),
     ...port.probes.map((probe): ChipRowItem => ({ key: probe, label: PROBE_WORDS[probe], chrome: 30, node: <Chip size="small" icon="activity">{PROBE_WORDS[probe]}</Chip> })),
     ...(port.duplicate
-      ? [{ key: 'duplicate', label: 'Duplicate', chrome: 30, node: <Chip size="small" tone="error" icon="triangle-alert" tip="Declared by another container">Duplicate</Chip> }]
+      ? [{ key: 'duplicate', label: 'Duplicate', chrome: 30, node: <Chip size="small" tone="error" icon="triangle-alert" tip="In another container">Duplicate</Chip> }]
       : []),
     ...(port.hostPort === undefined
       ? []

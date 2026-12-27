@@ -74,7 +74,6 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
         label: 'Rollout strategy',
         aliases: ['Strategy', 'Update strategy'],
         visual: { icon: 'repeat', tone: 'blue' },
-        description: 'Match how the Deployment replaces its Pods.',
         kind: 'choice',
         options: [
           { value: 'RollingUpdate', label: 'Rolling update' },

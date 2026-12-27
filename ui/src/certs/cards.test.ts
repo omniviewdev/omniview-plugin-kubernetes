@@ -95,7 +95,7 @@ describe('the state of a certificate against the clock', () => {
 describe('a private key that does not belong to the certificate', () => {
   it('says so, in the error role, and names the key', () => {
     const card = cardOf(certificateSection(inspectionOf('tls-mismatch'), NOW, VIEWER, 'tls.crt'));
-    expect(stateOf(card, 'key')).toEqual({ word: 'Does not match', role: 'error', tip: 'tls.key is not the private key of this certificate.' });
+    expect(stateOf(card, 'key')).toEqual({ word: 'Does not match', role: 'error', tip: 'tls.key' });
   });
 });
 

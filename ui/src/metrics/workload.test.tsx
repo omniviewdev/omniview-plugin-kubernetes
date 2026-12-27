@@ -301,7 +301,7 @@ describe('CPU and memory on the page of a workload', () => {
     expect((host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined).every((options) => options.subjects.length <= 1)).toBe(true);
   });
 
-  const MORE = /another cluster may be in it$/;
+  const MORE = /mixed clusters/;
   const titled = (found: readonly DetailSection[]) => found.filter((each) => each.kind === 'chart').map(({ title }) => title);
   /** The count the source gives, at moments this long before and after now. */
   const counted = (...points: ReadonlyArray<readonly [number, number]>) => hour('web', 'pods.deployment_count', series(points.map(([ms, value]) => [NOW + ms, value])));
@@ -347,8 +347,8 @@ describe('CPU and memory on the page of a workload', () => {
 
     // The Pods on screen were made long ago: told as the page opens.
     expect(found().map(({ id, title }) => [id, title])).toEqual([
-      ['history-cpu', 'CPU: more Pods than this cluster has, another cluster may be in it'],
-      ['history-memory', 'Memory: more Pods than this cluster has, another cluster may be in it'],
+      ['history-cpu', 'CPU: maybe mixed clusters'],
+      ['history-memory', 'Memory: maybe mixed clusters'],
     ]);
     // The charts stay, empty: nothing under them moves.
     expect(found().map((each) => each.kind === 'chart' && [each.series[0]!.points.length, each.thresholds?.length])).toEqual([[0, 2], [0, 2]]);

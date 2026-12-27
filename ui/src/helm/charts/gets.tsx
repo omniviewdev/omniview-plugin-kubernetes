@@ -34,7 +34,7 @@ export function Data({ data: { places, claims, bytes, unsized, kept } }: Pick<Ou
     {places.includes('claims') && <><Text>{bytes > 0 ? sizeOf(bytes) : plural(claims, 'claim')}</Text>{bytes > 0 && <Text tone="muted">{plural(claims, 'claim')}</Text>}{unsized > 0 && bytes > 0 && <Chip size="small" tone="muted">{`${unsized} without size`}</Chip>}
       {claims > kept && <Chip size="small" tone="warning">{kept ? `${claims - kept} deleted on uninstall` : 'Deleted on uninstall'}</Chip>}</>}
     {(['existing', 'server', 'node'] as const).filter(place => places.includes(place)).map(place => <Chip key={place} size="small" tone="warning">{elsewhere[place]}</Chip>)}
-    {places.includes('unknown') && <Unknown word why="Nobody can say where this app keeps data" />}
+    {places.includes('unknown') && <Unknown word why="Data place unknown" />}
     {lost && <Text tone="muted">Not kept</Text>}
   </span>;
 }
@@ -47,7 +47,7 @@ export function Requests({ requests: { cpu, memory, nodeCpu, nodeMemory, contain
 
 /** How far the objects reach. What is not known is said, and nothing here is a good mark: with other values it can be more. */
 export function Reaches({ outline: { cluster, others, grants, unknown, strange } }: { readonly outline: Outline }) {
-  const why = [strange.length && `Not known where ${some(strange, 4)} ${strange.length === 1 ? 'reaches' : 'reach'}`, unknown && 'A role of the cluster is not read'].filter(Boolean).join('. ');
+  const why = [strange.length && `Unknown reach: ${some(strange, 4)}`, unknown && 'Role not read'].filter(Boolean).join('. ');
   return <span className={styles.facts}>
     {others.slice(0, 2).map(({ name, count }) => <Chip key={name} size="small" tone="warning">{`+${count} in ${name}`}</Chip>)}
     {others.length > 2 && <Chip size="small" tone="warning" tip={some(others.slice(2).map(({ name }) => name), 8)}>{`+${others.length - 2} namespaces`}</Chip>}

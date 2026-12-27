@@ -68,7 +68,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
       title={PLUGIN_TITLE}
       tile={LANDING_TILE}
       facts={counted ? summaryOf(rows).map((text) => ({ text })) : undefined}
-      commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: importing === undefined ? overflow : [...(overflow ?? []), { id: 'import', label: 'Import from the previous version…', icon: 'arrow-down-to-line', onSelect: () => { setReviewing(true); } }] }}
+      commands={{ ...settingsCommands(settings), utility: { id: 'refresh', label: 'Refresh connections', icon: 'refresh', busy: refreshing, onSelect: refresh }, menu: importing === undefined ? overflow : [...(overflow ?? []), { id: 'import', label: 'Import previous version…', icon: 'arrow-down-to-line', onSelect: () => { setReviewing(true); } }] }}
     />
   );
 

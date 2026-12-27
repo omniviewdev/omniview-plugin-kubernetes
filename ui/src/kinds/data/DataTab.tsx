@@ -401,7 +401,7 @@ export function DataTab({ pluginID, spec, record, store }: DataTabProps) {
             {`${String(came.keys)} ${came.keys === 1 ? 'key' : 'keys'} marked`}
           </Notice>
         ) : null}
-        {came?.kind === 'retired' ? <Notice tone="warning" live="alert" title="Your edit was for the old object and is gone." dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
+        {came?.kind === 'retired' ? <Notice tone="warning" live="alert" title="Old edit discarded" dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
         {came?.kind === 'failed' ? <Notice tone={came.failure.kind === 'unconfirmed' ? 'warning' : 'error'} live="alert" title={came.failure.message} dismiss={{ label: 'Dismiss', onDismiss: unsaid }} /> : null}
         {unread === undefined ? null : <Notice tone="warning" live="alert" title={unread} dismiss={{ label: 'Dismiss', onDismiss: () => { setUnread(undefined); } }} />}
       </div>

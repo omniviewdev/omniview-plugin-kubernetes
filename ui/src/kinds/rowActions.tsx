@@ -73,7 +73,7 @@ function holderOf(type: string, connection: string): Holder | undefined {
 
 const sameObject = (left: HostRecord, right: HostRecord): boolean => left.record.reference.incarnation === right.record.reference.incarnation;
 
-const gone = (name: string): SaidAsk => ({ kind: 'said', title: `${name} is no longer in the list`, text: 'Nothing was opened.' });
+const gone = (name: string): SaidAsk => ({ kind: 'said', title: `${name} left the list`, text: 'Nothing was opened.' });
 
 /** The row a menu was made for, and the way to act on it later. */
 type Row = {

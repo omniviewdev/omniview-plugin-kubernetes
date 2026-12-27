@@ -1982,7 +1982,7 @@ describe('the run', () => {
 
   it('says when another run took the place of the one that the page was opened for', async () => {
     await open(runs.waiting, pending, { plan: 'PLAN-GONE' });
-    expect(said()).toContain('A newer run is shown');
+    expect(said()).toContain('Newer run shown');
   });
 
   it('understands no state that it does not know, and no end without an outcome', () => {
@@ -3878,7 +3878,7 @@ it('says which connection is gone on the list of releases, and reads none', asyn
   fake.gone = 'work is not in the kubeconfig any more. Choose another connection.';
   await show('helm-releases');
   expect(said()).toContain(fake.gone);
-  expect(said()).not.toContain('Connection removed');
+  expect(said()).not.toContain('Connection not found');
   fake.gone = undefined;
 });
 

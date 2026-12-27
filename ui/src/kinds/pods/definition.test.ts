@@ -252,22 +252,18 @@ describe('metadata filters', () => {
     expect(filters.pinned).toEqual(['state', 'node']);
   });
 
-  it('gives each recommended facet a distinct glyph, tone and description', () => {
+  it('gives each recommended facet a distinct glyph and tone', () => {
     const icons = new Set<unknown>();
     const tones = new Set<unknown>();
-    const descriptions = new Set<string>();
     for (const id of filters.pinned ?? []) {
       const field = filters.fields.find((candidate) => candidate.id === id);
-      expect(field?.description).toEqual(expect.stringMatching(/\S/));
       expect(field?.visual).toEqual({ icon: expect.any(String), tone: expect.any(String) });
       if (field?.visual === undefined || !('icon' in field.visual)) throw new Error(`Missing field glyph for ${id}`);
       icons.add(field.visual.icon);
       tones.add(field.visual.tone);
-      descriptions.add(field.description ?? '');
     }
     expect(icons.size).toBe(2);
     expect(tones.size).toBe(2);
-    expect(descriptions.size).toBe(2);
   });
 
   it('finds observed keys in complete object and model records and returns exact label text', () => {
