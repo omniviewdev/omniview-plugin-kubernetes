@@ -338,16 +338,25 @@ func TestAChartOpenedSaysWhatItsSourceIs(t *testing.T) {
 			l.more = []Registry{{ID: id, Name: "mine", Address: strings.Replace(id, "oci:", "oci://", 1)}}
 			former := knowChart
 			t.Cleanup(func() { knowChart = former })
-			knowChart = func(of string) bool { require.Equal(t, id, of); l.more[0].Chart = "web"; return true }
+			is := false
+			knowChart = func(_ context.Context, of string) bool {
+				require.Equal(t, id, of)
+				if is {
+					l.more[0].Chart = "web"
+				}
+				return is
+			}
 			open := func(name string) []any {
 				found := l.must(versionsAction, map[string]any{"source": id, "name": name})
 				return []any{found["state"], found["chart"]}
 			}
 			require.NotEqual(t, "ready", open("other")[0])
 			require.Len(t, asked, 1, "another name is no reason to look")
+			require.NotEqual(t, "ready", open("web")[0], "an image has versions too")
+			is, asked = true, nil
 			require.Equal(t, []any{"ready", "web"}, open("web"))
 			require.Equal(t, []any{"ready", "web"}, open("web"))
-			require.Equal(t, []string{"/v2/charts/web/web/tags/list", "/v2/charts/web/tags/list"}, asked[1:])
+			require.Equal(t, []string{"/v2/charts/web/web/tags/list", "/v2/charts/web/tags/list"}, asked)
 		})
 	}
 }

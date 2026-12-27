@@ -407,9 +407,12 @@ func (m *Module) itself(ctx context.Context, s source, name, state string) (list
 	if s.chart != "" || !strings.HasSuffix(s.id, "/"+name) || state != notFound && state != denied && state != needsLogin {
 		return listed{}, false
 	}
+	if !knowChart(ctx, s.id) { // An image has versions too, so these alone say nothing.
+		return listed{}, false
+	}
 	s.chart = name
 	found, err := m.tags.of(ctx, s.reference(name))
-	return found, err == nil && len(found.Versions) != 0 && knowChart(s.id)
+	return found, err == nil
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.
