@@ -39,7 +39,7 @@ export function useClaimProblem({ pluginID, shown }: KindSectionsInput): KindSec
       role: phase === 'Lost' ? 'error' : 'attention',
       subject: storageClass === undefined || storageClass === '' ? 'None' : storageClass,
       ...(said === undefined ? {} : { detail: said.message, note: said.message, at: said.at }),
-    }], { of: 'Storage class', figure: 'Since' });
+    }], { of: 'Storage class', figure: 'Since' }, undefined, [phase === 'Lost' ? 'kubernetes/claim.lost' : 'kubernetes/claim.no-volume']);
     return section === undefined ? [] : [section];
   }, [waiting, phase, shown, read.events]);
   return { sections };

@@ -33,6 +33,7 @@ capabilities:
 checks:
     packs:
         - checks/workloads.yaml
+        - checks/cluster.yaml
 telemetry:
     ui:
         spans:

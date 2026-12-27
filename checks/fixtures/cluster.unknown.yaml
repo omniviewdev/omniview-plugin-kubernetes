@@ -1,0 +1,104 @@
+# A time that the object does not say: the check cannot tell for how long.
+types:
+- type: "k8s:/nodes"
+  displayName: Node
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: nodeNotReady, kind: stringMap, track: none}, {name: nodePressure, kind: stringMap, track: none}]
+- type: "k8s:/persistentvolumeclaims"
+  displayName: PersistentVolumeClaim
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: claimAsked, kind: stringMap, track: none}, {name: status, kind: string, track: latest}]
+- type: "k8s:autoscaling/horizontalpodautoscalers"
+  displayName: HorizontalPodAutoscaler
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: autoscalerStuck, kind: stringMap, track: none}]
+- type: "k8s:/namespaces"
+  displayName: Namespace
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: namespaceDeleting, kind: stringMap, track: none}]
+- type: "k8s:apiregistration.k8s.io/apiservices"
+  displayName: APIService
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: apiserviceUnavailable, kind: stringMap, track: none}]
+- type: "k8s:/services"
+  displayName: Service
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: serviceNoAddress, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: node
+  type: "k8s:/nodes"
+  provider: kubernetes
+  address: {id: node, scope: {}}
+  facts: {"nodeNotReady": {"status": "False", "made": "2026-11-01T00:00:00Z"}, "nodePressure": {"condition": "DiskPressure", "made": "2026-11-01T00:00:00Z"}}
+- id: claim-no-status
+  type: "k8s:/persistentvolumeclaims"
+  provider: kubernetes
+  address: {id: claim-no-status, scope: {namespace: shop}}
+  facts: {}
+- id: claim
+  type: "k8s:/persistentvolumeclaims"
+  provider: kubernetes
+  address: {id: claim, scope: {namespace: shop}}
+  facts: {"status": "Pending", "claimAsked": {}}
+- id: autoscaler
+  type: "k8s:autoscaling/horizontalpodautoscalers"
+  provider: kubernetes
+  address: {id: autoscaler, scope: {namespace: shop}}
+  facts: {"autoscalerStuck": {"reason": "FailedGetScale"}}
+- id: namespace
+  type: "k8s:/namespaces"
+  provider: kubernetes
+  address: {id: namespace, scope: {}}
+  facts: {"namespaceDeleting": {"held": "x"}}
+- id: api
+  type: "k8s:apiregistration.k8s.io/apiservices"
+  provider: kubernetes
+  address: {id: api, scope: {}}
+  facts: {"apiserviceUnavailable": {"reason": "x"}}
+- id: service
+  type: "k8s:/services"
+  provider: kubernetes
+  address: {id: service, scope: {namespace: shop}}
+  facts: {"serviceNoAddress": {}}
+expect:
+- {subject: node, check: kubernetes/node.not-ready, outcome: unknown}
+- {subject: node, check: kubernetes/node.pressure, outcome: unknown}
+- {subject: claim-no-status, check: kubernetes/claim.lost, outcome: unknown}
+- {subject: claim, check: kubernetes/claim.no-volume, outcome: unknown}
+- {subject: autoscaler, check: kubernetes/autoscaler.cannot-scale, outcome: unknown}
+- {subject: namespace, check: kubernetes/namespace.stuck, outcome: unknown}
+- {subject: api, check: kubernetes/apiservice.unavailable, outcome: unknown}
+- {subject: service, check: kubernetes/service.no-address, outcome: unknown}
+- {subject: claim, check: kubernetes/claim.lost, outcome: clear}
+- {subject: claim-no-status, check: kubernetes/claim.no-volume, outcome: clear}

@@ -7,6 +7,8 @@ import type { KindSections } from './definition';
 import { deploymentDefinition } from './deployments/definition';
 import { nodeOverview } from './nodes/detail';
 import { useMakingProblem } from '../pod/overview/making';
+import { detailTarget } from './index';
+import { nodeDefinition } from './nodes/definition';
 import { persistentVolumeClaimDefinition } from './persistentvolumeclaims/definition';
 import { hostRecord } from './testing';
 
@@ -75,6 +77,25 @@ describe('the page of a broken object', () => {
     events.heard = [{ id: 'old', at: 1, severity: 'warning', reason: 'Other', message: 'older' }, { id: 'new', at: 2, severity: 'warning', reason: 'ProvisioningFailed', message: 'storageclass.storage.k8s.io "fast" not found' }];
 
     expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ priority: 1, rows: [{ word: 'Pending', role: 'attention', subject: 'fast', detail: 'storageclass.storage.k8s.io "fast" not found' }] });
+  });
+
+  it('names the check that says the same of a claim, so that it is not listed beside it', () => {
+    events.heard = [{ id: 'new', at: 2, severity: 'warning', reason: 'ProvisioningFailed', message: 'no storage class' }];
+
+    expect(problem(sectionsOf(claim('Pending')))).toMatchObject({ covers: ['kubernetes/claim.no-volume'] });
+    expect(problem(sectionsOf(claim('Lost')))).toMatchObject({ covers: ['kubernetes/claim.lost'] });
+  });
+
+  it('names the checks that say the same of a Node', () => {
+    const conditions = [
+      { type: 'Ready', status: 'Unknown', reason: 'NodeStatusUnknown' },
+      { type: 'DiskPressure', status: 'True', reason: 'KubeletHasDiskPressure' },
+      { type: 'MemoryPressure', status: 'False', reason: 'KubeletHasSufficientMemory' },
+    ];
+    const node = (of: object[]) => problem(nodeDefinition.detail!.overview!(hostRecord({ metadata: { name: 'worker' }, status: { conditions: of } }, undefined, 'k8s:/nodes'), detailTarget).sections ?? []);
+
+    expect(node(conditions)).toMatchObject({ covers: ['kubernetes/node.not-ready', 'kubernetes/node.pressure'] });
+    expect(node(conditions.slice(0, 1))).toMatchObject({ covers: ['kubernetes/node.not-ready'] });
   });
 
   it('calls no Problem a claim that waits as it should, or one nothing was said of yet', () => {
