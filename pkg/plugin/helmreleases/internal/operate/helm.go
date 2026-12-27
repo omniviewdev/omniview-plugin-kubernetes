@@ -73,7 +73,7 @@ type execution struct {
 	last      *release.Release
 	open      map[int]*release.Release // records that Helm could not write
 	hooksMade []built                  // the objects of the hooks of an uninstall
-	denied    error                    // why the last write of a record was refused
+	denied    error                    // why the last write of the result was refused
 	failure   outcome
 	applied   bool
 	seen      *revisions
@@ -728,7 +728,7 @@ func (x *execution) write() {
 			}
 			if apierrors.IsForbidden(err) && decided(err) {
 				refused++
-				if x.denied == nil || r == x.last {
+				if r == x.last { // The former record says nothing of the result.
 					x.denied = err
 				}
 			}
