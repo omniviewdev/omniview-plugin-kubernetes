@@ -19,6 +19,7 @@ import { nodeDefinition } from '../kinds/nodes/definition';
 import { persistentVolumeClaimDefinition } from '../kinds/persistentvolumeclaims/definition';
 import { podDefinition } from '../kinds/pods/definition';
 import { statefulSetDefinition } from '../kinds/statefulsets/definition';
+import { storageClassDefinition } from '../kinds/storageclasses/definition';
 import { hostRecord } from '../kinds/testing';
 import { MAX_NAMESPACE_READS } from '../sidebar/scope';
 import { fake, hooks, type FakeRead } from '../sidebar/testing';
@@ -210,7 +211,8 @@ describe('the reads the page opens, and when', () => {
     mount();
 
     for (const hook of [hooks.useConnectionReadiness, hooks.useResourceTypes]) {
-      const calls = hook.mock.calls.map(([options]) => JSON.stringify(options));
+      // A read that is not asked for yet (the StorageClasses, `useMissingClass`) names no connection.
+      const calls = hook.mock.calls.map(([options]) => JSON.stringify(options)).filter((options) => options.includes('kind-a'));
       expect(new Set(calls).size, hook.getMockName()).toBe(1);
     }
     expect(hooks.useConnectionReadiness).toHaveBeenCalledWith({ pluginID: 'kubernetes', connectionID: 'kind-a', enabled: true });
@@ -1126,6 +1128,18 @@ describe('Needs attention is what the checks found', () => {
     const { result } = open(host(() => checked()).host, { [persistentVolumeClaimDefinition.type]: TROUBLE[persistentVolumeClaimDefinition.type]! });
 
     expect(lines(result.current)).toEqual([['No findings', '']]);
+  });
+
+  it('lists a claim that waits for a StorageClass that does not exist, and none that waits for one that does', () => {
+    const waiting = (name: string, storageClassName: string) => ({ metadata: { name, namespace: 'shop' }, spec: { storageClassName }, status: { phase: 'Pending' } });
+    const { result } = open(host(() => checked()).host, {
+      [persistentVolumeClaimDefinition.type]: records(persistentVolumeClaimDefinition.type, [waiting('data', 'gone'), waiting('logs', 'standard')]),
+      [storageClassDefinition.type]: records(storageClassDefinition.type, [{ metadata: { name: 'standard' } }]),
+    });
+    // The classes are asked for once a claim that waits for one is here.
+    answer({ [storageClassDefinition.type]: records(storageClassDefinition.type, [{ metadata: { name: 'standard' } }]) });
+
+    expect(lines(result.current)).toEqual([['No such StorageClass', 'data · shop · PersistentVolumeClaim']]);
   });
 
   it('lists three Pods of one Deployment as one row that says 3, linked to one of them', () => {

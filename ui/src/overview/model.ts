@@ -81,6 +81,8 @@ export type Inputs = {
   readonly jobs: Observation;
   readonly cronJobs: Observation;
   readonly claims: Observation;
+  /** What a claim's rule reads beside the claims is still on its way. */
+  readonly reading?: boolean;
   readonly nodes: Observation;
   readonly namespaces: Observation;
   /** How many of the Nodes that are here are ready. */
@@ -131,7 +133,7 @@ function groupsFactRow(fact: Fact): AttentionRow | undefined {
 }
 
 /** What needs attention: what the checks found, what fails by the lists and no finding speaks of, and what the page itself could not read, which the findings cannot say in its words. */
-function needsAttention(read: AttentionRead, ranked: readonly Observation[], groups: Fact): Attention {
+function needsAttention(read: AttentionRead, ranked: readonly Observation[], groups: Fact, more: boolean): Attention {
   const served = ranked.filter((observation) => observation.served);
   const also: AttentionRow[] = [];
   const unread = served.filter((observation) => observation.unread === true).map((observation) => observation.kind.nouns.other);
@@ -144,7 +146,8 @@ function needsAttention(read: AttentionRead, ranked: readonly Observation[], gro
     also.push(unavailable);
   }
 
-  return attentionOf(read, { namespaces: true, ...kindsSaid(served), also, retry: retryOf(served) });
+  const said = kindsSaid(served);
+  return attentionOf(read, { namespaces: true, ...said, reading: said.reading || more, also, retry: retryOf(served) });
 }
 
 /** Asks again every read of `observations` that failed and can be asked again; nothing when none can. */
@@ -368,7 +371,7 @@ export function overviewModel(inputs: Inputs): OverviewModel {
   // The mock's order of kinds (`RANK`): the six of the Workloads table, then the claims and the Nodes.
   const table = [pods, deployments, statefulSets, daemonSets, jobs, cronJobs];
   const ranked = [...table, claims, nodes];
-  const attention = needsAttention(inputs.findings, ranked, facts.groups);
+  const attention = needsAttention(inputs.findings, ranked, facts.groups, inputs.reading === true);
   return {
     ...(inputs.unanswered === true ? {} : { state: { role: 'healthy' as const, label: 'Connected' } }),
     facts: [...factsOf(facts, inputs.unanswered === true), ...(inputs.asOf === undefined ? [] : [{ text: inputs.asOf }])],

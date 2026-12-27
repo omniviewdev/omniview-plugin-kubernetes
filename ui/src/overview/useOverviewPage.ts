@@ -3,6 +3,7 @@ import { useConnectionMetadata, useConnectionReadiness } from '@omniviewdev/runt
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { useAttentionRead } from '../attention/useAttention';
+import { useMissingClass } from '../attention/useMissingClass';
 import { connectionFace, namespacesControl, NO_CONNECTIONS_TEXT, useChosenConnection } from '../connection';
 import { clusterOverviewFacts, clusterPlacement, nodeCountOf } from '../extensions/connection';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
@@ -309,6 +310,7 @@ export function useOverviewPage({ plugin, route, scope: selection, findings }: C
   useForgetWhenStopped(connectionID, phase);
   const podsSaid = useObservation(podDefinition, pods, podRule, of, chosen, stateCounts);
   const nodesSaid = useObservation(nodeDefinition, nodes, undefined, of, '', readyOf);
+  const missing = useMissingClass(plugin, connected ? connectionID : undefined, claims.rows);
   const inputs = {
     pods: podsSaid,
     deployments: useObservation(deploymentDefinition, deployments, workloadRule, of, chosen, nothingElse),
@@ -316,7 +318,7 @@ export function useOverviewPage({ plugin, route, scope: selection, findings }: C
     daemonSets: useObservation(daemonSetDefinition, daemonSets, daemonSetRule, of, chosen, nothingElse),
     jobs: useObservation(jobDefinition, jobs, jobRule, of, chosen, nothingElse),
     cronJobs: useObservation(cronJobDefinition, cronJobs, undefined, of, chosen, nothingElse),
-    claims: useObservation(persistentVolumeClaimDefinition, claims, undefined, of, chosen, nothingElse),
+    claims: useObservation(persistentVolumeClaimDefinition, claims, missing.rule, of, chosen, nothingElse),
     nodes: nodesSaid,
     namespaces: useObservation(namespaceDefinition, namespaces, undefined, of, '', nothingElse),
   };
@@ -398,7 +400,7 @@ export function useOverviewPage({ plugin, route, scope: selection, findings }: C
     state,
     view: state.kind === 'ready'
       ? {
-          ...overviewView(overviewModel({ ...inputs, nodesReady, findings: attention, usage: usage.rows, podStates, warnings, facts: readFacts(metadata), unanswered, asOf }), placement, {
+          ...overviewView(overviewModel({ ...inputs, reading: missing.reading, nodesReady, findings: attention, usage: usage.rows, podStates, warnings, facts: readFacts(metadata), unanswered, asOf }), placement, {
             all: allOf === connectionID,
             toggle: () => {
               setAllOf((held) => (held === connectionID ? undefined : connectionID));
