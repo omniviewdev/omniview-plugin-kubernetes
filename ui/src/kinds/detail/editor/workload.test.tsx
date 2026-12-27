@@ -1206,15 +1206,13 @@ it('compares same-UID watch changes without rebasing and keeps a replaced Pod dr
   expect(source().value).toContain('local:2');
   fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
   expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
-  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).toHaveAttribute('readonly');
-  const comparison = screen.getByRole('img', { name: /local draft.*read-only comparison/i });
-  expect(within(comparison).getByText('Read-only')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).not.toHaveAttribute('readonly');
   expect(screen.getByRole('img', { name: 'Local draft · Live Pod changed' })).toHaveTextContent(/^Draft$/);
-  // The comparison was asked for once: a view chosen from the menu is the draft's own review again.
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  // However Review is opened, a draft of an older revision is compared with the latest.
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('busybox:1');
-  expect(screen.getByRole('textbox', { name: 'Pod YAML diff · cart-api' })).not.toHaveAttribute('readonly');
+  expect(screen.getByLabelText('Original YAML')).toHaveTextContent('remote:2');
+  expect(screen.getByRole('textbox', { name: 'Latest Pod YAML comparison · cart-api' })).not.toHaveAttribute('readonly');
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   present(record('replaced:1', '19', 'pod-2'));
   page.rerender(<Page />);
@@ -1713,53 +1711,74 @@ it('does not call the source live where the page follows nothing', async () => {
   expect(screen.getByRole('img', { name: 'Last read source' })).toBeInTheDocument();
 });
 
-it.each([
-  ['the object changes', () => { present(record('remote:2', '18')); }],
-  ['the read is on its way again', () => { present(initial, { currentRecord: undefined, currentTarget: undefined, live: false }); }],
-])('keeps a draft typed in Review where it is when %s underneath', async (_name, happens) => {
+/** The YAML of Review, whichever it is compared with. */
+const typedReview = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /(Pod YAML diff|Latest Pod YAML comparison) · cart-api/ });
+const openReview = () => { fireEvent.click(screen.getByRole('button', { name: 'Review changes' })); };
+/** One more letter after the image, as a person types it. */
+const type = (letter: string) => {
+  fireEvent.change(typedReview(), { target: { value: typedReview().value.replace(/(image: local:\d*)/, `$1${letter}`) } });
+};
+
+it.each<[string, () => Promise<void> | void]>([
+  ['from the views', openReview],
+  ['by Changes after the object had changed', () => { present(record('remote:2', '18')); compare(); }],
+  ['by Compare after a save the cluster refused, before the change has arrived', async () => {
+    hostSupport.runAction.mockResolvedValue({ status: 'error', code: 'CONFLICT', message: 'The resource changed.' });
+    await act(async () => { save(); });
+    fireEvent.click(screen.getByRole('button', { name: 'Compare' }));
+  }],
+])('loses no letter typed in Review opened %s, as the object goes on changing', async (_name, opens) => {
   const page = await mountEditor(<Page />);
   editImage('local:2');
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  const review = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
-  const opened = review().getAttribute('data-document')!;
+  await opens();
+  page.rerender(<Page />);
+  const document = typedReview().getAttribute('data-document')!;
+  type('3');
 
-  happens();
+  for (const [image, version, letter] of [['remote:4', '19', '4'], ['remote:5', '20', '5']]) {
+    present(record(image, version));
+    page.rerender(<Page />);
+    // The same document, and still typed in: a new one would open at its top and take no letter. It is compared with the new version.
+    expect(typedReview()).toHaveAttribute('data-document', document);
+    expect(typedReview()).not.toHaveAttribute('readonly');
+    expect(screen.getByLabelText('Original YAML')).toHaveTextContent(image);
+    type(letter);
+  }
+
+  expect(typedReview().value).toContain('image: local:2345');
+  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
+  expect(source().value).toContain('image: local:2345');
+});
+
+it('saves a draft that took the latest resourceVersion over in Review', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  present(record('remote:2', '18'));
+  page.rerender(<Page />);
+  openReview();
+  fireEvent.change(typedReview(), { target: { value: typedReview().value.replace("resourceVersion: \"17\"", "resourceVersion: \"18\"") } });
+  expect(typedReview().value).toContain('resourceVersion: "18"');
+  save();
+  expect(printed('Changed underneath')).toHaveTextContent('/spec/containers');
+});
+
+it('keeps a draft typed in Review where it is when the read is on its way again underneath', async () => {
+  const page = await mountEditor(<Page />);
+  editImage('local:2');
+  openReview();
+  const document = typedReview().getAttribute('data-document')!;
+
+  present(initial, { currentRecord: undefined, currentTarget: undefined, live: false });
   page.rerender(<Page />);
 
-  // The same document, and still typed in: a new one would open at its top and take no letter.
-  expect(review()).toHaveAttribute('data-document', opened);
-  expect(review()).not.toHaveAttribute('readonly');
-  fireEvent.change(review(), { target: { value: review().value.replace('local:2', 'local:23') } });
-  expect(review().value).toContain('local:23');
+  expect(typedReview()).toHaveAttribute('data-document', document);
+  expect(typedReview()).not.toHaveAttribute('readonly');
+  type('3');
+  expect(typedReview().value).toContain('image: local:23');
 });
 
 const reviewed = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Pod YAML diff · cart-api' });
 const compare = () => fireEvent.click(screen.getByRole('button', { name: 'Changes' }));
-
-it.each([
-  ['saved', 'local:2', async () => { await act(async () => { save(); }); }],
-  ['undone', 'busybox:1', async () => { fireEvent.change(source(), { target: { value: source().value.replace('local:2', 'busybox:1') } }); }],
-])('reviews the next draft as its own after a comparison whose draft was %s', async (_name, stored, ends) => {
-  const page = await mountEditor(<Page />);
-  editImage('local:2');
-  present(statused('18', 'Running'));
-  page.rerender(<Page />);
-  compare();
-  fireEvent.click(screen.getByRole('button', { name: 'YAML' }));
-  await ends();
-  present(statused('19', 'Running', stored));
-  page.rerender(<Page />);
-  await settleEditorMount();
-  expect(screen.getByLabelText('Unsaved draft')).toHaveTextContent('Clean');
-
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }));
-  fireEvent.change(reviewed(), { target: { value: reviewed().value.replace(stored, 'local:3') } });
-  present(statused('20', 'Succeeded', stored));
-  page.rerender(<Page />);
-
-  expect(reviewed()).not.toHaveAttribute('readonly');
-  expect(reviewed().value).toContain('local:3');
-});
 
 it('keeps the comparison in one document while the object goes on changing, so that it stays where it was scrolled to', async () => {
   const page = await mountEditor(<Page />);

@@ -99,13 +99,11 @@ type Props = {
   readonly reread?: (() => Promise<void>) | undefined;
 };
 
-function documentKeys(record: ResourceRecord | undefined) {
-  if (record === undefined) return { resource: 'unavailable', snapshot: 'unavailable' };
+function documentKeyOf(record: ResourceRecord | undefined): string {
+  if (record === undefined) return 'unavailable';
   const { address, incarnation } = record.reference;
   // The object's own, as `sameResource` takes it: a connection that is opened again keeps the document.
-  const resource = encodeURIComponent(JSON.stringify([address.provider, address.type, address.id, address.scope[0]?.value, incarnation]));
-  const snapshot = encodeURIComponent(JSON.stringify([record.sourceRevision, record.representation.id, record.representation.revision]));
-  return { resource, snapshot: `${resource}/${snapshot}` };
+  return encodeURIComponent(JSON.stringify([address.provider, address.type, address.id, address.scope[0]?.value, incarnation]));
 }
 
 export default function WorkloadEditor(props: Props) {
@@ -154,9 +152,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   // The editor binds Command or Control by this rule (`runChord`), and Save's key is written by the same.
   const [mac] = useState(() => runChord().startsWith('⌘'));
   const [view, setView] = useState<EditorView>('source');
-  const [againstLatest, setAgainstLatest] = useState(false);
-  // The comparison with the latest is asked for one draft: it ends with that draft, saved or undone, and with a view that is chosen.
-  if (againstLatest && draft === undefined) setAgainstLatest(false);
   const [resetting, setResetting] = useState<ResetIntent>();
   const live = useMemo(() => observed !== undefined && manifest === undefined && canDraftSource(observed.record, identity) ? observed : undefined, [observed, manifest, identity]);
   const witness = live === undefined ? undefined : extensionRootOf(live);
@@ -164,7 +159,8 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const editable = current !== undefined;
   const relation = draft === undefined ? 'clean' : !editable ? 'unavailable' :
     !sameResource(draft.baseline, current) ? 'replaced' : sameResourceRevision(draft.baseline, current) ? 'current' : 'changed';
-  const compareLatest = view === 'review' && againstLatest && relation === 'changed';
+  // Review compares a draft of an older revision with the latest object. It stays a draft that is typed in: the object goes on changing while a person types.
+  const compareLatest = view === 'review' && relation === 'changed';
   const baseline = draft?.baseline ?? displayed;
   const baselineBody = useMemo(() => {
     if (baseline === undefined) return undefined;
@@ -195,18 +191,16 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   const held = saving || waiting !== undefined;
   const editableSource = locked === undefined && !held && (editable || draft !== undefined);
   const format = current?.representation;
-  // Review is the same document of the draft as YAML, typed in the same way whatever becomes of the object underneath: another one would open at its top and lose what is being typed. Only a comparison with the latest is another, and is only read.
-  const schemaTarget = format !== undefined && !compareLatest && (draft === undefined ||
+  const schemaTarget = format !== undefined && (draft === undefined ||
     (relation !== 'replaced' && draft.baseline.representation.id === format.id &&
       draft.baseline.representation.revision === format.revision)) ? target : undefined;
   const assist = useResourceSchema(pluginID, schemaTarget);
   const schema = assist.kind === 'available' ? assist.schema : undefined;
   const uri = `file:///omniview/${encodeURIComponent(pluginID)}/workload/${encodeURIComponent(instance)}`;
   // One document for one object: a newer revision of a clean text, or what a save stored, goes into it, so that the focus, the caret, the scroll and the folds stay.
-  const { resource: documentKey, snapshot: baselineKey } = useMemo(() => documentKeys(baseline), [baseline]);
+  const documentKey = useMemo(() => documentKeyOf(baseline), [baseline]);
+  // Review is the same document of the draft as YAML, typed in the same way whatever becomes of the object underneath: another one would open at its top and lose what is being typed.
   const sourceUri = `${uri}/${documentKey}/source.yaml`;
-  // The comparison is one document too: the latest object changes in it, and it stays where it was scrolled to.
-  const reviewUri = compareLatest ? `${uri}/${baselineKey}/latest/review.yaml` : sourceUri;
   const presentationSupported = CodeEditor.supportsPresentation === true;
   const ownershipBaseline = useMemo(() => presentationSupported && baseline !== undefined && (baseline === current || canDraftSource(baseline, identity))
     ? baselineBody : undefined, [baseline, baselineBody, current, identity, presentationSupported]);
@@ -267,7 +261,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       // What was saved has nothing left to compare: the person is back in the document, where they were in it, and Save's key is heard there.
       refocus.current = document.activeElement !== null && root.current?.contains(document.activeElement) === true;
       setView('source');
-      setAgainstLatest(false);
       return reread?.();
     });
   };
@@ -287,8 +280,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
   };
 
   const mode = locked !== undefined ? READ_ONLY : draft !== undefined ? DRAFT : editable && waiting === undefined ? reread === undefined ? LIVE : LAST_READ : READ_ONLY;
-  const readOnlyDraftReview = compareLatest;
-  const stateLabel = readOnlyDraftReview ? `${mode.label} · Read-only comparison` : mode.label;
   // What a Save came to is printed in the footer, not only told to a screen reader.
   const outcome: Notice | undefined =
     saving ? SAVING :
@@ -306,16 +297,14 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
     checked?.kind === 'valid' ? { icon: 'status-success', label: 'Local checks passed', detail: `YAML and ${kind} identity checked locally. Nothing was sent to the cluster.` } :
     checked?.kind === 'unchanged' ? { icon: 'status-info', label: `No ${kind} fields changed`, detail: 'Only comments or formatting changed.' } :
     assist.kind === 'unavailable' ? { icon: 'status-warning', label: 'Schema assistance unavailable', detail: 'Schema validation and completions are unavailable for this source.' } : undefined);
-  const feedbackLabel = notice === undefined ? stateLabel : `${stateLabel} · ${notice.label}`;
+  const feedbackLabel = notice === undefined ? mode.label : `${mode.label} · ${notice.label}`;
   const feedbackDetail = notice?.detail === undefined || mode.detail === undefined ? notice?.detail ?? mode.detail : `${notice.detail}\n${mode.detail}`;
   const came = saveState?.kind === 'saved' ? 'Saved' : undefined;
-  // A draft of an older revision is compared with the latest first, from wherever the person is.
-  const comparing = view === 'review' && (relation !== 'changed' || againstLatest);
+  const comparing = view === 'review';
   const descriptionId = `${instance}-editor-feedback`;
   const changesReason = view === 'source' && draft === undefined ? NO_CHANGES : undefined;
   const showChanges = () => {
     setView(comparing ? 'source' : 'review');
-    setAgainstLatest(!comparing && relation === 'changed');
   };
   useLayoutEffect(() => {
     if (!refocus.current || saving) return;
@@ -365,12 +354,11 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         >
           <Icon name={mode.icon} />
           <span className={styles.cue}>{came ?? mode.cue}</span>
-          {readOnlyDraftReview ? <><Icon name={READ_ONLY.icon} /><span>{READ_ONLY.cue}</span></> : null}
           {notice === undefined ? null : <Icon name={notice.icon} />}
         </span>
         {feedbackDetail === undefined ? null : <span id={descriptionId} hidden>{feedbackDetail}</span>}
         <span className={styles.announcement} role="status" aria-label={`${kind} editor feedback`}>
-          {notice === undefined ? stateLabel : `${feedbackLabel}. ${notice.detail}`}
+          {notice === undefined ? mode.label : `${feedbackLabel}. ${notice.detail}`}
         </span>
       </div>
       {ownership.picker}
@@ -421,10 +409,7 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
       <EditorWorkspace
         view={view}
         views={VIEWS}
-        onViewChange={(next) => {
-          setView(next);
-          setAgainstLatest(false);
-        }}
+        onViewChange={setView}
         actions={commands}
       >
         <div className={styles.pane} hidden={view !== 'source'}>
@@ -441,16 +426,16 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             diagnostics
           />
         </div>
-        {view === 'review' ? (
+        {comparing ? (
           <div className={styles.pane}>
             <DiffEditor
-              uri={reviewUri}
+              uri={sourceUri}
               original={original}
               modified={text}
               language="yaml"
               // The comparison does not say which change was an Undo. An older text of the object, its resourceVersion with it, is not one that a person types.
-              onChange={!compareLatest && editableSource ? (next) => { edit(next, { history: true }); } : undefined}
-              schema={compareLatest ? undefined : schema}
+              onChange={editableSource ? (next) => { edit(next, { history: true }); } : undefined}
+              schema={schema}
               accessibleLabel={`${compareLatest ? `Latest ${kind} YAML comparison` : `${kind} YAML diff`} · ${name}`}
             />
           </div>
@@ -460,7 +445,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
         {saveState.moved !== true ? null : <>
           <Button size="compact" onClick={() => {
             setView('review');
-            setAgainstLatest(true);
           }}>Compare</Button>
           <Button size="compact" disabledReason={saveReason} onClick={save}>Keep mine</Button>
         </>}
@@ -469,7 +453,6 @@ function WorkloadEditorWorkspace({ pluginID, identity, draft: store, displayed, 
             keepMine(store, conflict);
             // What is written over is seen: the comparison with the latest.
             setView('review');
-            setAgainstLatest(true);
           }}>{`Keep my value: ${conflict.pointer}`}</Button>
         ))}
         {saveState.offersStored !== true || live === undefined ? null : (

@@ -84,17 +84,17 @@ export function planDraft(draft: ResourceDraft, current: ResourceRecord, identit
   const changes = changesBetween(parseSource(draft.original) as MapValue, read.input as MapValue, [], []);
   if (changes.length === 0) return { kind: 'unchanged' };
   const newer = revision !== draft.baseline.sourceRevision;
+  const latest = resourceSourceBody(current, identity) as MapValue;
+  // A save that was not confirmed may have landed, someone made the same change, or Review took it from the latest: what is already stored is no change any more.
+  const wanted = newer ? changes.filter(({ path, value }) => !equal(value, valueAt(latest, path), true)) : changes;
+  if (wanted.length === 0) return { kind: 'present' };
   // Over the revision it was read at, the object goes as typed and the host refuses what the cluster owns. Over a newer one nothing of that is taken from the draft.
   if (newer) {
-    const owned = changes.filter(({ path: [member, name] }) => member === 'metadata' && CLUSTER_METADATA.has(name));
+    const owned = wanted.filter(({ path: [member, name] }) => member === 'metadata' && CLUSTER_METADATA.has(name));
     if (owned.length > 0) {
       return { kind: 'invalid', message: `The cluster owns ${owned.map(({ path }) => pointer(path)).join(', ')}. Put it back as it was read to save over the newer ${identity.kind}. Nothing was sent.` };
     }
   }
-  const latest = resourceSourceBody(current, identity) as MapValue;
-  // A save that was not confirmed may have landed, or someone made the same change: what is already stored is no change any more.
-  const wanted = newer ? changes.filter(({ path, value }) => !equal(value, valueAt(latest, path), true)) : changes;
-  if (wanted.length === 0) return { kind: 'present' };
   const conflicts: Conflict[] = [];
   for (const { path } of wanted) {
     if (!changedUnderneath(read.saved, latest, path)) continue;
