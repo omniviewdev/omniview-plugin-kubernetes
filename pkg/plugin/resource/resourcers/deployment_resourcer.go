@@ -181,7 +181,9 @@ func (d *DeploymentResourcer) PreviewAction(
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
 	return previewPatch(ctx, client.KubeClient.AppsV1().Deployments(namespace), d.GroupVersionResource(),
-		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch, func(before *appsv1.Deployment) []string {
+			return rolloutWarnings(ctx, client.KubeClient, input.Action, before)
+		})
 }
 
 func (d *DeploymentResourcer) StreamAction(

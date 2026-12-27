@@ -145,42 +145,17 @@ describe('a broken workload says why', () => {
     expect(problem(page)!.rows.map(({ subject }) => subject)).toEqual(['web-7d9-aaa', 'web-7d9-bbb']);
   });
 
-  // A Deployment being made is unavailable as it should be: a table that shows and goes is worse than rows that come a moment late.
+  // A Deployment being made is unavailable as it should be: a table that shows and goes is worse than rows that come a moment late. One that is still not there after a minute is more likely stuck, and its section is held at once.
   const progressing = { replicas: 2, unavailableReplicas: 2, updatedReplicas: 2, conditions: [unavailable[0], { type: 'Progressing', status: 'True', reason: 'ReplicaSetUpdated' }] };
-  const revision = (number: number) => ({ metadata: { annotations: { 'deployment.kubernetes.io/revision': String(number) } } });
-
-  it('holds no place while the first progress deadline runs: the rows come when a failing Pod is known', () => {
-    read.pods = [pod('web-7d9-aaa')];
-    read.unread = true;
-    const made = { ...deployment(progressing), ...revision(1) };
-    const page = sections(made);
-
-    expect(problem(page)).toBeUndefined();
-
-    read.unread = false;
-    act(() => {
-      page.show(made);
-    });
-
-    expect(problem(page)!.rows.map(({ subject }) => subject)).toEqual(['web-7d9-aaa']);
-  });
-
-  it('holds them for one that crashes since a later rollout, though it still says that it progresses', () => {
-    read.unread = true;
-
-    const page = sections({ ...deployment(progressing), ...revision(2) });
-
-    expect(problem(page)?.rows.map(({ word }) => word)).toEqual(['Reading', 'Reading']);
-  });
 
   it.each([
-    ['none for an object made less than a minute ago', '2026-01-01T00:04:30Z', undefined],
-    ['them for one made before that', '2026-01-01T00:03:00Z', ['Reading', 'Reading']],
+    ['none for a Deployment made less than a minute ago', '2026-01-01T00:04:30Z', undefined],
+    ['them for one made before that, though its first rollout still progresses', '2026-01-01T00:03:00Z', ['Reading', 'Reading']],
   ])('holds %s', (_, creationTimestamp, rows) => {
     vi.useFakeTimers({ now: new Date('2026-01-01T00:05:00Z') });
     read.unread = true;
 
-    const page = sections({ ...deployment({ replicas: 2, unavailableReplicas: 2, updatedReplicas: 2, conditions: [] }), metadata: { creationTimestamp } });
+    const page = sections({ ...deployment(progressing), metadata: { creationTimestamp, annotations: { 'deployment.kubernetes.io/revision': '1' } } });
 
     expect(problem(page)?.rows.map(({ word }) => word)).toEqual(rows);
     vi.useRealTimers();

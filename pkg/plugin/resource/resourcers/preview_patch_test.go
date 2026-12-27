@@ -109,7 +109,7 @@ func requireNoWrite(t testing.TB, kube *fake.Clientset, gvr schema.GroupVersionR
 	t.Helper()
 	for _, action := range kube.Actions() {
 		switch action.GetVerb() {
-		case "get":
+		case "get", "list":
 		case "patch":
 			patch, ok := action.(k8stesting.PatchActionImpl)
 			require.True(t, ok)

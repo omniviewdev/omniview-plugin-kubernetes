@@ -10,13 +10,14 @@ import { installTarget } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
 import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
+import { useTypeOver } from './connected';
 import { copyParams } from './copying';
 import { installIn } from './fleet/links';
 import { useNewer, useOwnHolds } from './fleet/ownNewer';
 import { useHolding } from './held';
 import { copyLater, MAX_NAMESPACE_READS, NoClipboard, namespacesOf as namesIn, useNamespaceScope, usePageGraph, useRecordOpen } from './host';
 import { usePlan, type Subject } from './operate';
-import { COMPARE_LIVE, liveDiffOf, runOfRelease } from './operations';
+import { COMPARE_LIVE, gapsOf, LIST_GAPS, liveDiffOf, runOfRelease } from './operations';
 import { comparisonOf } from './record';
 import { compareOf, COMPARE_PAGE, INSTALL_PAGE, listOf, projection, RECOVERY_PAGE, RELEASE_PAGE, RELEASE_VISUAL, RELEASES_PAGE, releasesNamed, releaseTarget, ROLLBACK_PAGE, RUN_PAGE, UPGRADE_PAGE } from './releases';
 import { strangerIn } from './live';
@@ -80,12 +81,14 @@ export function Releases(props: ReleaseProps) {
 
   useEffect(() => { if (id) keepList(id, written(Object.fromEntries(listParams.map(key => [key, params[key]])))); }, [id, params]);
   const change = (next: Params) => { setParams(written({ ...params, ...next })); };
+  // Of a list the host says only that something is missing, so the plugin is asked what.
+  const { subject: listed } = useTypeOver(plugin, id, snapshot.partial ? answered?.scope : undefined), { plan: gaps } = usePlan(plugin, listed, LIST_GAPS, listed && nothingMore, gapsOf);
   const facts = useMemo((): ReleaseListFacts => ({
     connection, now, storage: [...new Set(rows.map(row => row.storage ?? 'Secrets'))].sort().reverse().join(' and ') || 'Secrets', state, reading: listReading(snapshot, reading), rows, complete,
-    namespaces: namespacesOf(snapshot, { chosen, narrow: chosen.length ? undefined : narrow?.[0], needs }),
-  }), [connection, now, state, reading, rows, complete, snapshot, narrow, chosen, needs]);
+    namespaces: namespacesOf(snapshot, { chosen, narrow: chosen.length ? undefined : narrow?.[0], needs, gaps }),
+  }), [connection, now, state, reading, rows, complete, snapshot, narrow, chosen, needs, gaps]);
   const act: ReleaseListAct = {
-    link: releaseTarget, copy, refresh: reading.state === 'live' ? lookAgain : refresh,
+    link: releaseTarget, copy, refresh: reading.state === 'live' && !snapshot.partial ? lookAgain : refresh,
     open(release, tab) {
       const { page, params: name } = releaseTarget(release);
       openPage?.({ page, params: written({ ...name, tab }) });
@@ -100,7 +103,7 @@ export function Releases(props: ReleaseProps) {
   return <><ReleaseList facts={facts} act={act} params={params} layout={layout} refreshing={refreshing} />{dialog}</>;
 }
 
-const nothing: readonly never[] = [];
+const nothing: readonly never[] = [], nothingMore = {};
 export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
 /** One press on an object that is not done yet. */
 type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
