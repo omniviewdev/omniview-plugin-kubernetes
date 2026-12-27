@@ -58,7 +58,7 @@ export const ask = async (plugin: string, subject: Subject, action: string, inpu
 const unverified: Refused = { code: 'UNVERIFIED', message: 'Answer not verified' }, stopped: Refused = { code: 'STOPPED', message: 'Stopped' };
 
 /** The host hands the sentence of a refused read on, and not the field that it is about. The plugin has one sentence for each. */
-const fieldOf = (message: string) => message === 'Source changed' || /not configured|not in the list|index of this \w+ (?:is|was) not/i.test(message) ? '/source' : /no such chart|another chart/.test(message) ? '/name' : /version/.test(message) ? '/version' : undefined;
+const fieldOf = (message: string) => /^Login (?:needed|not sent)/.test(message) ? '/login' : message === 'Source changed' || /not configured|not in the list|index of this \w+ (?:is|was) not/i.test(message) ? '/source' : /no such chart|another chart/.test(message) ? '/name' : /version/.test(message) ? '/version' : undefined;
 export const refusedOf = (error: unknown): Refused => { const refused = refusalOf(error); return refused.field ? refused : { ...refused, field: fieldOf(refused.message) }; };
 
 type Question = Omit<Charts, 'subject'> & { readonly key: string; readonly turn: number };
