@@ -477,7 +477,7 @@ it('asks for the cluster of an install, connects one there, and says why one did
   await press('Connect');
   const row = document.querySelector('ul[aria-label="Connected"] a')!;
   expect(row.textContent).toContain('other');
-  expect(row.textContent).toContain('Install here');
+  expect(row.closest('li')!.textContent).toContain('Install here');
   fireEvent.click(row);
   await settle();
   // The review stands in a tab of its own: a dialog that stayed in this one would hold the whole window.
