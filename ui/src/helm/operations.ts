@@ -260,7 +260,7 @@ function liveRunOf(fields: Fields, outer?: { readonly id: string; readonly plan:
     stop: { possible: stop?.possible === true, requested: instant(stop?.requested), reason: textOf(stop?.reason) },
     record: stored && { ...stored, settled: record?.settled === true, previous: storedOf(record?.previous) },
     outcome: outcome && code ? { code, text: textOf(outcome.text) ?? '', applied: count(outcome.applied), notApplied: count(outcome.notApplied), unknown: count(outcome.unknown), stillRunning: texts(outcome.stillRunning), notReady: texts(outcome.notReady), lostData: texts(outcome.lostData), rollbackReason: textOf(outcome.rollbackReason), rolledBack: operation === 'upgrade' ? undoneOf(outcome.rolledBack) : undefined,
-      uninstalled: operation === 'install' ? undoneOf(outcome.uninstalled) : undefined, uninstallReason: textOf(outcome.uninstallReason), left: texts(outcome.left), unread: texts(outcome.unread), login: outcome.login === true } : undefined,
+      uninstalled: operation === 'install' ? undoneOf(outcome.uninstalled) : undefined, uninstallReason: textOf(outcome.uninstallReason), left: texts(outcome.left), unread: texts(outcome.unread) } : undefined,
     recoverable: members(fields.recovery)?.possible === true, rollout: rolloutOf(fields.rollout),
   };
   // An end without its outcome says nothing about how it ended.

@@ -350,7 +350,7 @@ export function useAskedAgain<T>(binding: ReadBinding | undefined, needs: string
 }
 
 /** What is known of a run, and how far to trust it. `none`: the source answered, and it has nothing. `lost`: nobody follows it now, and `run` is the last that was seen. */
-export type RunReading = { readonly state: 'reading' | 'live' | 'none' } | { readonly state: 'lost'; readonly since?: string | undefined; readonly reason: string; /** The login ended. */ readonly login?: boolean | undefined } | { readonly state: 'denied' };
+export type RunReading = { readonly state: 'reading' | 'live' | 'none' } | { readonly state: 'lost'; readonly since?: string | undefined; readonly reason: string } | { readonly state: 'denied' };
 /** The run of one release as it goes. */
 export function useRun(binding: ReleaseBinding | undefined, reach: Reach) {
   const { records, state, refresh: readAgain } = useAnswer(binding, undefined, reach);
@@ -362,7 +362,7 @@ export function useRun(binding: ReleaseBinding | undefined, reach: Reach) {
   const broken = reach !== 'there' || state.phase === 'failed' || state.phase === 'unavailable' || (state.phase === 'ready' && (state.freshness === 'stale' || (record !== undefined && !read)));
   const since = useLost(broken, state.phase === 'ready', JSON.stringify(binding) ?? '');
   const reading = useMemo((): RunReading => {
-    if (isExpired(state)) return { state: 'lost', since, reason: LOGIN_EXPIRED, login: true };
+    if (isExpired(state)) return { state: 'lost', since, reason: LOGIN_EXPIRED };
     if (state.phase === 'denied') return { state: 'denied' };
     if (broken || since) {
       return { state: 'lost', since, reason: reach !== 'there' ? 'The connection is not open' : record && !read ? 'The answer about the run could not be verified' : faultOf(state) ? whyOf(state, 'The run') : 'The run is not followed now' };

@@ -234,14 +234,27 @@ func TestTheObjectOfAHookThatCannotBeDeletedHasItsReason(t *testing.T) {
 func TestALoginThatEndedIsNoLostCluster(t *testing.T) {
 	ended := &url.Error{Op: "Delete", URL: "https://PRIVATE", Err: errors.New("getting credentials: exec: executable PRIVATE failed with exit code 1")}
 	expect(t, explain(ended, "x"), told{text: "The login ended.", away: true, untried: true})
-	for _, c := range []struct {
-		err  error
-		want bool
-	}{{ended, true}, {errors.New("connection refused"), false}} {
-		r := &Run{plan: &plan{op: rollbacks}, from: New()}
-		r.finish(failed, "applyFailed", because(explain(c.err, "x"), "ConfigMap/a"))
-		expect(t, outcomeOf(r.Object())["login"], c.want)
-	}
+
+}
+
+func TestTheReasonOfAnotherRecordIsNotThatOfTheResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := newLab(t)
+		given := input(t, l.planned(options()))
+		l.on = func(w http.ResponseWriter, _ *http.Request, c call) bool {
+			switch c.String() {
+			case "update secrets " + keyOf("web", 2):
+				answer(w, 403, problem(403, "Forbidden", "PRIVATE"))
+			case "update secrets " + keyOf("web", 3):
+				answer(w, 503, problem(503, "ServiceUnavailable", "PRIVATE"))
+			default:
+				return false
+			}
+			return true
+		}
+		_, _ = l.Rollback(t.Context(), l.api, shop, given)
+		expect(t, []any{l.seen()["state"], outcomeOf(l.seen())["code"]}, []any{unknown, "recordUnknown"})
+	})
 }
 
 func TestAPendingRecordWithoutARunIsKnown(t *testing.T) {
@@ -265,5 +278,9 @@ func TestAPendingRecordWithoutARunIsKnown(t *testing.T) {
 		}
 		_, _ = l.Rollback(t.Context(), l.api, shop, given)
 		expect(t, []any{during, left(3, "pending-rollback"), left(2, "pending-rollback"), left(3, "uninstalling"), l.LeftOpen(shop, 3, "pending-rollback", "2020-01-01T00:00:00Z")}, []any{true, true, false, false, false})
+		// The same where nobody knows what the store took.
+		run := l.Run(shop)
+		run.change(func() { run.status = unknown })
+		expect(t, []any{left(3, "pending-rollback"), left(3, "uninstalling")}, []any{true, false})
 	})
 }

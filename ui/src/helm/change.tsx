@@ -36,6 +36,7 @@ export function useChangeOf({ context, objectVisual }: ReleaseProps, counting = 
     // What storage says of an operation of another client is no reason yet: it can be at work.
     recover: (facts?.pending ? facts.pending.stuck : run?.source === 'live' && run.recoverable) && !isActive(run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
     setParams: (next: Params) => { setParams(written({ ...params, ...next })); },
+    signIn: isLoginGone(snapshot) ? refresh : undefined,
     readAgain: () => { refresh?.(); readAgain(); followed.refresh(); },
   };
   const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} signIn={isLoginGone(snapshot)} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, act.openRun)} />

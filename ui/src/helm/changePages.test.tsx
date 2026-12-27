@@ -1644,21 +1644,19 @@ describe('the run', () => {
     expect(buttons('Open Deployment')).toHaveLength(open_);
   });
 
-  it('has the way to sign in where the login ended, until a person pressed', async () => {
-    const end = (login: boolean) => upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [], record: { revision: 8, status: 'failed', settled: true }, outcome: { code: 'denied', text: login ? 'The login ended: Deployment/checkout.' : 'The cluster forbids it: Deployment/checkout.', login, applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
-    await open(end(false));
-    expect(buttons('Sign in')).toHaveLength(0);
-    await tell(RUN, end(true));
-    fake.pressed = 0;
-    await press('Sign in');
-    expect(fake.pressed).toBe(1);
-    expect(buttons('Sign in')).toHaveLength(0);
-  });
-
-  it('has it as well while the login that is gone keeps the run from being followed', async () => {
+  // The page has the sign-in of every page of a release, and none of its own: one press begins one login.
+  it.each([['the connection', undefined], ['the cluster', { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } }]])('has the way to sign in while %s wants a login, and one press begins one', async (_, refused) => {
     await open(upgrades.run('running'), pending);
-    await tell(RUN, undefined, { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } });
+    expect(buttons('Sign in')).toHaveLength(0);
+    fake.pressed = 0;
+    if (refused) { fake.state[DETAIL] = refused; fake.state[RUN] = refused; } else fake.connection = 'unauthorized';
+    await act(async () => { deliver(); });
     expect(buttons('Sign in')).toHaveLength(1);
+    await press('Sign in');
+    await settle();
+    expect(fake.pressed).toBe(1);
+    fake.connection = 'connected';
+    delete fake.state[DETAIL]; delete fake.state[RUN];
   });
 
   it('tells apart what is left and what nobody could look for', async () => {

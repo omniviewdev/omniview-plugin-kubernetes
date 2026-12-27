@@ -244,8 +244,6 @@ export type Outcome = {
   readonly left: readonly string[];
   /** What nobody could look for at the end, so it may be left. */
   readonly unread: readonly string[];
-  /** It ended because the login did. */
-  readonly login: boolean;
 };
 export type Undone = 'no' | 'succeeded' | 'failed' | 'stopped' | 'refused' | 'unknown';
 /** A Pod as a run saw it last. */

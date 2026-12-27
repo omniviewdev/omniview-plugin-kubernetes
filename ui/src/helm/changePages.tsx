@@ -12,7 +12,7 @@ import { send, useKeptLogs, usePlan, useSent, type Subject } from './operate';
 import { PLAN_RECOVERY, PLAN_ROLLBACK, PLAN_UNINSTALL, recoveryPlanOf, rollbackPlanOf, STOP, uninstallPlanOf } from './operations';
 import type { ReleaseProps } from './pages';
 import { COPY_PAGE, INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } from './releases';
-import { useNow, useReach } from './source';
+import { useNow } from './source';
 import { useUninstall } from './uninstallDialog';
 import { useKept, useStored, written } from './useRelease';
 import { homeOf } from './views/facts';
@@ -93,9 +93,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   // The visual of the record goes with the record. The run says how its chart looks since it started, and that is followed from the start, so that nothing is drawn in between.
   const look = (run?.source === 'live' ? run : seen)?.look, told = useChartVisual(lookOf(look?.name, look));
   const facts = read ?? (run?.source === 'live' || seen ? { release, connection, visual: told } : undefined);
-  const { ask, dialog } = useUninstall(props), { press } = useReach(plugin, id, id !== undefined), [signed, setSigned] = useState<string>();
-  // How a run ended stays as it was after a person signed in, so the button goes with the press.
-  const ended = run?.source === 'live' && run.outcome?.login === true && signed !== run.id ? run.id : undefined, isOut = ended !== undefined || (reading.state === 'lost' && reading.login === true);
+  const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;
   const home = homeOf(facts.release);
   const again = ({ plan, operation, options }: LiveRun) => {
@@ -105,7 +103,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   // Of a run that this page saw, Pods that still move say nothing: it is known not to run any more.
   const quiet = kept && read?.pending?.quietAt && Date.parse(now) >= Date.parse(read.pending.quietAt);
   return <><RunView facts={facts} run={{ run, past: kept, seen, sent, now, lost: reading.state === 'lost' ? reading : undefined, denied: reading.state === 'denied', reading: reading.state === 'reading', replaced }} act={{
-    ...act, again, signIn: isOut ? () => { setSigned(ended); void press().then(act.readAgain); } : undefined, uninstall: () => { ask(release); }, recover: act.recover ?? (quiet && run?.source === 'storage' ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined),
+    ...act, again, uninstall: () => { ask(release); }, recover: act.recover ?? (quiet && run?.source === 'storage' ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined),
     compare: (from, to) => { openPage?.({ page: RELEASE_PAGE, params: { ...release, tab: 'history', to: rev(to), from: rev(from) } }); },
     stop: () => { if (record && about && run?.source === 'live') send(plugin, record, about, { action: STOP, input: jsonToValue({ run: run.id }) }); },
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}

@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -574,7 +573,6 @@ func (r *Run) Object() map[string]any {
 		out["outcome"] = map[string]any{
 			"code": r.outcome.code, "text": r.outcome.text, "applied": int64(applied), "notApplied": int64(open), "unknown": int64(lost),
 			"stillRunning": manifests.List(r.hooksOut), "notReady": manifests.List(r.outcome.notReady),
-			"login": strings.HasPrefix(r.outcome.text, loginEnded),
 		}
 		gone, why := r.lostData(), r.outcome.reason
 		unsettled := r.unsettled()
@@ -620,7 +618,7 @@ func (o *Operations) LeftOpen(k Key, revision int, status, updated string) bool 
 	r = r.last()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.over() && r.unsettled() && r.plan.result() == revision && r.status == status && r.marker.Truncate(time.Second).Equal(at.Truncate(time.Second))
+	return r.over() && r.unsettled() && r.plan.result() == revision && status == r.plan.op.pending.String() && (r.status == status || r.status == unknown) && r.marker.Truncate(time.Second).Equal(at.Truncate(time.Second))
 }
 
 // Unsure says that a run ended and nobody knows what the store holds of it.
