@@ -36,9 +36,9 @@ export function useWorkloadObjects(pluginID: string, connectionID: string | unde
 }
 
 /**
- * A list that is read again keeps the rows of its last answer (`generation` above 0) until the new ones arrive, so that what the page said of them stays. The rows of a first read are no answer yet, and a list with none kept is not said to be empty.
+ * A list that is read again keeps the rows of its last answer (`generation` above 0) until the new ones arrive, so that what the page said of them stays. Rows that are a part of the list (a first read, `generation` 0, or `partial` coverage) are no answer, and a list with none kept is not said to be empty.
  */
-function phaseOf({ state: { phase }, data, generation }: Pick<ReturnType<typeof useKindSource>['collection'], 'state' | 'data' | 'generation'>): WorkloadObjects['phase'] {
+function phaseOf({ state: { phase, coverage }, data, generation }: Pick<ReturnType<typeof useKindSource>['collection'], 'state' | 'data' | 'generation'>): WorkloadObjects['phase'] {
   if (phase === 'denied') {
     return 'denied';
   }
@@ -47,5 +47,5 @@ function phaseOf({ state: { phase }, data, generation }: Pick<ReturnType<typeof 
     return 'failed';
   }
 
-  return data !== undefined && (phase === 'ready' || (phase === 'loading' && generation > 0 && data.length > 0)) ? 'ready' : 'reading';
+  return data !== undefined && (phase === 'ready' || (phase === 'loading' && generation > 0 && coverage !== 'partial' && data.length > 0)) ? 'ready' : 'reading';
 }
