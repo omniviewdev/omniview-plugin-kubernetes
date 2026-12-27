@@ -2,6 +2,7 @@ package helmsources
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -314,6 +315,44 @@ func dropOwnLogin(ctx context.Context, host string, mark ownLogin) (gone bool, _
 	return gone && err == nil, err
 }
 
+// listed is the name of the user that a helper has for a server, or nothing. The helper is not asked for the password: that
+// of macOS then asks the person, when another program stored it.
+func listed(ctx context.Context, helper, server string) (string, error) {
+	said, err := exec.CommandContext(ctx, "docker-credential-"+helper, "list").Output() //nolint:gosec // viaHelper looked at the name.
+	if text := bytes.TrimSpace(said); err != nil && len(text) != 0 {
+		return "", errors.New(string(text))
+	} else if err != nil {
+		return "", err
+	}
+	var users map[string]string
+	if json.Unmarshal(said, &users) != nil {
+		return "", errHelper
+	}
+	for name, user := range users {
+		if hostOf(name) == hostOf(server) {
+			return cmp.Or(user, "?"), nil
+		}
+	}
+	return "", nil
+}
+
+// changing has a helper write. One that fails can have written, or deleted what was there: that of macOS deletes first. It
+// has not when it lists the same as before, or refuses to list with the same words, as a locked one does.
+func changing(ctx context.Context, helper, server string, write func() error) error {
+	before, unread := listed(ctx, helper, server)
+	writeoutcome.Elsewhere()
+	err := write()
+	if err == nil {
+		return nil
+	}
+	after, still := listed(ctx, helper, server)
+	var mute *exec.ExitError
+	if before == after && !errors.As(unread, &mute) && (unread == nil && still == nil || unread != nil && still != nil && unread.Error() == still.Error()) {
+		return errUntouched
+	}
+	return err
+}
+
 // storeLogin puts the login of a registry where Helm does.
 func storeLogin(ctx context.Context, host, username, password, helper string) error {
 	server := serverOf(host)
@@ -325,19 +364,9 @@ func storeLogin(ctx context.Context, host, username, password, helper string) er
 		return changeLogins(ctx, func(_, auths map[string]json.RawMessage) { auths[server] = held })
 	}
 	err := viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
-		before, err := store.Get(ctx, server)
-		if err != nil { // A locked keychain refuses this already, and nothing was written.
-			return err
-		}
-		writeoutcome.Elsewhere()
-		err = store.Put(ctx, server, auth.Credential{Username: username, Password: password})
-		if err != nil {
-			// A helper that fails can have written, or deleted what was there. It has not when it still says the same.
-			if after, unread := store.Get(ctx, server); unread == nil && after == before {
-				return errUntouched
-			}
-		}
-		return err
+		return changing(ctx, helper, server, func() error {
+			return store.Put(ctx, server, auth.Credential{Username: username, Password: password})
+		})
 	})
 	if err != nil {
 		return err
@@ -366,12 +395,13 @@ func dropLogin(ctx context.Context, host string) error {
 	}
 	if helper := file.helper(server); helper != "" {
 		return viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
-			// Many helpers fail for a login that they do not have.
-			if held, err := store.Get(ctx, server); err != nil || held == auth.EmptyCredential {
-				return err
+			err := changing(ctx, helper, server, func() error { return store.Delete(ctx, server) })
+			if err != nil { // Many helpers fail for a login that they do not have.
+				if user, unread := listed(ctx, helper, server); unread == nil && user == "" {
+					return nil
+				}
 			}
-			writeoutcome.Elsewhere()
-			return store.Delete(ctx, server)
+			return err
 		})
 	}
 	if !file.has(server) {

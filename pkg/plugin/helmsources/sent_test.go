@@ -9,15 +9,30 @@ import (
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/require"
+	"helm.sh/helm/v3/pkg/cli"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 )
+
+// macOS asks the person when a program reads a password that another one stored. No change needs the old password.
+func TestAChangeOfALoginReadsNoPassword(t *testing.T) {
+	w := newWorld(t)
+	w.helperProgram("fake")
+	require.NoError(t, storeLogin(t.Context(), "a.example", "u", "old", "fake"))
+	require.NoError(t, storeLogin(t.Context(), "a.example", "u", "new", "fake"))
+	require.NoError(t, dropLogin(t.Context(), "a.example"))
+	kept, err := os.ReadDir(w.helper)
+	require.NoError(t, err)
+	require.Empty(t, kept)
+	require.NoError(t, dropLogin(t.Context(), "a.example"), "one that is not there is no fault")
+	require.NotContains(t, w.read(filepath.Join(w.home, "asked")), "get")
+}
 
 // No request stands for what is written on this machine, so each of those writes says itself that it was made.
 func TestAWriteOnThisMachineTakesTheProof(t *testing.T) {
 	w := newWorld(t)
 	w.helperProgram("fake")
-	for name, script := range map[string]string{"locked": "echo 'The user name or passphrase you entered is not correct.'; exit 1", "reads": `[ "$1" = get ] && echo "credentials not found in native keychain"; exit 1`, "loses": `[ "$1" = get ] && [ ! -f ` + w.home + `/lost ] && echo "{\"Username\":\"u\",\"Secret\":\"old\"}" && exit 0; [ "$1" = store ] && : > ` + w.home + `/lost; echo "credentials not found in native keychain"; exit 1`} {
+	for name, script := range map[string]string{"mute": "exit 1", "locked": "echo 'The user name or passphrase you entered is not correct.'; exit 1", "reads": `[ "$1" = list ] && echo "{}" && exit 0; exit 1`, "loses": `[ "$1" = list ] && [ -f ` + w.home + `/lost ] && echo "{}" && exit 0; [ "$1" = list ] && echo "{\"https://a.example\":\"u\"}" && exit 0; : > ` + w.home + `/lost; echo "no"; exit 1`} {
 		require.NoError(t, os.WriteFile(filepath.Join(w.home, "bin", "docker-credential-"+name), []byte("#!/bin/sh\n"+script+"\n"), 0o700)) //nolint:gosec // A program of the test.
 	}
 	var failed error
@@ -54,8 +69,16 @@ func TestAWriteOnThisMachineTakesTheProof(t *testing.T) {
 		"what a look found":                      {func(context.Context) error { w.m.store.remember("a", check{}); return nil }, true},
 		"a login":                                {func(ctx context.Context) error { return storeLogin(ctx, "a.example", "u", "p", "fake") }, false},
 		"a login that a locked keychain refuses": {func(ctx context.Context) error { return refusedBy(ctx, "locked") }, true},
-		"a login whose helper is not there":      {func(ctx context.Context) error { return refusedBy(ctx, "missing") }, true},
-		"a login that a helper refuses to write": {func(ctx context.Context) error { return refusedBy(ctx, "reads") }, true},
+		"a log out that a locked keychain refuses": {func(ctx context.Context) error {
+			w.write(cli.New().RegistryConfig, `{"credsStore":"locked"}`)
+			failed = dropLogin(ctx, "a.example")
+			w.write(cli.New().RegistryConfig, "{}")
+			require.ErrorContains(t, failed, "credential helper")
+			return nil
+		}, true},
+		"a login whose helper is not there":        {func(ctx context.Context) error { return refusedBy(ctx, "missing") }, true},
+		"a login whose helper says nothing at all": {func(ctx context.Context) error { return refusedBy(ctx, "mute") }, false},
+		"a login that a helper refuses to write":   {func(ctx context.Context) error { return refusedBy(ctx, "reads") }, true},
 		// That of macOS deletes the login that was there before it writes the new one.
 		"a login whose helper lost the one before": {func(ctx context.Context) error { return refusedBy(ctx, "loses") }, false},
 	} {
