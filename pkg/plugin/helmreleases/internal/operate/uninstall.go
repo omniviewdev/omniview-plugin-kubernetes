@@ -914,6 +914,15 @@ func (x *execution) stores() bool {
 		return true
 	}
 	x.mu.Unlock()
+	if x.denied != nil {
+		text := x.notStored()
+		x.end(atResult, failed, "", text)
+		if x.last.Info.Status == common.StatusUninstalled {
+			text += " Every object is gone."
+		}
+		x.finish(failed, "recordDenied", text)
+		return false
+	}
 	x.end(atResult, failed, "", "The result could not be stored.")
 	if x.last.Info.Status == common.StatusUninstalled {
 		x.finish(unknown, "recordUnknown", "Every object is gone, but the cluster did not confirm the record.")
@@ -955,7 +964,7 @@ func (x *execution) goneAll() {
 		} else if text != "" {
 			x.learn()
 			x.end(atResult, failed, "", text)
-			x.finish(failed, "historyLeft", "Every object is gone. "+text)
+			x.finish(failed, "historyLeft", text+" Every object is gone.")
 			return
 		}
 	}
@@ -1013,6 +1022,6 @@ func (x *execution) supersede() {
 func (r *Run) awayAnswer(out map[string]any) {
 	delete(out, "from")
 	if told, ok := out["outcome"].(map[string]any); ok {
-		told["left"] = manifests.List(r.leaves())
+		told["left"], told["unread"] = manifests.List(r.leaves()), manifests.List(r.unread)
 	}
 }

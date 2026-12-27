@@ -547,6 +547,7 @@ func TestAHistoryThatDoesNotGoIsTold(t *testing.T) {
 	}
 	run := l.goesAway(plan)
 	expect(t, []any{run["state"], outcomeOf(run)["code"], l.color("a"), l.status(1), l.status(2)}, []any{failed, "historyLeft", "none", "superseded", "uninstalled"})
+	expect(t, outcomeOf(run)["text"], "The cluster forbids it: the history was not deleted. Every object is gone.")
 	l.on = nil
 	expect(t, []any{l.goesAway(l.plansAway(awayOptions()))["state"], l.status(1), l.status(2)}, []any{succeeded, "none", "none"})
 }

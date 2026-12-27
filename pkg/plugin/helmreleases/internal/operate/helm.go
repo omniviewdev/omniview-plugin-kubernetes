@@ -38,6 +38,8 @@ var (
 	lookFor = 5 * time.Second
 	// readFor is the limit of each look at the records.
 	readFor = 10 * time.Second
+	// hookEvery is how often a run looks whether the object of a hook is still there. Helm waits for one that is gone.
+	hookEvery = 5 * time.Second
 )
 
 const (
@@ -70,6 +72,7 @@ type execution struct {
 	made    bool
 	last    *release.Release
 	open    map[int]*release.Release // records that Helm could not write
+	denied  error                    // why the last write of a record was refused
 	failure outcome
 	applied bool
 	seen    *revisions
@@ -655,6 +658,13 @@ func (x *execution) settle(err error) {
 		return
 	case settled:
 		x.end(atResult, passed, "", "")
+	case x.denied != nil:
+		text := x.notStored()
+		x.end(atResult, failed, "", text)
+		if done {
+			x.finish(failed, "recordDenied", text)
+			return
+		}
 	case done:
 		x.end(atResult, unknown, "", "Nobody knows whether the result was stored.")
 		x.finish(unknown, "recordUnknown", "Every step passed, but the cluster did not confirm the result.")
@@ -691,7 +701,7 @@ func reason(why error, f outcome) string {
 		return why.Error()
 	}
 	switch f.code {
-	case "hookFailed":
+	case "hookFailed", "hookGone":
 		return "a hook failed"
 	case "hookTimedOut", "notReady":
 		return "context deadline exceeded"
@@ -699,13 +709,22 @@ func reason(why error, f outcome) string {
 	return "it did not end"
 }
 
-// write tries what Helm could not store, for a while.
+// notStored says which right the last write of a record lacked.
+func (x *execution) notStored() string {
+	return because(explain(x.denied, x.store.resource()+" in "+x.Key.Namespace), "the result was not stored")
+}
+
+// write tries what Helm could not store, for a while. A right that is missing is no matter of time.
 func (x *execution) write() {
 	until := time.Now().Add(settleFor)
 	for pause := 250 * time.Millisecond; ; pause = min(2*pause, 5*time.Second) {
 		for _, r := range x.open {
-			_ = x.put(r) // What failed stays open.
+			err := x.put(r) // What failed stays open.
 			if x.taken {
+				return
+			}
+			if x.denied = nil; apierrors.IsForbidden(err) && decided(err) {
+				x.denied = err
 				return
 			}
 		}
@@ -1173,7 +1192,7 @@ func (c *client) deleteHook(list kube.ResourceList, policy metav1.DeletionPropag
 	}
 	err := errors.Join(errs...)
 	if x.failure.text == "" && x.stoppedBy() == nil {
-		x.failure = outcome{code: "hookFailed", text: "The object of the hook " + objectName(list[0]) + " could not be deleted. " + explain(err, list[0].Mapping.Resource.GroupResource().String()+" in "+list[0].Namespace).text}
+		x.failure = outcome{code: "hookFailed", text: because(explain(err, list[0].Mapping.Resource.GroupResource().String()+" in "+list[0].Namespace), "the object of the hook "+objectName(list[0])+" could not be deleted")}
 		if attempt.other != "" {
 			x.failure = outcome{code: "objectTaken", text: objectName(list[0]) + " " + attempt.other + ", so the hook did not replace it."}
 		} else if attempt.lost {
@@ -1191,16 +1210,39 @@ func (c *client) GetWaiterWithOptions(strategy kube.WaitStrategy, options ...kub
 	if why := c.halted(); why != nil {
 		return nil, why
 	}
-	inner, err := c.Client.GetWaiterWithOptions(strategy, append(options, kube.WithWaitContext(c.x.until))...)
+	within := func(ctx context.Context) (kube.Waiter, error) {
+		return c.Client.GetWaiterWithOptions(strategy, append(slices.Clone(options), kube.WithWaitContext(ctx))...)
+	}
+	inner, err := within(c.x.until)
 	if err != nil {
 		return nil, err
 	}
-	return waiter{inner, c}, nil
+	return waiter{inner, c, within}, nil
 }
 
 type waiter struct {
 	kube.Waiter
 	c *client
+	// within makes the same one for another context.
+	within func(context.Context) (kube.Waiter, error)
+}
+
+var errHookGone = errors.New("the object of a hook was deleted before its end was seen")
+
+// untilGone answers a context that ends with errHookGone when a hook that this run made is not there any more.
+func (x *execution) untilGone(hook *resource.Info, uid string) (context.Context, context.CancelCauseFunc) {
+	ctx, cancel := context.WithCancelCause(x.until)
+	if uid == "" {
+		return ctx, cancel
+	}
+	go func() {
+		for sleep(ctx, hookEvery) {
+			if x.isGone(hook, uid) {
+				cancel(errHookGone)
+			}
+		}
+	}()
+	return ctx, cancel
 }
 
 func (w waiter) await(what string, list kube.ResourceList, limit time.Duration) func() {
@@ -1217,13 +1259,25 @@ func (w waiter) await(what string, list kube.ResourceList, limit time.Duration) 
 func (w waiter) WatchUntilReady(list kube.ResourceList, limit time.Duration) (err error) {
 	x, id := w.c.x, w.c.step(list)
 	defer x.caught(&err)
+	hook, uid := list[0], x.who[placeOf(list[0])].uid // Helm runs one after the other.
+	ctx, cancel := x.untilGone(hook, uid)
+	defer cancel(nil)
+	inner, err := w.within(ctx)
+	if err != nil {
+		return err
+	}
 	done := w.await("hook", list, limit)
-	err = w.Waiter.WatchUntilReady(list, limit)
+	err = inner.WatchUntilReady(list, limit)
 	done()
 	if err == nil {
 		w.seen(id)
 		x.end(id, passed, succeeded, "")
 		return nil
+	}
+	if context.Cause(ctx) == errHookGone || errors.Is(err, context.DeadlineExceeded) && x.stoppedBy() == nil && uid != "" && x.isGone(hook, uid) {
+		w.seen(id)
+		w.c.hookFailed(id, unknown, "hookGone", " was deleted before its end was seen. Nobody knows whether it did its work.")
+		return errHookGone
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		w.c.hookFailed(id, timedOut, "hookTimedOut", " did not end within "+minutes(limit)+".")
