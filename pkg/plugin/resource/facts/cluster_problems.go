@@ -35,7 +35,7 @@ var problemKinds = map[groupResource]problemKind{
 	}, deploymentProblems},
 	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {[]resource.FactField{
 		problemField(OpenToAnybody, "While the binding gives its role to anybody: who it names for that, and the role."),
-		problemField(AdminAccount, "While the binding makes a ServiceAccount outside kube-system a cluster administrator: the first of them."),
+		problemField(AdminAccount, "While the binding makes a program outside kube-system a cluster administrator: the first ServiceAccount or group of them."),
 	}, bindingExposure},
 	{"batch", "jobs"}: {[]resource.FactField{
 		problemField(Outcome, "While a Job that no CronJob made has given up: reason and since when."),

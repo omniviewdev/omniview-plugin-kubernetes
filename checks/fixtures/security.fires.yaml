@@ -85,4 +85,4 @@ expect:
 - {subject: anybody, check: kubernetes/access.anybody, outcome: fire, message: "system:anonymous has the rights of the ClusterRole view.", evidence: {"who": "system:anonymous", "role": "view"}}
 - {subject: anybody, check: kubernetes/access.account-is-admin, outcome: clear}
 - {subject: admin, check: kubernetes/access.anybody, outcome: clear}
-- {subject: admin, check: kubernetes/access.account-is-admin, outcome: fire, message: "The ServiceAccount velero/server is a cluster administrator.", evidence: {"account": "velero/server"}}
+- {subject: admin, check: kubernetes/access.account-is-admin, outcome: fire, message: "A program is a cluster administrator: velero/server.", evidence: {"account": "velero/server"}}
