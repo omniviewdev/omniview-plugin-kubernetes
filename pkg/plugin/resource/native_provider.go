@@ -221,6 +221,27 @@ func contextOf(connection *types.Connection) (path, name string, ok bool) {
 	return path, name, err == nil
 }
 
+// GetConnectionStatus also says that a start waits for its login: the host asks it while the start runs, and a person has to find who opened the browser.
+func (p *kubernetesProvider) GetConnectionStatus(ctx context.Context, id string) (types.ConnectionStatus, error) {
+	return stateWithLogin(func() (types.ConnectionStatus, error) { return p.Controller.GetConnectionStatus(ctx, id) }, func(connection *types.Connection) bool {
+		path, name, ok := contextOf(connection)
+		return ok && kubeauth.MakesLogin(path, name)
+	})
+}
+
+// stateWithLogin decides by the state that is read last: a start can end while it is asked whether its login program runs.
+func stateWithLogin(read func() (types.ConnectionStatus, error), makesLogin func(*types.Connection) bool) (types.ConnectionStatus, error) {
+	status, err := read()
+	if err != nil || status.Status != types.ConnectionStatusPending || status.Connection == nil || !makesLogin(status.Connection) {
+		return status, err
+	}
+	status, err = read()
+	if err == nil && status.Status == types.ConnectionStatusPending {
+		status.WaitsFor = types.ConnectionWaitsForLogin
+	}
+	return status, err
+}
+
 // StopConnection also ends the login program that the connection waits for: its person gave up on it.
 func (p *kubernetesProvider) StopConnection(ctx context.Context, id string) (types.Connection, error) {
 	if connection, err := p.GetConnection(ctx, id); err == nil {
