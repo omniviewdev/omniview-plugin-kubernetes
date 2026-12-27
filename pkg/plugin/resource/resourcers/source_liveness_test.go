@@ -411,6 +411,25 @@ func TestSourceHealthMonitorObserveWatches(t *testing.T) {
 	require.Equal(t, map[watchProgress]string{second: "10"}, seen)
 }
 
+// An informer can report itself synced a moment before it publishes the version of its first list. The version that then appears is no watch event, and puts no reset off.
+func TestSourceLivenessAFirstVersionIsNoProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := newProbeTransport(transportFailures(sourceLivenessFailures)...)
+		informer := &fakeWatch{}
+		unhealthy, release, err := AcquireInformerHealth(context.Background(), newLivenessClientSet(transport), informer)
+		require.NoError(t, err)
+		defer release()
+		synctest.Wait() // The monitor has read the informer, which has no version yet.
+		informer.set("1")
+		transport.awaitProbes(t, sourceLivenessFailures)
+		select {
+		case <-unhealthy:
+		default:
+			t.Fatal("the first version of an informer was counted as progress")
+		}
+	})
+}
+
 // Sessions that hold the same informer share one entry, and the monitor keeps
 // it until the last of them releases.
 func TestSourceHealthMonitorTracksInformersPerSession(t *testing.T) {
