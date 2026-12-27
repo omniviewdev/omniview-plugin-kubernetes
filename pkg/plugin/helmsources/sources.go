@@ -271,6 +271,23 @@ func chartOf(source configured, last check) string {
 	return path.Base(source.path())
 }
 
+// KnowChart remembers that the address of a registry source is that of one chart, for who found it out. It says whether
+// there is such a source.
+func (m *Manager) KnowChart(id string) bool {
+	source, held, err := m.find(id)
+	if err != nil || source.kind != registryKind {
+		return false
+	}
+	last := held.Checks[id]
+	if last.Address != source.address() {
+		last = check{Address: source.address()}
+	}
+	last.Itself = true
+	m.store.remember(id, last)
+	m.tell()
+	return true
+}
+
 // Registries are those of both lists that could be read. whole says that these are all.
 func (m *Manager) Registries() (out []Registry, whole bool) {
 	list, _, err := m.all()

@@ -51,6 +51,9 @@ func ListVersions(list func(ctx context.Context, reference string)) { listVersio
 // Registries are those of the list of chart sources, with an address to show, and whether that list is whole.
 func Registries() ([]helmsources.Registry, bool) { return sourceList.Registries() }
 
+// KnowChart remembers that the address of a registry in the list is that of one chart.
+func KnowChart(id string) bool { return sourceList.KnowChart(id) }
+
 // SourceActions are what a person does with the list of chart sources. No connection is needed for them.
 func SourceActions() *resource.PluginActionRegistration { return sourceList.Actions() }
 
