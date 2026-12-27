@@ -1,14 +1,18 @@
 import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type ResourceType } from '@omniviewdev/runtime/ui/v2';
 
+import { certificateDefinition } from '../kinds/certificates/certificate';
 import { certificateRequestDefinition } from '../kinds/certificates/definitions';
 import { GENERIC_TILE, PROVIDER } from '../kinds/definition';
 
 /** The word the backend puts on a type outside the built-in API groups (`Presentation.Group`): only the backend says which those are. */
 const CUSTOM_RESOURCES = 'custom-resources';
 
-/** The host's list of one type of the catalog. The plugin draws no page of its own for a custom resource, but for the one that waits for a person's decision. */
+/** The host's list of one type of the catalog. The plugin draws no page of its own for a custom resource, but for cert-manager's certificates and their requests. */
 const SCHEMA_LIST_PAGE = 'omniview.schema';
+
+/** The list pages the plugin draws itself, by type. */
+const OWN_PAGES: ReadonlyMap<string, string> = new Map([certificateDefinition, certificateRequestDefinition].map(({ type, page }) => [type, page]));
 
 /** The sidebar's Custom resources group: the types of the connection's catalog that are custom resources and can be listed, by API group. Nothing while there are none. */
 export function customResources(types: readonly ResourceType[] | undefined): SidebarNodeV1 | undefined {
@@ -24,7 +28,7 @@ export function customResources(types: readonly ResourceType[] | undefined): Sid
     }
     entries.push({
       id: `custom:${type}`,
-      ...(type === certificateRequestDefinition.type ? { page: certificateRequestDefinition.page } : { page: SCHEMA_LIST_PAGE, params: { type } }),
+      ...(OWN_PAGES.has(type) ? { page: OWN_PAGES.get(type)! } : { page: SCHEMA_LIST_PAGE, params: { type } }),
       label: displayName,
       keywords: [group],
       icon: GENERIC_TILE.icon,

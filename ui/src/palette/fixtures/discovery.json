@@ -300,6 +300,15 @@
     ],
     "/apis/cert-manager.io/v1": [
       {
+        "name": "certificates",
+        "kind": "Certificate",
+        "namespaced": true,
+        "shortNames": [
+          "cert",
+          "certs"
+        ]
+      },
+      {
         "name": "certificaterequests",
         "kind": "CertificateRequest",
         "namespaced": true,
