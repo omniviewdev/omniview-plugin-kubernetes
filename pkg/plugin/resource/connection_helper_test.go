@@ -187,6 +187,15 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 			case err := <-held:
 				t.Fatalf("it did not wait for the login program: %v", err)
 			}
+			state, err := nativeBoundaryGRPCClient(t, f.provider).GetConnectionStatus(ctx, "connection")
+			require.NoError(t, err)
+			if started {
+				require.Equal(t, types.ConnectionStatusConnected, state.Status)
+				require.Empty(t, state.WaitsFor, "a check says it of a connection that is up")
+			} else {
+				require.Equal(t, types.ConnectionStatusPending, state.Status)
+				require.Equal(t, types.ConnectionWaitsForLogin, state.WaitsFor, "the browser that opens has to be somebody's")
+			}
 			writes(answers("two"))
 
 			signedIn := make(chan error, 1)
@@ -216,6 +225,34 @@ func TestAStopGetsPastALoginProgramThatNeverEnds(t *testing.T) {
 					t.Fatalf("the stop did not end the login program: %s still waits", waited.what)
 				}
 			}
+		})
+	}
+}
+
+// The state of a start and whether its login program runs are read one after the other, and either can end between the two.
+func TestAStateSaysNoLoginOfAStartThatEndedMeanwhile(t *testing.T) {
+	for name, c := range map[string]struct {
+		states []types.ConnectionStatusCode
+		runs   bool
+		want   types.ConnectionStatusCode
+		waits  types.ConnectionWait
+	}{
+		"the login goes on":                      {states: []types.ConnectionStatusCode{types.ConnectionStatusPending, types.ConnectionStatusPending}, runs: true, want: types.ConnectionStatusPending, waits: types.ConnectionWaitsForLogin},
+		"the start ended, and a renewal began":   {states: []types.ConnectionStatusCode{types.ConnectionStatusPending, types.ConnectionStatusConnected}, runs: true, want: types.ConnectionStatusConnected},
+		"the start failed as the login was read": {states: []types.ConnectionStatusCode{types.ConnectionStatusPending, types.ConnectionStatusFailed}, runs: true, want: types.ConnectionStatusFailed},
+		"no login runs":                          {states: []types.ConnectionStatusCode{types.ConnectionStatusPending}, want: types.ConnectionStatusPending},
+		"nothing starts":                         {states: []types.ConnectionStatusCode{types.ConnectionStatusConnected}, runs: true, want: types.ConnectionStatusConnected},
+	} {
+		t.Run(name, func(t *testing.T) {
+			read := 0
+			status, err := stateWithLogin(func() (types.ConnectionStatus, error) {
+				read++
+				return types.ConnectionStatus{Connection: &types.Connection{ID: "a"}, Status: c.states[read-1]}, nil
+			}, func(*types.Connection) bool { return c.runs })
+			require.NoError(t, err)
+			assert.Equal(t, c.want, status.Status)
+			assert.Equal(t, c.waits, status.WaitsFor)
+			assert.Equal(t, len(c.states), read)
 		})
 	}
 }
