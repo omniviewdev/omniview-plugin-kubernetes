@@ -102,7 +102,6 @@ func TestNativeCatalogSourceContinuityAndAcquisition(t *testing.T) {
 	}{
 		{"k8s:/pods", true, false},
 		{"k8s:/events", true, false},
-		{"k8s:events.k8s.io/events", true, false},
 		{"k8s:/configmaps", false, false},
 	} {
 		t.Run(tc.token, func(t *testing.T) {

@@ -546,7 +546,7 @@ func TestNativeDefinitionWatchReadsWholeDefinitions(t *testing.T) {
 	var watches sync.WaitGroup
 	watchCtx, cancel := context.WithCancel(ctx)
 	defer func() { cancel(); watches.Wait() }()
-	watchNativeRegistrations(watchCtx, &watches, client, hints, func() {
+	watchNativeRegistrations(watchCtx, &watches, client, hints, func(bool) {
 		select {
 		case signals <- hints.size():
 		case <-watchCtx.Done():
@@ -577,7 +577,7 @@ func TestNativeDefinitionWatchDeniedGivesNoHints(t *testing.T) {
 	var watches sync.WaitGroup
 	watchCtx, cancel := context.WithCancel(ctx)
 	signals := 0
-	watchNativeRegistrations(watchCtx, &watches, client, hints, func() { signals++ })
+	watchNativeRegistrations(watchCtx, &watches, client, hints, func(bool) { signals++ })
 	receiveNativeCatalogWatch(t, ctx, requests)
 	cancel()
 	watches.Wait()

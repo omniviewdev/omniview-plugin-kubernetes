@@ -53,6 +53,8 @@ func TestClassifyWatchError(t *testing.T) {
 		// The host opens these again by itself.
 		{"a login made once more", &url.Error{Op: "Get", URL: apiURL, Err: kubeauth.ErrLoggingIn}, "UNAVAILABLE"},
 		{"not found", k8serrors.NewNotFound(podsResource, "pods"), "NOT_FOUND"},
+		// What the router answers for a definition or an API service that was removed: "This cluster does not serve …", not a failed read.
+		{"a kind that was removed", k8serrors.NewGenericServerResponse(http.StatusNotFound, "GET", podsResource, "", "404 page not found", 0, true), "UNSUPPORTED"},
 		{"method not allowed", k8serrors.NewMethodNotSupported(podsResource, "list"), "UNSUPPORTED"},
 		{"bad request", k8serrors.NewBadRequest("bad selector"), "PROVIDER_ERROR"},
 		{"conflict", k8serrors.NewConflict(podsResource, "pods", errors.New("changed")), "PROVIDER_ERROR"},

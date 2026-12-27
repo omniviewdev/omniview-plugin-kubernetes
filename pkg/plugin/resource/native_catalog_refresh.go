@@ -60,8 +60,9 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			return nativeRefreshWait{}, refresh.err
 		}
 	}
-	// The throttle does not hold back the first definitions the watch read: a connection starts without them.
-	if delay := time.Until(previous.nextRefresh); delay > 0 && (generation == nil || !generation.hints.urgent()) {
+	// The throttle does not hold back the first definitions the watch read, which a connection starts without, or a removal it
+	// read: what was removed would stay in the catalog as served.
+	if delay := time.Until(previous.nextRefresh); delay > 0 && (generation == nil || !generation.hints.urgent() && !generation.removed.Load()) {
 		err := previous.refreshError
 		p.mu.Unlock()
 		if generation != nil {
@@ -77,6 +78,8 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 	p.catalogRefreshes[connectionID] = refresh
 	p.mu.Unlock()
 	owed := previous.generation.hints.attempting()
+	// This read covers the removals seen so far; a later one asks again.
+	previous.generation.removed.Store(false)
 
 	var snapshot *nativeCatalogSnapshot
 	var changed bool

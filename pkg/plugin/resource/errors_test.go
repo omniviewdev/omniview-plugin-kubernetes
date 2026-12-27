@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -359,4 +360,19 @@ func TestAPathThatIsRefusedAsksForNoLogin(t *testing.T) {
 	}
 	assert.Equal(t, "FORBIDDEN", refused(kubeauth.PathRefused))
 	assert.Equal(t, "UNAUTHORIZED", refused("Login expired"))
+}
+
+// A kind that was removed is not served; an object of a served kind that is not there is not found.
+func TestClassifyResourceError_UnservedKind(t *testing.T) {
+	widgets := schema.GroupResource{Group: "refresh.example", Resource: "widgets"}
+	// The router's own answer, as client-go reports it, for a list and for a get.
+	for _, name := range []string{"", "one"} {
+		var classified *sdkresource.ResourceOperationError
+		require.ErrorAs(t, classifyResourceError(k8serrors.NewGenericServerResponse(404, "GET", widgets, name, "404 page not found", 0, true)), &classified)
+		assert.Equal(t, "UNSUPPORTED", classified.Code)
+		assert.Equal(t, "The cluster does not serve this kind.", classified.Message)
+	}
+	var classified *sdkresource.ResourceOperationError
+	require.ErrorAs(t, classifyResourceError(k8serrors.NewNotFound(widgets, "one")), &classified)
+	assert.Equal(t, "NOT_FOUND", classified.Code)
 }

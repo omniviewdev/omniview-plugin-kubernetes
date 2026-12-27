@@ -106,6 +106,8 @@ func classifyWatchError(err error) watchErrorClassification {
 	var status *k8serrors.StatusError
 	if errors.As(err, &status) {
 		switch code := diag.ClassifyError(status, false).ResourceCode(); {
+		case diag.Unserved(status):
+			return watchErrorClassification{code: "UNSUPPORTED", message: diag.UnservedKind}
 		case status.ErrStatus.Code == 403:
 			return watchErrorClassification{code: "FORBIDDEN", message: "Access denied"}
 		case code == "FORBIDDEN":

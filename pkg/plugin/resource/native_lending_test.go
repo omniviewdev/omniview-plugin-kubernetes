@@ -157,7 +157,6 @@ var lentTypes = []string{
 	"k8s:coordination.k8s.io/leasecandidates",
 	"k8s:coordination.k8s.io/leases",
 	"k8s:discovery.k8s.io/endpointslices",
-	"k8s:events.k8s.io/events",
 	"k8s:external-secrets.io/secretstores",
 	"k8s:flowcontrol.apiserver.k8s.io/flowschemas",
 	"k8s:flowcontrol.apiserver.k8s.io/prioritylevelconfigurations",
