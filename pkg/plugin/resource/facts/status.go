@@ -27,7 +27,7 @@ var (
 	// loop: the last count is what a person looks for, so a version keeps it.
 	podStatusFields = slices.Concat(wordFields, []resource.FactField{
 		{Name: Phase, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "Phase of the Pod as the Pods table shows it: Terminating once the Pod is being deleted, else status.phase."},
-		{Name: Restarts, Kind: resource.FactKindNumber, Track: resource.FactTrackLatest, Description: "Restarts of the regular containers, summed."},
+		{Name: Restarts, Kind: resource.FactKindNumber, Track: resource.FactTrackLatest, Description: "Restarts of the regular containers, summed; absent until each of them has reported its own."},
 		{Name: Ready, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "Whether all regular containers are ready, once container statuses are reported."},
 		{Name: StartedAt, Kind: resource.FactKindNumber, Track: resource.FactTrackChanges, Description: "Pod status.startTime, in Unix milliseconds."},
 		{Name: PodReady, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "Whether the Pod's PodReady condition is True, which readiness gates can hold false while every container is ready. Absent while the Pod reports no such condition: unknown, never false."},
