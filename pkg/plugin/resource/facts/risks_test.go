@@ -66,6 +66,7 @@ func TestWhatWillBreak(t *testing.T) {
 		{"a Pod is down now", budget(map[string]any{"minAvailable": 3}, status(0, 2, 3), false), ""},
 		{"one may go", budget(map[string]any{"minAvailable": 2}, status(1, 3, 3), false), ""},
 		{"it covers no Pod", budget(map[string]any{"minAvailable": 1}, status(0, 0, 0), false), ""},
+		{"it covers a Pod that no controller owns", budget(map[string]any{"maxUnavailable": 1}, status(0, 1, 0), false), "maxUnavailable 1"},
 		{"not counted yet", budget(map[string]any{"minAvailable": 1}, nil, false), ""},
 		{"being deleted", budget(map[string]any{"minAvailable": 3}, status(0, 3, 3), true), ""},
 		// A Pod that was just evicted is listed here until the budget counts again, which every drain goes through.

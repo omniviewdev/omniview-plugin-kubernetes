@@ -272,7 +272,8 @@ func readQuantity(value any) (quantity.Quantity, bool) {
 }
 
 // budgetProblems puts a disruption budget that lets no Pod be moved while all it covers are healthy, or that the cluster cannot work out, which refuses every
-// eviction too. With Pods down it holds for them, and their checks say so.
+// eviction too. With Pods down it holds for them, and their checks say so. A Pod that no controller owns is counted as healthy and not as expected, and is
+// refused too.
 func budgetProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	if metadata["deletionTimestamp"] != nil {
 		return
@@ -287,7 +288,7 @@ func budgetProblems(object, metadata map[string]any, facts map[string]resource.F
 	healthy, _ := count(status, "currentHealthy")
 	// A Pod that was just evicted is in disruptedPods until the budget counts again: nothing is allowed for that moment, in every drain.
 	disrupted, _ := status["disruptedPods"].(map[string]any)
-	if !counted || allowed != 0 || expected == 0 || healthy != expected || len(disrupted) != 0 {
+	if !counted || allowed != 0 || healthy == 0 || expected != 0 && healthy != expected || len(disrupted) != 0 {
 		return
 	}
 	spec, _ := object["spec"].(map[string]any)
