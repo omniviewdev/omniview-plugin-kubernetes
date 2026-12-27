@@ -440,13 +440,13 @@ checks:
         r.message.contains(d + ' in StatefulSet') && m.message.contains(d + ' in StatefulSet'))))
     evidence:
       by: >-
-        refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'
-        : refusals.exists(e, e.message.contains('error looking up service account')) ? ' for a ServiceAccount'
-        : refusals.exists(e, e.message.contains('exceeded quota') || e.message.contains('failed quota')) ? ' by a quota'
-        : refusals.exists(e, e.message.contains('failed calling webhook')) ? ' by a webhook that does not answer'
-        : refusals.exists(e, e.message.contains('admission webhook') || e.message.contains('violates PodSecurity')) ? ' by admission'
+        refusals[size(refusals) - 1].message.startsWith('create Claim') || refusals[size(refusals) - 1].message.contains('failed to create PVC') ? ' for a claim'
+        : refusals[size(refusals) - 1].message.contains('error looking up service account') ? ' for a ServiceAccount'
+        : refusals[size(refusals) - 1].message.contains('exceeded quota') || refusals[size(refusals) - 1].message.contains('failed quota') ? ' by a quota'
+        : refusals[size(refusals) - 1].message.contains('failed calling webhook') ? ' by a webhook that does not answer'
+        : refusals[size(refusals) - 1].message.contains('admission webhook') || refusals[size(refusals) - 1].message.contains('violates PodSecurity') ? ' by admission'
         : ''
-      refusal: refusals[0].message
+      refusal: refusals[size(refusals) - 1].message
     message: 'New Pods are refused{evidence.by}'
     tests:
       fires: [fixtures/workload-problems.fires.yaml]
@@ -470,13 +470,13 @@ checks:
     when: has(self.facts.shortOfPods) && refusals.exists(r, !made.exists(m, m.at > r.at))
     evidence:
       by: >-
-        refusals.exists(e, e.message.startsWith('create Claim')) ? ' for a claim'
-        : refusals.exists(e, e.message.contains('error looking up service account')) ? ' for a ServiceAccount'
-        : refusals.exists(e, e.message.contains('exceeded quota') || e.message.contains('failed quota')) ? ' by a quota'
-        : refusals.exists(e, e.message.contains('failed calling webhook')) ? ' by a webhook that does not answer'
-        : refusals.exists(e, e.message.contains('admission webhook') || e.message.contains('violates PodSecurity')) ? ' by admission'
+        refusals[size(refusals) - 1].message.startsWith('create Claim') || refusals[size(refusals) - 1].message.contains('failed to create PVC') ? ' for a claim'
+        : refusals[size(refusals) - 1].message.contains('error looking up service account') ? ' for a ServiceAccount'
+        : refusals[size(refusals) - 1].message.contains('exceeded quota') || refusals[size(refusals) - 1].message.contains('failed quota') ? ' by a quota'
+        : refusals[size(refusals) - 1].message.contains('failed calling webhook') ? ' by a webhook that does not answer'
+        : refusals[size(refusals) - 1].message.contains('admission webhook') || refusals[size(refusals) - 1].message.contains('violates PodSecurity') ? ' by admission'
         : ''
-      refusal: refusals[0].message
+      refusal: refusals[size(refusals) - 1].message
     message: 'New Pods are refused{evidence.by}'
     tests:
       fires: [fixtures/workload-problems.fires.yaml]

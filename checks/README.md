@@ -72,6 +72,11 @@ Known limits:
 - `budget.blocks-drain` also tells a budget that its owner made to let nothing go, such as an operator's budget of 1 for its one Pod. The note stays while the budget does. A budget that has allowed nothing for five minutes because Pods were down is told as soon as they are healthy again, and can flash when its workload is then deleted or scaled to zero.
 - `<kind>.controls-node` does not judge DaemonSets, a Pod that has a controller other than these kinds (a Job of no CronJob, a bare ReplicaSet, an operator's own kind) or a Windows `hostProcess` container. A read-only mount of `/etc` or `/proc` is not told, though what is in `/etc` can be read; nor is a path below `/etc/kubernetes` or `/var/lib/kubelet`. A Pod that carries the labels of this plugin's node shell is left out, whoever made it and for as long as it stays.
 
+## Reading events
+
+- Kubernetes writes 25 warnings of one object and then one every five minutes: the newest event of a kind may be long behind what happens.
+- The host lists the oldest event first.
+
 ## What causes what
 
 A host draws one cause with its problems under it (host `docs/plugins/checks.md`).

@@ -155,6 +155,22 @@ subjects:
   bindings:
     refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-2 in StatefulSet web failed error: exceeded quota: shop', count: 4}]}
     made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'create Pod web-1 in StatefulSet web successful', count: 1}]}
+- id: then
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: then, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:20:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-0 in StatefulSet web failed error: pods "web-0" is forbidden: error looking up service account shop/web: not found', count: 4}, {at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-0 in StatefulSet web failed error: pods "web-0" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
+- id: pvc
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: pvc, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-0 in StatefulSet web failed error: failed to create PVC data-web-0: refused', count: 4}]}
+    made: {events: []}
 expect:
 - {subject: unmade, check: kubernetes/pod.stuck-creating, outcome: fire, message: "Its containers are still being made.", evidence: {"since": "2026-11-30T23:00:00Z", "container": "app", "ownerKind": "Deployment", "ownerName": "web"}}
 - {subject: unmade, check: kubernetes/pod.stuck-terminating, outcome: clear}
@@ -179,3 +195,5 @@ expect:
 - {subject: webhook, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a webhook that does not answer", evidence: {"by": " by a webhook that does not answer", "refusal": "Error creating: Internal error occurred: failed calling webhook \"a.example\": no endpoints"}}
 - {subject: again, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused", evidence: {"by": "", "refusal": "Error creating: something else"}}
 - {subject: other-pod, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a quota", evidence: {"by": " by a quota", "refusal": "create Pod web-2 in StatefulSet web failed error: exceeded quota: shop"}}
+- {subject: then, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a quota", evidence: {"by": " by a quota", "refusal": "create Pod web-0 in StatefulSet web failed error: pods \"web-0\" is forbidden: exceeded quota: shop"}}
+- {subject: pvc, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused for a claim", evidence: {"by": " for a claim", "refusal": "create Pod web-0 in StatefulSet web failed error: failed to create PVC data-web-0: refused"}}
