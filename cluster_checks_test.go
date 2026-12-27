@@ -159,6 +159,9 @@ func TestClusterChecks(t *testing.T) {
 			"for four minutes":        {autoscaler(condition("ScalingActive", "False", "FailedGetResourceMetric", 4*time.Minute)), check.OutcomeClear},
 			"its target is at zero":   {autoscaler(condition("AbleToScale", "True", "SucceededGetScale", old), condition("ScalingActive", "False", "ScalingDisabled", old)), check.OutcomeClear},
 			"at work":                 {autoscaler(condition("AbleToScale", "True", "ReadyForNewScale", old), condition("ScalingActive", "True", "ValidMetricFound", old), condition("ScalingLimited", "True", "TooManyReplicas", old)), check.OutcomeClear},
+			// The API that serves the metrics is down, which apiservice.unavailable says.
+			"its metrics API does not answer": {autoscaler(map[string]any{"type": "ScalingActive", "status": "False", "reason": "FailedGetResourceMetric", "lastTransitionTime": ago(old),
+				"message": "the HPA was unable to compute the replica count: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server is currently unable to handle the request (get pods.metrics.k8s.io)"}), check.OutcomeClear},
 			"since no one knows when": {autoscaler(map[string]any{"type": "ScalingActive", "status": "False", "reason": "FailedGetResourceMetric"}), check.OutcomeUnknown},
 		}},
 		{"namespace.stuck", "", "namespaces", "Namespace", map[string]judged{

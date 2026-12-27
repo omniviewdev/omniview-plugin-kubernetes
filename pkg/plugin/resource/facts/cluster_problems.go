@@ -61,7 +61,7 @@ var problemKinds = map[groupResource]problemKind{
 }
 
 // A condition as the checks read it: its status, its reason and since when. The time is empty where the object does not say it.
-type said struct{ status, reason, since string }
+type said struct{ status, reason, message, since string }
 
 func conditionSaid(object map[string]any, kind string) (said, bool) {
 	status, _ := object["status"].(map[string]any)
@@ -71,7 +71,7 @@ func conditionSaid(object map[string]any, kind string) (said, bool) {
 		if condition["type"] != kind {
 			continue
 		}
-		return said{text(condition, "status"), text(condition, "reason"), readableTime(condition["lastTransitionTime"])}, true
+		return said{text(condition, "status"), text(condition, "reason"), text(condition, "message"), readableTime(condition["lastTransitionTime"])}, true
 	}
 	return said{}, false
 }
@@ -181,7 +181,7 @@ func autoscalerProblems(object, _ map[string]any, facts map[string]resource.Fact
 	for _, kind := range [...]string{"AbleToScale", "ScalingActive"} {
 		condition, ok := conditionSaid(object, kind)
 		// ScalingDisabled is a target that is scaled to zero, on purpose.
-		if !ok || condition.status != "False" || condition.reason == "ScalingDisabled" {
+		if !ok || condition.status != "False" || condition.reason == "ScalingDisabled" || metricsDown(condition) {
 			continue
 		}
 		if !found || condition.since != "" && (stuck.since == "" || condition.since < stuck.since) {
@@ -191,6 +191,11 @@ func autoscalerProblems(object, _ map[string]any, facts map[string]resource.Fact
 	if found {
 		putProblem(facts, AutoscalerStuck, map[string]string{"reason": reasonOf(stuck), "since": stuck.since})
 	}
+}
+
+// metricsDown says that the autoscaler lacks its metrics because the API that serves them does not answer, which apiservice.unavailable says.
+func metricsDown(condition said) bool {
+	return strings.HasPrefix(condition.reason, "FailedGet") && strings.Contains(condition.message, "the server is currently unable to handle the request")
 }
 
 func reasonOf(condition said) string {
