@@ -133,6 +133,12 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # What a publish and the app read of the plugin: the manifest, its data files and the versions it pins.
+      - name: Check the plugin's files
+        run: |
+          go build -C tools/ov -o "$RUNNER_TEMP/ov" github.com/omniviewdev/plugin-sdk/cmd/ov
+          "$RUNNER_TEMP/ov" plugin check --quick .
+
       # The plugin ships for Windows too, and its file rules are the ones that differ (paths, links, case): build the binary the way hack/package.sh does. `go vet ./...` is not run for Windows: it type-checks the test
       # code of the whole module, and sigs.k8s.io/controller-runtime v0.25.2 (a test dependency) does not compile for Windows (`signalProcess redeclared`), which is not the plugin's to fix.
       - uses: ./.github/actions/go-cache
