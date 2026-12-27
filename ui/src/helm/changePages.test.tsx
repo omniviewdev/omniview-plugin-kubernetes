@@ -2454,6 +2454,32 @@ describe('an upgrade and an install', () => {
       expect(planned()).toHaveLength(3);
     });
 
+    it('asks the plan of a held draft with the chart of the release, which is read only after the page is drawn', async () => {
+      serve(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await pick('Repository');
+      await choose('Repository', 'northstar');
+      // The chart is the release's own, so only its version is chosen.
+      fireEvent.click([...document.querySelectorAll('button')].find(item => item.textContent.startsWith('2.10.0'))!);
+      await settle();
+      await press('Values');
+      await type('color: green');
+      // A new load of the plugin: the host's draft is all that is left, and the address says the step.
+      cleanup();
+      call.mockClear();
+      serve(fresh(upgrades.plan()));
+      const facts = fake.rows[DETAIL];
+      fake.rows[DETAIL] = undefined;
+      fake.state[DETAIL] = { phase: 'loading' };
+      await show('helm-upgrade', { step: 'values' });
+      fake.rows[DETAIL] = facts;
+      delete fake.state[DETAIL];
+      await act(async () => { deliver(); await vi.advanceTimersByTimeAsync(20); });
+      expect(editor().value).toBe('color: green');
+      expect(planned().at(-1)).toMatchObject({ source: 'repository', repository: 'northstar', chart: 'checkout', version: '2.10.0', values: 'color: green' });
+      expect(planned().every(({ chart }) => chart === 'checkout')).toBe(true);
+    });
+
     it('plans no upgrade with a source whose name another address took, until a person chooses again', async () => {
       serve(fresh(upgrades.plan()));
       const link = { source: 'repo:northstar', chart: 'checkout', version: '2.10.0' }, mark = upgrades.repository('northstar').mark;
