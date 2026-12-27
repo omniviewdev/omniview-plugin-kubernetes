@@ -285,7 +285,9 @@ func budgetProblems(object, metadata map[string]any, facts map[string]resource.F
 	allowed, counted := integer(status["disruptionsAllowed"])
 	expected, _ := count(status, "expectedPods")
 	healthy, _ := count(status, "currentHealthy")
-	if !counted || allowed != 0 || expected == 0 || healthy != expected {
+	// A Pod that was just evicted is in disruptedPods until the budget counts again: nothing is allowed for that moment, in every drain.
+	disrupted, _ := status["disruptedPods"].(map[string]any)
+	if !counted || allowed != 0 || expected == 0 || healthy != expected || len(disrupted) != 0 {
 		return
 	}
 	spec, _ := object["spec"].(map[string]any)

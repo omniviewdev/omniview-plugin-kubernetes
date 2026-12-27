@@ -68,6 +68,9 @@ func TestWhatWillBreak(t *testing.T) {
 		{"it covers no Pod", budget(map[string]any{"minAvailable": 1}, status(0, 0, 0), false), ""},
 		{"not counted yet", budget(map[string]any{"minAvailable": 1}, nil, false), ""},
 		{"being deleted", budget(map[string]any{"minAvailable": 3}, status(0, 3, 3), true), ""},
+		// A Pod that was just evicted is listed here until the budget counts again, which every drain goes through.
+		{"an eviction is being counted", budget(map[string]any{"minAvailable": 2}, map[string]any{"disruptionsAllowed": 0, "currentHealthy": 3, "expectedPods": 3,
+			"disruptedPods": map[string]any{"web-1": "2026-03-01T10:00:00Z"}}, false), ""},
 		// The cluster could not work the budget out: it allows nothing, so every eviction is refused, whatever it counted.
 		{"it cannot be worked out", budget(map[string]any{"minAvailable": "50%"}, map[string]any{"disruptionsAllowed": 0, "currentHealthy": 0, "expectedPods": 0,
 			"conditions": []any{map[string]any{"type": "DisruptionAllowed", "status": "False", "reason": "SyncFailed"}}}, false), "the cluster cannot work it out"},

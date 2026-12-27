@@ -63,6 +63,11 @@ subjects:
   provider: kubernetes
   address: {id: fresh, scope: {namespace: shop}}
   facts: {"secretType": "kubernetes.io/tls", "certNotBefore": 1793491200000, "certNotAfter": 1801267200000}
+- id: seven-of-twenty
+  type: "k8s:/secrets"
+  provider: kubernetes
+  address: {id: seven-of-twenty, scope: {namespace: shop}}
+  facts: {"secretType": "kubernetes.io/tls", "certNotBefore": 1794960000000, "certNotAfter": 1796688000000}
 - id: fifteen-days
   type: "k8s:/secrets"
   provider: kubernetes
@@ -90,4 +95,7 @@ expect:
 - {subject: opaque, check: kubernetes/certificate.expires-soon, outcome: clear}
 - {subject: opaque, check: kubernetes/certificate.expired, outcome: clear}
 - {subject: fifteen-days, check: kubernetes/certificate.expired, outcome: clear}
+# Seven days left of twenty: under two weeks and under half, and not under a quarter.
+- {subject: seven-of-twenty, check: kubernetes/certificate.expires-soon, outcome: clear}
+- {subject: seven-of-twenty, check: kubernetes/certificate.expired, outcome: clear}
 - {subject: one-day, check: kubernetes/certificate.expired, outcome: clear}
