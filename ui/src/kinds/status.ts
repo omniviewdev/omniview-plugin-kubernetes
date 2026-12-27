@@ -18,7 +18,7 @@ const WORDS: Readonly<Record<StatusRole, readonly string[]>> = {
   error: [
     'CrashLoopBackOff', 'Error', 'Failed', 'ImagePullBackOff', 'ErrImagePull', 'ErrImageNeverPull', 'OOMKilled', 'Evicted', 'NotReady',
     'CreateContainerConfigError', 'CreateContainerError', 'RunContainerError', 'InvalidImageName', 'ContainerCannotRun', 'DeadlineExceeded', 'Unavailable',
-    'Lost', 'Unable to scale', 'Unhealthy',
+    'Lost', 'Unable to scale', 'Unhealthy', 'Expired',
   ],
   stopped: ['Denied', 'Terminated', 'Suspended', 'Scaled to zero', 'Paused', 'Scheduling disabled'],
   // Approved and not yet signed is a fact and not work under way: its signer may never come.

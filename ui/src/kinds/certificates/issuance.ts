@@ -1,7 +1,7 @@
 import type { Cell, LinkTarget } from '@omniviewdev/kit';
 import type { DetailSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { useBinding, type DataState, type GraphAnswers, type HostRecord, type PluginGraphBinding } from '@omniviewdev/runtime/ui/v2';
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useFreshAnswer, useSnapshotRefresh } from '../../graphRefresh';
 import { followedOf } from '../../history/recording';
@@ -11,7 +11,7 @@ import { PROVIDER, type KindSections, type KindSectionsInput, type Resolve } fro
 import { refCell } from '../display';
 import { member, text } from '../object';
 
-import { issuerOf } from './certificate';
+import { expiryOf, issuerOf } from './certificate';
 
 // What a Certificate is issued into, by whom, and the CertificateRequests it made. The requests are read from the host's history of the connection (the `owns` relationship of the
 // request's owner reference): the plugin lists nothing for them. A read that cannot say which there are says that, and never that there are none.
@@ -20,16 +20,19 @@ const REQUEST_TYPE = 'k8s:cert-manager.io/certificaterequests';
 /** The kinds of issuer whose type is known from the reference: cert-manager's own. Another group's issuer is named and not linked. */
 const ISSUERS: Readonly<Record<string, string>> = { Issuer: 'k8s:cert-manager.io/issuers', ClusterIssuer: 'k8s:cert-manager.io/clusterissuers' };
 const MAX_NODES = 250;
+/** The longest wait a timer takes. */
+const LONGEST_WAIT = 2 ** 31 - 1;
 const collator = new Intl.Collator('en', { numeric: true });
 
 type Neighbourhood = GraphAnswers['neighbourhood'];
 
-/** The requests of an answer, the latest first. */
+/** The requests of an answer, the one made last first: by the `createdAt` fact of each, and by name where two say the same or none. */
 function requestsOf(answer: Neighbourhood): readonly string[] {
   return answer.nodes
     .filter((node) => node.depth === 1 && node.stub === undefined && node.resource.reference.address.type === REQUEST_TYPE)
-    .map((node) => node.resource.reference.address.id)
-    .sort((a, b) => collator.compare(b, a));
+    .map((node) => ({ name: node.resource.reference.address.id, made: typeof node.attributes?.createdAt === 'number' ? node.attributes.createdAt : 0 }))
+    .sort((a, b) => b.made - a.made || collator.compare(b.name, a.name))
+    .map(({ name }) => name);
 }
 
 const said = (words: string): Cell => ({ kind: 'text', text: words });
@@ -42,17 +45,16 @@ function requestsCell(recording: Recording | undefined, followed: boolean, answe
   if (state.phase === 'denied') return said('Not permitted');
   if (answer === undefined) return said(state.phase === 'idle' || state.phase === 'loading' ? 'Reading…' : 'Not read');
   const names = requestsOf(answer);
+  const whole = state.coverage === 'complete' && !answer.coverage.partial && !answer.truncation.truncated;
   if (names.length === 0) {
-    return said(state.coverage === 'complete' && !answer.coverage.partial && !answer.truncation.truncated ? 'None' : 'Not known');
+    return said(whole ? 'None' : 'Not known');
   }
 
-  return {
-    kind: 'tags',
-    items: names.map((name) => {
-      const to = resolve?.({ kind: 'CertificateRequest', name, namespace });
-      return to === undefined ? { text: name } : { text: name, to };
-    }),
-  };
+  const items = names.map((name) => {
+    const to = resolve?.({ group: 'cert-manager.io', kind: 'CertificateRequest', name, namespace });
+    return to === undefined ? { text: name } : { text: name, to };
+  });
+  return { kind: 'tags', items: whole ? items : [...items, { text: 'More may exist' }] };
 }
 
 /** The host's page of the issuer, in the certificate's own connection. */
@@ -88,12 +90,25 @@ export function useCertificateIssuance({ graph, pluginID, shown, resolve, onRefr
   const binding = useMemo<Extract<PluginGraphBinding, { readonly read: 'neighbourhood' }> | undefined>(
     () => (route === undefined || reference === undefined || !followed
       ? undefined
-      : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID, route, reference }, up: 0, down: 1, relationships: [OWNS], maxNodes: MAX_NODES } }),
+      : { source: 'graph', read: 'neighbourhood', request: { target: { pluginID, route, reference }, up: 0, down: 1, relationships: [OWNS], attributes: ['createdAt'], maxNodes: MAX_NODES } }),
     [pluginID, route, reference, followed],
   );
   const { data, state: bound, generation, refresh } = useBinding(binding);
   useSnapshotRefresh({ refresh, revision: shown?.record.sourceRevision, onRefresh, answer: data });
   const { answer, state } = useFreshAnswer(JSON.stringify([reference?.address, reference?.incarnation]), data, bound, generation);
+  // The page is drawn again when the certificate ends, so that its state says so then.
+  const ends = shown === undefined ? undefined : expiryOf(shown.record.body);
+  const [waited, setWaited] = useState(0);
+  useEffect(() => {
+    const left = ends === undefined ? -1 : ends - Date.now();
+    if (left < 0) return undefined;
+    const timer = setTimeout(() => {
+      setWaited((times) => times + 1);
+    }, Math.min(left + 1, LONGEST_WAIT));
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [ends, waited]);
   if (shown === undefined) {
     return { sections: [] };
   }

@@ -180,8 +180,9 @@ export function sidebarNodes(counts?: SidebarCounts, served?: ReadonlySet<string
  * Where a reference to another object goes: the page of the kind it names, when the plugin has one, with the object's identity. A kind with no page has no link, so no reference leads nowhere. (The Pod's page is
  * the plugin's own, and is a page like any other here.)
  */
-export function detailTarget({ kind, name, namespace }: ObjectRef): LinkTarget | undefined {
-  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind);
+export function detailTarget({ group, kind, name, namespace }: ObjectRef): LinkTarget | undefined {
+  // A reference that says its group names a kind of that group alone. A custom resource's page needs the group said: `Certificate` is a kind of more than one project.
+  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind && (group === undefined ? KINDS.includes(candidate) : candidate.identity.group === group));
   return rowTarget(found?.detail, { name, namespace });
 }
 

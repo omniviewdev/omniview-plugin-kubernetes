@@ -34,7 +34,7 @@ export function issuerOf(spec: unknown): { readonly group: string; readonly kind
   return name === undefined || name === '' ? undefined : { group: text(member(issuer, 'group')) || 'cert-manager.io', kind: text(member(issuer, 'kind')) || 'Issuer', name };
 }
 
-/** Where a certificate stands: what its Ready condition says, and that it is being issued while it is not ready. Nothing for one that reports no Ready condition. */
+/** Where a certificate stands by what it reports: its Ready condition, and that it is being issued while it is not ready. Nothing for one that reports no Ready condition. */
 export function certificateState(body: unknown): string | undefined {
   if (text(member(member(body, 'metadata'), 'deletionTimestamp')) !== undefined) {
     return 'Terminating';
@@ -54,15 +54,23 @@ export function certificateState(body: unknown): string | undefined {
   }
 }
 
+/** When the certificate that was issued ends (`status.notAfter`). */
+export const expiryOf = (body: unknown): number | undefined => timeOf(text(member(member(body, 'status'), 'notAfter')));
+
 const model = rowModel(
   (host: HostRecord): CertificateRow => {
     const { body } = host.record;
     const spec = member(body, 'spec');
     const issuer = issuerOf(spec);
+    const reported = statusOf(certificateState(body));
+    const expiresAt = expiryOf(body);
     return {
       ...identityOf(host, { metadata: metadataOf(member(body, 'metadata')) }, false),
-      status: statusOf(certificateState(body)),
-      expiresAt: timeOf(text(member(member(body, 'status'), 'notAfter'))),
+      // Read when it is drawn: a certificate that has ended is not ready, whatever it last reported, and nothing changes the object when nothing is there to renew it.
+      get status() {
+        return expiresAt !== undefined && expiresAt < Date.now() && reported?.word !== 'Terminating' ? statusOf('Expired') : reported;
+      },
+      expiresAt,
       secretName: text(member(spec, 'secretName')),
       issuer: issuer === undefined ? undefined : `${issuer.kind}/${issuer.name}`,
     };
@@ -86,7 +94,9 @@ const overview = overviewModel((host, resolve): KindOverview => {
   };
   const revision = count(member(status, 'revision'));
   return {
-    state: row.status,
+    get state() {
+      return row.status;
+    },
     createdAt: row.createdAt,
     details: facts(
       textFact('commonName', 'Common name', text(member(spec, 'commonName')), { wide: true }),
