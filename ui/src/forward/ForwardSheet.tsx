@@ -19,6 +19,9 @@ export type ForwardSheetProps = {
   readonly refusals: number;
   /** Why no forward can start from this dialog now. */
   readonly blocked: string | undefined;
+  /** The local port as typed. Its owner keeps it, as the host keeps a draft. */
+  readonly local: string;
+  readonly onLocal: (text: string) => void;
   /** Called in the press or the key that starts it: the host reads that user action. */
   readonly onStart: (localPort: number | undefined) => void;
   readonly onClose: () => void;
@@ -33,8 +36,7 @@ const WRONG: Readonly<Record<Exclude<LocalPortState, 'free'>, (port: number) => 
 
 const digits = (text: string): boolean => /^\d*$/u.test(text);
 
-export function ForwardSheet({ title, meta, check, running, refused, refusals, blocked, onStart, onClose }: ForwardSheetProps) {
-  const [local, setLocal] = useState('');
+export function ForwardSheet({ title, meta, local, onLocal, check, running, refused, refusals, blocked, onStart, onClose }: ForwardSheetProps) {
   const port = localPortOf(local);
   const [said, setSaid] = useState<{ readonly port: number; readonly state: LocalPortState | undefined }>();
   const ask = useEffectEvent(check);
@@ -92,7 +94,7 @@ export function ForwardSheet({ title, meta, check, running, refused, refusals, b
 
   const typed = (text: string) => {
     recheck.current?.abort();
-    setLocal(text);
+    onLocal(text);
     setPassed(refusals);
   };
 

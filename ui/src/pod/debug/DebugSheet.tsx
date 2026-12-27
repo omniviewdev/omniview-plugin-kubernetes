@@ -1,5 +1,7 @@
+import { useDraft } from '@omniviewdev/runtime/ui/v2';
 import { Field, FormActions, Notice, Select, Sheet, Stack, Text, TextInput, type FieldMessage } from '@omniviewdev/kit';
 import { useEffect, useEffectEvent, useState } from 'react';
+
 
 // The form of a debug container: an image, with the default the old UI had, and the running container to inspect. It says that the container stays in the Pod, and, before the start, what the person may not do.
 
@@ -43,9 +45,21 @@ function refusalOf(access: DebugAccess | undefined): string | undefined {
   return access?.shell === false ? 'You may not open a shell in this Pod: it needs create on pods/exec.' : undefined;
 }
 
+/** What a person changed from what the sheet opens with, as the host keeps it. */
+type Held = { readonly image?: string; readonly target?: string };
+const NOTHING: Held = {};
+const heldIn = (kept: unknown): Held | undefined => {
+  if (typeof kept !== 'object' || kept === null) return undefined;
+  const image = 'image' in kept && typeof kept.image === 'string' ? { image: kept.image } : {};
+  return 'target' in kept && typeof kept.target === 'string' ? { ...image, target: kept.target } : image;
+};
+
 export function DebugSheet({ pod, target, targets, access, noRoot, blocked, onStart, onClose }: DebugSheetProps) {
-  const [image, setImage] = useState(DEFAULT_DEBUG_IMAGE);
-  const [chosen, setChosen] = useState(target);
+  // One draft for the container that the sheet was opened for: the image, and another container that was chosen to look into. The access is chosen anew each time.
+  const [held, hold, forget] = useDraft<Held>('Debug', NOTHING, { of: target === '' ? pod : `${target} in ${pod}`, parse: heldIn });
+  const image = held.image ?? DEFAULT_DEBUG_IMAGE, chosen = held.target ?? target;
+  const setImage = (next: string) => { hold(({ image: _, ...rest }) => (next === DEFAULT_DEBUG_IMAGE ? rest : { ...rest, image: next })); };
+  const setChosen = (next: string) => { hold(({ target: _, ...rest }) => (next === target ? rest : { ...rest, target: next })); };
   const [chosenMode, setMode] = useState<DebugMode>('restricted');
   const mode: DebugMode = noRoot === undefined ? chosenMode : 'restricted';
   const [may, setMay] = useState<DebugAccess>();
@@ -67,19 +81,26 @@ export function DebugSheet({ pod, target, targets, access, noRoot, blocked, onSt
   const refused = blocked ?? refusalOf(may) ?? (targets.includes(chosen) ? undefined : `${chosen} is not running.`);
   const disabledReason = refused ?? wrong;
   const start = () => {
-    if (disabledReason === undefined) onStart(image, chosen, mode);
+    if (disabledReason === undefined) {
+      forget();
+      onStart(image, chosen, mode);
+    }
+  };
+  const close = () => {
+    forget();
+    onClose();
   };
 
   const message: FieldMessage | undefined = wrong === undefined ? undefined : { kind: 'error', text: wrong };
   const actions = (
     <FormActions
-      cancel={{ label: 'Cancel', onSelect: onClose }}
+      cancel={{ label: 'Cancel', onSelect: close }}
       primary={{ label: 'Start debugging', onSelect: start, disabledReason }}
     />
   );
 
   return (
-    <Sheet size="narrow" icon="square-terminal" title={`Debug ${pod}`} onClose={onClose} footer={actions}>
+    <Sheet size="narrow" icon="square-terminal" title={`Debug ${pod}`} onClose={close} footer={actions}>
       <Stack gap={12}>
         <Field label="Image" message={message} lane>
           {/* No start on Enter: the run adds what cannot be removed, so only its button sends it. */}
