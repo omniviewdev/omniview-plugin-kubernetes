@@ -1,14 +1,18 @@
 package facts
 
 import (
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	quantity "k8s.io/apimachinery/pkg/api/resource"
 )
 
-// What is wrong with a Node, a claim, an autoscaler and the cluster's own parts, for the checks of the cluster pack. A fact is there while the object is at fault and
-// holds the times of the object, never for how long; one whose time cannot be read has none, so that its check is unknown and not clear.
+// What is wrong with a Node, a claim, an autoscaler and the cluster's own parts, for the checks of the cluster pack, and what may break later, for those of the
+// risk pack. A fact is there while the object is at fault and holds the times of the object, never for how long; one whose time cannot be read has none, so that
+// its check is unknown and not clear.
 const (
 	NodeNotReady          = "nodeNotReady"
 	NodePressure          = "nodePressure"
@@ -17,6 +21,9 @@ const (
 	NamespaceDeleting     = "namespaceDeleting"
 	APIServiceUnavailable = "apiserviceUnavailable"
 	ServiceNoAddress      = "serviceNoAddress"
+	QuotaFull             = "quotaFull"
+	BudgetBlocks          = "budgetBlocks"
+	AutoscalerAtLimit     = "autoscalerAtLimit"
 )
 
 func problemField(name, description string) resource.FactField {
@@ -52,7 +59,14 @@ var problemKinds = map[groupResource]problemKind{
 	}, claimProblems},
 	{"autoscaling", "horizontalpodautoscalers"}: {[]resource.FactField{
 		problemField(AutoscalerStuck, "While the autoscaler does not work: the reason of the condition that says so longest, and since when."),
+		problemField(AutoscalerAtLimit, "While the autoscaler wants more Pods than its maximum: since when, and the maximum."),
 	}, autoscalerProblems},
+	{"", "resourcequotas"}: {[]resource.FactField{
+		problemField(QuotaFull, "While some resource of the quota is used up: the first of them by name. Empty where a quantity cannot be read."),
+	}, quotaProblems},
+	{"policy", "poddisruptionbudgets"}: {[]resource.FactField{
+		problemField(BudgetBlocks, "While the budget lets no Pod be moved, though every Pod it covers is healthy: the rule it sets, or that the cluster cannot work it out, and since when."),
+	}, budgetProblems},
 	{"", "namespaces"}: {[]resource.FactField{
 		problemField(NamespaceDeleting, "While the Namespace is being deleted: since when, and the conditions that say what holds it."),
 	}, namespaceProblems},
@@ -180,6 +194,7 @@ func claimProblems(object, metadata map[string]any, facts map[string]resource.Fa
 }
 
 func autoscalerProblems(object, _ map[string]any, facts map[string]resource.FactValue) {
+	autoscalerAtLimit(object, facts)
 	var stuck said
 	found := false
 	for _, kind := range [...]string{"AbleToScale", "ScalingActive"} {
@@ -195,6 +210,101 @@ func autoscalerProblems(object, _ map[string]any, facts map[string]resource.Fact
 	if found {
 		putProblem(facts, AutoscalerStuck, map[string]string{"reason": reasonOf(stuck), "since": stuck.since})
 	}
+}
+
+// autoscalerAtLimit puts an autoscaler that wants more than its maximum. ScalingLimited keeps the time it became True, which may be when it rested at its
+// minimum: it reached the maximum no earlier than it last scaled. One that cannot scale keeps an old answer, and cannot-scale says that.
+func autoscalerAtLimit(object map[string]any, facts map[string]resource.FactValue) {
+	limited, ok := conditionSaid(object, "ScalingLimited")
+	if !ok || limited.status != "True" || limited.reason != "TooManyReplicas" {
+		return
+	}
+	for _, kind := range [...]string{"AbleToScale", "ScalingActive"} {
+		if condition, ok := conditionSaid(object, kind); ok && condition.status == "False" {
+			return
+		}
+	}
+	spec, _ := object["spec"].(map[string]any)
+	status, _ := object["status"].(map[string]any)
+	since, most := limited.since, ""
+	if since != "" {
+		// The API writes every time in one form, so the later one is the greater text.
+		since = max(since, readableTime(status["lastScaleTime"]))
+	}
+	if replicas, ok := integer(spec["maxReplicas"]); ok {
+		most = strconv.FormatInt(replicas, 10)
+	}
+	putProblem(facts, AutoscalerAtLimit, map[string]string{"since": since, "max": most})
+}
+
+// quotaProblems puts a quota that has a resource used up. A hard limit of 0 forbids on purpose.
+func quotaProblems(object, _ map[string]any, facts map[string]resource.FactValue) {
+	status, _ := object["status"].(map[string]any)
+	hard, _ := status["hard"].(map[string]any)
+	used, _ := status["used"].(map[string]any)
+	full, unreadable := "", false
+	for name, value := range hard {
+		use, counted := used[name]
+		if !counted {
+			continue
+		}
+		limit, limitRead := readQuantity(value)
+		taken, takenRead := readQuantity(use)
+		switch {
+		case !limitRead || !takenRead:
+			unreadable = true
+		case !limit.IsZero() && taken.Cmp(limit) >= 0 && (full == "" || name < full):
+			full = name
+		}
+	}
+	if full != "" || unreadable {
+		putProblem(facts, QuotaFull, map[string]string{"resource": full})
+	}
+}
+
+func readQuantity(value any) (quantity.Quantity, bool) {
+	written, ok := value.(string)
+	if !ok {
+		return quantity.Quantity{}, false
+	}
+	read, err := quantity.ParseQuantity(written)
+	return read, err == nil
+}
+
+// budgetProblems puts a disruption budget that lets no Pod be moved while all it covers are healthy, or that the cluster cannot work out, which refuses every
+// eviction too. With Pods down it holds for them, and their checks say so. A Pod that no controller owns is counted as healthy and not as expected, and is
+// refused too.
+func budgetProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
+	if metadata["deletionTimestamp"] != nil {
+		return
+	}
+	// It counts from when the budget stopped allowing. The eviction that takes the last one away writes the number and not the condition.
+	allows, _ := conditionSaid(object, "DisruptionAllowed")
+	since := ""
+	if allows.status == "False" {
+		since = allows.since
+		if allows.reason == "SyncFailed" {
+			putProblem(facts, BudgetBlocks, map[string]string{"rule": "the cluster cannot work it out", "since": since})
+			return
+		}
+	}
+	status, _ := object["status"].(map[string]any)
+	allowed, counted := integer(status["disruptionsAllowed"])
+	expected, _ := count(status, "expectedPods")
+	healthy, _ := count(status, "currentHealthy")
+	// A Pod that was just evicted is in disruptedPods until the budget counts again: nothing is allowed for that moment, in every drain.
+	disrupted, _ := status["disruptedPods"].(map[string]any)
+	if !counted || allowed != 0 || healthy == 0 || expected != 0 && healthy != expected || len(disrupted) != 0 {
+		return
+	}
+	spec, _ := object["spec"].(map[string]any)
+	rule := "no rule"
+	for _, field := range [...]string{"minAvailable", "maxUnavailable"} {
+		if value, set := spec[field]; set {
+			rule = field + " " + fmt.Sprint(value)
+		}
+	}
+	putProblem(facts, BudgetBlocks, map[string]string{"rule": rule, "since": since})
 }
 
 // metricsDown says that the autoscaler lacks its metrics because the API that serves them does not answer, which apiservice.unavailable says.

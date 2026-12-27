@@ -42,6 +42,7 @@ test('a packed archive holds the plugin and says what it uses', () => {
     'README.md',
     platform.startsWith('windows') ? 'bin/plugin.exe' : 'bin/plugin',
     'checks/cluster.yaml',
+    'checks/risks.yaml',
     'checks/security.yaml',
     'checks/workloads.yaml',
     ...visuals(),

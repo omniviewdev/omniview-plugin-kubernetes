@@ -1,0 +1,116 @@
+schema: omniview.checks/v1
+checks:
+  - id: kubernetes/quota.full
+    version: 1.0.0
+    title: A quota is used up
+    description: Some resource of the ResourceQuota is at or over its limit, so the next Pod or object of the Namespace may be refused. A limit of 0 forbids on purpose and is left alone.
+    category: reliability
+    class: workloads.quota.full
+    severity: info
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:/resourcequotas"
+    when: >-
+      has(self.facts.quotaFull) && self.facts.quotaFull.resource != ''
+    evidence:
+      resource: self.facts.quotaFull.resource
+    message: 'No more {evidence.resource} may be asked for.'
+    tests:
+      fires: [fixtures/risks.fires.yaml]
+      clears: [fixtures/risks.clears.yaml]
+      unknown: [fixtures/risks.unknown.yaml]
+  - id: kubernetes/budget.blocks-drain
+    version: 1.0.0
+    title: A disruption budget lets no Pod move
+    description: For five minutes, every Pod of the budget has been healthy and none may be disrupted, or the cluster cannot work the budget out and refuses every eviction, so a Node upgrade or drain will hang on it. That is so too of a Pod without a controller under a budget of maxUnavailable or of a percentage. A budget whose Pods are down now is left alone.
+    category: reliability
+    class: workloads.budget.blocks-drain
+    severity: info
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:policy/poddisruptionbudgets"
+    clock: 1m
+    # A rollout, a scale and a deletion block it for a moment.
+    when: >-
+      has(self.facts.budgetBlocks) && now - timestamp(self.facts.budgetBlocks.since) > duration('5m')
+    evidence:
+      rule: self.facts.budgetBlocks.rule
+    message: 'None of its Pods may be disrupted ({evidence.rule}).'
+    tests:
+      fires: [fixtures/risks.fires.yaml]
+      clears: [fixtures/risks.clears.yaml]
+      unknown: [fixtures/risks.unknown.yaml]
+  - id: kubernetes/autoscaler.at-limit
+    version: 1.0.0
+    title: An autoscaler wants more than it may have
+    description: The HorizontalPodAutoscaler has wanted more Pods than its maximum for fifteen minutes. One that rests at its minimum is left alone.
+    category: reliability
+    class: autoscaling.at-limit
+    severity: info
+    maturity: stable
+    target:
+      provider: kubernetes
+      type: "k8s:autoscaling/horizontalpodautoscalers"
+    clock: 1m
+    when: >-
+      has(self.facts.autoscalerAtLimit) && now - timestamp(self.facts.autoscalerAtLimit.since) > duration('15m')
+    evidence:
+      max: self.facts.autoscalerAtLimit.max
+    message: 'It is held at its maximum of {evidence.max} Pods.'
+    tests:
+      fires: [fixtures/risks.fires.yaml]
+      clears: [fixtures/risks.clears.yaml]
+      unknown: [fixtures/risks.unknown.yaml]
+  # The two certificate checks read every Secret of a cluster, so they are off until a person turns them on for a connection. A Secret is sensitive: the host
+  # withholds its values, so the messages quote none.
+  - id: kubernetes/certificate.expired
+    version: 1.0.0
+    title: A certificate has expired
+    description: The certificate of a TLS Secret is past its end, so clients refuse it. Whether anything uses the Secret is not known. Turning this check on makes the host read every Secret of the cluster.
+    category: security
+    class: certificates.expired
+    severity: error
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:/secrets"
+    clock: 5m
+    # The facts are tested for presence, or a Secret of another type, which has none, would be unknown. A TLS Secret without them holds a certificate that cannot
+    # be read: the last branch reads what is not there, so that it is unknown and not clear.
+    when: >-
+      has(self.facts.secretType) && self.facts.secretType == 'kubernetes.io/tls'
+      && (has(self.facts.certNotAfter)
+        ? double(int(now)) * 1000.0 > self.facts.certNotAfter
+        : self.facts.certNotAfter > 0.0)
+    message: 'Its certificate has expired.'
+    tests:
+      fires: [fixtures/risks.fires.yaml]
+      clears: [fixtures/risks.clears.yaml]
+      unknown: [fixtures/risks.unknown.yaml]
+  - id: kubernetes/certificate.expires-soon
+    version: 1.0.0
+    title: A certificate expires soon
+    description: The certificate of a TLS Secret has under 14 days left, and under a quarter of its life, so one that is renewed every day is left alone. Whether anything uses the Secret is not known. Turning this check on makes the host read every Secret of the cluster.
+    category: security
+    class: certificates.expires-soon
+    severity: warning
+    maturity: incubating
+    target:
+      provider: kubernetes
+      type: "k8s:/secrets"
+    clock: 5m
+    # 1209600000 ms are 14 days.
+    when: >-
+      has(self.facts.secretType) && self.facts.secretType == 'kubernetes.io/tls'
+      && (has(self.facts.certNotAfter) && has(self.facts.certNotBefore)
+        ? double(int(now)) * 1000.0 <= self.facts.certNotAfter
+          && self.facts.certNotAfter - double(int(now)) * 1000.0 < 1209600000.0
+          && (self.facts.certNotAfter - double(int(now)) * 1000.0) * 4.0 < self.facts.certNotAfter - self.facts.certNotBefore
+        : self.facts.certNotAfter > 0.0)
+    message: 'Its certificate expires within two weeks.'
+    tests:
+      fires: [fixtures/risks.fires.yaml]
+      clears: [fixtures/risks.clears.yaml]
+      unknown: [fixtures/risks.unknown.yaml]

@@ -84,10 +84,11 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	require.NoError(t, meta.Load(manifest))
 	require.Contains(t, meta.Capabilities, string(capability.Checks))
 	require.NotNil(t, meta.Checks)
-	require.Equal(t, []string{"checks/workloads.yaml", "checks/cluster.yaml", "checks/security.yaml"}, meta.Checks.Packs)
+	require.Equal(t, []string{"checks/workloads.yaml", "checks/cluster.yaml", "checks/security.yaml", "checks/risks.yaml"}, meta.Checks.Packs)
 	require.Empty(t, check.Validate(meta.ID, packsOfManifest(t)...))
 	require.Len(t, clusterPack(t).Checks, 8)
 	require.Len(t, packsOfManifest(t)[2].Checks, 6)
+	require.Len(t, packsOfManifest(t)[3].Checks, 5)
 
 	file, err := os.OpenInRoot(".", meta.Checks.Packs[0])
 	require.NoError(t, err)
