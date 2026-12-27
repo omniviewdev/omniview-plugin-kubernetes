@@ -3,10 +3,9 @@ package facts
 import (
 	"slices"
 	"strings"
-	"time"
+	"sync"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"github.com/robfig/cron/v3"
 )
 
 // The workloads that their Pods do not explain, and the Pods that stay, for the checks of the workload pack. As for the cluster pack, a fact holds the times of the
@@ -51,10 +50,13 @@ func stuckCreating(object, status map[string]any) (container, since string, ok b
 		state, _ := init["state"].(map[string]any)
 		restarts, _ := count(init, "restartCount")
 		sidecar := slices.Contains(sidecars, text(init, "name"))
-		if restarts > 0 || state["running"] != nil && !sidecar {
+		ended, done := state["terminated"].(map[string]any)
+		exit, _ := count(ended, "exitCode")
+		// One that is at work, or restarting, is waited for. One that restarted and then ended well is not.
+		if state["running"] != nil && !sidecar || restarts > 0 && state["running"] == nil && (!done || exit != 0) {
 			return "", "", false
 		}
-		if ended, done := state["terminated"].(map[string]any); done && !sidecar {
+		if done && !sidecar {
 			if finished := readableTime(ended["finishedAt"]); finished == "" {
 				since = ""
 			} else if since != "" {
@@ -193,37 +195,63 @@ func jobProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	}
 }
 
-// cronJobProblems puts a CronJob whose runs since its last success did not succeed, with the time of the first of them: that is when it began to fail, and it
-// stays through the runs that follow. One that never succeeded began with its first run.
+// cronRuns is what is remembered of a CronJob whose latest run has not succeeded. Its object holds the time of its latest run only, and the one before tells a
+// failure from a run that is under way.
+type cronRuns struct {
+	// first is when the first run that was seen not to have succeeded was scheduled, and last and before the two latest.
+	first, before, last string
+}
+
+// maxCronJobs bounds what is remembered. A CronJob that is deleted is not told of, so what is remembered of it stays until then.
+const maxCronJobs = 4096
+
+var cronJobs = struct {
+	sync.Mutex
+	byUID map[string]cronRuns
+}{byUID: map[string]cronRuns{}}
+
+// runsOf takes the latest run of a CronJob into what is remembered of it, or forgets the CronJob where it has succeeded since.
+func runsOf(uid, scheduled, succeeded string) cronRuns {
+	cronJobs.Lock()
+	defer cronJobs.Unlock()
+	// The API writes every time in one form, so the earlier one is the lesser text.
+	if succeeded >= scheduled {
+		delete(cronJobs.byUID, uid)
+		return cronRuns{}
+	}
+	runs := cronJobs.byUID[uid]
+	switch {
+	case runs.first == "" || succeeded >= runs.first:
+		runs = cronRuns{first: scheduled, last: scheduled}
+	case scheduled > runs.last:
+		runs.before, runs.last = runs.last, scheduled
+	}
+	if len(cronJobs.byUID) >= maxCronJobs {
+		clear(cronJobs.byUID)
+	}
+	cronJobs.byUID[uid] = runs
+	return runs
+}
+
+// cronJobProblems puts a CronJob whose latest runs did not succeed, with when the first of them was scheduled. A run that has ended without success is one; while
+// a run is under way, the one before it is: its success would have come after it was scheduled. So the fault stays through the runs that follow it, at any
+// schedule, and no schedule is read.
 func cronJobProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
 	spec, _ := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
 	scheduled := text(status, "lastScheduleTime")
-	succeeded := text(status, "lastSuccessfulTime")
-	// The API writes every time in one form, so the earlier one is the lesser text.
-	if metadata["deletionTimestamp"] != nil || spec["suspend"] == true || scheduled == "" || succeeded >= scheduled {
+	if metadata["deletionTimestamp"] != nil || spec["suspend"] == true || scheduled == "" {
 		return
 	}
-	from := succeeded
-	if from == "" {
-		from = text(metadata, "creationTimestamp")
-	}
-	after, afterErr := time.Parse(time.RFC3339, from)
-	last, lastErr := time.Parse(time.RFC3339, scheduled)
-	expression := text(spec, "schedule")
-	if zone := text(spec, "timeZone"); zone != "" {
-		expression = "CRON_TZ=" + zone + " " + expression
-	}
-	schedule, err := cron.ParseStandard(expression)
-	if afterErr != nil || lastErr != nil || err != nil {
+	if readableTime(scheduled) == "" {
 		putProblem(facts, LastRun, map[string]string{})
 		return
 	}
-	// The controller reads a schedule without a zone in UTC.
-	first := schedule.Next(after.UTC())
-	// A run that is going is judged when it ends: it says nothing unless one before it has already not succeeded.
-	if active, _ := status["active"].([]any); first.After(last) || len(active) > 0 && (!first.Before(last) || len(active) > 1) {
+	succeeded := text(status, "lastSuccessfulTime")
+	runs := runsOf(text(metadata, "uid"), scheduled, succeeded)
+	active, _ := status["active"].([]any)
+	if runs.first == "" || len(active) > 0 && (runs.before == "" || succeeded >= runs.before) {
 		return
 	}
-	putProblem(facts, LastRun, map[string]string{"since": first.UTC().Format(time.RFC3339)})
+	putProblem(facts, LastRun, map[string]string{"since": runs.first})
 }

@@ -1,0 +1,57 @@
+{
+ "apiVersion": "autoscaling/v2",
+ "kind": "HorizontalPodAutoscaler",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:24:38Z",
+  "name": "scaler",
+  "namespace": "c6",
+  "resourceVersion": "866",
+  "uid": "62cda1f4-dfd0-4c2c-9f5f-228ce9825621"
+ },
+ "spec": {
+  "maxReplicas": 2,
+  "metrics": [
+   {
+    "resource": {
+     "name": "cpu",
+     "target": {
+      "averageUtilization": 50,
+      "type": "Utilization"
+     }
+    },
+    "type": "Resource"
+   }
+  ],
+  "minReplicas": 1,
+  "scaleTargetRef": {
+   "apiVersion": "apps/v1",
+   "kind": "Deployment",
+   "name": "stuck"
+  }
+ },
+ "status": {
+  "conditions": [
+   {
+    "lastTransitionTime": "2026-12-27T02:24:53Z",
+    "message": "the HPA controller was able to get the target's current scale",
+    "reason": "SucceededGetScale",
+    "status": "True",
+    "type": "AbleToScale"
+   },
+   {
+    "lastTransitionTime": "2026-12-27T02:24:53Z",
+    "message": "the HPA was unable to compute the replica count: failed to get cpu utilization: unable to get metrics for resource cpu: unable to fetch metrics from resource metrics API: the server could not find the requested resource (get pods.metrics.k8s.io)",
+    "reason": "FailedGetResourceMetric",
+    "status": "False",
+    "type": "ScalingActive"
+   }
+  ],
+  "currentMetrics": [
+   {
+    "type": ""
+   }
+  ],
+  "currentReplicas": 1,
+  "desiredReplicas": 0
+ }
+}
