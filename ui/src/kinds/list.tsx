@@ -80,7 +80,7 @@ function namespaceColumn<TRow extends KindRow>(kind: KindDefinition<TRow>): Data
 
 /**
  * Where a row's own page is and the key it gives its object (the contract's `rowDetail`, which the host asks when a row's menu opens): the target is the link of the name's (`rowTarget`), and the key is the object's incarnation, which
- * is the uid the page names as its `extensionScopeKey`. A row the list did not make from a record, or one with no incarnation to say, has no target and so no item that opens a tab.
+ * is the key the host knows the object by. A row the list did not make from a record, or one with no incarnation to say, has no target and so no item that opens a tab.
  */
 function rowDetail<TRow extends KindRow>(kind: KindDefinition<TRow>, row: TRow): RowDetail | undefined {
   const target = rowTarget(kind.detail, row);
@@ -123,9 +123,8 @@ export function listDefinition<TRow extends KindRow>(
     ...(kind.list.rowMenu === undefined ? {} : { rowMenu: kind.list.rowMenu }),
     // A host that knows the contract's `rowActions` offers them as buttons; the runtime this builds against does not name it yet.
     ...(kind.list.rowActions === undefined ? {} : { rowActions: kind.list.rowActions }),
-    ...(kind.list.rowOutlet === undefined ? {} : { rowOutlet: kind.list.rowOutlet }),
-    // A kind that says which tabs its page places is one a row's menu can open a tab of.
-    ...(kind.detail?.tabPoints === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),
+    // Where a row's own page is, for a menu item that opens a tab of it: another plugin's, at the host's points.
+    ...(kind.detail === undefined ? {} : { rowDetail: (row: TRow) => rowDetail(kind, row) }),
   };
 }
 

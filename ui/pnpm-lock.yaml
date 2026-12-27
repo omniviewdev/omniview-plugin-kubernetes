@@ -173,8 +173,8 @@ importers:
         specifier: 0.36.1-feature-ui-next.1667.1
         version: 0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@omniviewdev/kubernetes-extension-points':
-        specifier: 2.0.0-feature-ui-next.268.1
-        version: 2.0.0-feature-ui-next.268.1(@omniviewdev/runtime@0.36.1-feature-ui-next.1667.1(@omniviewdev/kit@0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
+        specifier: 3.0.0-feature-ui-next.534.1
+        version: 3.0.0-feature-ui-next.534.1(@omniviewdev/runtime@0.36.1-feature-ui-next.1667.1(@omniviewdev/kit@0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))
       '@omniviewdev/runtime':
         specifier: 0.36.1-feature-ui-next.1667.1
         version: 0.36.1-feature-ui-next.1667.1(@omniviewdev/kit@0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -697,10 +697,10 @@ packages:
       react: ^19.3.1
       react-dom: ^19.3.1
 
-  '@omniviewdev/kubernetes-extension-points@2.0.0-feature-ui-next.268.1':
-    resolution: {integrity: sha512-epKgrESugGNiTE2L5VzS7W6lHHe5BP39HViDzElPMwt7z6xCALnhO8gpZcIsUBpNjauX0D5DVcPOCy1Rmo2eKQ==}
+  '@omniviewdev/kubernetes-extension-points@3.0.0-feature-ui-next.534.1':
+    resolution: {integrity: sha512-fjdFfjjPM8cTw/YZlCTVaOIskeC9PsXRdLQbzcXlFD+0k8fOhP7h04JT91iEn1fTMaaKoowyHnXy6ZcvN7nzeQ==}
     peerDependencies:
-      '@omniviewdev/runtime': 0.7.4 || >=0.36.1-feature-ui-next.0 || >=0.37.0-0
+      '@omniviewdev/runtime': '>=0.36.1-feature-ui-next.1667.1 || >=0.37.0-0'
 
   '@omniviewdev/runtime@0.36.1-feature-ui-next.1667.1':
     resolution: {integrity: sha512-CMqMO1zxBPwJm3DR1XFdBhP/wIXOu1fzTHY9+2pot9oRs8ufGvdR+ZD7Wupwc7KRoX2mYxf104iIjhSp5akhRg==}
@@ -2890,7 +2890,7 @@ snapshots:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
 
-  '@omniviewdev/kubernetes-extension-points@2.0.0-feature-ui-next.268.1(@omniviewdev/runtime@0.36.1-feature-ui-next.1667.1(@omniviewdev/kit@0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
+  '@omniviewdev/kubernetes-extension-points@3.0.0-feature-ui-next.534.1(@omniviewdev/runtime@0.36.1-feature-ui-next.1667.1(@omniviewdev/kit@0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))':
     dependencies:
       '@omniviewdev/runtime': 0.36.1-feature-ui-next.1667.1(@omniviewdev/kit@0.36.1-feature-ui-next.1667.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@tanstack/react-query@5.105.0(@types/react@19.3.0)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
 

@@ -7,11 +7,14 @@ import process from 'node:process';
 import test from 'node:test';
 import { fileURLToPath, URL } from 'node:url';
 import { promisify } from 'node:util';
-import { decodeExtensionManifest } from '@omniviewdev/runtime/internal/extensions-v2';
+import { decodeExtensionManifest as decode, loadOutletTests } from '@omniviewdev/runtime/internal/extensions-v2';
 
 const ui = fileURLToPath(new URL('..', import.meta.url));
 const vite = join(ui, 'node_modules', 'vite', 'bin', 'vite.js');
 const run = promisify(execFile);
+// A manifest with a set of facts, or with a test of the resource an offer is at, is read with the host's rules for those tests, as the host reads it.
+const rules = await loadOutletTests();
+const decodeExtensionManifest = (id, text) => decode(id, text, rules);
 
 async function snapshot(output, stdout) {
   const assets = join(output, 'assets');
@@ -49,57 +52,18 @@ async function build(pluginId) {
   }
 }
 
-// What the Pod points publish (`ui/extension-points/index.ts`, `podFacts`): the contract itself, so a fact added, dropped, retyped or made required is a failure here and a new protocol major there.
-const POD_FACTS = {
-  name: 'string',
-  namespace: 'string',
-  uid: 'string',
-  createdAt: 'string',
-  phase: 'string',
-  status: 'string',
-  node: 'string',
-  podIP: 'string',
-  ownerKind: 'string',
-  ownerName: 'string',
-  serviceAccount: 'string',
-  containers: 'list',
-  restarts: 'number',
-  labelKeys: 'list',
-  appName: 'string',
-  appInstance: 'string',
-  appVersion: 'string',
-  appComponent: 'string',
-  appPartOf: 'string',
-  appManagedBy: 'string',
-  managedBy: 'string',
-  defaultContainer: 'string',
-  clusterCapabilities: 'list',
-};
-const POD_REQUIRED = ['name', 'namespace', 'uid'];
-
-// What the two points of K1 that are not an object's tabs publish. The terminal point's facts are the contract that the contributors built against package 1.0.0 are bound to and stay as they are under `@1`; the sidebar point's are the connection's (K2b-2, the
-// package is not published): what its cluster serves, absent when the plugin has not said it.
+// What the terminal point and the sidebar point publish. The terminal point's facts stay as they are under `@1`; the sidebar point's are the connection's: what its cluster serves, absent when the plugin has not said it.
 const K1_POINTS = [
   ['sidebar-tools', { clusterCapabilities: 'list' }, ['clusterCapabilities']],
   ['terminal-actions', { kind: 'string', managedBy: 'string' }, ['managedBy']],
 ];
 
-// What the points of a Deployment and of a Service publish (`ui/extension-points/index.ts`: `deploymentFacts`, `serviceFacts`): the identity, when the object was created and what its cluster serves, the facts of the object's own labels (which are the Pod's) and the kind's
-// own. The tabs and the menu of an object publish the SAME facts, and only the identity is required (a Deployment has no `kind`: the point says it).
-const IDENTITY = { name: 'string', namespace: 'string', uid: 'string' };
-const OBJECT_FACTS = { createdAt: 'string', clusterCapabilities: 'list' };
-const LABELS = {
-  labelKeys: 'list',
-  appName: 'string',
-  appInstance: 'string',
-  appVersion: 'string',
-  appComponent: 'string',
-  appPartOf: 'string',
-  appManagedBy: 'string',
-  managedBy: 'string',
-};
-const DEPLOYMENT_FACTS = { ...IDENTITY, ...OBJECT_FACTS, replicas: 'number', readyReplicas: 'number', ...LABELS };
-const SERVICE_FACTS = { ...IDENTITY, ...OBJECT_FACTS, type: 'string', clusterIP: 'string', ...LABELS };
+// The sets of facts of types (`ui/extension-points/index.ts`): what an offer at a host point of a resource may request and test of a Pod, a Deployment and a Service. A field dropped or retyped is a failure here and a new major there.
+const SETS = [
+  ['kubernetes/pod-facts@1', 'k8s:/pods', { phase: 'string', status: 'string', node: 'string', serviceAccount: 'string', containers: 'list', defaultContainer: 'string', restarts: 'number' }],
+  ['kubernetes/deployment-facts@1', 'k8s:apps/deployments', { desiredReplicas: 'number', readyReplicas: 'number' }],
+  ['kubernetes/service-facts@1', 'k8s:/services', { serviceType: 'string', clusterIP: 'string' }],
+];
 
 // What a connection says of its cluster (`ui/extension-points/index.ts`: `clusterFacts`, `connectionFacts`): the connection menu of the landing publishes its state (the only fact that is always there) and the cluster's own facts, each ABSENT when not known. The connection's NAME is not a fact.
 const CLUSTER_FACTS = { provider: 'string', region: 'string', kubernetesVersion: 'string', clusterCapabilities: 'list' };
@@ -107,7 +71,7 @@ const CONNECTION_FACTS = { state: 'string', ...CLUSTER_FACTS };
 // The card in the Overview of a connected cluster: the cluster's facts and the count of its Nodes, every one optional (a connected cluster has no fact that is always known), and a section's schema.
 const CLUSTER_OVERVIEW_FACTS = { ...CLUSTER_FACTS, nodeCount: 'number' };
 
-testWithOwner("the host's decoder accepts the catalogue of the canonical build, which declares exactly the twenty points of the owner",
+testWithOwner("the host's decoder accepts the catalogue of the canonical build: the four points of the owner, none of them on an object, and its three sets of facts",
   async ({ files, stdout, text }) => {
     assert.ok(files.includes('extensions.v2.json'), files.join(', '));
     const manifest = decodeExtensionManifest('kubernetes', text);
@@ -120,45 +84,21 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
     assert.deepEqual(
       manifest.points.map(({ id, kind, placement, protocol }) => [id, kind, placement, protocol]),
       [
-        ['deployment-tabs', 'view', 'detail-tab', 'kubernetes/deployment-view@1'],
-        ['service-tabs', 'view', 'detail-tab', 'kubernetes/service-view@2'],
         ['sidebar-tools', 'view', 'sidebar', 'kubernetes/sidebar-view@1'],
         ['terminal-actions', 'menu', 'context-menu', 'kubernetes/terminal-menu@1'],
-        ['pod-tabs', 'view', 'detail-tab', 'kubernetes/pod-view@1'],
-        ['pod-actions', 'menu', 'context-menu', 'kubernetes/pod-menu@1'],
-        ['pod-overview', 'section', 'overview-section', 'kubernetes/pod-section@1'],
-        ['deployment-actions', 'menu', 'context-menu', 'kubernetes/deployment-menu@1'],
-        ['service-actions', 'menu', 'context-menu', 'kubernetes/service-menu@1'],
         ['connection-actions', 'menu', 'context-menu', 'kubernetes/connection-menu@1'],
         ['cluster-overview', 'section', 'overview-section', 'kubernetes/cluster-section@1'],
-        ['ingress-tabs', 'view', 'detail-tab', 'kubernetes/ingress-view@1'],
-        ['ingress-overview', 'section', 'overview-section', 'kubernetes/ingress-section@1'],
-        ['node-tabs', 'view', 'detail-tab', 'kubernetes/node-view@1'],
-        ['node-overview', 'section', 'overview-section', 'kubernetes/node-section@1'],
-        ['persistentvolume-tabs', 'view', 'detail-tab', 'kubernetes/persistentvolume-view@1'],
-        ['persistentvolume-overview', 'section', 'overview-section', 'kubernetes/persistentvolume-section@1'],
-        ['serviceaccount-tabs', 'view', 'detail-tab', 'kubernetes/serviceaccount-view@1'],
-        ['serviceaccount-overview', 'section', 'overview-section', 'kubernetes/serviceaccount-section@1'],
-        ['service-overview', 'section', 'overview-section', 'kubernetes/service-section@1'],
       ],
+    );
+    assert.deepEqual(
+      plain(manifest.facts).map(({ protocol, types, fields }) => [protocol, [types].flat(), fields]),
+      SETS.map(([id, type, fields]) => [id, [{ provider: 'kubernetes', type }], fields]),
     );
     const point = (id) => manifest.points.find((candidate) => candidate.id === id);
     for (const [id, fields, optional] of K1_POINTS) {
       assert.deepEqual({ ...point(id).fields }, fields, id);
       assert.deepEqual([...(point(id).optional ?? [])].sort(), optional, id);
     }
-    // The Pod's tabs, menu and Overview card share every fact: only the three that identify the Pod are required, and every other one is absent when not known (a section may leave a fact out, as a tab and a menu do).
-    for (const id of ['pod-tabs', 'pod-actions', 'pod-overview']) {
-      assert.deepEqual({ ...point(id).fields }, POD_FACTS, id);
-      assert.deepEqual(
-        [...point(id).optional].sort(),
-        Object.keys(POD_FACTS)
-          .filter((fact) => !POD_REQUIRED.includes(fact))
-          .sort(),
-        id,
-      );
-    }
-    assert.deepEqual({ ...point('pod-overview').schema }, { label: 'string', value: 'string' });
     // The connection menu of the landing: only `state` is required, so a connection that was never connected still has facts, and every other one is absent when not known. The connection's name is not one of them.
     assert.deepEqual({ ...point('connection-actions').fields }, CONNECTION_FACTS);
     assert.deepEqual([...point('connection-actions').optional].sort(), Object.keys(CONNECTION_FACTS).filter((fact) => fact !== 'state').sort());
@@ -166,29 +106,6 @@ testWithOwner("the host's decoder accepts the catalogue of the canonical build, 
     assert.deepEqual({ ...point('cluster-overview').fields }, CLUSTER_OVERVIEW_FACTS);
     assert.deepEqual([...point('cluster-overview').optional].sort(), Object.keys(CLUSTER_OVERVIEW_FACTS).sort());
     assert.deepEqual({ ...point('cluster-overview').schema }, { label: 'string', value: 'string' });
-    // A Deployment's and a Service's tabs and menus: the facts above, the same for the tabs and the menu of one kind, only the identity required, every other one absent when not known.
-    for (const [tabs, menu, facts] of [
-      ['deployment-tabs', 'deployment-actions', DEPLOYMENT_FACTS],
-      ['service-tabs', 'service-actions', SERVICE_FACTS],
-    ]) {
-      for (const id of [tabs, menu]) {
-        assert.deepEqual({ ...point(id).fields }, facts, id);
-        assert.deepEqual([...point(id).optional].sort(), Object.keys(facts).filter((fact) => !(fact in IDENTITY)).sort(), id);
-      }
-    }
-    // The points that only say which object they are about: its identity (no namespace for a cluster-scoped one), creation time, cluster capabilities and own labels, and nothing of its spec or status.
-    const NAMESPACED = { ...IDENTITY, ...OBJECT_FACTS, ...LABELS };
-    const { namespace: _namespace, ...CLUSTER_SCOPED } = NAMESPACED;
-    for (const [ids, facts, required] of [
-      [['ingress-tabs', 'ingress-overview', 'serviceaccount-tabs', 'serviceaccount-overview', 'service-overview'], NAMESPACED, ['name', 'namespace', 'uid']],
-      [['node-tabs', 'node-overview', 'persistentvolume-tabs', 'persistentvolume-overview'], CLUSTER_SCOPED, ['name', 'uid']],
-    ]) {
-      for (const id of ids) {
-        assert.deepEqual({ ...point(id).fields }, facts, id);
-        assert.deepEqual([...point(id).optional].sort(), Object.keys(facts).filter((fact) => !required.includes(fact)).sort(), id);
-        if (point(id).kind === 'section') assert.deepEqual({ ...point(id).schema }, { label: 'string', value: 'string' }, id);
-      }
-    }
     assert.deepEqual([manifest.offers, manifest.bindings], [[], []]);
     assert.ok(!files.includes('extensions.js') && !files.includes('views.js'), files.join(', '));
     assert.ok(!stdout.includes('no extensions.v2.json'), 'the canonical build declares its points and says nothing of having none');
@@ -227,9 +144,9 @@ async function contributor(directory, id) {
   }
 }
 
-testWithOwner('the test contributors bind an offer of every kind to the Pod, Deployment, Service, connection, cluster and sidebar points, each within the three the host shows, and each binding finds a point of the owner with the same definition',
+testWithOwner("the test contributors bind their offers about objects to the host's points, with sets the owner publishes, and their offers about a connection to the owner's points, each within what the host shows",
   async ({ text }) => {
-    const { points } = plain(decodeExtensionManifest('kubernetes', text));
+    const { points, facts: sets } = plain(decodeExtensionManifest('kubernetes', text));
     const [actions, gates, workloads, landing] = await Promise.all([
       contributor('pod-contributor', 'k2a-pod-fixture'),
       contributor('pod-gates', 'k2a-pod-gates'),
@@ -237,7 +154,6 @@ testWithOwner('the test contributors bind an offer of every kind to the Pod, Dep
       contributor('landing-contributor', 'k2b2-landing-fixture'),
     ]);
     const shape = ({ offers }) => offers.map(({ id, kind, action }) => [id, kind, action?.kind]).sort();
-    // One offer of every kind the Pod points take, between the two: two tabs, two cards, and a menu item of each action (the command asks first) beside the two that depend on a fact that may not be known and on the connection's capabilities.
     assert.deepEqual(shape(actions), [
       ['card', 'section', undefined],
       ['describe', 'menu', 'info'],
@@ -251,18 +167,17 @@ testWithOwner('the test contributors bind an offer of every kind to the Pod, Dep
       ['argo', 'menu', 'info'],
       ['calm', 'menu', 'info'],
     ]);
-    // A Deployment: a tab, a second one only for a Deployment with no replica ready (`readyReplicas` equal to 0), and a menu item of each action (the command asks first); a Service: a tab, an item that tells its facts and the item that opens the tab.
     assert.deepEqual(shape(workloads), [
       ['about', 'menu', 'info'],
       ['deployment', 'view', undefined],
       ['describe', 'menu', 'info'],
+      ['elsewhere', 'view', undefined],
       ['idle', 'view', undefined],
       ['neighbours', 'view', undefined],
       ['open-deployment', 'menu', 'openView'],
       ['open-neighbours', 'menu', 'openView'],
       ['record', 'menu', 'command'],
     ]);
-    // The connection menu: an item of each action (the command asks first), of which `open-tool` is never offered on the landing, which has no sidebar to open a view in; a card in the cluster's Overview; and an entry in the sidebar, listed only for a cluster that serves `argo`.
     assert.deepEqual(shape(landing), [
       ['card', 'section', undefined],
       ['describe', 'menu', 'info'],
@@ -272,37 +187,43 @@ testWithOwner('the test contributors bind an offer of every kind to the Pod, Dep
     ]);
     for (const contributed of [actions, workloads, landing]) assert.ok(contributed.offers.find(({ id }) => id === 'record').action.confirm.verb);
     assert.deepEqual(landing.bindings.find(({ offer }) => offer === 'tool'), { offer: 'tool', target: 'kubernetes/sidebar-tools', when: [{ field: 'clusterCapabilities', includes: 'argo' }] });
-    for (const { bindings } of [actions, gates, workloads, landing]) {
-      // The host shows at most three of one contributor's offers at a point at a time, in the order of their IDs (`SOURCE_LIMIT`; the runtime reference's "Visible fan-out"): a fourth would hide the last one, which for a menu is the command.
-      const perPoint = new Map();
-      for (const { target } of bindings) perPoint.set(target, (perPoint.get(target) ?? 0) + 1);
-      for (const [target, count] of perPoint) assert.ok(count <= 3, `${target} has ${String(count)} offers of one contributor: the host shows three`);
+
+    // An offer about an object names no point of the owner: it is at a host point, and what it asks of the object's kind is in a set the owner publishes, with the same kinds (else the host parks it).
+    const about = [actions, gates, workloads];
+    assert.deepEqual([...new Set(about.flatMap(({ bindings }) => bindings.map(({ target }) => target)))].sort(), ['host/resource-item', 'host/resource-section', 'host/resource-tab']);
+    const typesAt = new Map();
+    for (const { offers, bindings } of about) {
+      for (const offer of offers) {
+        const set = offer.facts === undefined ? undefined : sets.find(({ protocol }) => protocol === offer.facts.protocol);
+        if (offer.facts !== undefined) {
+          assert.ok(set, `${offer.id} names a set that the owner does not publish: ${offer.facts.protocol}`);
+          for (const [field, kind] of Object.entries(offer.facts.fields)) assert.equal(set.fields[field], kind, `${offer.id} ${field}`);
+        }
+        const { target, when = [] } = bindings.find((binding) => binding.offer === offer.id);
+        const types = set === undefined ? [when.find((test) => 'type' in test)?.type].flat() : [set.types].flat();
+        assert.ok(types.every(Boolean), `${offer.id} is on every resource of every type`);
+        for (const { type } of types) {
+          const key = `${String(offers.length)}:${offer.id.length > 0 ? target : ''}:${type}`;
+          typesAt.set(key, (typesAt.get(key) ?? 0) + 1);
+        }
+      }
     }
-    assert.deepEqual(
-      [...new Set([...actions.bindings, ...gates.bindings, ...workloads.bindings, ...landing.bindings].map(({ target }) => target))].sort(),
-      [
-        'kubernetes/cluster-overview',
-        'kubernetes/connection-actions',
-        'kubernetes/deployment-actions',
-        'kubernetes/deployment-tabs',
-        'kubernetes/pod-actions',
-        'kubernetes/pod-overview',
-        'kubernetes/pod-tabs',
-        'kubernetes/service-actions',
-        'kubernetes/service-tabs',
-        'kubernetes/sidebar-tools',
-      ],
-    );
-    // The Pod's tab and second card ask for every fact their point publishes, and the Deployment's command for every fact its menu publishes, so that a real host can be seen to publish each one.
+    // The host shows at most three of one contributor's items in a menu or tabs in a strip, and two cards, of one object.
+    for (const [key, count] of typesAt) assert.ok(count <= (key.includes('resource-section') ? 2 : 3), `${key} has ${String(count)} offers of one contributor`);
+
+    // The kinds the owner never had a point on, a custom resource among them.
+    assert.deepEqual(workloads.bindings.find(({ offer }) => offer === 'elsewhere').when[0].type.map(({ type }) => type), ['k8s:apps/statefulsets', 'k8s:batch/jobs', 'k8s:argoproj.io/applications']);
+
+    // The Pod's tab and second card ask for every field of its set, and the Deployment's and the Service's tabs for every field of theirs, so that a real host can be seen to publish each one.
+    const asked = (contributed, id) => Object.keys(contributed.offers.find((offer) => offer.id === id).facts.fields).sort();
+    const fieldsOf = (id) => Object.keys(sets.find((set) => set.protocol === id).fields).sort();
+    assert.deepEqual(asked(actions, 'facts'), fieldsOf('kubernetes/pod-facts@1'));
+    assert.deepEqual(asked(actions, 'everything'), fieldsOf('kubernetes/pod-facts@1'));
+    assert.deepEqual(asked(workloads, 'deployment'), fieldsOf('kubernetes/deployment-facts@1'));
+    assert.deepEqual(asked(workloads, 'neighbours'), fieldsOf('kubernetes/service-facts@1'));
+    // The connection's command and the cluster's card ask for every fact their points publish, and no other; the sidebar entry asks for the one fact its point publishes.
     const factsOf = (id) => Object.keys(points.find((point) => point.id === id).fields).sort();
     const requestsOf = (contributed, id) => [...contributed.offers.find((offer) => offer.id === id).requests].sort();
-    assert.deepEqual(requestsOf(actions, 'facts'), factsOf('pod-tabs'));
-    assert.deepEqual(requestsOf(actions, 'everything'), factsOf('pod-overview'));
-    assert.deepEqual(requestsOf(workloads, 'deployment'), factsOf('deployment-tabs'));
-    assert.deepEqual(requestsOf(workloads, 'neighbours'), factsOf('service-tabs'));
-    assert.deepEqual(requestsOf(workloads, 'record'), factsOf('deployment-actions'));
-    assert.deepEqual(requestsOf(workloads, 'about'), factsOf('service-actions'));
-    // The connection's command and the cluster's card ask for every fact their points publish, so that a real host can be seen to publish each one and no other; the sidebar entry asks for the one fact its point publishes.
     assert.deepEqual(requestsOf(landing, 'record'), factsOf('connection-actions'));
     assert.deepEqual(requestsOf(landing, 'card'), factsOf('cluster-overview'));
     assert.deepEqual(requestsOf(landing, 'tool'), factsOf('sidebar-tools'));

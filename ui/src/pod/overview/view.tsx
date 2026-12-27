@@ -2,7 +2,6 @@ import type { PageHeaderCommand, PageHeaderFact, PageHeaderState, TagItem } from
 import type { DetailKvRow, DetailSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
 import { createElement, Fragment } from 'react';
 
-import type { PodPlacement } from '../../extensions/pod';
 import type { Resolve } from '../../kinds/definition';
 import { conditionsSection } from '../../kinds/detail/conditionsSection';
 import { paired } from '../../kinds/detail/overview';
@@ -88,8 +87,8 @@ export type PodViewInputs = {
   readonly resolve: Resolve;
   /** The row that says which Helm release the Pod belongs to (`../../related/release.ts`). It is read after the Pod, from other objects, so it is not in the overview of the record. */
   readonly release?: DetailKvRow | undefined;
-  /** What the page places for the located, current Pod (`../../extensions/pod.ts`): its scope key, the points of its tab strip and header menu and the outlets of its Overview. Absent where the page places nothing. */
-  readonly placement?: PodPlacement;
+  /** The page's key for the Pod (`DetailView.extensionScopeKey`), which a session it opens is given. */
+  readonly scopeKey?: string;
   /** The Containers tab: the content the host draws as given, and the number of containers on the tab. */
   readonly containers?: ContainersTabView | undefined;
   readonly secondaryTabs?: DetailView['tabs'];
@@ -102,7 +101,7 @@ export type PodViewInputs = {
 /** The page's view of the Pod: what the host draws while the object is there. A function of the Pod's overview, of the age the clock gives it and of the Logs and Forward port commands the page gives the header. */
 export function podView(
   overview: PodOverview,
-  { age, logs, forward, shell, debug, remove, objectOperation, placement, visual, resolve, release, containers, secondaryTabs, usage, problem }: PodViewInputs,
+  { age, logs, forward, shell, debug, remove, objectOperation, scopeKey, visual, resolve, release, containers, secondaryTabs, usage, problem }: PodViewInputs,
 ): DetailView {
   const operation = forward.operation ?? debug?.operation ?? shell.operation ?? objectOperation;
   // The sheets and dialogs of the page: the host mounts them once, in the top layer, whichever tab is shown.
@@ -119,15 +118,12 @@ export function podView(
     },
     ...(operation === undefined ? {} : { operation }),
     ...(layer === undefined ? {} : { layer }),
-    ...placement?.view,
+    ...(scopeKey === undefined ? {} : { extensionScopeKey: scopeKey }),
     ...(containers?.count === undefined ? {} : { counts: { containers: containers.count } }),
     tabs: {
       overview: {
         kind: 'overview',
         sections: sectionsOf(overview, { resolve, release, usage, problem }),
-        ...(placement === undefined || placement.overview.length === 0
-          ? {}
-          : { outlets: placement.overview }),
       },
       ...(containers === undefined ? {} : { containers: { kind: 'custom', content: containers.content } }),
       ...secondaryTabs,

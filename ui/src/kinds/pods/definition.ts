@@ -1,8 +1,4 @@
-import { podTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { useRowCapabilities } from '../../extensions/capabilities';
-import { podMenu } from '../../extensions/pod';
-import { rowMenu } from '../../extensions/row';
 import { podReferences } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
@@ -159,9 +155,6 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     rowActions: POD_ROW_ACTIONS,
     identity: { tail: (row) => row.nameTail },
     filters,
-    // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).
-    rowOutlet: (row) => rowMenu(podRecord(row), row, podDefinition, podMenu),
-    useRowFacts: useRowCapabilities,
   },
   fields: [
     {
@@ -229,7 +222,6 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
       display: ({ qos }) => textCell(qos, 'The Pod reports no QoS class.'),
     },
   ],
-  // The Pod's page (`ui/src/pod/`), which is the plugin's own and not the generic one: it has no overview here. A row with no namespace has no identity to open. The page places the tabs of `pod-tabs` and says so ahead of its data, which
-  // is also what lets a row's menu open one of them (`../list.tsx`, `rowDetail`).
-  detail: { page: 'pod', identity: ['namespace', 'name'], tabPoints: [podTabs.id] },
+  // The Pod's page (`ui/src/pod/`), which is the plugin's own and not the generic one: it has no overview here. A row with no namespace has no identity to open.
+  detail: { page: 'pod', identity: ['namespace', 'name'] },
 };

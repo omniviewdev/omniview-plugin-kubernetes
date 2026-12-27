@@ -1,8 +1,6 @@
 import { useAccessSections } from '../../rbac/useAccessSections';
 import { serviceAccountPermissionsTab } from '../../rbac/workloadTab';
-import { serviceAccountTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { serviceAccountPlacement } from '../../extensions/details';
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -91,7 +89,5 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     useSections: useAccessSections,
     hostDelete: true,
     usedBy: true,
-    placeExtensions: serviceAccountPlacement,
-    tabPoints: [serviceAccountTabs.id],
   },
 };
