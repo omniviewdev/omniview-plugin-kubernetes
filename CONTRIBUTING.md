@@ -26,6 +26,18 @@ The build helper (`omniviewBundleV1()`, in `ui/vite.config.ts`) rejects external
 | `clusterOverview` | `kubernetes/cluster-overview`: a card in the Overview of a connected cluster, after the plugin's own sections (at most four cards of all contributors), with five optional facts: `provider`, `region`, `kubernetesVersion`, `nodeCount` and `clusterCapabilities`. **It is a passive channel:** the card of every installed contributor runs on every view of the Overview, with the facts it asks for and with no click. |
 | `clusterCapabilityNames` | Not a point: the fifteen names the fact `clusterCapabilities` can hold (`argo`, `cert-manager`, `crossplane`, `external-secrets`, `flux`, `gateway-api`, `istio`, `karpenter`, `keda`, `knative`, `kyverno`, `metrics`, `prometheus-operator`, `tekton`, `velero`). `ui/scripts/extensions-catalogue.test.mjs` holds the list equal to the backend's table (`pkg/plugin/resource/connection_capabilities.go`). A new name is a new value of the fact, not a new fact: a contributor ignores the names it does not know. |
 
+**Where the points of 2.0.0 went.** The offer is the same; its target is a point of the host, with a set or a test of the type for what the owner's point said:
+
+| 2.0.0 | 3.0.0 |
+| --- | --- |
+| `podTabs`, `podActions`, `podOverview` | `hostPoints.resourceTab`, `.resourceItem`, `.resourceSection`, with `facts: podFacts` |
+| `deploymentTabs`, `deploymentActions` | `hostPoints.resourceTab`, `.resourceItem`, with `facts: deploymentFacts` |
+| `serviceTabs`, `serviceActions`, `serviceOverview` | `hostPoints.resourceTab`, `.resourceItem`, `.resourceSection`, with `facts: serviceFacts` |
+| `ingressTabs`, `ingressOverview` | `hostPoints.resourceTab`, `.resourceSection`, with `when: [{ type: types({ provider: 'kubernetes', type: 'k8s:networking.k8s.io/ingresses' }) }]` |
+| `nodeTabs`, `nodeOverview` | the same, with the type `k8s:/nodes` |
+| `persistentVolumeTabs`, `persistentVolumeOverview` | the same, with the type `k8s:/persistentvolumes` |
+| `serviceAccountTabs`, `serviceAccountOverview` | the same, with the type `k8s:/serviceaccounts` |
+
 **The sets.** An offer names one (`facts: podFacts`), which puts it on that type alone, and requests and tests its fields like any other fact; the host reads them from its catalog, so they are the same on a page and in a row, and a field it does not know is absent, never made up. The comments of `ui/extension-points/index.ts` say what each field means. A set of facts holds no annotation, no label, no selector, no port, no address outside the cluster, no environment, spec or secret: a label is tested with the host's `label` test and what a cluster serves with its `serves` test.
 
 **What a command is chosen for.** The host's question before a command and the title of its notice say which object it was chosen for, and they say the object's NAME, never a key: on the page of one object the page's heading, on a row of a list the row's `rowLabel` (`ui/src/kinds/definition.ts`), which is the namespace and the name, `shop/api-7d9c6b5f4-x2x8q`, because every list of the plugin reads every namespace and two of its rows can have one name.
