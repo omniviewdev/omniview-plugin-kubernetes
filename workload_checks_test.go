@@ -133,12 +133,14 @@ func TestWorkloadsThatPodsDoNotExplain(t *testing.T) {
 		}},
 		{"job.failed", "batch", "jobs", "Job", map[string]judgedCase{
 			"gave up":                 {job(nil, condition("Failed", "True", "BackoffLimitExceeded", old)), check.OutcomeFire},
-			"gave up 25 hours ago":    {job(nil, condition("Failed", "True", "BackoffLimitExceeded", 25*time.Hour)), check.OutcomeClear},
+			"gave up 25 hours ago":    {job(nil, condition("Failed", "True", "BackoffLimitExceeded", 25*time.Hour)), check.OutcomeFire},
+			"a run by hand a day ago": {job(manual(owned("CronJob", nil)), condition("Failed", "True", "BackoffLimitExceeded", 25*time.Hour)), check.OutcomeClear},
 			"of a CronJob":            {job(owned("CronJob", nil), condition("Failed", "True", "BackoffLimitExceeded", old)), check.OutcomeClear},
 			"a run by hand":           {job(manual(owned("CronJob", nil)), condition("Failed", "True", "BackoffLimitExceeded", old)), check.OutcomeFire},
 			"complete":                {job(nil, condition("Complete", "True", "", old)), check.OutcomeClear},
 			"being deleted":           {job(deleting, condition("Failed", "True", "BackoffLimitExceeded", old)), check.OutcomeClear},
-			"since no one knows when": {job(nil, map[string]any{"type": "Failed", "status": "True"}), check.OutcomeUnknown},
+			"since no one knows when": {job(nil, map[string]any{"type": "Failed", "status": "True"}), check.OutcomeFire},
+			"by hand, no one knows when": {job(manual(owned("CronJob", nil)), map[string]any{"type": "Failed", "status": "True"}), check.OutcomeUnknown},
 		}},
 		// Which runs were due, and which still go, is in facts' TestCronJobFailing.
 		{"cronjob.failing", "batch", "cronjobs", "CronJob", map[string]judgedCase{
@@ -183,4 +185,16 @@ func TestWorkloadFactsSayWhatIsWrong(t *testing.T) {
 
 	assert.Equal(t, "OOMKilled", said("", "pods", "Pod", facts.FailedPod, killed)["reason"])
 	assert.Equal(t, "exceeded quota: shop", said("apps", "deployments", "Deployment", facts.Rollout, refused)["refusal"])
+
+	set := func(spec, status map[string]any) map[string]any {
+		return map[string]any{"metadata": map[string]any{}, "spec": spec, "status": status}
+	}
+	short := func(resourceName, kind string, object map[string]any) map[string]string {
+		return said("apps", resourceName, kind, facts.ShortOfPods, object)
+	}
+	assert.Equal(t, map[string]string{"wanted": "1", "made": "0"}, short("statefulsets", "StatefulSet", set(map[string]any{}, map[string]any{})), "one replica where none is said")
+	assert.Nil(t, short("statefulsets", "StatefulSet", set(map[string]any{"replicas": int64(2)}, map[string]any{"replicas": int64(2)})))
+	assert.Nil(t, short("statefulsets", "StatefulSet", set(map[string]any{"replicas": int64(0)}, map[string]any{})))
+	assert.Equal(t, map[string]string{"wanted": "3", "made": "1"}, short("daemonsets", "DaemonSet", set(nil, map[string]any{"desiredNumberScheduled": int64(3), "currentNumberScheduled": int64(1)})))
+	assert.Nil(t, short("daemonsets", "DaemonSet", set(nil, map[string]any{"desiredNumberScheduled": int64(3), "currentNumberScheduled": int64(3)})))
 }

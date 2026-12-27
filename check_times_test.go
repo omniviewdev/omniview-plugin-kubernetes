@@ -94,7 +94,9 @@ func timeSources() []timeSource {
 		}},
 		{"deployment.cannot-create-pods", "apps", "deployments", "Deployment", lasting, condition("ReplicaFailure", "True", "FailedCreate", nil)},
 		{"deployment.rollout-stuck", "apps", "deployments", "Deployment", state, condition("Progressing", "False", "ProgressDeadlineExceeded", nil)},
-		{"job.failed", "batch", "jobs", "Job", window, condition("Failed", "True", "BackoffLimitExceeded", nil)},
+		{"job.failed", "batch", "jobs", "Job", state, nil},
+		{"statefulset.cannot-create-pods", "apps", "statefulsets", "StatefulSet", state, nil},
+		{"daemonset.cannot-create-pods", "apps", "daemonsets", "DaemonSet", state, nil},
 		{"cronjob.failing", "batch", "cronjobs", "CronJob", lasting, func(began time.Duration) map[string]any {
 			// It last succeeded just before the run that began to fail, and the next run is due now.
 			return object(nil, map[string]any{"schedule": "@every " + began.String()}, map[string]any{"lastSuccessfulTime": ago(began + time.Second), "lastScheduleTime": ago(0)})

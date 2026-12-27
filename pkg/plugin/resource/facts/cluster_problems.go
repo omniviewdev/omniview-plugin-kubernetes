@@ -40,12 +40,18 @@ var problemKinds = map[groupResource]problemKind{
 	{"apps", "deployments"}: {[]resource.FactField{
 		problemField(Rollout, "While the Deployment cannot make its Pods or its rollout is past its deadline: cannotCreate and stuck (true or false), since when the Pods are refused and the cluster's words of why."),
 	}, deploymentProblems},
+	{"apps", "statefulsets"}: {[]resource.FactField{
+		problemField(ShortOfPods, "While the StatefulSet has fewer Pods than it wants: how many it wants and has."),
+	}, statefulSetPods},
+	{"apps", "daemonsets"}: {[]resource.FactField{
+		problemField(ShortOfPods, "While fewer nodes run a Pod of the DaemonSet than it wants: how many it wants and has."),
+	}, daemonSetPods},
 	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {[]resource.FactField{
 		problemField(OpenToAnybody, "While the binding gives its role to anybody: who it names for that, and the role."),
 		problemField(AdminAccount, "While the binding makes a program outside kube-system a cluster administrator: the first ServiceAccount or group of them."),
 	}, bindingExposure},
 	{"batch", "jobs"}: {[]resource.FactField{
-		problemField(Outcome, "While a Job that no CronJob made has given up: reason and since when."),
+		problemField(Outcome, "While a Job that no CronJob made has given up: reason, since when, and byHand for a run that a person started."),
 	}, jobProblems},
 	{"batch", "cronjobs"}: {[]resource.FactField{
 		problemField(LastRun, "While a run of a CronJob is over and nothing has succeeded since it was due: when the first run after its last success was due."),
