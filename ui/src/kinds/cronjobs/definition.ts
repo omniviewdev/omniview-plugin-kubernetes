@@ -64,8 +64,7 @@ const filters = resourceFilters(cronJobRecord, [
       return policy === 'Allow' || policy === 'Forbid' || policy === 'Replace' ? policy : undefined;
     },
   },
-], {
-});
+]);
 
 export const cronJobDefinition: KindDefinition<CronJobRow> = {
   identity,

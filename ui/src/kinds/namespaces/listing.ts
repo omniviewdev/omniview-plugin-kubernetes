@@ -36,8 +36,6 @@ const filters = resourceFilters(
       },
     },
   ],
-  {
-  },
 );
 
 export const namespaceListing: KindDefinition<NamespaceRow> = {

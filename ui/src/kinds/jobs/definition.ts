@@ -79,8 +79,7 @@ const filters = resourceFilters(jobRecord, [
     },
   },
   problemFilter<JobRow>(jobRule, ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status']),
-], {
-});
+]);
 
 /**
  * The span a Job ran: from its start to its completion, to the second; a Job that has not finished (still running, or Failed, which has no completion time) is read from its start to now and the page's

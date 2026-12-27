@@ -58,8 +58,6 @@ const filters = resourceFilters(
       read: ({ storageClass }) => storageClass,
     },
   ],
-  {
-  },
 );
 
 export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
