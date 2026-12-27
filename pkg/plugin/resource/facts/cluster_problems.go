@@ -65,7 +65,7 @@ var problemKinds = map[groupResource]problemKind{
 		problemField(QuotaFull, "While some resource of the quota is used up: the first of them by name. Empty where a quantity cannot be read."),
 	}, quotaProblems},
 	{"policy", "poddisruptionbudgets"}: {[]resource.FactField{
-		problemField(BudgetBlocks, "While the budget lets no Pod be moved, though every Pod it covers is healthy: the rule it sets."),
+		problemField(BudgetBlocks, "While the budget lets no Pod be moved, though every Pod it covers is healthy: the rule it sets. Or that the cluster cannot work it out."),
 	}, budgetProblems},
 	{"", "namespaces"}: {[]resource.FactField{
 		problemField(NamespaceDeleting, "While the Namespace is being deleted: since when, and the conditions that say what holds it."),
@@ -219,8 +219,10 @@ func autoscalerAtLimit(object map[string]any, facts map[string]resource.FactValu
 	if !ok || limited.status != "True" || limited.reason != "TooManyReplicas" {
 		return
 	}
-	if active, ok := conditionSaid(object, "ScalingActive"); ok && active.status == "False" {
-		return
+	for _, kind := range [...]string{"AbleToScale", "ScalingActive"} {
+		if condition, ok := conditionSaid(object, kind); ok && condition.status == "False" {
+			return
+		}
 	}
 	spec, _ := object["spec"].(map[string]any)
 	status, _ := object["status"].(map[string]any)
@@ -269,13 +271,21 @@ func readQuantity(value any) (quantity.Quantity, bool) {
 	return read, err == nil
 }
 
-// budgetProblems puts a disruption budget that lets no Pod be moved while all it covers are healthy. With Pods down it holds for them, and their checks say so.
+// budgetProblems puts a disruption budget that lets no Pod be moved while all it covers are healthy, or that the cluster cannot work out, which refuses every
+// eviction too. With Pods down it holds for them, and their checks say so.
 func budgetProblems(object, metadata map[string]any, facts map[string]resource.FactValue) {
+	if metadata["deletionTimestamp"] != nil {
+		return
+	}
+	if allows, ok := conditionSaid(object, "DisruptionAllowed"); ok && allows.status == "False" && allows.reason == "SyncFailed" {
+		putProblem(facts, BudgetBlocks, map[string]string{"rule": "the cluster cannot work it out"})
+		return
+	}
 	status, _ := object["status"].(map[string]any)
 	allowed, counted := integer(status["disruptionsAllowed"])
 	expected, _ := count(status, "expectedPods")
 	healthy, _ := count(status, "currentHealthy")
-	if metadata["deletionTimestamp"] != nil || !counted || allowed != 0 || expected == 0 || healthy != expected {
+	if !counted || allowed != 0 || expected == 0 || healthy != expected {
 		return
 	}
 	spec, _ := object["spec"].(map[string]any)

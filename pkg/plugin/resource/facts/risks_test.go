@@ -68,6 +68,11 @@ func TestWhatWillBreak(t *testing.T) {
 		{"it covers no Pod", budget(map[string]any{"minAvailable": 1}, status(0, 0, 0), false), ""},
 		{"not counted yet", budget(map[string]any{"minAvailable": 1}, nil, false), ""},
 		{"being deleted", budget(map[string]any{"minAvailable": 3}, status(0, 3, 3), true), ""},
+		// The cluster could not work the budget out: it allows nothing, so every eviction is refused, whatever it counted.
+		{"it cannot be worked out", budget(map[string]any{"minAvailable": "50%"}, map[string]any{"disruptionsAllowed": 0, "currentHealthy": 0, "expectedPods": 0,
+			"conditions": []any{map[string]any{"type": "DisruptionAllowed", "status": "False", "reason": "SyncFailed"}}}, false), "the cluster cannot work it out"},
+		{"it allows nothing for its Pods that are down", budget(map[string]any{"minAvailable": 3}, map[string]any{"disruptionsAllowed": 0, "currentHealthy": 2, "expectedPods": 3,
+			"conditions": []any{map[string]any{"type": "DisruptionAllowed", "status": "False", "reason": "InsufficientPods"}}}, false), ""},
 	} {
 		t.Run("budget "+row.name, func(t *testing.T) {
 			if got := said("policy", "poddisruptionbudgets", "PodDisruptionBudget", BudgetBlocks, "rule", row.object); got != row.want {
@@ -102,6 +107,7 @@ func TestWhatWillBreak(t *testing.T) {
 		{"it rests at its minimum", autoscaler(nil, condition("ScalingLimited", "True", "TooFewReplicas", early)), ""},
 		{"not limited", autoscaler(nil, condition("ScalingLimited", "False", "DesiredWithinRange", early)), ""},
 		{"it does not scale at all", autoscaler(nil, limited, condition("ScalingActive", "False", "FailedGetResourceMetric", early)), ""},
+		{"its target cannot be read", autoscaler(nil, limited, condition("AbleToScale", "False", "FailedGetScale", early)), ""},
 		{"since no one knows when", autoscaler(nil, condition("ScalingLimited", "True", "TooManyReplicas", "")), unknown},
 	} {
 		t.Run("autoscaler "+row.name, func(t *testing.T) {

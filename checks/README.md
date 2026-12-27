@@ -58,4 +58,5 @@ Known limits:
 
 - `cronjob.failing` can show for a healthy CronJob after its cluster was off (a sleeping laptop), while the first run after the gap goes: at a period under half an hour, with `startingDeadlineSeconds` (the late run is skipped), or where that run still goes when the next is due. A run that succeeds ends it.
 - `autoscaler.cannot-scale` says nothing while the metrics API does not answer.
+- `autoscaler.at-limit` of an autoscaler whose minimum is its maximum never scales, so it can be told as soon as it wants more, not fifteen minutes later.
 - `<kind>.controls-node` does not judge DaemonSets, a Pod that has a controller other than these kinds (a Job of no CronJob, a bare ReplicaSet, an operator's own kind) or a Windows `hostProcess` container. A read-only mount of `/etc` or `/proc` is not told, though what is in `/etc` can be read; nor is a path below `/etc/kubernetes` or `/var/lib/kubelet`.

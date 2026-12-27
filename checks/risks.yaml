@@ -23,7 +23,7 @@ checks:
   - id: kubernetes/budget.blocks-drain
     version: 1.0.0
     title: A disruption budget lets no Pod move
-    description: Every Pod of the budget is healthy and none may be disrupted, so a Node upgrade or drain will hang on it. A budget whose Pods are down now is left alone.
+    description: Every Pod of the budget is healthy and none may be disrupted, or the cluster cannot work the budget out and refuses every eviction, so a Node upgrade or drain will hang on it. A budget whose Pods are down now is left alone.
     category: reliability
     class: workloads.budget.blocks-drain
     severity: info
@@ -66,7 +66,7 @@ checks:
   - id: kubernetes/certificate.expired
     version: 1.0.0
     title: A certificate has expired
-    description: The certificate of a TLS Secret is past its end, so clients refuse it. Whether anything uses the Secret is not known.
+    description: The certificate of a TLS Secret is past its end, so clients refuse it. Whether anything uses the Secret is not known. Turning this check on makes the host read every Secret of the cluster.
     category: security
     class: certificates.expired
     severity: error
@@ -90,7 +90,7 @@ checks:
   - id: kubernetes/certificate.expires-soon
     version: 1.0.0
     title: A certificate expires soon
-    description: The certificate of a TLS Secret has under 14 days left, and under a quarter of its life, so one that is renewed every day is left alone. Whether anything uses the Secret is not known.
+    description: The certificate of a TLS Secret has under 14 days left, and under a quarter of its life, so one that is renewed every day is left alone. Whether anything uses the Secret is not known. Turning this check on makes the host read every Secret of the cluster.
     category: security
     class: certificates.expires-soon
     severity: warning
