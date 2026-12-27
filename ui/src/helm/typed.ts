@@ -73,7 +73,7 @@ export type TypedDraft = {
   readonly picked: Partial<Choice>;
   readonly pick: (change: (last: Partial<Choice>) => Partial<Choice>) => void;
   readonly strategy: Strategy | undefined;
-  /** The run that the draft was typed for, as the draft holds it. */
+  /** The run that the page plans again: the one it was opened with, else the one that the draft holds. */
   readonly run: Run | undefined;
   readonly chooseStrategy: (next: Strategy) => void;
   /** Whether anything typed is held. */
@@ -89,10 +89,12 @@ export function useTyped(noun: 'upgrade' | 'install', run?: Draft): TypedDraft {
   const [picked, setPicked] = useState<Partial<Choice>>(() => held.picked ?? {});
   const [strategy, setStrategy] = useState(() => held.strategy);
   const [opening, setOpening] = useState(run?.text ?? '');
-  const keep = (change: Typed) => { hold((last) => withTyped(last, change, picked, strategy, run)); };
+  // Held for as long as the page is drawn: a draft that is emptied, or discarded, takes the run with it, and the page still plans that chart.
+  const [base] = useState((): Run | undefined => run ?? held.run);
+  const keep = (change: Typed) => { hold((last) => withTyped(last, change, picked, strategy, base)); };
   // A choice changes the draft only where something typed goes with it.
   const choose = (next: Partial<Choice>, chosen: Strategy | undefined) => {
-    hold((last) => (Object.keys(last).length === 0 ? last : withTyped(last, {}, next, chosen, run)));
+    hold((last) => (Object.keys(last).length === 0 ? last : withTyped(last, {}, next, chosen, base)));
   };
 
   return {
@@ -113,7 +115,7 @@ export function useTyped(noun: 'upgrade' | 'install', run?: Draft): TypedDraft {
       choose(next, strategy);
     },
     strategy,
-    run: held.run,
+    run: base,
     chooseStrategy: (next: Strategy) => {
       setStrategy(next);
       choose(picked, next);

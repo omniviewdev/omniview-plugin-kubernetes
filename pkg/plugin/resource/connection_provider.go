@@ -2,11 +2,13 @@ package resource
 
 import (
 	"k8s.io/client-go/rest"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -36,6 +38,9 @@ import (
 	"github.com/omniviewdev/plugin-sdk/settings"
 )
 
+// profileLookEvery is how often a watch looks for a directory of the AWS profile files that is not there.
+const profileLookEvery = 10 * time.Second
+
 type kubeConnectionProvider struct {
 	logger *zap.SugaredLogger
 	// credentials is the credential broker's registry. It is nil while the broker is off, and a provider with none starts
@@ -45,6 +50,9 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
+	// profileLook is how often a watch looks for a directory of the AWS profile files that is not there yet. Zero is
+	// profileLookEvery.
+	profileLook time.Duration
 	// answerBy brings the end of a request forward, so that there is time to say why it has no answer. It is beforeTheCallerStops when it is nil.
 	answerBy func(context.Context) (context.Context, context.CancelFunc)
 	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
@@ -531,6 +539,20 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 	}
 
+	// watchProfiles watches the profile files whose directory is there, and says whether all of them are. One that is not
+	// (no ~/.aws before the first sign-in is set up) cannot be watched, and is no fault to warn of.
+	watchProfiles := func() bool {
+		all := true
+		for _, path := range profiles {
+			if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+				all = false
+				continue
+			}
+			addWatch(path)
+		}
+		return all
+	}
+
 	// followSetting makes the watched set the configured set: new paths are watched, paths no longer configured are not.
 	followSetting := func(paths []string) {
 		wantFiles := make(map[string]struct{}, len(paths))
@@ -556,13 +578,22 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			}
 		}
 		ws.mu.Unlock()
-		for _, path := range watched {
+		for _, path := range paths {
 			addWatch(path)
 		}
+		watchProfiles()
 	}
 
-	for _, p := range append(slices.Clone(kubeconfigs), profiles...) {
+	for _, p := range kubeconfigs {
 		addWatch(p)
+	}
+
+	// A directory of the profiles that is made later is looked for until it is there.
+	var appears <-chan time.Time
+	var look *time.Ticker
+	if !watchProfiles() {
+		look = time.NewTicker(cmp.Or(p.profileLook, profileLookEvery))
+		appears = look.C
 	}
 
 	pushRefresh := func() {
@@ -599,6 +630,9 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		defer func() {
 			cancelSubscription()
 			_ = w.Close()
+			if look != nil {
+				look.Stop()
+			}
 			close(out)
 		}()
 
@@ -619,6 +653,13 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 			case <-stale:
 				pushRefresh()
+
+			case <-appears:
+				if watchProfiles() {
+					appears = nil
+					look.Stop()
+					trigger()
+				}
 
 			case <-configChanged:
 				paths, err := session.PluginConfig.GetStringSlice("kubeconfigs")

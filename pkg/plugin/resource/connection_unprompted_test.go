@@ -134,3 +134,40 @@ func TestAChangedAWSProfileIsReadAgain(t *testing.T) {
 	require.NoError(t, os.WriteFile(profiles, []byte("[profile work]\ncredential_process = aws-vault exec work --json\n"), 0o600))
 	require.Empty(t, said())
 }
+
+// No ~/.aws when the app starts: the profiles that are made there later are read without a restart.
+func TestAWSProfilesMadeLaterAreRead(t *testing.T) {
+	dir := t.TempDir()
+	profiles := filepath.Join(dir, "aws", "config")
+	t.Setenv("AWS_CONFIG_FILE", profiles)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "aws", "credentials"))
+	kubeconfig := filepath.Join(dir, "kube", "config")
+	require.NoError(t, clientcmd.WriteToFile(clientcmdapi.Config{
+		Clusters:  map[string]*clientcmdapi.Cluster{"c": {Server: "https://127.0.0.1:1"}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"u": eksUser("work")},
+		Contexts:  map[string]*clientcmdapi.Context{"x": {Cluster: "c", AuthInfo: "u"}},
+	}, kubeconfig))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	provider := &kubeConnectionProvider{logger: zap.S(), profileLook: 20 * time.Millisecond}
+	updates, err := provider.WatchConnections(connectionTestSession(ctx, kubeconfig))
+	require.NoError(t, err)
+	said := func() string {
+		select {
+		case connections := <-updates:
+			require.Len(t, connections, 1)
+			return connections[0].UnpromptedSignIn
+		case <-ctx.Done():
+			t.Fatal("the connections were not listed again")
+			return ""
+		}
+	}
+	require.Empty(t, said())
+
+	require.NoError(t, os.MkdirAll(filepath.Dir(profiles), 0o700))
+	require.NoError(t, os.WriteFile(profiles, []byte(unpromptedProfiles), 0o600))
+	// A list may be of the directory alone, before the profile stands in it.
+	for said() == "" {
+	}
+}
