@@ -3,6 +3,7 @@ package resourcers
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 
 const (
 	restartHeldBack = "Paused: nothing restarts until the rollout is resumed"
+	startsRollout   = "Starts a rollout"
 	mayStartRollout = "May start a rollout"
 )
 
@@ -38,7 +40,7 @@ func rolloutWarnings(ctx context.Context, client kubernetes.Interface, action st
 }
 
 // resumeStarts says what a resume rolls out, from the ReplicaSets that run Pods now. Their revisions alone do not say it: a template that is put back to an earlier one while paused gets that set the newest revision, with no Pod.
-// Nothing where no Pod is to be replaced. Where the sets cannot be read, or none is found, it is not known that none will be.
+// Nothing where no Pod is wanted or none is to be replaced. Where the sets cannot be read, it is not known that none will be. A Deployment with no set of its own makes its first.
 func resumeStarts(ctx context.Context, client kubernetes.Interface, deployment *appsv1.Deployment) string {
 	selector, err := metav1.LabelSelectorAsSelector(deployment.Spec.Selector)
 	if err != nil {
@@ -59,17 +61,17 @@ func resumeStarts(ctx context.Context, client kubernetes.Interface, deployment *
 			running = append(running, set)
 		}
 	}
-	if len(owned) == 0 {
-		return mayStartRollout
-	}
 	if deployment.Spec.Replicas != nil && *deployment.Spec.Replicas == 0 {
 		return ""
+	}
+	if len(owned) == 0 {
+		return startsRollout
 	}
 	if len(running) == 0 {
 		running = []*appsv1.ReplicaSet{newestSet(owned)}
 	}
 	var replaced []*appsv1.ReplicaSet
-	verb := "Starts a rollout"
+	verb := startsRollout
 	for _, set := range running {
 		if sameTemplate(&set.Spec.Template, &deployment.Spec.Template) {
 			// Some Pods are of the template already: the rollout was paused part way through.
@@ -106,7 +108,10 @@ func sameTemplate(a, b *corev1.PodTemplateSpec) bool {
 	return equality.Semantic.DeepEqual(left, right)
 }
 
-// withImages names the images that change, container by container, as many as a warning holds. Any other change of the template is the rollout alone.
+// plainImage is an image as image references are written. The cluster takes almost any words for one, and a warning is read by a person and by agents as what Omniview says: other words are not repeated.
+var plainImage = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
+
+// withImages names the images that change, container by container, as many as a warning holds. Any other change of the template is the rollout alone, and so is a change of which one cannot be named.
 func withImages(verb string, from, to *corev1.PodTemplateSpec) string {
 	before := map[string]string{}
 	for _, containers := range [][]corev1.Container{from.Spec.InitContainers, from.Spec.Containers} {
@@ -117,10 +122,15 @@ func withImages(verb string, from, to *corev1.PodTemplateSpec) string {
 	var changed []string
 	for _, containers := range [][]corev1.Container{to.Spec.InitContainers, to.Spec.Containers} {
 		for _, container := range containers {
-			if image, had := before[container.Name]; had && image != container.Image {
-				was, is := shortImages(image, container.Image)
-				changed = append(changed, fmt.Sprintf("image %s %s → %s", container.Name, was, is))
+			image, had := before[container.Name]
+			if !had || image == container.Image {
+				continue
 			}
+			if !plainImage.MatchString(image) || !plainImage.MatchString(container.Image) {
+				return verb
+			}
+			was, is := shortImages(image, container.Image)
+			changed = append(changed, fmt.Sprintf("image %s %s → %s", container.Name, was, is))
 		}
 	}
 	said := verb
@@ -131,6 +141,9 @@ func withImages(verb string, from, to *corev1.PodTemplateSpec) string {
 		}
 		// Room is kept for the count of those left out.
 		if len(next) > sdkaction.MaxPreviewTextBytes-len(" and 999 more") {
+			if i == 0 {
+				return verb
+			}
 			return fmt.Sprintf("%s and %d more", said, len(changed)-i)
 		}
 		said = next
@@ -138,25 +151,47 @@ func withImages(verb string, from, to *corev1.PodTemplateSpec) string {
 	return said
 }
 
-// shortImages are the two images by their versions alone where only the version differs, and whole otherwise.
+// imageParts are the repository of an image, its tag and its digest cut short; either of the last two may be empty.
+func imageParts(image string) (name, tag, digest string) {
+	name, digest, _ = strings.Cut(image, "@")
+	if algorithm, hex, ok := strings.Cut(digest, ":"); ok && len(hex) > 12 {
+		digest = algorithm + ":" + hex[:12]
+	}
+	// A colon before the last slash is a registry's port.
+	if at := strings.LastIndexByte(name, ':'); at > strings.LastIndexByte(name, '/') {
+		name, tag = name[:at], name[at+1:]
+	}
+	return name, tag, digest
+}
+
+// shortImages are the two images by their versions alone where only the version differs, and by name and version otherwise. Two tags that differ say it without their digests.
 func shortImages(from, to string) (string, string) {
-	parts := func(image string) (name, version string) {
-		if name, digest, found := strings.Cut(image, "@"); found {
-			if algorithm, hex, ok := strings.Cut(digest, ":"); ok && len(hex) > 12 {
-				digest = algorithm + ":" + hex[:12]
-			}
-			return name, digest
-		}
-		// A colon before the last slash is a registry's port.
-		if at := strings.LastIndexByte(image, ':'); at > strings.LastIndexByte(image, '/') {
-			return image[:at], image[at+1:]
-		}
-		return image, "latest"
+	fromName, fromTag, fromDigest := imageParts(from)
+	toName, toTag, toDigest := imageParts(to)
+	if fromTag != "" && toTag != "" && fromTag != toTag {
+		fromDigest, toDigest = "", ""
 	}
-	fromName, fromVersion := parts(from)
-	toName, toVersion := parts(to)
+	version := func(tag, digest string) string {
+		switch {
+		case tag != "" && digest != "":
+			return tag + "@" + digest
+		case tag != "" || digest != "":
+			return tag + digest
+		}
+		return "latest"
+	}
+	was, is := version(fromTag, fromDigest), version(toTag, toDigest)
 	if fromName == toName {
-		return fromVersion, toVersion
+		return was, is
 	}
-	return from, to
+	named := func(name, tag, digest string) string {
+		if tag != "" {
+			name += ":" + tag
+		}
+		if digest != "" {
+			name += "@" + digest
+		}
+		return name
+	}
+	return named(fromName, fromTag, fromDigest), named(toName, toTag, toDigest)
 }
