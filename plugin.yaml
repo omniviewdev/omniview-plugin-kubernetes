@@ -34,6 +34,7 @@ checks:
     packs:
         - checks/workloads.yaml
         - checks/cluster.yaml
+        - checks/security.yaml
 telemetry:
     ui:
         spans:

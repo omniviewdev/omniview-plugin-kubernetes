@@ -122,6 +122,12 @@ func timeSources() []timeSource {
 		{"service.no-address", "", "services", "Service", lasting, func(began time.Duration) map[string]any {
 			return object(map[string]any{"managedFields": written(began, "spec", "type")}, map[string]any{"type": "LoadBalancer"}, map[string]any{})
 		}},
+		{"access.anybody", "rbac.authorization.k8s.io", "clusterrolebindings", "ClusterRoleBinding", state, nil},
+		{"access.account-is-admin", "rbac.authorization.k8s.io", "clusterrolebindings", "ClusterRoleBinding", state, nil},
+		{"deployment.controls-node", "apps", "deployments", "Deployment", state, nil},
+		{"statefulset.controls-node", "apps", "statefulsets", "StatefulSet", state, nil},
+		{"cronjob.controls-node", "batch", "cronjobs", "CronJob", state, nil},
+		{"pod.controls-node", "", "pods", "Pod", state, nil},
 	}
 }
 
@@ -130,7 +136,7 @@ func timeSources() []timeSource {
 func TestEveryCheckCountsFromWhenTheFaultBegan(t *testing.T) {
 	packs := map[string]check.Pack{}
 	var every []string
-	for _, pack := range []check.Pack{workloadPack(t), clusterPack(t)} {
+	for _, pack := range packsOfManifest(t) {
 		for _, c := range pack.Checks {
 			packs[c.ID] = pack
 			every = append(every, strings.TrimPrefix(c.ID, pluginid.ID+"/"))
