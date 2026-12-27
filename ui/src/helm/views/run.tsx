@@ -97,7 +97,8 @@ function stopFace({ stop }: LiveRun, sent: Sent | undefined, away: boolean): Fac
   switch (sent?.outcome.status) {
     case undefined: return undefined;
     case 'unsent': return { role: 'attention', label: `Not stopped: ${unsentWhy(sent.outcome.reason)}` };
-    case 'denied': return { role: 'info', label: 'Stop not approved' };
+    // Without the login the runtime says this too, and nobody was asked.
+    case 'denied': return away ? IN_ACTIVITY : { role: 'info', label: 'Stop not approved' };
     case 'ok': return { role: 'progress', label: 'Stop sent', motion: 'still' };
     case 'stop': return standFace(sent.outcome.stands);
     case 'cancelled': return UNCONFIRMED;
@@ -121,7 +122,7 @@ function Applied({ run }: { readonly run: LiveRun }) {
 function StopRun({ run, sent, now, away = false, act, connection, release }: { readonly run: LiveRun; readonly act: RunAct; /** Nobody follows the run now. */ readonly away?: boolean } & Pick<RunFacts, 'sent' | 'now'> & Pick<ChangeFacts, 'connection' | 'release'>) {
   const [asking, ask] = useState(false), leaves = leftByStop(run);
   const end = useBegun(asking ? run.id : undefined, () => { ask(false); act.stop(); });
-  const { stop, operation } = run, busy = sent?.state === 'asked' && sent.byHost === true, rest = restOf(sent, now), asked = stopFace(run, sent, away), came = sent?.state === 'over' ? sent.outcome : undefined;
+  const { stop, operation } = run, busy = sent?.state === 'asked' && sent.byHost === true, rest = away ? 0 : restOf(sent, now), asked = stopFace(run, sent, away), came = sent?.state === 'over' ? sent.outcome : undefined;
   // One that is only asked for can be asked for again: the plugin can have refused it since, and the host asks the person nothing while it has not.
   const done = came?.status === 'ok' || (came?.status === 'stop' && came.stands === 'reached');
   const own = () => { if (leaves) ask(true); else act.stop(); };
