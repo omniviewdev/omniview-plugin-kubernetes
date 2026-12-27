@@ -1,3 +1,4 @@
+import { useFindings } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
 
 import { attentionOf } from '../../attention/model';
@@ -22,6 +23,8 @@ export function useNamespaceSections({ pluginID, record, shown, findings, onRefr
   const name = shown?.record.reference.address.id;
   const current = record !== undefined;
   const attention = useAttentionRead(findings, shown?.route.connection, name === undefined ? [] : [name]);
+  // The Namespace itself is in no namespace: what was found on it (one that does not go away) is read of the object.
+  const own = useFindings(findings, shown === undefined ? undefined : { pluginID, route: shown.route, reference: shown.record.reference });
   // The Namespace whose rows of Needs attention the person asked to see all of.
   const [allOf, setAllOf] = useState<string>();
   return useMemo(() => {
@@ -29,7 +32,7 @@ export function useNamespaceSections({ pluginID, record, shown, findings, onRefr
       return NONE;
     }
 
-    const needs = attentionSection(attentionOf(attention), { all: allOf === name, toggle: () => { setAllOf((held) => (held === name ? undefined : name)); } }, ATTENTION);
+    const needs = attentionSection(attentionOf(attention, { own: { name, findings: own } }), { all: allOf === name, toggle: () => { setAllOf((held) => (held === name ? undefined : name)); } }, ATTENTION);
     return { sections: [needs, ...(current ? namespaceSections({ read, retry }) : [])], readAt: namespaceReadAt(read) };
-  }, [name, current, attention, allOf, read, retry]);
+  }, [name, current, attention, own, allOf, read, retry]);
 }

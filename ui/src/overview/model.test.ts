@@ -96,11 +96,11 @@ describe('the header: the state of the connection, and who it is', () => {
 });
 
 describe('Needs attention: what the checks found, and no judgement of the page\'s own', () => {
-  it('lists what the checks found, and nothing for objects the page\'s own lists say are failing', () => {
+  it('lists what the checks found and judges no object itself; with nothing found, what its own lists count as failing is named', () => {
     const pods = observation(podDefinition, { failing: [failingOf('CrashLoopBackOff', 'error')] });
     const claims = observation(persistentVolumeClaimDefinition, { failing: [failingOf('Lost', 'error')] });
 
-    expect(titles({ pods, claims })).toEqual(['Nothing needs attention']);
+    expect(titles({ pods, claims })).toEqual(['Failing: Pods, PersistentVolumeClaims']);
     expect(titles({ pods, findings: found('api-1') })).toEqual(['A container keeps stopping']);
   });
 });
@@ -144,7 +144,7 @@ describe('Needs attention: a kind that cannot be listed', () => {
   it('says nothing of a kind that is not served, whatever it holds', () => {
     const pods = observation(podDefinition, { served: false, loaded: 0, complete: false, problem: problem('x') });
 
-    expect(titles({ pods })).toEqual(['Nothing needs attention']);
+    expect(titles({ pods })).toEqual(['No findings']);
   });
 
   it('offers Retry when a read that failed can be asked again, and asks every one of them', () => {
@@ -205,7 +205,7 @@ describe('Needs attention: the API groups that did not answer', () => {
 
   it('is not a row when no group is unavailable, when the fact cannot be read, when it is on its way, or when its value is not one the backend writes', () => {
     for (const fact of [{ state: 'absent' }, { state: 'unreadable', code: undefined }, { state: 'loading' }, current({ count: 0 } as never), current('three' as never)] as Fact[]) {
-      expect(titles({ facts: groups(fact) }), JSON.stringify(fact)).toEqual(['Nothing needs attention']);
+      expect(titles({ facts: groups(fact) }), JSON.stringify(fact)).toEqual(['No findings']);
     }
   });
 });

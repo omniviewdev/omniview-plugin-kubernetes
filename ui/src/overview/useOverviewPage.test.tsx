@@ -1125,7 +1125,7 @@ describe('Needs attention is what the checks found', () => {
   it('lists no claim of its own: one that waits for its first Pod is not on the page', () => {
     const { result } = open(host(() => checked()).host, { [persistentVolumeClaimDefinition.type]: TROUBLE[persistentVolumeClaimDefinition.type]! });
 
-    expect(lines(result.current)).toEqual([['Nothing needs attention', 'Everything checked']]);
+    expect(lines(result.current)).toEqual([['No findings', '']]);
   });
 
   it('lists three Pods of one Deployment as one row that says 3, linked to one of them', () => {
@@ -1149,6 +1149,14 @@ describe('Needs attention is what the checks found', () => {
 
     expect(findings.asked).toEqual([{ connection: 'kind-a', scope: { dimension: 'namespace', values: ['shop'] } }, { connection: 'kind-a' }]);
     expect(lines(page.result.current)).toEqual([['A Node is not ready', 'node-2'], ['A container keeps stopping', 'api · shop'], ['Nodes partly checked', 'Some objects could not be decided']]);
+  });
+
+  // No check looks at a StatefulSet that got no Pod: the page's own table counts it, so the card does not say that nothing is wrong.
+  it('never says there are no findings and leaves it there while the table beside it counts something failing', () => {
+    const stuck = { metadata: { name: 'db', namespace: 'shop' }, spec: { replicas: 1 }, status: {} };
+    const { result } = open(host(() => checked()).host, { [statefulSetDefinition.type]: records(statefulSetDefinition.type, [stuck]) });
+
+    expect(lines(result.current)).toEqual([['Failing: StatefulSets', 'No findings']]);
   });
 
   it('says that checks are turned off', () => {

@@ -129,7 +129,7 @@ function groupsFactRow(fact: Fact): AttentionRow | undefined {
   return { id: 'api-groups', mark: 'attention', title: `${grouped(groups.count)} API ${groups.count === 1 ? 'group is' : 'groups are'} unavailable`, detail };
 }
 
-/** What needs attention: what the checks found, and what the page itself could not read, which the findings cannot say in its words. */
+/** What needs attention: what the checks found, what the page itself could not read, which the findings cannot say in its words, and what the table beside counts as failing where no finding speaks. */
 function needsAttention(read: AttentionRead, ranked: readonly Observation[], groups: Fact): Attention {
   const served = ranked.filter((observation) => observation.served);
   const unreadable = served.flatMap(({ kind, problem }): readonly Unread[] =>
@@ -147,7 +147,8 @@ function needsAttention(read: AttentionRead, ranked: readonly Observation[], gro
     also.push(unavailable);
   }
 
-  return attentionOf(read, { namespaces: true, unreadable, also, retry: retryOf(served) });
+  const failing = served.flatMap(({ kind, failing }) => (failing.length === 0 ? [] : [{ noun: kind.nouns.other, to: narrowed(kind.page, 'problem', [...new Set(failing.map((item) => item.word))]) }]));
+  return attentionOf(read, { namespaces: true, unreadable, also, failing, retry: retryOf(served) });
 }
 
 /** Asks again every read of `observations` that failed and can be asked again; nothing when none can. */

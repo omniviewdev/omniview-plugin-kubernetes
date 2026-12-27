@@ -19,7 +19,8 @@ const LEADS: Readonly<Record<Mark, StatusCell>> = {
   unchecked: { kind: 'status', label: 'Unknown', role: 'stopped' },
   checking: { kind: 'status', label: 'Checking', role: 'progress' },
   muted: { kind: 'status', label: 'Muted', role: 'stopped' },
-  healthy: { kind: 'status', label: 'Healthy', role: 'healthy' },
+  // What the checks say, not that all is well: no green mark of health.
+  clear: { kind: 'status', label: 'Checked', role: 'info' },
 };
 
 /** A fact that is not current says so: the age of its last read is the row's trailing value, kept current by the host's one age clock, and the instant is in the row's tip. */

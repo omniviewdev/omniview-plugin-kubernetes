@@ -86,9 +86,22 @@ describe('the count, and nothing wrong', () => {
     expect(attentionOf(of({ findings: unchecked(undefined, [{ type: 'k8s:/secrets', why: 'denied' }], found) })).count).toBe(1);
   });
 
-  it('never says nothing needs attention over a muted finding', () => {
+  it('never says there are no findings over a muted one, also one that is in no namespace while namespaces are chosen', () => {
     expect(lines(attentionOf(of({ findings: checked({ muted: 2 }) })))).toEqual([['2 muted findings', 'Snoozed or suppressed']]);
-    expect(lines(attentionOf(of({ findings: checked() })))).toEqual([['Nothing needs attention', 'Everything checked']]);
+    expect(lines(attentionOf(of({ cluster: checked({ muted: 1 }) })))).toEqual([['Muted findings in this cluster', 'Snoozed or suppressed']]);
+    expect(lines(attentionOf(of({ findings: checked() })))).toEqual([['No findings', '']]);
+  });
+
+  // The host draws 200 rows of a list and cuts what is past them: what says how many are missing has to be among the 200.
+  it('keeps to the rows the host draws, with the number of findings that are not listed among them', () => {
+    const many = Array.from({ length: 200 }, (_, at) => finding(`p${String(at)}`));
+    const read = attentionOf(of({ findings: unchecked(undefined, [{ type: 'k8s:/secrets', why: 'denied' }], { findings: many, total: 312 }) }));
+    const rows = [...read.found, ...read.said];
+
+    expect(rows).toHaveLength(200);
+    expect(read.found.at(-1)?.title).toBe('114 more findings');
+    expect(read.said.map((row) => row.title)).toEqual(['Secrets not checked']);
+    expect(read.count).toBeUndefined();
   });
 
   it('says it is looking while either read is on its way, and not that nothing is wrong', () => {

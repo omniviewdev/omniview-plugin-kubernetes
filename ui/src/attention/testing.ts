@@ -1,4 +1,4 @@
-import type { ConnectionFindingsOfV1, ConnectionFindingsV1, ConnectionFindingV1, FindingsHostV1, NotCheckedV1 } from '@omniviewdev/runtime/ui/v2';
+import type { ConnectionFindingsOfV1, ConnectionFindingsV1, ConnectionFindingV1, FindingsHostV1, FindingsV1, NotCheckedV1 } from '@omniviewdev/runtime/ui/v2';
 
 // The host's findings of a connection as the tests of the two pages give them: what it was asked, and the answer the test chooses, which it may change under a page that is up.
 
@@ -23,7 +23,13 @@ export const checked = (over: Ready = {}): ConnectionFindingsV1 => ({ state: 're
 
 export const unchecked = (why: string | undefined, notChecked: readonly NotCheckedV1[] = [], over: Ready = {}): ConnectionFindingsV1 => ({ state: 'ready', checked: false, why, notChecked, ...counts(over) });
 
-export function findingsHost(initial: (of: ConnectionFindingsOfV1) => ConnectionFindingsV1 = () => checked()) {
+/** The findings of one object, as `useFindings` reads them: none, all judged, unless the test says otherwise. */
+export const ofObject = (findings: readonly [sentence: string, severity?: 'info' | 'warning' | 'error'][] = []): FindingsV1 => ({
+  state: 'ready', checked: true, couldNotJudge: 0,
+  findings: findings.map(([sentence, severity = 'warning'], at) => ({ id: `own-${String(at)}`, check: 'kubernetes/namespace.stuck', severity, sentence, stale: false, firstSeen: '', lastSeen: '' })),
+});
+
+export function findingsHost(initial: (of: ConnectionFindingsOfV1) => ConnectionFindingsV1 = () => checked(), object: FindingsV1 = ofObject()) {
   let answer = initial;
   const listeners = new Set<() => void>();
   const asked: ConnectionFindingsOfV1[] = [];
@@ -31,7 +37,7 @@ export function findingsHost(initial: (of: ConnectionFindingsOfV1) => Connection
   const held = new Map<string, ConnectionFindingsV1>();
   const host: FindingsHostV1 = {
     subscribe: () => () => undefined,
-    getSnapshot: () => undefined,
+    getSnapshot: () => object,
     connection: {
       subscribe: (of, listener) => {
         asked.push(of);

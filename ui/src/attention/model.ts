@@ -1,16 +1,17 @@
 import type { LinkTarget } from '@omniviewdev/kit';
-import type { ConnectionFindingsV1, ConnectionFindingV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
+import type { ConnectionFindingsV1, ConnectionFindingV1, FindingsV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
 
 import { CLUSTER_WIDE, countedNoun, nounOf, typeWords, wholeWords } from './words';
 
 // What needs attention, on the cluster Overview and on a Namespace's page: what the plugin's checks found, as the host answers it (`ctx.findings.connection`). No page judges an object of its own here. A pure function of the answer
-// and of what the page itself could not read, so every state is a value to look at. An empty list says that nothing needs attention only where the host says that all was checked.
+// and of what the page itself could not read, so every state is a value to look at. An empty list says `No findings`, and only where the host says that all was checked and the page
+// itself counts nothing failing: it is what the checks say, never that all is well.
 
 /** What a row says of itself: a text, and for a fact that is not current, when it was last read (the view keeps that current). */
 export type Words = { readonly text: string; readonly stale?: { readonly at: number | undefined } };
 
 /** The glyph of a row: how bad what was found is, or what kind of thing the row says beside it. */
-export type Mark = 'error' | 'attention' | 'unchecked' | 'checking' | 'muted' | 'healthy';
+export type Mark = 'error' | 'attention' | 'unchecked' | 'checking' | 'muted' | 'clear';
 
 export type AttentionRow = {
   readonly id: string;
@@ -40,6 +41,9 @@ export type AttentionRead = {
   readonly cluster?: ConnectionFindingsV1 | undefined;
 };
 
+/** A kind of which the page itself counts failing objects (the Overview's Workloads table), with the list of them. */
+export type Failing = { readonly noun: string; readonly to: LinkTarget };
+
 /** A kind the page could not read: its own row, which says more than the checks' word for the type. */
 export type Unread = { readonly type: string; readonly denied: boolean; readonly row: AttentionRow };
 
@@ -49,6 +53,10 @@ export type AttentionOptions = {
   readonly unreadable?: readonly Unread[];
   /** What else the page says beside the findings. */
   readonly also?: readonly AttentionRow[];
+  /** What the page counts as failing beside this card: named where the card would say that there is nothing. */
+  readonly failing?: readonly Failing[];
+  /** The object the page is of, and what was found on it: it is in no namespace, so no read of the namespaces holds it. Its findings come first. */
+  readonly own?: { readonly name: string; readonly findings: FindingsV1 } | undefined;
   readonly retry?: (() => void) | undefined;
 };
 
@@ -73,6 +81,29 @@ function foundRow({ id, severity, title, sentence, name, target, members, stale 
     to: target === undefined ? undefined : linkTo(target),
   };
 }
+
+/** The findings of the page's own object. A note (`info`) is no problem. */
+function ownRows({ name, findings }: NonNullable<AttentionOptions['own']>): readonly AttentionRow[] {
+  const listed = findings.state === 'ready' ? findings.findings : [];
+  return listed.flatMap(({ id, severity, sentence, stale }): readonly AttentionRow[] =>
+    severity === 'info' ? [] : [{ id: `own:${id}`, mark: severity === 'warning' ? 'attention' : 'error', title: sentence, detail: { text: stale ? `${name} \u00b7 not confirmed` : name } }]);
+}
+
+/** Why the page's own object was not judged, in the word of a type that was not checked; nothing where all of it was, or where no check of it is on, which is no gap. */
+function ownGap({ findings }: NonNullable<AttentionOptions['own']>): string | undefined {
+  if (findings.state !== 'ready') {
+    return undefined;
+  }
+
+  if (findings.checked) {
+    return findings.couldNotJudge > 0 ? 'undecided' : undefined;
+  }
+
+  return findings.why === 'no-check' || findings.why === 'turned-off' ? undefined : findings.why;
+}
+
+/** The host draws this many rows of a list section and cuts what is past them (its `SECTION_LIMITS.listRows`). */
+const LIST_ROWS = 200;
 
 const membersOf = (findings: readonly ConnectionFindingV1[]): number => findings.reduce((total, finding) => total + finding.members, 0);
 
@@ -102,43 +133,64 @@ function gapRows(answer: ConnectionFindingsV1, unreadable: ReadonlySet<string>, 
 /** Whether an answer counts all there is: everything was checked, or what was not is what the person may not read, which holds nothing to count. */
 const counted = (answer: ConnectionFindingsV1): boolean => answer.state === 'ready' && (answer.checked || (answer.why === undefined && answer.notChecked.every(({ why }) => why === 'denied')));
 
-export function attentionOf({ supported, findings, cluster }: AttentionRead, { namespaces = false, unreadable = [], also = [], retry }: AttentionOptions = {}): Attention {
+export function attentionOf({ supported, findings, cluster }: AttentionRead, { namespaces = false, unreadable = [], also = [], failing = [], own, retry }: AttentionOptions = {}): Attention {
   const reads = cluster === undefined ? [findings] : [findings, cluster];
+  const answers: readonly { readonly state: string }[] = own === undefined ? reads : [...reads, own.findings];
   const listed = findings.state === 'ready' ? findings.findings : [];
   const wide = cluster?.state === 'ready' ? cluster.findings.filter(inNoNamespace) : [];
-  const rows = [...listed, ...wide].map((finding) => foundRow(finding, namespaces));
   // Errors first; the sort is stable, so the host's order holds beside it.
-  const found = wide.length === 0 ? rows : rows.sort((a, b) => Number(b.mark === 'error') - Number(a.mark === 'error'));
-  const more = findings.state === 'ready' ? findings.total - membersOf(listed) : 0;
+  const all = wide.length === 0 ? listed : [...listed, ...wide].sort((a, b) => Number(a.severity === 'warning') - Number(b.severity === 'warning'));
+  const first = own === undefined ? [] : ownRows(own);
   const said: AttentionRow[] = [];
-  if (reads.some((answer) => answer.state === 'unavailable')) {
+  if (answers.some((answer) => answer.state === 'unavailable')) {
     said.push({ id: 'unavailable', mark: 'unchecked', title: 'Not checked', detail: { text: supported ? 'The findings could not be read' : 'This Omniview does not show findings' } });
   }
 
-  const own = new Set(unreadable.map(({ type }) => type));
-  said.push(...gapRows(findings, own, undefined));
+  const gone = new Set(unreadable.map(({ type }) => type));
+  said.push(...gapRows(findings, gone, undefined));
   if (cluster !== undefined) {
     // The types of the second read that are in no namespace, which the first one does not speak of.
-    said.push(...gapRows(cluster, own, (type) => CLUSTER_WIDE.has(type)));
+    said.push(...gapRows(cluster, gone, (type) => CLUSTER_WIDE.has(type)));
     if (cluster.state === 'ready' && cluster.total > membersOf(cluster.findings)) {
       said.push({ id: 'cluster-more', mark: 'unchecked', title: 'Partly listed', detail: { text: 'Cluster-wide findings are not all listed' } });
     }
   }
 
-  if (reads.some((answer) => answer.state === 'loading')) {
+  // Why the whole connection was not checked is why its object was not: it is said once.
+  const gap = own === undefined || (findings.state === 'ready' && !findings.checked && findings.why !== undefined) ? undefined : ownGap(own);
+  if (gap !== undefined) {
+    const { mark, said: word, detail } = typeWords(gap);
+    said.push({ id: 'own-gap', mark, title: `${nounOf('k8s:/namespaces')} ${word}`, detail: { text: detail } });
+  }
+
+  if (answers.some((answer) => answer.state === 'loading')) {
     said.push({ id: 'loading', mark: 'checking', title: 'Looking for problems' });
   }
 
-  if (found.length === 0 && findings.state === 'ready' && findings.muted > 0) {
+  const none = first.length === 0 && all.length === 0;
+  if (none && findings.state === 'ready' && findings.muted > 0) {
     said.push({ id: 'muted', mark: 'muted', title: `${grouped(findings.muted)} muted ${findings.muted === 1 ? 'finding' : 'findings'}`, detail: { text: 'Snoozed or suppressed' } });
+  } else if (none && cluster?.state === 'ready' && cluster.muted > 0) {
+    // Which of them are in no namespace is not told, so no number is said.
+    said.push({ id: 'muted', mark: 'muted', title: 'Muted findings in this cluster', detail: { text: 'Snoozed or suppressed' } });
   }
 
   said.push(...unreadable.map(({ row }) => row), ...also);
-  if (found.length === 0 && said.length === 0) {
-    said.push({ id: 'clear', mark: 'healthy', title: 'Nothing needs attention', detail: { text: 'Everything checked' } });
+  // Where there is nothing to say, the card says so, unless the page itself counts something failing: then it says that.
+  if (none && said.length === 0) {
+    said.push(failing.length === 0
+      ? { id: 'clear', mark: 'clear', title: 'No findings' }
+      : { id: 'failing', mark: 'attention', title: `Failing: ${firstNames(failing.map(({ noun }) => noun))}`, detail: { text: 'No findings' }, to: failing.length === 1 ? failing[0].to : undefined });
   }
 
-  const whole = more <= 0 && reads.every(counted) && unreadable.every(({ denied }) => denied) && !said.some(({ id }) => id === 'cluster-more');
+  // What is not listed is said in a row that is among those the host draws.
+  const room = LIST_ROWS - first.length - said.length;
+  const total = (findings.state === 'ready' ? findings.total : 0) + membersOf(wide);
+  const shown = all.length > room || total > membersOf(all) ? all.slice(0, room - 1) : all;
+  const found = [...first, ...shown.map((finding) => foundRow(finding, namespaces))];
+  const more = total - membersOf(shown);
+  const judged = own === undefined || (own.findings.state === 'ready' && ownGap(own) === undefined);
+  const whole = more <= 0 && judged && reads.every(counted) && unreadable.every(({ denied }) => denied) && !said.some(({ id }) => id === 'cluster-more');
   const count = whole && found.length > 0 ? found.length : undefined;
   if (more > 0) {
     found.push({ id: 'more', mark: 'attention', title: `${grouped(more)} more ${more === 1 ? 'finding' : 'findings'}` });

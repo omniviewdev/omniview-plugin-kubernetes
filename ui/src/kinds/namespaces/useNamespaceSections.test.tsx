@@ -2,7 +2,7 @@ import type { DetailListSection } from '@omniviewdev/runtime/ui/pages/v1';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { checked, finding, findingsHost, unchecked } from '../../attention/testing';
+import { checked, finding, findingsHost, ofObject, unchecked } from '../../attention/testing';
 import { valueText } from '../detail/testing';
 import { hostRecord } from '../testing';
 
@@ -32,6 +32,21 @@ describe('Needs attention on a Namespace page', () => {
     expect(host.asked).toEqual([{ connection: SHOP.route.connection, scope: { dimension: 'namespace', values: [NAME] } }]);
     expect(lines(attention(result.current.sections))).toEqual([['A container keeps stopping', 'api \u00b7 3 Pods']]);
     expect(attention(result.current.sections)?.count).toBe(1);
+  });
+
+  // The Namespace itself is in no namespace, so the read of what is in it leaves it out.
+  it('lists first what was found on the Namespace itself, and leaves its notes out', () => {
+    const own = ofObject([['It is still being deleted: content remains.'], ['Only a note.', 'info']]);
+    const { result } = mount(findingsHost(() => checked({ findings: [finding('api')] }), own).host);
+
+    expect(lines(attention(result.current.sections))).toEqual([['It is still being deleted: content remains.', NAME], ['A container keeps stopping', 'api']]);
+    expect(attention(result.current.sections)?.count).toBe(2);
+  });
+
+  it('never says there are no findings of a Namespace that itself was not judged', () => {
+    const { result } = mount(findingsHost(() => checked(), { state: 'ready', checked: false, why: 'not-yet', findings: [] }).host);
+
+    expect(lines(attention(result.current.sections))).toEqual([['Namespaces still being checked', 'Results are not in yet']]);
   });
 
   it('says that checks are off, and never that nothing is wrong', () => {
