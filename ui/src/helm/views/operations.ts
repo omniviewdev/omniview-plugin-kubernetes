@@ -1,7 +1,7 @@
 import type { ChartLook } from '../look';
 import type { PageHeaderState, StatusRole } from '@omniviewdev/kit';
 
-import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseName, type Revision, type Shown } from './facts';
+import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseFacts, type ReleaseName, type Revision, type Shown } from './facts';
 import { titleOf } from './objects';
 import { clock, face, isPending, plural, rev, type Face, type HelmStatus } from './words';
 
@@ -242,6 +242,8 @@ export type Outcome = {
   readonly uninstalled?: Undone | undefined; readonly uninstallReason?: string | undefined;
   /** The names of what an install made, or of what an uninstall was to delete, and what is still there. */
   readonly left: readonly string[];
+  /** What nobody could look for at the end, so it may be left. */
+  readonly unread: readonly string[];
 };
 export type Undone = 'no' | 'succeeded' | 'failed' | 'stopped' | 'refused' | 'unknown';
 /** A Pod as a run saw it last. */
@@ -545,6 +547,17 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
     ...now.checks.filter(check => !check.live && (other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept)))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
   ].filter(text => typeof text === 'string');
   return said.length ? said : ['a hidden value'];
+}
+
+// ---- What a run says of its release ----
+
+/** An operation without a result, with what its run says of it: it goes on, it is over, or no run is known. The record alone would say that it runs. */
+export function heardOf<T extends Pick<ReleaseFacts, 'head' | 'pending'>>(facts: T, run: Run | undefined): T {
+  const { pending, head } = facts;
+  if (!pending || !run) return facts;
+  if (run.source === 'storage') return run.state === 'unknown' ? { ...facts, pending: { ...pending, alone: true } } : facts;
+  if (!isOver(run)) return { ...facts, pending: { ...pending, stuck: false, run: { label: 'Omniview', seen: true } } };
+  return run.recoverable && (run.rollback ?? run).result === head.number ? { ...facts, pending: { ...pending, stuck: true } } : facts;
 }
 
 // ---- The steps of a run ----

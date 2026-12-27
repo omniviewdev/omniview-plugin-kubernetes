@@ -21,7 +21,9 @@ export function recoveryAt({ pending, health }: Partial<Pick<ReleaseFacts, 'pend
   return left > 0 && (cut || left <= QUIET_MS - 60_000) ? `Recovery from ${clock(pending.quietAt)}` : undefined;
 }
 /** Helm's status of the newest revision. */
-export const headFace = ({ head, pending }: Pick<ReleaseFacts, 'head' | 'pending'>) => pending ? standingFace(head.status, pending.stuck) : helmFace(head.status);
+export const headFace = ({ head, pending }: Pick<ReleaseFacts, 'head' | 'pending'>) => !pending || (pending.alone && !pending.stuck) ? helmFace(head.status) : standingFace(head.status, pending.stuck);
+/** Why nothing else can start now: `Upgrade running`. */
+export const busyWord = (facts: Pick<ReleaseFacts, 'head' | 'pending'>) => !isRunning(facts) ? undefined : facts.pending?.alone ? 'No result yet' : runningWord(facts.head.status);
 
 /** An operation that stopped without a result and an object that cannot be read both stop a rollback and an upgrade alike. `text` fits in one line. */
 export function blockedBy({ pending, head, members }: ReleaseFacts) {
@@ -31,6 +33,9 @@ export function blockedBy({ pending, head, members }: ReleaseFacts) {
   if (pending) return pending.stuck ? { needs: undefined, text: `Blocked: ${rev(head.number)} has no result` } : undefined;
   return needs ? { needs, text: `Blocked: needs ${needs}` } : undefined;
 }
+
+/** The hooks of a revision. Helm writes that one runs when it begins, so without the client that began it nobody knows whether it still does. */
+export const hooksOf = ({ pending, head }: Pick<ReleaseFacts, 'pending' | 'head'>, revision: Revision) => (revision.hooks ?? []).map(hook => revision.number === head.number && hook.status === 'Running' && (pending?.alone || pending?.stuck) ? { ...hook, status: 'Unknown' as const } : hook);
 
 export const isUnfinished = ({ pending }: ReleaseFacts) => pending?.stuck === true;
 

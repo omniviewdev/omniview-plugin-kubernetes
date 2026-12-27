@@ -63,9 +63,9 @@ const PodList = ({ label, set, act }: { readonly label: string; readonly set: Se
 
 /** The operation or the rollout as it stands: its hooks, each workload with its old and its new Pods, and how long it has been going on. */
 export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { members, head, now, connection } = facts, running = isRunning(facts), since = running ? sinceOf(facts) : undefined, work = workOf(head.status);
+  const { members, head, now, connection, pending } = facts, running = isRunning(facts), since = running ? sinceOf(facts) : undefined, work = workOf(head.status);
   const moving = useMemo(() => movingIn(members), [members]), replacing = moving.filter(isReplacing);
-  const title = running && work ? [work.doing, work.to, rev(head.number)].filter(Boolean).join(' ') : replacing.length ? `Rolling out ${rev(head.number)}` : 'Pods starting';
+  const alone = pending?.alone === true, title = running && alone ? `${head.status} ${rev(head.number)}` : running && work ? [work.doing, work.to, rev(head.number)].filter(Boolean).join(' ') : replacing.length ? `Rolling out ${rev(head.number)}` : 'Pods starting';
   // Only what ran in this operation. A record keeps the end of a hook from the last time.
   const hooks = members.filter((item): item is HookMember => item.relation === 'hook' && item.hook.from !== undefined && (item.hook.status === 'Running' || (since !== undefined && Date.parse(item.hook.from) >= Date.parse(since))));
   const columns = useMemo((): readonly DataTableColumn<Moving>[] => [
@@ -80,6 +80,8 @@ export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonl
   return <SectionCard title={title} meta={since && age(since, now)} actions={running && <OpenRun act={act} />}>
     {!hooks.length && !moving.length && <ListRows label={title} rows={[{ id: 'none', title: <Text tone="muted">Nothing to show yet</Text> }]} />}
     {hooks.length > 0 && <ListRows label="Hooks of this operation" rows={hooks.map(({ id, ref, hook: { status, events, from, to } }) => {
+      // Helm writes that a hook runs when it begins. Without its client nobody wrote how that ended.
+      if (status === 'Running' && (alone || !running)) return { id, icon: <Icon name="workflow" />, title: titleOf(ref), detail: events, meta: <Text tone="muted">No result yet</Text> };
       const shown = status === 'Running' ? { ...face('progress', status), motion: 'auto' as const } : hookFace(status);
       return { id, icon: <Icon name="workflow" />, title: titleOf(ref), detail: events, meta: <Status {...statusProps(shown)}>{to || status === 'Running' ? `${status} · ${spent(from!, to ?? now)}` : status}</Status> };
     })} />}
