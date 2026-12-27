@@ -728,7 +728,7 @@ func (x *execution) write() {
 			}
 			if apierrors.IsForbidden(err) && decided(err) {
 				refused++
-				if r == x.last { // The former record says nothing of the result.
+				if r.Version == x.last.Version { // The former record says nothing of the result.
 					x.denied = err
 				}
 			}
@@ -1284,6 +1284,8 @@ func (w waiter) WatchUntilReady(list kube.ResourceList, limit time.Duration) (er
 	}
 	if context.Cause(ctx) == errHookGone || errors.Is(err, context.DeadlineExceeded) && x.stoppedBy() == nil && uid != "" && x.isGone(hook, uid) {
 		w.seen(id)
+		// It stays in what this run made: an uninstall after the failure begins with that.
+		x.change(func() { x.left = slices.DeleteFunc(x.left, func(it made_) bool { return it.id == placeOf(hook) }) })
 		w.c.hookFailed(id, unknown, "hookGone", " was deleted before its end was seen. Nobody knows whether it did its work.")
 		return errHookGone
 	}
