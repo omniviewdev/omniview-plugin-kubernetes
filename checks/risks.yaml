@@ -66,8 +66,8 @@ checks:
   # It is off until a person turns it on: many clusters have some, and it makes the host read every definition, which are large.
   - id: kubernetes/definition.old-version-stored
     version: 1.0.0
-    title: An old version of a kind is still stored
-    description: The CustomResourceDefinition lists a version as stored that it no longer writes. The API server refuses an update of the definition that drops such a version, which stops an upgrade of what it belongs to. The version leaves the list once every object was written anew and somebody, or the controller it belongs to, takes it out.
+    title: A version that is no longer written may still be stored
+    description: The CustomResourceDefinition lists a version as stored that it no longer writes. The API server refuses an update of the definition that drops such a version, which stops an upgrade of what it belongs to. The version leaves the list once every object was written anew and somebody, or the controller it belongs to, takes it out. Taking it out before that can leave objects that nobody can read. Turning this check on makes the host read every CustomResourceDefinition of the cluster.
     category: reliability
     class: definitions.old-version-stored
     severity: info
