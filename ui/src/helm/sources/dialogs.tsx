@@ -80,7 +80,7 @@ const Result = ({ found }: { readonly found: Found }) => {
     <span className={styles.code}>{found.clear}</span>
     {found.at && <span className={styles.code}>{found.at}</span>}
     <div className={styles.group}>
-      {found.version && <Chip size="small" tip={found.version}>{`Every version, not only ${found.version.length > 24 ? `${found.version.slice(0, 20)}…` : found.version}`}</Chip>}
+      {found.version && <Chip size="small">All versions</Chip>}
       {found.open && <Chip size="small">No login needed</Chip>}
       {found.unsure && <Chip size="small" icon="key-round">May need a login</Chip>}
       {found.plainHttp && <Chip size="small" tone="warning" icon="shield-alert">No encryption</Chip>}
