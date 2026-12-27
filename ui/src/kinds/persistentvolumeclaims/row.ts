@@ -38,4 +38,6 @@ export const {
   },
   (row) => [row.name, row.namespace, row.status?.word, row.volume, row.storageClass],
   true,
+  // It says `Terminating` of its own.
+  true,
 );

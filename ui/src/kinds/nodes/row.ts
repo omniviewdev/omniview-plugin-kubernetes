@@ -1,4 +1,5 @@
 import type { KindRow } from '../definition';
+import { reportOf } from '../leaving';
 import { identityOf, rowModel } from '../rows';
 import { statusOf, type KindStatus } from '../status';
 
@@ -39,8 +40,10 @@ export function nodeState({ spec, status }: NodeObject): string | undefined {
 }
 
 /** Whether the Node's Ready condition is True: its word is Ready, or Scheduling disabled (`nodeState` says that of a Node that is cordoned and Ready, and of no other). The cluster overview counts them. */
-export const nodeIsReady = ({ status }: NodeRow): boolean =>
-  status?.word === 'Ready' || status?.word === 'Scheduling disabled';
+export const nodeIsReady = (row: NodeRow): boolean => {
+  const word = reportOf(row)?.word;
+  return word === 'Ready' || word === 'Scheduling disabled';
+};
 
 function nodeConditions({ spec, status }: NodeObject): NodeRow['conditions'] {
   const warnings: string[] = [];

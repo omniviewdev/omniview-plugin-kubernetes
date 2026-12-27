@@ -249,7 +249,7 @@ func serve() error {
 	if err != nil {
 		return err
 	}
-	sweep()
+	sweep(os.TempDir())
 	dir, err := os.MkdirTemp("", place) // Nobody else may open it.
 	if err != nil {
 		return err
@@ -289,14 +289,36 @@ func greet(conn net.Conn) {
 	known.(*Program).serve(conn, from)
 }
 
-// sweep removes the sockets of plugins that are gone.
-func sweep() {
-	old, _ := filepath.Glob(filepath.Join(os.TempDir(), place+"*"))
+// sweep removes what plugins left that were killed. One that lives keeps its own, and so does whatever only has such a name.
+func sweep(temp string) {
+	old, _ := filepath.Glob(filepath.Join(temp, place+"*"))
 	for _, dir := range old {
-		if conn, err := net.DialTimeout("unix", filepath.Join(dir, "s"), time.Second); err == nil {
-			_ = conn.Close()
-		} else if info, err := os.Stat(dir); err == nil && time.Since(info.ModTime()) > time.Minute {
-			_ = os.RemoveAll(dir)
+		if left(dir) {
+			_ = os.Remove(filepath.Join(dir, "s"))
+			_ = os.Remove(dir) // Not with what is in it: there is nothing else of ours.
 		}
 	}
+}
+
+// left says whether dir is of a plugin that is gone.
+func left(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || !mine(info) || time.Since(info.ModTime()) < time.Minute { // One that starts has it before it listens.
+		return false
+	}
+	if strings.Trim(strings.TrimPrefix(filepath.Base(dir), place), "0123456789") != "" { // As os.MkdirTemp names it.
+		return false
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) > 1 || len(files) == 1 && files[0].Name() != "s" {
+		return false
+	}
+	if len(files) == 0 {
+		return true
+	}
+	conn, err := net.DialTimeout("unix", filepath.Join(dir, "s"), time.Second)
+	if err == nil {
+		_ = conn.Close()
+	}
+	return errors.Is(err, errNobody) // Any other error, as a timeout, says nothing of it.
 }

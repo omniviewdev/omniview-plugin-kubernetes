@@ -1,5 +1,5 @@
-// What the backend says a Namespace holds (`pkg/plugin/resource/editor_namespace_summary.go`): in the summary (`kubernetes.namespace-summary.v1`) the counts of objects by kind and the workloads that are not running as they should, and in the quotas and limit ranges
-// (`kubernetes.namespace-limits.v1`) how much of each ResourceQuota is used and what the LimitRanges bound. Every number and every verdict is the backend's: the page reads no list of Pods or of anything else and derives nothing from other objects; this file only
+// What the backend says a Namespace holds (`pkg/plugin/resource/editor_namespace_summary.go`): in the summary (`kubernetes.namespace-summary.v1`) the counts of objects by kind, and in the quotas and limit ranges
+// (`kubernetes.namespace-limits.v1`) how much of each ResourceQuota is used and what the LimitRanges bound. Every number is the backend's: the page reads no list of Pods or of anything else and derives nothing from other objects; this file only
 // checks the shape of what it was told, so that an answer of another shape is a failed read and never a page of zeros.
 
 /** The ids of the two reads of what a Namespace holds, as the backend declares them: the summary, which the host keeps current as the Namespace's objects change, and the quotas and limit ranges, which nothing follows. */
@@ -19,27 +19,6 @@ export type KindCount = {
   readonly count?: number;
   /** The count is a floor: the backend stopped reading pages. */
   readonly atLeast: boolean;
-};
-
-export type FailingWorkload = {
-  readonly type: string;
-  readonly kind: string;
-  readonly name: string;
-  /** `failing` cannot run; `degraded` runs short. */
-  readonly severity: 'failing' | 'degraded';
-  readonly reason: string;
-  readonly message: string;
-};
-
-export type WorkloadHealth = {
-  readonly state: PartState;
-  /** How many workloads the backend looked at. */
-  readonly evaluated: number;
-  /** A kind had more than one page of workloads and the rest was not read. */
-  readonly truncated: boolean;
-  /** How many that are not running as they should the answer does not name. */
-  readonly omitted: number;
-  readonly failing: readonly FailingWorkload[];
 };
 
 export type QuotaResource = {
@@ -71,7 +50,6 @@ export type LimitRange = { readonly name: string; readonly limits: readonly Limi
 export type NamespaceSummary = {
   readonly namespace: string;
   readonly counts: readonly KindCount[];
-  readonly workloads: WorkloadHealth;
 };
 
 /** What the Namespace's ResourceQuotas and LimitRanges say: a read of their own, so that a change of the objects the summary follows does not read them again. */
@@ -120,14 +98,6 @@ function kindCount(value: unknown): KindCount {
   }
 
   return { type: textOf(value.type), kind: textOf(value.kind), state, ...(state === 'ok' ? { count: countOf(value.count) } : {}), atLeast: value.atLeast === true };
-}
-
-function failingWorkload(value: unknown): FailingWorkload {
-  if (!isObject(value) || (value.severity !== 'failing' && value.severity !== 'degraded')) {
-    return invalid();
-  }
-
-  return { type: textOf(value.type), kind: textOf(value.kind), name: textOf(value.name), severity: value.severity, reason: textOf(value.reason), message: textOf(value.message) };
 }
 
 function bounds(value: unknown): LimitBounds | undefined {
@@ -186,20 +156,5 @@ export function decodeNamespaceLimits(value: unknown): NamespaceLimits {
 
 /** The summary the backend answered, or a `TypeError` for an answer of any other shape. */
 export function decodeNamespaceSummary(value: unknown): NamespaceSummary {
-  if (!isObject(value) || !isObject(value.workloads)) {
-    return invalid();
-  }
-
-  const { workloads } = value;
-  return {
-    namespace: textOf(value.namespace),
-    counts: listOf(value.counts, kindCount),
-    workloads: {
-      state: stateOf(workloads.state),
-      evaluated: countOf(workloads.evaluated),
-      truncated: workloads.truncated === true,
-      omitted: countOf(workloads.omitted),
-      failing: listOf(workloads.failing, failingWorkload),
-    },
-  };
+  return isObject(value) ? { namespace: textOf(value.namespace), counts: listOf(value.counts, kindCount) } : invalid();
 }

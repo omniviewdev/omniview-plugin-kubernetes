@@ -3,7 +3,6 @@ package resource
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -24,7 +23,7 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-// namespaceSummaryAction is the read that says what a Namespace holds: how many objects of each kind and which workloads are not running as they should. It answers for ONE Namespace, from the API server as of now, and
+// namespaceSummaryAction is the read that says what a Namespace holds: how many objects of each kind. What needs attention in it is the checks' to say (the page reads their findings). It answers for ONE Namespace, from the API server as of now, and
 // nothing it answers is derived anywhere else: the page of a Namespace draws it as it is. It follows the kinds it counts (followNamespaceSummary), so a host runs it again when one of them changes in the Namespace. What a Namespace's
 // ResourceQuotas and LimitRanges say is another read (namespaceLimitsAction), which nothing follows, so that a change in the Namespace does not read them again.
 //
@@ -32,7 +31,6 @@ import (
 //   - Counts read no object body. A kind is counted from the metadata of its objects (never a Secret's data, never a Pod's spec), by the pages that follow each other until the server says there is no other, at most namespaceCountPages pages of
 //     namespaceListLimit. A count is whole only when the pages ended: the server's estimate of what remains (`RemainingItemCount`) is an estimate and is never added, so a kind with more says it is `atLeast` what was read.
 //   - Each part is read on its own, as the person asking: a kind that the user may not list is `forbidden`, one the cluster does not serve is left out, and one that could not be read is `unavailable`. One refused part loses no other, and none is ever drawn as a zero.
-//   - Workloads are read in full from the API server (Deployments, StatefulSets, DaemonSets, Jobs and the Pods that no workload owns), at most one page of namespaceListLimit of each, and the answer says when a kind had more (`truncated`).
 //   - Only for the Namespace the person was shown: a request that names an incarnation is refused for another one.
 //   - Errors that say nothing the cluster said (`editorSafeError`).
 const namespaceSummaryAction = "kubernetes.namespace-summary.v1"
@@ -45,12 +43,10 @@ const (
 	namespaceType = "k8s:/namespaces"
 	// namespaceDimension is the dimension of a namespaced kind's scope that the name of a Namespace is the value of.
 	namespaceDimension = "namespace"
-	// namespaceListLimit is how many objects one read of a kind takes: the page of a count, and the page of a workload kind.
+	// namespaceListLimit is how many objects one read of a kind takes: the page of a count, a quota or a limit range.
 	namespaceListLimit = 500
 	// namespaceCountPages is how many pages a count follows when the server does not say how many remain.
 	namespaceCountPages = 10
-	// namespaceFailingShown is how many workloads that are not running as they should the answer names: the rest is `omitted`.
-	namespaceFailingShown = 50
 	// namespaceReads is how many reads of the API server are made at once.
 	namespaceReads = 4
 )
@@ -137,7 +133,7 @@ func namespaceSummaryDescriptor() sdkaction.Descriptor {
 	return sdkaction.Descriptor{
 		ID:          namespaceSummaryAction,
 		Label:       "Namespace summary",
-		Description: "Reads what this Namespace holds: counts by kind and the workloads that are not running as they should.",
+		Description: "Reads what this Namespace holds: counts by kind.",
 		Icon:        "layout-dashboard",
 		Group:       "inspection",
 		Order:       30,
@@ -151,10 +147,9 @@ func namespaceSummaryDescriptor() sdkaction.Descriptor {
 			Properties: map[string]sdkaction.SchemaProperty{
 				"namespace": {Type: sdkaction.SchemaString},
 				"counts":    {Type: sdkaction.SchemaArray, Description: "Objects by kind: `{ type, kind, state, count, atLeast }`. A kind that is not read has no `count`; a count is whole only when `atLeast` is false."},
-				"workloads": {Type: sdkaction.SchemaObject, Description: "Workloads read, and those not running as they should: `{ state, evaluated, truncated, omitted, failing: [{ type, kind, name, severity, reason, message }] }`."},
 				"state":     state,
 			},
-			Required:             []string{"namespace", "counts", "workloads"},
+			Required:             []string{"namespace", "counts"},
 			AdditionalProperties: ptr.To(false),
 		},
 	}
@@ -319,11 +314,6 @@ func namespaceSummary(ctx context.Context, kube kubernetes.Interface, meta metad
 		})
 	}
 
-	var workloads map[string]any
-	run(func() (err error) {
-		workloads, err = namespaceWorkloads(ctx, kube, name)
-		return
-	})
 	wait.Wait()
 	if fatal != nil {
 		return nil, fatal
@@ -338,7 +328,7 @@ func namespaceSummary(ctx context.Context, kube kubernetes.Interface, meta metad
 			listed = append(listed, entry)
 		}
 	}
-	return map[string]any{"namespace": name, "counts": listed, "workloads": workloads}, nil
+	return map[string]any{"namespace": name, "counts": listed}, nil
 }
 
 // namespaceCount counts the objects of a resource in a Namespace from their metadata, by the pages that follow each other until the server says there is no other. The count is whole only then. The server's own estimate of what remains
@@ -358,264 +348,6 @@ func namespaceCount(ctx context.Context, meta metadata.Interface, resource schem
 		options.Continue = list.Continue
 	}
 	return count, true, nil
-}
-
-// failing is a workload that is not running as it should, as the page names it.
-type failing struct {
-	severity              string
-	typeToken, kind, name string
-	reason, message       string
-}
-
-const (
-	severityFailing  = "failing"
-	severityDegraded = "degraded"
-)
-
-var workloadKindOrder = map[string]int{"Deployment": 0, "StatefulSet": 1, "DaemonSet": 2, "Job": 3, "Pod": 4}
-
-// namespaceWorkloads reads the workloads of a Namespace and names the ones that are not running as they should. It says what it did not read and why, as every part does.
-func namespaceWorkloads(ctx context.Context, kube kubernetes.Interface, namespace string) (map[string]any, error) {
-	var (
-		list      []failing
-		evaluated int64
-		truncated bool
-		forbidden bool
-		missing   bool
-	)
-	take := func(err error) (bool, error) {
-		state, fatal := namespaceReadState(ctx, err)
-		if fatal != nil {
-			return false, fatal
-		}
-		switch state {
-		case "forbidden":
-			forbidden = true
-		case "unavailable":
-			missing = true
-		}
-		return state == "ok", nil
-	}
-	options := metav1.ListOptions{Limit: namespaceListLimit}
-
-	deployments, err := kube.AppsV1().Deployments(namespace).List(ctx, options)
-	if ok, err := take(err); err != nil {
-		return nil, err
-	} else if ok {
-		evaluated += int64(len(deployments.Items))
-		truncated = truncated || deployments.Continue != ""
-		for index := range deployments.Items {
-			if found, bad := deploymentFailing(&deployments.Items[index]); bad {
-				list = append(list, found)
-			}
-		}
-	}
-	statefulSets, err := kube.AppsV1().StatefulSets(namespace).List(ctx, options)
-	if ok, err := take(err); err != nil {
-		return nil, err
-	} else if ok {
-		evaluated += int64(len(statefulSets.Items))
-		truncated = truncated || statefulSets.Continue != ""
-		for index := range statefulSets.Items {
-			if found, bad := statefulSetFailing(&statefulSets.Items[index]); bad {
-				list = append(list, found)
-			}
-		}
-	}
-	daemonSets, err := kube.AppsV1().DaemonSets(namespace).List(ctx, options)
-	if ok, err := take(err); err != nil {
-		return nil, err
-	} else if ok {
-		evaluated += int64(len(daemonSets.Items))
-		truncated = truncated || daemonSets.Continue != ""
-		for index := range daemonSets.Items {
-			if found, bad := daemonSetFailing(&daemonSets.Items[index]); bad {
-				list = append(list, found)
-			}
-		}
-	}
-	jobs, err := kube.BatchV1().Jobs(namespace).List(ctx, options)
-	if ok, err := take(err); err != nil {
-		return nil, err
-	} else if ok {
-		evaluated += int64(len(jobs.Items))
-		truncated = truncated || jobs.Continue != ""
-		for index := range jobs.Items {
-			if found, bad := jobFailing(&jobs.Items[index]); bad {
-				list = append(list, found)
-			}
-		}
-	}
-	pods, err := kube.CoreV1().Pods(namespace).List(ctx, options)
-	if ok, err := take(err); err != nil {
-		return nil, err
-	} else if ok {
-		truncated = truncated || pods.Continue != ""
-		for index := range pods.Items {
-			pod := &pods.Items[index]
-			if ownedByWorkload(pod) {
-				continue
-			}
-			evaluated++
-			if found, bad := podFailing(pod); bad {
-				list = append(list, found)
-			}
-		}
-	}
-
-	sort.SliceStable(list, func(a, b int) bool {
-		left, right := list[a], list[b]
-		if left.severity != right.severity {
-			return left.severity == severityFailing
-		}
-		if workloadKindOrder[left.kind] != workloadKindOrder[right.kind] {
-			return workloadKindOrder[left.kind] < workloadKindOrder[right.kind]
-		}
-		return left.name < right.name
-	})
-	omitted := 0
-	if len(list) > namespaceFailingShown {
-		omitted = len(list) - namespaceFailingShown
-		list = list[:namespaceFailingShown]
-	}
-	named := make([]any, 0, len(list))
-	for _, item := range list {
-		named = append(named, map[string]any{"type": item.typeToken, "kind": item.kind, "name": item.name, "severity": item.severity, "reason": item.reason, "message": item.message})
-	}
-	state := "ok"
-	switch {
-	case forbidden:
-		state = "forbidden"
-	case missing:
-		state = "unavailable"
-	}
-	// A part that could not be read for any workload kind says so for the whole: the page does not say "healthy" for kinds it did not see.
-	return map[string]any{"state": state, "evaluated": evaluated, "truncated": truncated, "omitted": int64(omitted), "failing": named}, nil
-}
-
-func replicasOf(wanted *int32) int32 {
-	if wanted == nil {
-		return 1
-	}
-	return *wanted
-}
-
-func replicasWords(have, want int32) string {
-	return fmt.Sprintf("%d of %d replicas available", have, want)
-}
-
-func deploymentFailing(deployment *appsv1.Deployment) (failing, bool) {
-	want := replicasOf(deployment.Spec.Replicas)
-	found := failing{typeToken: "k8s:apps/deployments", kind: "Deployment", name: deployment.Name}
-	for _, condition := range deployment.Status.Conditions {
-		switch {
-		case condition.Type == appsv1.DeploymentProgressing && condition.Status == corev1.ConditionFalse:
-			found.severity, found.reason, found.message = severityFailing, condition.Reason, condition.Message
-			return found, true
-		case condition.Type == appsv1.DeploymentReplicaFailure && condition.Status == corev1.ConditionTrue:
-			found.severity, found.reason, found.message = severityFailing, condition.Reason, condition.Message
-			return found, true
-		}
-	}
-	if want == 0 || deployment.Status.AvailableReplicas >= want {
-		return found, false
-	}
-	found.message = replicasWords(deployment.Status.AvailableReplicas, want)
-	if deployment.Status.AvailableReplicas == 0 {
-		found.severity, found.reason = severityFailing, "Unavailable"
-	} else {
-		found.severity, found.reason = severityDegraded, "PartiallyAvailable"
-	}
-	return found, true
-}
-
-func statefulSetFailing(set *appsv1.StatefulSet) (failing, bool) {
-	want := replicasOf(set.Spec.Replicas)
-	found := failing{typeToken: "k8s:apps/statefulsets", kind: "StatefulSet", name: set.Name}
-	if want == 0 || set.Status.ReadyReplicas >= want {
-		return found, false
-	}
-	found.message = fmt.Sprintf("%d of %d replicas ready", set.Status.ReadyReplicas, want)
-	if set.Status.ReadyReplicas == 0 {
-		found.severity, found.reason = severityFailing, "Unavailable"
-	} else {
-		found.severity, found.reason = severityDegraded, "PartiallyReady"
-	}
-	return found, true
-}
-
-func daemonSetFailing(set *appsv1.DaemonSet) (failing, bool) {
-	want := set.Status.DesiredNumberScheduled
-	found := failing{typeToken: "k8s:apps/daemonsets", kind: "DaemonSet", name: set.Name}
-	if want == 0 || set.Status.NumberReady >= want {
-		return found, false
-	}
-	found.message = fmt.Sprintf("%d of %d Pods ready", set.Status.NumberReady, want)
-	if set.Status.NumberReady == 0 {
-		found.severity, found.reason = severityFailing, "Unavailable"
-	} else {
-		found.severity, found.reason = severityDegraded, "PartiallyReady"
-	}
-	return found, true
-}
-
-func jobFailing(job *batchv1.Job) (failing, bool) {
-	for _, condition := range job.Status.Conditions {
-		if condition.Type == batchv1.JobFailed && condition.Status == corev1.ConditionTrue {
-			return failing{severity: severityFailing, typeToken: "k8s:batch/jobs", kind: "Job", name: job.Name, reason: condition.Reason, message: condition.Message}, true
-		}
-	}
-	return failing{}, false
-}
-
-// ownedByWorkload reports whether a Pod belongs to a workload that is read of its own: what the Pod does is then said by that workload.
-func ownedByWorkload(pod *corev1.Pod) bool {
-	for _, owner := range pod.OwnerReferences {
-		if owner.Controller != nil && *owner.Controller {
-			switch owner.Kind {
-			case "ReplicaSet", "StatefulSet", "DaemonSet", "Job":
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// podFailureWaits are the reasons a container waits for that a person has to act on.
-var podFailureWaits = []string{"CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "CreateContainerConfigError", "CreateContainerError", "InvalidImageName", "RunContainerError"}
-
-func podFailing(pod *corev1.Pod) (failing, bool) {
-	found := failing{typeToken: "k8s:/pods", kind: "Pod", name: pod.Name}
-	if pod.Status.Phase == corev1.PodFailed {
-		found.severity, found.reason, found.message = severityFailing, firstNonEmpty(pod.Status.Reason, "Failed"), pod.Status.Message
-		return found, true
-	}
-	statuses := slices.Concat(pod.Status.InitContainerStatuses, pod.Status.ContainerStatuses)
-	for _, status := range statuses {
-		if waiting := status.State.Waiting; waiting != nil && slices.Contains(podFailureWaits, waiting.Reason) {
-			found.severity, found.reason, found.message = severityFailing, waiting.Reason, "Container "+status.Name+": "+waiting.Message
-			if waiting.Message == "" {
-				found.message = "Container " + status.Name + " is waiting"
-			}
-			return found, true
-		}
-	}
-	for _, condition := range pod.Status.Conditions {
-		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionFalse && condition.Reason == corev1.PodReasonUnschedulable {
-			found.severity, found.reason, found.message = severityDegraded, condition.Reason, condition.Message
-			return found, true
-		}
-	}
-	return found, false
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 // namespaceQuotas reads the ResourceQuotas of a Namespace: for each resource it limits, what the quota allows and what is used, as the API's own quantities, and the ratio of the two where the quota allows any.

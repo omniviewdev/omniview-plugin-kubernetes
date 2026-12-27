@@ -5,8 +5,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -140,56 +138,22 @@ func TestNamespaceSummaryCountsFromMetadataAndIsHonestAboutWhatItDidNotRead(t *t
 	require.Equal(t, "Pod", summary["counts"].([]any)[0].(map[string]any)["kind"])
 }
 
-func TestNamespaceSummaryNamesTheWorkloadsThatAreNotRunningAsTheyShould(t *testing.T) {
-	owned := func(kind string) []metav1.OwnerReference {
-		return []metav1.OwnerReference{{Kind: kind, Name: "owner", Controller: ptr.To(true)}}
-	}
-	objects := []runtime.Object{
-		summaryNamespaceObject(),
-		// Healthy, scaled to zero, partial, none available and stuck.
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "ok", Namespace: summaryNamespace}, Spec: appsv1.DeploymentSpec{Replicas: ptr.To(int32(2))}, Status: appsv1.DeploymentStatus{AvailableReplicas: 2}},
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "zero", Namespace: summaryNamespace}, Spec: appsv1.DeploymentSpec{Replicas: ptr.To(int32(0))}},
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "partial", Namespace: summaryNamespace}, Spec: appsv1.DeploymentSpec{Replicas: ptr.To(int32(3))}, Status: appsv1.DeploymentStatus{AvailableReplicas: 1}},
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "down", Namespace: summaryNamespace}, Status: appsv1.DeploymentStatus{}},
-		&appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "stuck", Namespace: summaryNamespace}, Spec: appsv1.DeploymentSpec{Replicas: ptr.To(int32(1))}, Status: appsv1.DeploymentStatus{
-			AvailableReplicas: 1,
-			Conditions:        []appsv1.DeploymentCondition{{Type: appsv1.DeploymentProgressing, Status: corev1.ConditionFalse, Reason: "ProgressDeadlineExceeded", Message: "ReplicaSet has timed out progressing."}},
-		}},
-		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: "db", Namespace: summaryNamespace}, Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))}, Status: appsv1.StatefulSetStatus{ReadyReplicas: 2}},
-		&appsv1.DaemonSet{ObjectMeta: metav1.ObjectMeta{Name: "agent", Namespace: summaryNamespace}, Status: appsv1.DaemonSetStatus{DesiredNumberScheduled: 3, NumberReady: 0}},
-		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "import", Namespace: summaryNamespace}, Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobFailed, Status: corev1.ConditionTrue, Reason: "BackoffLimitExceeded", Message: "Job has reached the specified backoff limit"}}}},
-		&batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: "done", Namespace: summaryNamespace}, Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{Type: batchv1.JobComplete, Status: corev1.ConditionTrue}}}},
-		// Pods owned by a workload are that workload's; a bare Pod that crashes is its own.
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "owned-crash", Namespace: summaryNamespace, OwnerReferences: owned("ReplicaSet")}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "c", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff"}}}}}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare-crash", Namespace: summaryNamespace}, Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "c", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff", Message: "back-off 5m"}}}}}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare-pending", Namespace: summaryNamespace}, Status: corev1.PodStatus{Phase: corev1.PodPending, Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable, Message: "0/1 nodes are available"}}}},
-		&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "bare-fine", Namespace: summaryNamespace}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
-	}
-	summary, err := namespaceSummary(t.Context(), fake.NewSimpleClientset(objects...), newSummaryMetadata(nil), summaryNamespace, nil)
+// What a Namespace's page asks of the API server when it opens: the Namespace, one count of each kind, and for its quotas and limit ranges the Namespace and two lists. No workload is read: what needs attention is the checks' to say.
+func TestNamespacePageReadsNoWorkload(t *testing.T) {
+	kube := fake.NewSimpleClientset(summaryNamespaceObject())
+	meta := newSummaryMetadata(nil)
+	summary, err := namespaceSummary(t.Context(), kube, meta, summaryNamespace, nil)
 	require.NoError(t, err)
-	workloads := partsOf(t, summary, "workloads")
-	require.Equal(t, "ok", workloads["state"])
-	// Five Deployments, a StatefulSet, a DaemonSet, two Jobs and the three bare Pods.
-	require.EqualValues(t, 12, workloads["evaluated"])
-	require.Equal(t, false, workloads["truncated"])
+	require.NotContains(t, summary, "workloads")
+	_, err = namespaceLimits(t.Context(), kube, summaryNamespace, nil)
+	require.NoError(t, err)
 
-	var rows []string
-	for _, entry := range workloads["failing"].([]any) {
-		row := entry.(map[string]any)
-		rows = append(rows, row["severity"].(string)+" "+row["kind"].(string)+" "+row["name"].(string)+": "+row["reason"].(string))
+	var typed []string
+	for _, action := range kube.Actions() {
+		typed = append(typed, action.GetVerb()+" "+action.GetResource().Resource)
 	}
-	// What cannot run comes before what runs short, each in the page's kind order and by name.
-	require.Equal(t, []string{
-		"failing Deployment down: Unavailable",
-		"failing Deployment stuck: ProgressDeadlineExceeded",
-		"failing DaemonSet agent: Unavailable",
-		"failing Job import: BackoffLimitExceeded",
-		"failing Pod bare-crash: CrashLoopBackOff",
-		"degraded Deployment partial: PartiallyAvailable",
-		"degraded StatefulSet db: PartiallyReady",
-		"degraded Pod bare-pending: Unschedulable",
-	}, rows)
-	require.Equal(t, "1 of 3 replicas available", workloads["failing"].([]any)[5].(map[string]any)["message"])
+	require.ElementsMatch(t, []string{"get namespaces", "get namespaces", "list resourcequotas", "list limitranges"}, typed)
+	require.Len(t, meta.Actions(), len(namespaceCounted))
 }
 
 func TestNamespaceSummaryOneRefusedPartLosesNoOther(t *testing.T) {
@@ -201,12 +165,9 @@ func TestNamespaceSummaryOneRefusedPartLosesNoOther(t *testing.T) {
 			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: resourceName}, "", nil)
 		})
 	}
-	forbid("deployments")
 	forbid("limitranges")
 	summary, err := namespaceSummary(t.Context(), kube, newSummaryMetadata(nil), summaryNamespace, nil)
 	require.NoError(t, err)
-	// A workload kind the user may not list means the others were read and this one was not: the part says so, and the page does not call the namespace healthy.
-	require.Equal(t, "forbidden", partsOf(t, summary, "workloads")["state"])
 	require.NotEmpty(t, summary["counts"], "what the counts say is not lost with it")
 
 	limits, err := namespaceLimits(t.Context(), kube, summaryNamespace, nil)
@@ -217,7 +178,6 @@ func TestNamespaceSummaryOneRefusedPartLosesNoOther(t *testing.T) {
 	require.Equal(t, "ok", quotas["state"])
 	require.Len(t, quotas["items"], 1)
 	require.NotContains(t, limits, "counts")
-	require.NotContains(t, limits, "workloads")
 }
 
 func TestNamespaceSummaryQuotasCarryWhatIsUsedOfWhatIsAllowed(t *testing.T) {

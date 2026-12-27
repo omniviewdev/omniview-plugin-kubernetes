@@ -31,7 +31,7 @@ import { clock, helmFace, helmStatuses } from './views/words';
 // What a person reads in each state. The answers are the ones that the plugin's own backend gave in a cluster.
 
 type Answer = { readonly state: Partial<DataState> & Pick<DataState, 'phase'>; readonly data?: readonly HostRecord[]; readonly generation?: number };
-const host = vi.hoisted(() => ({ gaps: undefined as unknown, answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', why: undefined as string | undefined, started: 0,
+const host = vi.hoisted(() => ({ marks: false, pressed: 0, gaps: undefined as unknown, answer: undefined as unknown as (binding: unknown) => Answer | undefined, asked: [] as unknown[], refreshed: [] as unknown[], called: [] as unknown[], newer: undefined as unknown, refused: '', targets: {} as Record<string, unknown>, connection: 'connected', why: undefined as string | undefined, started: 0,
   told: { by: undefined as unknown, answers: new Map<string, Answer | undefined>() } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
@@ -48,7 +48,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   useResolvedResourceTarget: ({ route, type }: { route: { connection: string }; type: string }) => host.targets[route.connection] ??= { data: { target: { route, type, provider: 'kubernetes', authority: 'a', scope: [] } } },
   // The plugin gives no answer to a question here, so a page that asks one is as it is while it waits.
   callAction: ({ request }: { request: { readonly action: string } }) => { host.called.push(request); if (host.refused === request.action) return Promise.reject(new Error('refused')); if (host.gaps && request.action === 'helm.releases.gaps') return Promise.resolve(jsonToValue({ gaps: host.gaps } as never)); return host.newer && request.action === 'helm.charts.newer' ? Promise.resolve(host.newer) : new Promise(() => undefined); },
-  useConnectionReadiness: () => ({ phase: host.connection, message: host.why, connect: async () => { host.started += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
+  useConnectionReadiness: () => ({ phase: host.connection, message: host.why, connect: async () => { host.started += 1; }, ...(host.marks && { retryByPress: async () => { host.pressed += 1; } }), connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined }),
 }));
 
 // The plugin's own answers to which connection a page reads. The rest of the plugin is not needed for it.
@@ -83,7 +83,7 @@ beforeEach(async () => {
   vi.stubGlobal('navigator', navigatorOfWindow);
   vi.stubGlobal('ClipboardItem', undefined);
   box = document.body.appendChild(document.createElement('div')); root = createRoot(box);
-  Object.assign(host, { gaps: undefined, asked: [], refreshed: [], called: [], newer: undefined, refused: '', connection: 'connected', why: undefined, started: 0 });
+  Object.assign(host, { gaps: undefined, asked: [], refreshed: [], called: [], newer: undefined, refused: '', connection: 'connected', why: undefined, started: 0, marks: false, pressed: 0 });
   tasks.length = 0; opened.length = 0;
 });
 afterEach(leave);
@@ -614,6 +614,21 @@ describe('the list', () => {
     expect(host.started).toBe(1);
     // A login that is gone is gone for a narrower read too.
     expect(host.asked.filter(item => (item as ReleaseBinding).updates === 'none')).toEqual([]);
+  });
+
+  // The host begins a login that was refused again for a press alone, and has a word of its own for one.
+  it('tells the host that a person pressed, and that nobody did where the page starts a stopped connection by itself', () => {
+    host.marks = true;
+    host.connection = 'unauthorized';
+    host.answer = () => ({ state: { phase: 'idle' }, data: [] });
+    for (const page of [() => pageOf(releases, { read: 'shop' }), () => pageOf(release, { namespace: 'shop', name: 'storefront' })]) {
+      page();
+      press('Sign in');
+    }
+    expect(host).toMatchObject({ pressed: 2, started: 0 });
+    host.connection = 'disconnected';
+    pageOf(releases, { read: 'payments' });
+    expect(host.pressed).toBe(2);
   });
 
   it('says why a connection did not start again', () => {

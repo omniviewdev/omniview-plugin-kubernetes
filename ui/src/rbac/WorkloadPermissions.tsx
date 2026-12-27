@@ -2,7 +2,7 @@ import { Button, EmptyState, IconButton, Matrix, Notice, ResourceChip, ScopePick
 import type { HostRecord, ResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { namespaceDefinition } from '../kinds/namespaces/definition';
+import { namespaceListing } from '../kinds/namespaces/listing';
 import { useKindRows } from '../kinds/useKindRows';
 import { NAMESPACE_SCOPE, scopeFaceText } from '../sidebar/scope';
 
@@ -54,7 +54,7 @@ function WorkloadScopeControls({ pluginID, connectionID, ownNamespace, namespace
 }) {
   const [directoryRequested, requestDirectory] = useState(false);
   const directoryConnection = directoryRequested && namespaceBounds === null ? connectionID : undefined;
-  const directory = useKindRows(namespaceDefinition, { pluginID, connectionID: directoryConnection });
+  const directory = useKindRows(namespaceListing, { pluginID, connectionID: directoryConnection });
   const listed = directoryConnection !== undefined && !directory.failure && directory.state.kind === 'loaded' ? directory.rows : noNames;
   const directoryFailed = directoryConnection !== undefined && (directory.failure !== undefined
     || !['loaded', 'empty', 'loading', 'connecting'].includes(directory.state.kind));
