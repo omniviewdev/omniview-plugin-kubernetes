@@ -218,6 +218,7 @@ export function useKindDetailPage(
   const graph = usePageGraph(context, record?.route.connection ?? route.connection);
   const added = (kind.detail.useSections ?? noSections)({
     graph,
+    findings: context.findings,
     pluginID: plugin,
     shown: record,
     record: readable ? view.readableRecord : undefined,

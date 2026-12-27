@@ -2,7 +2,9 @@ import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSect
 import { admitCell } from '@omniviewdev/runtime/ui/testing';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { AttentionRow, ClusterRow, OverviewModel, WorkloadRow } from './model';
+import type { Attention, AttentionRow } from '../attention/model';
+
+import type { ClusterRow, OverviewModel, WorkloadRow } from './model';
 import { overviewView } from './view';
 
 // The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data: the header's chip and facts, the Overview tab's three sections. The model says what each section holds; this says which cell
@@ -10,12 +12,16 @@ import { overviewView } from './view';
 
 const NOW = Date.UTC(2026, 10, 25, 12, 0, 0);
 
-const ATTENTION: readonly AttentionRow[] = [
-  { id: 'pods:CrashLoopBackOff', severity: 'error', title: '3 Pods in CrashLoopBackOff', detail: { text: 'api-1, api-2 and 1 more' }, to: { page: 'pods' } },
-  { id: 'deployments:Partially ready', severity: 'attention', title: '1 Deployment partially ready', detail: { text: 'api · shop · 1 of 3 ready' }, to: { page: 'deployment', params: { namespace: 'shop', name: 'api' } } },
-  { id: 'jobs:unreadable', severity: 'attention', title: 'Jobs can\'t be listed', detail: { text: 'You don\'t have permission to list Jobs.' }, to: undefined },
-  { id: 'api-groups', severity: 'attention', title: '2 API groups are unavailable', detail: { text: 'metrics.k8s.io/v1beta1 and 1 more', stale: { at: NOW - 4 * 60_000 } }, to: undefined },
+const FOUND: readonly AttentionRow[] = [
+  { id: 'finding:api-1', mark: 'error', title: 'A container keeps stopping', detail: { text: 'api-1 · shop' }, to: { page: 'pods' } },
+  { id: 'finding:api', mark: 'attention', title: 'A rollout does not end', detail: { text: 'api · shop' }, to: { page: 'deployment', params: { namespace: 'shop', name: 'api' } } },
 ];
+const SAID: readonly AttentionRow[] = [
+  { id: 'jobs:unreadable', mark: 'attention', title: 'Jobs can\'t be listed', detail: { text: 'You don\'t have permission to list Jobs.' } },
+  { id: 'api-groups', mark: 'attention', title: '2 API groups are unavailable', detail: { text: 'metrics.k8s.io/v1beta1 and 1 more', stale: { at: NOW - 4 * 60_000 } } },
+];
+const ATTENTION: readonly AttentionRow[] = [...FOUND, ...SAID];
+const needs = (over: Partial<Attention> = {}): Attention => ({ found: FOUND, said: SAID, count: 4, retry: undefined, ...over });
 
 const WORKLOADS: readonly WorkloadRow[] = [
   { id: 'pods', label: 'Pods', to: { page: 'pods' }, status: { role: 'error', label: 'Needs attention' }, total: { kind: 'text', text: '5,025' }, failing: { kind: 'link', text: '3', to: { page: 'pods' } } },
@@ -34,7 +40,7 @@ function model(over: Partial<OverviewModel> = {}): OverviewModel {
   return {
     state: { role: 'healthy', label: 'Connected' },
     facts: [{ text: 'EKS' }, { text: 'v1.31.4' }],
-    attention: { rows: ATTENTION, count: 4, retry: undefined },
+    attention: needs(),
     workloads: { rows: WORKLOADS, retry: undefined },
     cluster: CLUSTER,
     ...over,
@@ -97,18 +103,6 @@ describe('the page: the header and the sections', () => {
     expect(sections.map((candidate) => candidate.id)).toEqual(['attention', 'cluster']);
   });
 
-  it.each([
-    ['none', 'healthy', 'Nothing needs attention'],
-    ['reading', 'progress', 'Looking for problems'],
-    ['so-far', 'progress', 'Nothing needs attention so far'],
-  ] as const)('keeps the place of Needs attention with one row when it lists nothing (%s)', (quiet, role, title) => {
-    const view = overviewView(model({ attention: { rows: [], count: undefined, retry: undefined, quiet } }));
-
-    const [first, ...blank] = listOf(view).rows;
-    expect(first).toMatchObject({ lead: { role }, title: { text: title } });
-    expect(blank).toHaveLength(3);
-  });
-
   it('places the cards of other plugins after its own sections when the page gives a placement, and places nothing without one', () => {
     const placement = { extensionScopeKey: 'kind-a', outlets: [{ point: 'cluster-overview', context: { kubernetesVersion: 'v1.31.4' } }] };
     const placed = overviewView(model(), placement);
@@ -136,20 +130,23 @@ describe('the page: the header and the sections', () => {
 });
 
 describe('Needs attention', () => {
-  it('counts the objects that fail in the heading, and has none when the model says none', () => {
+  it('counts in the heading what the model counts, and has no number when the model has none', () => {
     expect(listOf(overviewView(model())).count).toBe(4);
-    expect(listOf(overviewView(model({ attention: { rows: ATTENTION, count: undefined, retry: undefined } }))).count).toBeUndefined();
+    expect(listOf(overviewView(model({ attention: needs({ count: undefined }) }))).count).toBeUndefined();
   });
 
-  it('has a row for each row of the model, keyed by it', () => {
-    expect(listOf(overviewView(model())).rows.map((row) => row.id)).toEqual(ATTENTION.map((row) => row.id));
+  it('has a row for what was found and then for what stands beside it, keyed by each, and no tip that says a row again', () => {
+    const { rows } = listOf(overviewView(model()));
+
+    expect(rows.map((row) => row.id)).toEqual(ATTENTION.map((row) => row.id));
+    expect(rows.slice(0, 3).filter((row) => row.tip !== undefined || row.meta !== undefined)).toEqual([]);
   });
 
-  const rowsOf = (count: number): AttentionRow[] => Array.from({ length: count }, (_, at) => ({ ...(ATTENTION[0] as AttentionRow), id: `row-${String(at)}`, title: `${String(at)} Pods` }));
-  const attentionOf = (rows: readonly AttentionRow[], shown?: { readonly all: boolean; readonly toggle: () => void }, retry?: () => void) =>
-    listOf(overviewView(model({ attention: { rows, count: undefined, retry } }), undefined, shown));
+  const rowsOf = (count: number): AttentionRow[] => Array.from({ length: count }, (_, at) => ({ ...(FOUND[0] as AttentionRow), id: `row-${String(at)}` }));
+  const attentionOf = (found: readonly AttentionRow[], shown?: { readonly all: boolean; readonly toggle: () => void }, said: readonly AttentionRow[] = []) =>
+    listOf(overviewView(model({ attention: needs({ found, said, count: undefined }) }), undefined, shown));
 
-  // What stands below the section must not move while the reads answer: it is four rows of two lines, whatever it has to say.
+  // What stands below the section must not move while the answer comes: it is four rows of two lines, whatever it has to say.
   it.each([0, 1, 4, 9])('is four rows of two lines with %i rows to say', (count) => {
     const { rows } = attentionOf(rowsOf(count));
 
@@ -162,7 +159,8 @@ describe('Needs attention', () => {
     const toggle = vi.fn();
     const few = attentionOf(rowsOf(6), { all: false, toggle });
     expect(few.rows.map((row) => row.id)).toEqual(['row-0', 'row-1', 'row-2', 'row-3']);
-    expect(few.action).toMatchObject({ label: 'Show all 6' });
+    // No number beside the heading's: the two would be compared.
+    expect(few.action).toMatchObject({ label: 'Show all' });
     few.action?.onSelect();
     expect(toggle).toHaveBeenCalledTimes(1);
 
@@ -172,7 +170,18 @@ describe('Needs attention', () => {
     expect(attentionOf(rowsOf(4), { all: false, toggle }).action).toBeUndefined();
   });
 
-  it('leads each row with the glyph and word of its severity (the kit\'s error and warning roles), and the row that goes somewhere is one link to it, drawn by the host around the title', () => {
+  it('keeps what was not checked in sight beside many findings, and never only behind Show all', () => {
+    const toggle = vi.fn();
+    const forty = attentionOf(rowsOf(40), { all: false, toggle }, SAID);
+    expect(forty.rows.map((row) => row.id)).toEqual(['row-0', 'row-1', 'jobs:unreadable', 'api-groups']);
+    expect(forty.action).toMatchObject({ label: 'Show all' });
+
+    // With more of them than places, one place is left for what was found.
+    const gaps = ['a', 'b', 'c', 'd', 'e'].map((id): AttentionRow => ({ id, mark: 'unchecked', title: id }));
+    expect(attentionOf(rowsOf(2), { all: false, toggle }, gaps).rows.map((row) => row.id)).toEqual(['row-0', 'a', 'b', 'c']);
+  });
+
+  it('leads each row with the glyph and word of its mark, and the row that goes somewhere is one link to it, drawn by the host around the title', () => {
     const { rows } = listOf(overviewView(model()));
 
     expect(rows.map((row) => row.lead)).toEqual([
@@ -181,40 +190,34 @@ describe('Needs attention', () => {
       { kind: 'status', label: 'Attention', role: 'attention' },
       { kind: 'status', label: 'Attention', role: 'attention' },
     ]);
-    expect(rows.map((row) => row.title)).toEqual([
-      { kind: 'text', text: '3 Pods in CrashLoopBackOff' },
-      { kind: 'text', text: '1 Deployment partially ready' },
-      { kind: 'text', text: 'Jobs can\'t be listed' },
-      { kind: 'text', text: '2 API groups are unavailable' },
-    ]);
     expect(rows.map((row) => row.to)).toEqual([{ page: 'pods' }, { page: 'deployment', params: { namespace: 'shop', name: 'api' } }, undefined, undefined]);
   });
 
   it('says the detail under the title, and none for a row that has none', () => {
-    const { rows } = listOf(overviewView(model({ attention: { rows: [{ ...(ATTENTION[0] as AttentionRow), detail: undefined }, ATTENTION[1] as AttentionRow], count: 4, retry: undefined } })));
+    const { rows } = attentionOf([{ ...(FOUND[0] as AttentionRow), detail: undefined }, FOUND[1] as AttentionRow]);
 
     expect(rows[0]?.detail).toBe('\u00a0');
-    expect(rows[1]?.detail).toBe('api · shop · 1 of 3 ready');
+    expect(rows[1]?.detail).toBe('api · shop');
   });
 
   it('says a stale fact is stale, and when it was read: the age of the read is the row\'s value, kept current by the host\'s one clock, and the instant is in the row\'s tip', () => {
     const { rows } = listOf(overviewView(model()));
 
     expect(rows[3]).toMatchObject({ detail: 'metrics.k8s.io/v1beta1 and 1 more', meta: { kind: 'age', at: NOW - 4 * 60_000 }, tip: 'Not current: last read 2026-11-25 11:56 UTC' });
-    expect(rows[0]?.meta).toBeUndefined();
-    expect(rows[0]?.tip).toBeUndefined();
+    expect(rows[2]?.meta).toBeUndefined();
+    expect(rows[2]?.tip).toBeUndefined();
   });
 
   it('says a stale fact whose time is not known is stale, with a dash that says so', () => {
-    const stale = { ...(ATTENTION[3] as AttentionRow), detail: { text: 'x', stale: { at: undefined } } };
-    const { rows } = listOf(overviewView(model({ attention: { rows: [stale], count: 1, retry: undefined } })));
+    const stale = { ...(SAID[1] as AttentionRow), detail: { text: 'x', stale: { at: undefined } } };
+    const { rows } = attentionOf([], undefined, [stale]);
 
     expect(rows[0]).toMatchObject({ meta: { kind: 'none' }, tip: 'Not current: last read at an unknown time' });
   });
 
   it('offers Retry in the heading when the model has one to offer, and asks it when it is chosen', () => {
     const retry = vi.fn();
-    const withRetry = listOf(overviewView(model({ attention: { rows: ATTENTION, count: 4, retry } })));
+    const withRetry = listOf(overviewView(model({ attention: needs({ retry }) })));
 
     expect(withRetry.action).toMatchObject({ label: 'Retry', icon: 'refresh' });
     withRetry.action?.onSelect();

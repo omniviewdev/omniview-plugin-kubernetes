@@ -5,7 +5,7 @@ import type { QueryScope, ResourceType } from '@omniviewdev/runtime/ui/v2';
 // hook of the plugin as `ContextV1.scope`. The scope is a value of its own, an input of what reads, so that a change of choice changes what is asked, what is kept and what a refusal says, and nothing else.
 
 /** The dimension the plugin's namespaced types declare among their query dimensions, and the one a person narrows a connection by. */
-const NAMESPACE_DIMENSION = 'namespace';
+export const NAMESPACE_DIMENSION = 'namespace';
 
 export type NamespaceScope =
   | { readonly kind: 'all' }

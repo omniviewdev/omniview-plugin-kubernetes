@@ -1,7 +1,7 @@
 import type { KindStatus } from './status';
 import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
 import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { typeVisualKey, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { typeVisualKey, type FindingsHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
 import type { ObjectPlacement } from '../extensions/details';
@@ -176,6 +176,8 @@ export type KindSessionInput = {
 export type KindSectionsInput = {
   /** The graph of the connection the page is read in, when it has one: what a section that follows other objects reads and follows (`../history/`). Absent otherwise: such a section says what it cannot tell. */
   readonly graph: PageGraph | undefined;
+  /** What the plugin's checks found, as the host gives it to the page (`ContextV1.findings`); absent on a host that has no such handle. */
+  readonly findings?: FindingsHostV1 | undefined;
   readonly pluginID: string;
   readonly shown: HostRecord | undefined;
   readonly record: HostRecord | undefined;
