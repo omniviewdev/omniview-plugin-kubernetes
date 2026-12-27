@@ -60,16 +60,12 @@ func awsSSOSignInOf(profile string) string {
 	if profile == "" {
 		return ""
 	}
-	configFile, err := utils.ExpandTilde(cmp.Or(os.Getenv("AWS_CONFIG_FILE"), defaultAWSConfig))
-	if err != nil {
-		return ""
-	}
-	credentialsFile, err := utils.ExpandTilde(cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), "~/.aws/credentials"))
-	if err != nil {
+	files := awsProfileFiles()
+	if len(files) != 2 {
 		return ""
 	}
 	shared, err := awsconfig.LoadSharedConfigProfile(context.Background(), profile, func(o *awsconfig.LoadSharedConfigOptions) {
-		o.ConfigFiles, o.CredentialsFiles = []string{configFile}, []string{credentialsFile}
+		o.ConfigFiles, o.CredentialsFiles = files[:1], files[1:]
 	})
 	if err != nil {
 		return ""
@@ -94,6 +90,21 @@ func awsSSOSignInOf(profile string) string {
 		return signInDigest("aws-sso-url\x00" + link.SSOStartURL)
 	}
 	return ""
+}
+
+// awsProfileFiles are the files that say how a profile signs in: the configuration, then the credentials. They are
+// watched with the kubeconfigs, so that a profile changed to run a program is not still said to ask nobody.
+func awsProfileFiles() []string {
+	var files []string
+	for _, path := range []string{
+		cmp.Or(os.Getenv("AWS_CONFIG_FILE"), defaultAWSConfig),
+		cmp.Or(os.Getenv("AWS_SHARED_CREDENTIALS_FILE"), "~/.aws/credentials"),
+	} {
+		if expanded, err := utils.ExpandTilde(path); err == nil {
+			files = append(files, expanded)
+		}
+	}
+	return files
 }
 
 func signInDigest(of string) string {

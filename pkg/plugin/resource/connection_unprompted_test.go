@@ -1,12 +1,16 @@
 package resource
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
@@ -22,6 +26,11 @@ sso_role_name = Dev
 [sso-session corp]
 sso_start_url = https://corp.awsapps.com/start
 sso_region = us-east-1
+[profile legacy]
+sso_start_url = https://legacy.awsapps.com/start
+sso_region = us-east-1
+sso_account_id = 111122223333
+sso_role_name = Dev
 [profile chained]
 role_arn = arn:aws:iam::111122223333:role/ops
 source_profile = work
@@ -66,6 +75,9 @@ func TestASignInIsStatedOnlyWhereNoStartCanAsk(t *testing.T) {
 	assert.NotContains(t, work, "corp")
 	assert.Equal(t, work, unpromptedSignInOf(eksUser("other")), "one session is one sign-in")
 	assert.Equal(t, work, unpromptedSignInOf(eksUser("chained")))
+	legacy := unpromptedSignInOf(eksUser("legacy"))
+	assert.NotEmpty(t, legacy)
+	assert.NotEqual(t, work, legacy)
 	assert.Equal(t, work, unpromptedSignInOf(eksUser("owningother")), "the source signs in, not the profile's own session")
 	for _, profile := range []string{"program", "overprogram", "owningprogram", "coded", "keys", "missing"} {
 		assert.Empty(t, unpromptedSignInOf(eksUser(profile)), profile)
@@ -84,4 +96,41 @@ func TestASignInIsStatedOnlyWhereNoStartCanAsk(t *testing.T) {
 	assert.Empty(t, gke("gke-gcloud-auth-plugin"))
 	assert.Empty(t, unpromptedSignInOf(&clientcmdapi.AuthInfo{Token: "static"}))
 	assert.Empty(t, unpromptedSignInOf(&clientcmdapi.AuthInfo{ClientCertificate: "/c"}))
+}
+
+// A profile that is changed to run a program while the app is open is listed anew, without its old word.
+func TestAChangedAWSProfileIsReadAgain(t *testing.T) {
+	dir := t.TempDir()
+	awsDir := filepath.Join(dir, "aws")
+	require.NoError(t, os.MkdirAll(awsDir, 0o700))
+	profiles := filepath.Join(awsDir, "config")
+	require.NoError(t, os.WriteFile(profiles, []byte(unpromptedProfiles), 0o600))
+	t.Setenv("AWS_CONFIG_FILE", profiles)
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(awsDir, "credentials"))
+	kubeconfig := filepath.Join(dir, "kube", "config")
+	require.NoError(t, clientcmd.WriteToFile(clientcmdapi.Config{
+		Clusters:  map[string]*clientcmdapi.Cluster{"c": {Server: "https://127.0.0.1:1"}},
+		AuthInfos: map[string]*clientcmdapi.AuthInfo{"u": eksUser("work")},
+		Contexts:  map[string]*clientcmdapi.Context{"x": {Cluster: "c", AuthInfo: "u"}},
+	}, kubeconfig))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	provider := &kubeConnectionProvider{logger: zap.S()}
+	updates, err := provider.WatchConnections(connectionTestSession(ctx, kubeconfig))
+	require.NoError(t, err)
+	said := func() string {
+		select {
+		case connections := <-updates:
+			require.Len(t, connections, 1)
+			return connections[0].UnpromptedSignIn
+		case <-ctx.Done():
+			t.Fatal("the connections were not listed again")
+			return ""
+		}
+	}
+	require.NotEmpty(t, said())
+
+	require.NoError(t, os.WriteFile(profiles, []byte("[profile work]\ncredential_process = aws-vault exec work --json\n"), 0o600))
+	require.Empty(t, said())
 }

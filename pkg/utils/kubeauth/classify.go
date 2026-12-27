@@ -36,7 +36,7 @@ type ExecAuth struct {
 
 	// Whole says, of an EKS block, that every argument and entry of its environment is one read here, so that the fields
 	// above are the whole of how it signs in. Of a block that is not whole they are a part, and the part could be another
-	// identity. The plugin signs for a whole block that names no configuration file (see signsEKS).
+	// identity. The plugin signs for a whole block that names no configuration file (see SignsEKS).
 	Whole bool
 }
 
