@@ -50,4 +50,16 @@ describe('uncovered', () => {
     expect(uncovered(list, [], [mutedOn('reindex', JOBS), mutedOn('api-7d9-a')]).map((one) => one.name)).toEqual(['other', 'web']);
     expect(uncovered([failing(JOBS, 'reindex')], [], [mutedOn('reindex', JOBS, [{ dimension: 'namespace', value: 'batch' }])])).toHaveLength(1);
   });
+
+  // A Pod reads "Completed" for seconds at each restart: it does not fail then, and its workload does.
+  it('ties a Pod to its workload also where the Pod does not fail, unless it is up', () => {
+    const list = [failing(STATEFULSETS, 'redis')];
+    const pod = (ready: number) => [{ name: 'redis-0', namespace: 'shop', controller: { kind: 'StatefulSet', name: 'redis' }, ready: { ready, total: 1 } }];
+
+    expect(uncovered(list, [], [mutedOn('redis-0')], pod(0))).toEqual([]);
+    expect(uncovered(list, [on(PODS, 'redis-0')], [], pod(0))).toEqual([]);
+    expect(uncovered(list, [on(PODS, 'redis-1', { name: 'redis', members: 2 })], [], [...pod(0), { ...pod(0)[0]!, name: 'redis-1' }])).toEqual([]);
+    // Of a Pod that is up, a finding says nothing of why its workload fails.
+    expect(uncovered(list, [on(PODS, 'redis-0')], [], pod(1))).toHaveLength(1);
+  });
 });

@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { KindsSaid } from '../../attention/kinds';
-import { checked, finding, findingsHost, ofObject, unchecked } from '../../attention/testing';
+import { checked, finding, findingsHost, mutedOn, ofObject, unchecked } from '../../attention/testing';
 import { valueText } from '../detail/testing';
 import { hostRecord } from '../testing';
 
@@ -64,6 +64,17 @@ describe('Needs attention on a Namespace page', () => {
     expect(lines(attention(alone.result.current.sections))).toEqual([['Unavailable', 'ledger \u00b7 StatefulSet']]);
     expect(lines(attention(beside.result.current.sections))).toEqual([['Unavailable', 'ledger \u00b7 StatefulSet'], ['A container keeps stopping', 'api']]);
     expect(attention(beside.result.current.sections)?.count).toBe(2);
+  });
+
+  it('counts a workload as spoken of through a muted Pod that does not fail just now', () => {
+    lists.said = {
+      ...NOTHING_FAILS,
+      failing: [{ type: 'k8s:apps/statefulsets', noun: 'StatefulSet', name: 'redis', namespace: NAME, word: 'Unavailable', role: 'error' }],
+      pods: [{ name: 'redis-0', namespace: NAME, controller: { kind: 'StatefulSet', name: 'redis' }, ready: { ready: 0, total: 1 } }],
+    } satisfies KindsSaid;
+    const { result } = mount(findingsHost(() => checked({ mutedTargets: [mutedOn('redis-0', 'k8s:/pods', [{ dimension: 'namespace', value: NAME }])] })).host);
+
+    expect(lines(attention(result.current.sections))).toEqual([['1 muted finding', 'Snoozed or suppressed']]);
   });
 
   it('does not say there are no findings while the lists are still being read', () => {

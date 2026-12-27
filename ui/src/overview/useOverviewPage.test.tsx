@@ -6,7 +6,8 @@ import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/re
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest';
 
-import { checked, finding, findingsHost, unchecked } from '../attention/testing';
+import { uncovered } from '../attention/failing';
+import { checked, finding, findingsHost, mutedOn, unchecked } from '../attention/testing';
 import { KINDS, detailTarget } from '../kinds';
 import { cronJobDefinition } from '../kinds/cronjobs/definition';
 import { daemonSetDefinition } from '../kinds/daemonsets/definition';
@@ -432,6 +433,22 @@ describe('what the page says of a cluster', () => {
   });
 
   // A deletion warns after five minutes, and nothing in the cluster changes when they pass.
+  // The Pod reads "Completed" for seconds at each restart, so that it does not fail while its StatefulSet does.
+  it('gives no row to a workload whose muted Pod does not fail just now, on both pages', () => {
+    const set = { metadata: { name: 'redis', namespace: 'shop' }, spec: { replicas: 1 }, status: { readyReplicas: 0, availableReplicas: 0, updatedReplicas: 1 } };
+    const done = { phase: 'Running', containerStatuses: [{ name: 'app', ready: false, restartCount: 3, state: { terminated: { reason: 'Completed', exitCode: 0 } } }] };
+    const completed = { ...pod('redis-0', done), metadata: { name: 'redis-0', namespace: 'shop', ownerReferences: [{ kind: 'StatefulSet', name: 'redis', controller: true }] } };
+    const answers = { [statefulSetDefinition.type]: records(statefulSetDefinition.type, [set]), [podDefinition.type]: records(podDefinition.type, [completed]) };
+    const muted = findingsHost(() => checked({ mutedTargets: [mutedOn('redis-0')] }));
+    const page = mount({ ...CONTEXT, findings: muted.host });
+    const namespace = renderHook(() => useNamespaceFailing('kubernetes', 'kind-a', 'shop'));
+    facts();
+    answer(answers);
+
+    expect(titles(page.result.current)).toEqual(['1 muted finding']);
+    expect(uncovered(namespace.result.current.failing, [], [mutedOn('redis-0')], namespace.result.current.pods)).toEqual([]);
+  });
+
   it('says that an object fails once its deletion has taken five minutes, with nothing delivered, on both pages', () => {
     const leaving = { ...deployment('old', 1, 1), metadata: { name: 'old', namespace: 'shop', deletionTimestamp: iso(4 * MINUTE) } };
     const answers = { [deploymentDefinition.type]: records(deploymentDefinition.type, [leaving]) };

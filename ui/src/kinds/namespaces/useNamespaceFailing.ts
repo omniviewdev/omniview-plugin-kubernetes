@@ -21,7 +21,8 @@ function useFailing<TRow extends KindRow>(kind: KindDefinition<TRow>, rule: Rule
   const failing = useFailingRows(view.rows, rule);
   const { served, loaded, complete, problem } = observe(kind, view, rule, failing);
   const denied = problem?.denied, cause = problem?.cause;
-  return useMemo(() => ({ kind, served, loaded, complete, failing, problem: cause === undefined ? undefined : { denied: denied === true, cause, retry: undefined } }), [kind, served, loaded, complete, failing, denied, cause]);
+  const { rows } = view;
+  return useMemo(() => ({ kind, served, loaded, complete, failing, rows, problem: cause === undefined ? undefined : { denied: denied === true, cause, retry: undefined } }), [kind, served, loaded, complete, failing, rows, denied, cause]);
 }
 
 export function useNamespaceFailing(pluginID: string, connectionID: string | undefined, namespace: string | undefined): KindsSaid {

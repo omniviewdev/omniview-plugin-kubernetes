@@ -116,11 +116,14 @@ describe('the count, and nothing wrong', () => {
     const failing = [
       { type: 'k8s:apps/statefulsets', noun: 'StatefulSet', name: 'db', namespace: 'shop', word: 'Unavailable', role: 'error' as const },
       { type: 'k8s:apps/deployments', noun: 'Deployment', name: 'slow', namespace: 'shop', word: 'Progressing', role: 'attention' as const },
+      // Its finding may be among the warnings that are not listed: the list of Jobs says error where the check says warning.
+      { type: 'k8s:batch/jobs', noun: 'Job', name: 'late', namespace: 'shop', word: 'Failed', role: 'error' as const },
     ];
     const read = attentionOf(of({ findings: checked({ findings: found, total: 300 }) }), { failing });
 
     expect(read.found.slice(0, 2).map((row) => row.title)).toEqual(['A container keeps stopping', 'Unavailable']);
     expect(read.found.map((row) => row.title)).not.toContain('Progressing');
+    expect(read.found.map((row) => row.title)).not.toContain('Failed');
     expect(read.found).toHaveLength(200);
     expect(read.found.at(-1)?.title).toBe('102 more findings');
   });

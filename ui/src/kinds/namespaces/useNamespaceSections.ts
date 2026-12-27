@@ -24,7 +24,7 @@ export function useNamespaceSections({ pluginID, record, shown, findings, onRefr
   const name = shown?.record.reference.address.id;
   const current = record !== undefined;
   const attention = useAttentionRead(findings, pluginID, shown?.route.connection, name === undefined ? [] : [name]);
-  const { failing, unreadable, reading } = useNamespaceFailing(pluginID, shown?.route.connection, name);
+  const { failing, pods, unreadable, reading } = useNamespaceFailing(pluginID, shown?.route.connection, name);
   // The Namespace itself is in no namespace: what was found on it (one that does not go away) is read of the object.
   const own = useFindings(findings, shown === undefined ? undefined : { pluginID, route: shown.route, reference: shown.record.reference });
   // The Namespace whose rows of Needs attention the person asked to see all of.
@@ -34,7 +34,7 @@ export function useNamespaceSections({ pluginID, record, shown, findings, onRefr
       return NONE;
     }
 
-    const needs = attentionSection(attentionOf(attention, { own: { name, findings: own }, failing, unreadable, reading }), { all: allOf === name, toggle: () => { setAllOf((held) => (held === name ? undefined : name)); } }, ATTENTION);
+    const needs = attentionSection(attentionOf(attention, { own: { name, findings: own }, failing, pods, unreadable, reading }), { all: allOf === name, toggle: () => { setAllOf((held) => (held === name ? undefined : name)); } }, ATTENTION);
     return { sections: [needs, ...(current ? namespaceSections({ read, retry }) : [])], readAt: namespaceReadAt(read) };
-  }, [name, current, attention, own, failing, unreadable, reading, allOf, read, retry]);
+  }, [name, current, attention, own, failing, pods, unreadable, reading, allOf, read, retry]);
 }

@@ -1,7 +1,7 @@
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { ConnectionFindingsV1, ConnectionFindingV1, FindingsV1, GraphResourceTarget } from '@omniviewdev/runtime/ui/v2';
 
-import { uncovered, type Failing, type MutedTarget, type Uncovered } from './failing';
+import { uncovered, type Failing, type ListedPod, type MutedTarget, type Uncovered } from './failing';
 import { CLUSTER_WIDE, countedNoun, nounOf, typeWords, wholeWords } from './words';
 
 // What needs attention, on the cluster Overview and on a Namespace's page: what the plugin's checks found, as the host answers it (`ctx.findings.connection`), and beside it what the page's own lists say is failing and no finding
@@ -55,6 +55,8 @@ export type AttentionOptions = {
   readonly also?: readonly AttentionRow[];
   /** What fails by the lists' own rules (`kinds.ts`): each that no finding speaks of is a row. */
   readonly failing?: readonly Failing[];
+  /** All the Pods the page has read, by which a finding on one speaks of its owner. */
+  readonly pods?: readonly ListedPod[] | undefined;
   /** A list is still being read, so that nothing fails is not known. */
   readonly reading?: boolean;
   /** The object the page is of, and what was found on it: it is in no namespace, so no read of the namespaces holds it. Its findings come first. */
@@ -115,6 +117,9 @@ function ownGap({ findings }: NonNullable<AttentionOptions['own']>): string | un
   return findings.why === 'no-check' || findings.why === 'turned-off' ? undefined : findings.why;
 }
 
+/** The kinds of the Workloads table that no check speaks of: a finding on one of them cannot be among those that are not listed. */
+const UNCHECKED_KINDS: Readonly<Record<string, true>> = { 'k8s:apps/statefulsets': true, 'k8s:apps/daemonsets': true };
+
 /** The host draws this many rows of a list section and cuts what is past them (its `SECTION_LIMITS.listRows`). */
 const LIST_ROWS = 200;
 
@@ -154,7 +159,7 @@ function gapRows(answer: ConnectionFindingsV1, unreadable: ReadonlySet<string>, 
 /** Whether an answer counts all there is: everything was checked, or what was not is what the person may not read, which holds nothing to count. */
 const counted = (answer: ConnectionFindingsV1): boolean => answer.state === 'ready' && (answer.checked || (answer.why === undefined && answer.notChecked.every(({ why }) => why === 'denied')));
 
-export function attentionOf({ supported, findings, cluster, at }: AttentionRead, { namespaces = false, unreadable = [], also = [], failing = [], reading = false, own, retry }: AttentionOptions = {}): Attention {
+export function attentionOf({ supported, findings, cluster, at }: AttentionRead, { namespaces = false, unreadable = [], also = [], failing = [], pods, reading = false, own, retry }: AttentionOptions = {}): Attention {
   const reads = cluster === undefined ? [findings] : [findings, cluster];
   const answers: readonly { readonly state: string }[] = own === undefined ? reads : [...reads, own.findings];
   const listed = findings.state === 'ready' ? findings.findings : [];
@@ -187,10 +192,10 @@ export function attentionOf({ supported, findings, cluster, at }: AttentionRead,
   const loading = answers.some((answer) => answer.state === 'loading');
   const total = (findings.state === 'ready' ? findings.total : 0) + membersOf(wide);
   // Which failing objects a finding speaks of is known once the findings are in: before that a row would come and go. Past the host's bound some are not listed. It lists the worst first, so with a warning among the listed every error
-  // is listed, and what fails as an error and none speaks of is still a row of its own.
+  // is listed. A warning that is not listed may still be of an object that its list calls an error (a Job), so only the errors of the kinds that no check speaks of are rows of their own then.
   const partial = total > membersOf(all);
   const bare = loading || (partial && !listed.some(({ severity }) => severity === 'warning')) ? []
-    : uncovered(failing, all, [...mutedTargetsOf(findings), ...mutedTargetsOf(cluster)]).filter((one) => !partial || one.role === 'error');
+    : uncovered(failing, all, [...mutedTargetsOf(findings), ...mutedTargetsOf(cluster)], pods).filter((one) => !partial || (one.role === 'error' && one.type in UNCHECKED_KINDS));
   if (loading || reading) {
     said.push({ id: 'loading', mark: 'checking', title: 'Looking for problems' });
   }

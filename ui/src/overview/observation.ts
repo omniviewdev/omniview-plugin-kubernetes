@@ -36,6 +36,8 @@ export type Observation = {
   readonly unread?: boolean;
   /** The objects that fail, in the order of the rows. */
   readonly failing: readonly FailingRow[];
+  /** All the rows of the read, failing or not: the read's own array. */
+  readonly rows?: readonly KindRow[];
 };
 
 /**
@@ -66,5 +68,5 @@ export function observe<TRow extends KindRow>(kind: KindWords, view: KindView<TR
       : { denied: false, cause: listed.message ?? `${plural} could not be read.`, retry: listed.retry === undefined ? undefined : view.retry };
   }
 
-  return { kind, served, loaded: view.rows.length, complete: view.complete, problem, failing };
+  return { kind, served, loaded: view.rows.length, complete: view.complete, problem, failing, rows: view.rows };
 }
