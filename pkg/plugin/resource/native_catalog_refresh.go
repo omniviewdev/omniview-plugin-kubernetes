@@ -17,6 +17,9 @@ import (
 
 const nativeCatalogRefreshInterval = 30 * time.Second
 
+// nativeRemovalReadInterval is the least time between two reads that a removal makes past the throttle, and the throttle after a read that saw one.
+const nativeRemovalReadInterval = 5 * time.Second
+
 type nativeCatalogRefresh struct {
 	done chan struct{}
 	err  error
@@ -60,9 +63,14 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			return nativeRefreshWait{}, refresh.err
 		}
 	}
-	// The throttle does not hold back the first definitions the watch read, which a connection starts without, or a removal it
-	// read: what was removed would stay in the catalog as served.
-	if delay := time.Until(previous.nextRefresh); delay > 0 && (generation == nil || !generation.hints.urgent() && !generation.removed.Load()) {
+	// The throttle does not hold back the first definitions the watch read, which a connection starts without. A removal the watch
+	// read is held back only by the last removal's read: what was removed would stay in the catalog as served.
+	removal := generation != nil && generation.removed.Load()
+	delay := time.Until(previous.nextRefresh)
+	if removal {
+		delay = min(delay, time.Until(previous.generation.removalRead.Add(nativeRemovalReadInterval)))
+	}
+	if delay > 0 && (generation == nil || !generation.hints.urgent()) {
 		err := previous.refreshError
 		p.mu.Unlock()
 		if generation != nil {
@@ -76,10 +84,13 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 		p.catalogRefreshes = make(map[string]*nativeCatalogRefresh)
 	}
 	p.catalogRefreshes[connectionID] = refresh
-	p.mu.Unlock()
-	owed := previous.generation.hints.attempting()
+	if removal {
+		previous.generation.removalRead = time.Now()
+	}
 	// This read covers the removals seen so far; a later one asks again.
 	previous.generation.removed.Store(false)
+	p.mu.Unlock()
+	owed := previous.generation.hints.attempting()
 
 	var snapshot *nativeCatalogSnapshot
 	var changed bool
@@ -106,7 +117,12 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 			installed = true
 		}
 		current := p.catalogs[connectionID]
-		current.nextRefresh = time.Now().Add(nativeCatalogRefreshInterval)
+		throttle := nativeCatalogRefreshInterval
+		// What was removed may be installed again at once: after a read that saw a removal the next one is not held back long.
+		if removal && installed {
+			throttle = nativeRemovalReadInterval
+		}
+		current.nextRefresh = time.Now().Add(throttle)
 		current.refreshError = err
 		if err == nil && owed {
 			previous.generation.hints.published()
@@ -138,6 +154,10 @@ func (p *kubernetesProvider) updateNativeCatalog(ctx context.Context, connection
 		providerLog(p).Warnw("native catalog refresh failed", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
 	} else {
 		providerLog(p).Debugw("native catalog refresh finished", append([]any{"changed", changed, "duration_ms", time.Since(refreshStarted).Milliseconds()}, class.LogFields()...)...)
+	}
+	// A replica that lags may not have said the removal yet, and no event asks again: one more read is kept, behind the throttle.
+	if removal && !installed {
+		return nativeRefreshWait{delay: nativeCatalogRefreshInterval}, err
 	}
 	// The watch resumes without repeating its snapshot: a publication that failed stays pending a few times, behind the throttle.
 	if err != nil && owed && generation != nil && generation.hints.retrying() {

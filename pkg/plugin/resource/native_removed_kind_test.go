@@ -91,3 +91,57 @@ func TestNativeCatalogDropsARemovedDefinitionWithoutWaitingForTheThrottle(t *tes
 
 	require.Eventually(t, func() bool { _, listed := served(); return !listed }, 5*time.Second, 20*time.Millisecond)
 }
+
+// A removal is read past the throttle, at most once in nativeRemovalReadInterval. One that changed nothing, as a replica that lags answers, is read once more after the
+// throttle, and one that was seen is followed by a short throttle, so that what is installed again comes back soon.
+func TestNativeCatalogReadsOfARemovalAreBounded(t *testing.T) {
+	fixture, client := newRefreshHTTPFixture(t)
+	provider := refreshTestProvider()
+	ctx, connection := refreshTestContext("removal-reads")
+	require.NoError(t, provider.startNativeConnection(ctx, connection, client))
+	t.Cleanup(func() { provider.retireNativeCatalog(connection.ID, client) })
+	generation := provider.catalogs[connection.ID].generation
+	read := func() (time.Duration, bool) {
+		before := fixture.count("/apis")
+		waiting, err := provider.updateNativeCatalog(ctx, connection.ID, client, generation)
+		require.NoError(t, err)
+		return waiting.delay, fixture.count("/apis") != before
+	}
+	next := func() time.Duration {
+		provider.mu.RLock()
+		defer provider.mu.RUnlock()
+		return time.Until(provider.catalogs[connection.ID].nextRefresh)
+	}
+
+	// Nothing changed: the removal is not said yet.
+	generation.removed.Store(true)
+	delay, asked := read()
+	require.True(t, asked, "a removal does not wait for the throttle")
+	require.Equal(t, nativeCatalogRefreshInterval, delay, "one more read is kept")
+	delay, asked = read()
+	require.False(t, asked, "and it waits for the throttle")
+	require.Greater(t, delay, nativeRemovalReadInterval)
+
+	// Another removal within the interval waits for the rest of it.
+	generation.removed.Store(true)
+	delay, asked = read()
+	require.False(t, asked)
+	require.Positive(t, delay)
+	require.LessOrEqual(t, delay, nativeRemovalReadInterval)
+
+	fixture.setVersions(t)
+	provider.mu.Lock()
+	generation.removalRead = time.Now().Add(-nativeRemovalReadInterval)
+	provider.mu.Unlock()
+	delay, asked = read()
+	require.True(t, asked)
+	require.Zero(t, delay, "a removal that was read is not read again")
+	require.LessOrEqual(t, next(), nativeRemovalReadInterval, "what is installed again is read soon")
+
+	// An ordinary read that follows puts the throttle back.
+	fixture.setVersions(t, "v1")
+	expireRefresh(provider, connection.ID)
+	_, asked = read()
+	require.True(t, asked)
+	require.Greater(t, next(), nativeRemovalReadInterval)
+}
