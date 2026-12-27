@@ -409,6 +409,10 @@ func TestASourceThatIsAChart(t *testing.T) {
 			// One that was added before anybody could read it is known when it is read, and stays known when it is away.
 			w.do("", addAction, map[string]any{"address": typed, "name": "lab", "untested": true})
 			require.Empty(t, itself())
+			require.True(t, w.m.KnowChart(id))
+			require.Equal(t, []any{"web", "never"}, []any{itself(), w.sources()[id]["state"]}, "that is no answer of the source")
+			require.False(t, w.m.KnowChart("oci:elsewhere.test/web"))
+			require.NoError(t, w.m.store.change(func(held *stored) error { clear(held.Checks); return nil }))
 			w.do("", refreshAction, map[string]any{"sources": []any{id}})
 			require.Equal(t, "web", itself())
 			listed.Store(true)

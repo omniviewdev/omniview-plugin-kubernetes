@@ -377,6 +377,9 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 			if state = stateOf(err); state == "" {
 				return nil, err
 			}
+			if own, is := m.itself(ctx, s, name, state); is {
+				found, state, s.chart = own, ready, name
+			}
 		}
 		partial = found.partial
 		for _, text := range found.Versions {
@@ -393,6 +396,20 @@ func (m *Module) versions(ctx context.Context, id, mark, name, cluster string, i
 		told = append(told, one)
 	}
 	return map[string]any{"hub": ofHub, "address": s.address, "mark": s.mark, "label": s.label, "chart": s.chart, "source": s.id, "icon": icon, "sources": manifests.List(sources), "state": state, "versions": told, "total": int64(len(list)), "partial": partial, "cluster": cluster, "installs": installs.state(), "releases": releases}, nil
+}
+
+// knowChart is helm.KnowChart. A test has a list of its own.
+var knowChart = helm.KnowChart
+
+// itself looks once at the address of a source whose last part is the name of a chart that is not below it: a person can
+// have added the chart itself, and nobody asked it since. Some registries say of what is not there that it is forbidden.
+func (m *Module) itself(ctx context.Context, s source, name, state string) (listed, bool) {
+	if s.chart != "" || !strings.HasSuffix(s.id, "/"+name) || state != notFound && state != denied && state != needsLogin {
+		return listed{}, false
+	}
+	s.chart = name
+	found, err := m.tags.of(ctx, s.reference(name))
+	return found, err == nil && len(found.Versions) != 0 && knowChart(s.id)
 }
 
 // stateOf says what a registry that listed no tags is, or nothing for an error that is about something else.

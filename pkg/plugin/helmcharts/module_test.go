@@ -317,6 +317,41 @@ func TestASourceThatIsItselfAChart(t *testing.T) {
 	require.Equal(t, l.more[0].ID, l.module.Home(host.ChartRef{Reference: l.more[0].Address, Version: "1.0.0"}, "").ID)
 }
 
+// One that was added before anybody read it is found out when its chart is opened, with one look at its own address.
+func TestAChartOpenedSaysWhatItsSourceIs(t *testing.T) {
+	for name, code := range map[string]int{"not there": 404, "told to nobody": 403} {
+		t.Run(name, func(t *testing.T) {
+			var asked []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				asked = append(asked, r.URL.Path)
+				if r.URL.Path != "/v2/charts/web/tags/list" {
+					w.WriteHeader(code)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"name": "x", "tags": []string{"1.0.0"}})
+			}))
+			defer server.Close()
+			l := newLab(t)
+			l.file = repo.NewFile()
+			l.source("unused", "https://unused.invalid")
+			id := "oci:" + strings.TrimPrefix(server.URL, "http://") + "/charts/web"
+			l.more = []Registry{{ID: id, Name: "mine", Address: strings.Replace(id, "oci:", "oci://", 1)}}
+			former := knowChart
+			t.Cleanup(func() { knowChart = former })
+			knowChart = func(of string) bool { require.Equal(t, id, of); l.more[0].Chart = "web"; return true }
+			open := func(name string) []any {
+				found := l.must(versionsAction, map[string]any{"source": id, "name": name})
+				return []any{found["state"], found["chart"]}
+			}
+			require.NotEqual(t, "ready", open("other")[0])
+			require.Len(t, asked, 1, "another name is no reason to look")
+			require.Equal(t, []any{"ready", "web"}, open("web"))
+			require.Equal(t, []any{"ready", "web"}, open("web"))
+			require.Equal(t, []string{"/v2/charts/web/web/tags/list", "/v2/charts/web/tags/list"}, asked[1:])
+		})
+	}
+}
+
 func TestAChartIsReadOnceForAllItsTabs(t *testing.T) {
 	const values = `# How many Pods answer.
 replicas: 1
