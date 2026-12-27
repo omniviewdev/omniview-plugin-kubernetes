@@ -8,14 +8,12 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-// Status is the word of the list, not a health assessment. The Pod's phase,
-// replica counts and Node readiness also serve the health assessors; unlike
-// the assessors these read the informer's object in place, with no decode.
-// TestStatusFactsAgreeWithHealth (resourcers) checks those inputs.
+// Status is the word of the list. A resource's health is told from it and its
+// role (GetHealth), so that both say the same of one object.
 
-// DefaultReplicas is the desired count of a Deployment or a StatefulSet whose
-// manifest leaves spec.replicas out. The health assessors read the same default.
-const DefaultReplicas = 1
+// defaultReplicas is the desired count of a Deployment or a StatefulSet whose
+// manifest leaves spec.replicas out.
+const defaultReplicas = 1
 
 var (
 	// The word can change on every retry. Keep it with the version an actual
@@ -80,6 +78,24 @@ var statusKinds = map[groupResource]statusKind{
 	{"", "persistentvolumes"}:                   {wordFields, phaseStatus},
 	{"", "persistentvolumeclaims"}:              {wordFields, phaseStatus},
 	configMaps:                                  {configMapFields, configMapStatus},
+}
+
+// StatusOf is the word the list shows for an object of a kind and the role of that word, each empty where the object does not say. ok is false for a kind that has
+// no state word.
+func StatusOf(group, resourceName string, object map[string]any) (word, role string, ok bool) {
+	kind := statusKinds[groupResource{group, resourceName}]
+	if !slices.ContainsFunc(kind.fields, func(field resource.FactField) bool { return field.Name == Status }) {
+		return "", "", false
+	}
+	found := map[string]resource.FactValue{}
+	kind.derive(object, found)
+	if said := found[Status].String; said != nil {
+		word = *said
+	}
+	if said := found[StatusRole].String; said != nil {
+		role = *said
+	}
+	return word, role, true
 }
 
 // Observations share the facts of a status that is a few words or small whole
@@ -184,7 +200,7 @@ func replicatedStatus(kind replicaKind) statusFunc {
 		ready, known := count(status, "readyReplicas")
 		if kind != replicaSet {
 			if !set {
-				facts[DesiredReplicas] = numberFact(DefaultReplicas)
+				facts[DesiredReplicas] = numberFact(defaultReplicas)
 			} else if valid && desired >= 0 {
 				facts[DesiredReplicas] = numberFact(desired)
 			}
