@@ -38,7 +38,7 @@ env:
 jobs:
   # npm drops a trusted publisher that names this file when no first publish comes within two days.
   extension-points-rc:
-    if: ${{ inputs.points-rc }}
+    if: ${{ inputs.points-rc && !inputs.dry-run }}
     permissions:
       contents: read
       id-token: write
