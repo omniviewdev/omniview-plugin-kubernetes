@@ -10,6 +10,7 @@ import { useNamed } from '../history/useNamed';
 import { useRecording } from '../history/useRecording';
 import type { ObjectRef } from '../kinds/detail/overview';
 
+import { usedByKindSection } from './byKind';
 import type { UsedByPlan } from './plan';
 import { usedBySection } from './section';
 import { POD_TYPE } from './usedBy';
@@ -41,27 +42,33 @@ export function useRelatedSections(source: DetailSource, { graph: given, referen
   const followed = recording.kind === 'ready' && reference !== undefined ? followedOf(recording.info, reference.address.type) : undefined;
   const clearing = followed?.state === 'clearing';
   const usersFollowed = recording.kind === 'ready' && followedOf(recording.info, POD_TYPE) !== undefined;
-  const offered = plan !== undefined && graph !== undefined && source.view !== undefined && followed !== undefined;
-  const { read, retry } = useUsedBy({ graph, reference, enabled: offered && usersFollowed && !clearing });
+  // The card of a row for each kind stands whatever is known, and says so in its rows; the list of users is drawn only where the history can be told of.
+  const byKind = plan?.byKind === true;
+  const offered = plan !== undefined && source.view !== undefined && (byKind || (graph !== undefined && followed !== undefined));
+  const { read, retry } = useUsedBy({ graph, reference, enabled: offered && followed !== undefined && (byKind || usersFollowed) && !clearing });
   const overview = source.view?.tabs.overview;
   if (!offered || overview?.kind !== 'overview' || source.view === undefined) {
     return source;
   }
 
-  const card = usedBySection({
-    read,
-    subject: plan.subject,
-    scope: plan.scope,
-    qualified: plan.qualified,
-    usersFollowed,
-    clearing,
-    expanded: shown.key === key && shown.all,
-    toggle: () => {
-      setShown((held) => ({ key, all: held.key === key ? !held.all : true }));
-    },
-    retry,
-    kindName: kindNameOf,
-    resolve,
-  });
+  const expanded = shown.key === key && shown.all;
+  const toggle = () => {
+    setShown((held) => ({ key, all: held.key === key ? !held.all : true }));
+  };
+  const card = byKind
+    ? usedByKindSection({
+        recording: graph === undefined ? undefined : recording,
+        followed: followed !== undefined,
+        clearing,
+        read,
+        pluginID: graph?.pluginID ?? '',
+        connection: graph?.route.connection ?? '',
+        namespace: plan.reference.address.scope.find((entry) => entry.dimension === 'namespace')?.value ?? '',
+        expanded,
+        toggle,
+        retry,
+        resolve,
+      })
+    : usedBySection({ read, subject: plan.subject, scope: plan.scope, qualified: plan.qualified, usersFollowed, clearing, expanded, toggle, retry, kindName: kindNameOf, resolve });
   return { ...source, view: { ...source.view, tabs: { ...source.view.tabs, overview: { ...overview, sections: [...overview.sections, card] } } } };
 }

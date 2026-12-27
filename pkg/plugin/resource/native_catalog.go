@@ -100,7 +100,7 @@ type nativeSupport struct {
 // Two rules rest on the list. A group version of one of them that does not answer
 // is the API server not being readable, not an extension that is down (the kinds
 // the plugin's own tables name, Pods, workloads, nodes, what relationships bind,
-// live there, but for CRDs, those of the controllers of AWS and of Karpenter,
+// live there, but for CRDs, those of the controllers of AWS, of Karpenter and of the Gateway API,
 // that its relationships and keys read when a cluster serves them), so the start
 // fails. And a refresh
 // never takes a kind of one of them away: a successful answer that lacks a

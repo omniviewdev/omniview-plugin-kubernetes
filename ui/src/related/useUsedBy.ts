@@ -1,4 +1,4 @@
-import { isCancelledError, sameNeighbourhood, type GraphNeighbourhood, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
+import { isCancelledError, sameNeighbourhood, type GraphCoverage, type GraphNeighbourhood, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useState } from 'react';
 
 import { useFollowedRead, useMoves, type PageGraph } from '../history/pageGraph';
@@ -11,7 +11,7 @@ export type UsedByRead =
   | { readonly kind: 'loading' }
   | { readonly kind: 'starting' }
   | { readonly kind: 'failed' }
-  | { readonly kind: 'ready'; readonly used: UsedBy };
+  | { readonly kind: 'ready'; readonly used: UsedBy; readonly coverage: GraphCoverage };
 
 const LOADING = { kind: 'loading' } as const satisfies UsedByRead;
 const STARTING = { kind: 'starting' } as const satisfies UsedByRead;
@@ -48,7 +48,7 @@ export function useUsedBy({ graph, reference, enabled, relationships = USERS, up
           setHeld((current) =>
             current.key === key && current.neighbourhood !== undefined && sameNeighbourhood(current.neighbourhood, neighbourhood)
               ? current
-              : { key, read: { kind: 'ready', used: usedByOf(neighbourhood) }, neighbourhood },
+              : { key, read: { kind: 'ready', used: usedByOf(neighbourhood), coverage: neighbourhood.coverage }, neighbourhood },
           );
         },
         (error: unknown) => {
