@@ -1,5 +1,6 @@
 import type { ChartLook } from '../look';
 import type { PageHeaderState, StatusRole } from '@omniviewdev/kit';
+import type { StopRunResultV1, StopRunTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseFacts, type ReleaseName, type Revision, type Shown } from './facts';
 import { titleOf } from './objects';
@@ -303,7 +304,7 @@ const unsent = { forbidden: 'not allowed', ending: 'Omniview or the connection w
 export type Unsent = keyof typeof unsent;
 export const unsentWhy = (reason: Unsent) => unsent[reason];
 /** What a person was asked and how that ended. The outcome says only that the call ended: the run record says what happened. */
-export type Sent = { readonly state: 'asked' } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok' | 'cancelled' } | { readonly status: 'denied'; /** For how many seconds the host asks nobody about the same. */ readonly wait: number } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
+export type Sent = { readonly state: 'asked'; /** The host has its own question open. */ readonly byHost?: true | undefined } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok'; /** What a stop of it names, where the host keeps a record of it. */ readonly run?: StopRunTargetV1 | undefined } | { readonly status: 'cancelled' } | { /** What the host knows of a stop that it asked the person about. */ readonly status: 'stop'; readonly stands: StopRunResultV1 } | { readonly status: 'denied'; /** For how many seconds the host asks nobody about the same. */ readonly wait: number } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
 /** After a no the host answers the same request as declined for this long, and asks nobody. Another plan is another request. */
 export const DECLINED_FOR = 30;
 /** How many seconds are left of that. The clock of a page can be a moment behind the answer. */
