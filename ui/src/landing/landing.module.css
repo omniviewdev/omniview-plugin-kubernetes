@@ -100,3 +100,60 @@
   flex: none;
   color: var(--ov-fg-muted);
 }
+
+/* The connections and the panel of their filters docked beside them, as beside a resource list of the window: beside the list where the pane is wide, over its right side where it is not. */
+
+.page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.docked {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-inline-size: 0;
+  min-block-size: 0;
+  container: docked / inline-size;
+}
+
+.list {
+  display: grid;
+  flex: 1;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.dock {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  flex: none;
+  inline-size: min(100%, 306px);
+  border-inline-start: 1px solid var(--ov-border-subtle);
+  background: var(--ov-surface-content-cover);
+  container-type: inline-size;
+}
+
+.dock[hidden] {
+  display: none;
+}
+
+@container docked (width > 880px) {
+  .list:has(+ .dock:not([hidden])) {
+    padding-inline-end: var(--ov-spacing-12);
+  }
+}
+
+@container docked (max-width: 880px) {
+  .dock {
+    position: absolute;
+    z-index: 2;
+    inset-block: 0;
+    inset-inline-end: 0;
+    box-shadow: var(--ov-shadow-popup);
+  }
+}

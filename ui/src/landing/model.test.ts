@@ -105,25 +105,25 @@ describe('the connections a filter, the facets and a search leave', () => {
     row('west', 'disconnected', { name: 'west', platform: 'kind' }),
     row('lab', 'connecting', { name: 'lab' }),
   ];
-  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  const all: Narrowing = { states: [], platform: [], region: [], environment: [] };
   const keys = (narrowing: Narrowing, query = '') => narrowed(rows, narrowing, query).map((kept) => kept.key);
 
   it('counts Connected and Needs attention among all of them, whatever is searched for (a connection that is stopped or starting needs no attention), and keeps what a filter, a value of a facet and a plain search leave in order: every word of the search, in any case, over the name, the plugin\'s text and why a start failed', () => {
     expect(scopeCounts(rows)).toEqual({ connected: 1, attention: 2, pinned: 0, recent: 0 });
     expect(keys(all)).toEqual(['north', 'south', 'east', 'west', 'lab']);
-    expect(keys({ ...all, scope: 'connected' })).toEqual(['north']);
-    expect(keys({ ...all, scope: 'attention' })).toEqual(['south', 'east']);
+    expect(keys({ ...all, states: ['connected'] })).toEqual(['north']);
+    expect(keys({ ...all, states: ['attention'] })).toEqual(['south', 'east']);
     expect(keys(all, 'EAST coast')).toEqual(['east']);
     expect(keys(all, 'eks 111122223333')).toEqual(['north', 'east']);
     expect(keys(all, 'did not answer')).toEqual(['east']);
-    expect(keys({ ...all, scope: 'attention' }, 'eks')).toEqual(['east']);
-    expect(keys({ ...all, scope: 'connected' }, 'south')).toEqual([]);
+    expect(keys({ ...all, states: ['attention'] }, 'eks')).toEqual(['east']);
+    expect(keys({ ...all, states: ['connected'] }, 'south')).toEqual([]);
 
     // A facet with values leaves the connections whose fact is one of them, and the ones that state none are in no value; two facets narrow together, and with the filter and the search.
     expect(keys({ ...all, platform: ['EKS'] })).toEqual(['north', 'south']);
     expect(keys({ ...all, platform: ['GKE', 'kind'] })).toEqual(['east', 'west']);
     expect(keys({ ...all, platform: ['EKS'], region: ['us-east-2'] })).toEqual(['south']);
-    expect(keys({ ...all, scope: 'attention', platform: ['EKS'] })).toEqual(['south']);
+    expect(keys({ ...all, states: ['attention'], platform: ['EKS'] })).toEqual(['south']);
     expect(keys({ ...all, region: ['us-east-1', 'us-east-2'] }, 'sign in')).toEqual(['south']);
   });
 });
@@ -137,7 +137,7 @@ describe('what the person pinned and opened lately', () => {
     row('echo', 'unreachable', { opened: 200 }),
     row('foxtrot', 'disconnected', { opened: 200 }),
   ];
-  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  const all: Narrowing = { states: [], platform: [], region: [], environment: [] };
 
   it('says the home page\'s order as the mock does: the pinned first in the order they were pinned, then the ones opened lately, the most recent first (the same moment stays in the host\'s order), then the rest by name; a connection that is pinned AND recent is there once, under the pinned; a pin that no connection has is left out', () => {
     expect(homeOrder(rows, ['delta', 'charlie']).map((entry) => entry.key)).toEqual(['delta', 'charlie', 'echo', 'foxtrot', 'bravo', 'alpha']);
@@ -156,9 +156,9 @@ describe('what the person pinned and opened lately', () => {
   it('counts them among all the connections, and leaves the pinned and the recent as filters, together with the facets and a search', () => {
     expect(SCOPES).toEqual(['connected', 'attention', 'pinned', 'recent']);
     expect(scopeCounts(rows)).toEqual({ connected: 2, attention: 1, pinned: 2, recent: 4 });
-    expect(narrowed(rows, { ...all, scope: 'pinned' }, '').map((entry) => entry.key)).toEqual(['charlie', 'delta']);
-    expect(narrowed(rows, { ...all, scope: 'recent' }, '').map((entry) => entry.key)).toEqual(['bravo', 'delta', 'echo', 'foxtrot']);
-    expect(narrowed(rows, { ...all, scope: 'recent' }, 'o').map((entry) => entry.key)).toEqual(['bravo', 'echo', 'foxtrot']);
+    expect(narrowed(rows, { ...all, states: ['pinned'] }, '').map((entry) => entry.key)).toEqual(['charlie', 'delta']);
+    expect(narrowed(rows, { ...all, states: ['recent'] }, '').map((entry) => entry.key)).toEqual(['bravo', 'delta', 'echo', 'foxtrot']);
+    expect(narrowed(rows, { ...all, states: ['recent'] }, 'o').map((entry) => entry.key)).toEqual(['bravo', 'echo', 'foxtrot']);
   });
 });
 
@@ -168,7 +168,7 @@ describe('what the person wrote of the connections', () => {
     ['bravo', { tags: ['eu'], note: undefined, color: undefined }],
     ['away', { tags: ['prod'], note: undefined, color: 'red' as const }],
   ]);
-  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  const all: Narrowing = { states: [], platform: [], region: [], environment: [] };
   const rows = rowsOf([connectionOf('alpha', 'connected', { description: 'EKS · us-east-1' }), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
   const found = (query: string) => narrowed(rows, all, query).map(({ key, why }) => [key, why]);
 
@@ -185,7 +185,7 @@ describe('what the person wrote of the connections', () => {
     expect(found('team-payments production').map(([key]) => key)).toEqual(['alpha']);
     expect(found('prod eu')).toEqual([]);
     expect(found('nobody')).toEqual([]);
-    expect(narrowed(rows, { ...all, scope: 'connected' }, 'eu')).toEqual([]);
+    expect(narrowed(rows, { ...all, states: ['connected'] }, 'eu')).toEqual([]);
   });
 
   it('says why a row is there when only what the person wrote holds the words its name and text do not: the first tag that holds one, else the note; a row its name or text found says nothing', () => {
@@ -213,7 +213,7 @@ describe('the tokens of a search', () => {
     labelled('plain', 'disconnected', {}),
   ];
   const written = new Map([['eks-east', { tags: ['Prod', 'team a'], note: undefined, color: undefined }], ['eks-eu', { tags: ['Café'], note: undefined, color: undefined }]]);
-  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  const all: Narrowing = { states: [], platform: [], region: [], environment: [] };
   /** The keys a search leaves, and how many connections it left out only because a fact is not known. */
   const found = (query: string, narrowing = all, rows = rowsOf(connections, [], undefined, written)) => {
     const { rows: kept, unknown } = narrowedBy(rows, narrowing, queryOf(query));
@@ -227,7 +227,7 @@ describe('the tokens of a search', () => {
     expect(found('platform:eks -region:us-east-1')).toEqual([['eks-eu'], 2]);
     expect(found('platform:eks platform:gke -region:us-east-1')).toEqual([['eks-eu', 'gke-east'], 2]);
     expect(found('-region:us-east-1 quiet')).toEqual([[], 1]);
-    expect(found('platform:eks', { ...all, scope: 'connected' })).toEqual([['eks-east'], 0]);
+    expect(found('platform:eks', { ...all, states: ['connected'] })).toEqual([['eks-east'], 0]);
 
     // The tags: any tag says a positive token and none a negative one, and a connection with none is known to have none; the negative tokens all hold.
     expect(found('tag:PROD')).toEqual([['eks-east'], 0]);
@@ -247,7 +247,7 @@ describe('the environment the person chose', () => {
   const entry = (environment: string) => ({ tags: [], note: undefined, color: undefined, environment });
   const written = new Map([['prod-a', entry('production')], ['prod-b', entry('production')], ['stage', entry('staging')], ['later', entry('preproduction')]]);
   const connections = ['prod-a', 'prod-b', 'stage', 'later', 'plain'].map((key) => connectionOf(key, 'disconnected'));
-  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  const all: Narrowing = { states: [], platform: [], region: [], environment: [] };
   /** The keys a search leaves, and how many connections it left out only because a fact is not known. */
   const found = (query: string, rows = rowsOf(connections, [], undefined, written)) => {
     const { rows: kept, unknown } = narrowedBy(rows, all, queryOf(query));
@@ -277,13 +277,13 @@ describe('the environment the person chose', () => {
 
 describe('what the person put in folders', () => {
   const rows = rowsOf([connectionOf('alpha', 'connected'), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, undefined, [folderOf('f1', 'Production', 'alpha', 'charlie', 'away'), folderOf('f2', 'Dev', 'bravo')]);
-  const all: Narrowing = { scope: null, platform: [], region: [], environment: [] };
+  const all: Narrowing = { states: [], platform: [], region: [], environment: [] };
   const ruled = (id: string, rules: readonly unknown[], ...keys: string[]): Folder => ({ ...folderOf(id, id, ...keys), rules });
 
   it('gives each row the folders it is in, by id (a member that no connection is has no row), and narrows to one folder\'s members together with a filter and a search; a folder that is not there leaves nothing', () => {
     expect(rows.map((entry) => entry.folders)).toEqual([['f1'], ['f2'], ['f1']]);
     expect(narrowed(rows, { ...all, folder: 'f1' }, '').map((entry) => entry.key)).toEqual(['alpha', 'charlie']);
-    expect(narrowed(rows, { ...all, folder: 'f1', scope: 'connected' }, '').map((entry) => entry.key)).toEqual(['alpha']);
+    expect(narrowed(rows, { ...all, folder: 'f1', states: ['connected'] }, '').map((entry) => entry.key)).toEqual(['alpha']);
     expect(narrowed(rows, { ...all, folder: 'f1' }, 'char').map((entry) => entry.key)).toEqual(['charlie']);
     expect(narrowed(rows, { ...all, folder: 'gone' }, '')).toEqual([]);
   });
