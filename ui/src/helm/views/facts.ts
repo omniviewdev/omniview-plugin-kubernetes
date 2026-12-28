@@ -116,6 +116,8 @@ export type LiveObject = {
   } | undefined;
   /** Of a Service: how many Pods stand behind it, and how many of them it offers no traffic. */
   readonly endpoints?: { readonly ready: number; readonly notReady: number } | undefined;
+  /** Of a Service: its type. */
+  readonly type?: string | undefined;
   /** Of a Service that is a name in the DNS: where it leads. It has no endpoints. */
   readonly elsewhere?: string | undefined;
   /** Of a Service: how many of its Pods the release did not bring. */
@@ -128,7 +130,8 @@ export type LiveObject = {
 };
 
 export type HookRun = {
-  readonly events: string; readonly weight: number; readonly deletePolicy?: string | undefined; readonly status: HookStatus;
+  /** The stages it is of, such as `pre-upgrade`, and `test`. */
+  readonly events: readonly string[]; readonly weight: number; readonly deletePolicy?: string | undefined; readonly status: HookStatus;
   readonly from?: string | undefined; readonly to?: string | undefined;
   readonly reason?: string | undefined; readonly message?: string | undefined; readonly exitCode?: number | undefined; readonly attempts?: number | undefined;
   readonly logs: Known<string>;
@@ -224,7 +227,6 @@ export type Revision = Origins & {
   readonly unread?: string | undefined;
   /** Compared with an older stored revision. Absent: there is none to compare with. */
   readonly change: Known<ChangeSet>;
-  readonly hooks?: readonly { readonly name: string; readonly events: string; readonly status: HookStatus }[] | undefined;
   /** Why it cannot be rolled back to, when that is known. */
   readonly unusable?: string | undefined;
   /** The client that stored its record first, by the name that it gave itself. Helm stores no person. */
@@ -339,7 +341,7 @@ export const releaseTabs = [
   { id: 'overview', label: 'Overview' }, { id: 'resources', label: 'Resources' }, { id: 'topology', label: 'Topology' }, { id: 'history', label: 'History' },
 ] as const;
 export type ReleaseTab = (typeof releaseTabs)[number]['id'];
-export const releaseSheets = ['record', 'notes', 'hooks', 'manifest'] as const;
+export const releaseSheets = ['record', 'notes', 'manifest'] as const;
 export type ReleaseSheet = (typeof releaseSheets)[number];
 /** `usedBy`: what of the release has it, such as `StatefulSet/db`. */
 export type Volume = { readonly ref: ObjectRef; readonly state: Face; readonly size?: string | undefined; readonly storageClass?: string | undefined; readonly usedBy?: string | undefined };

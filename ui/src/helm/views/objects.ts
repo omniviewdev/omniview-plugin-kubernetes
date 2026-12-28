@@ -39,6 +39,9 @@ export const restarts = ({ group, kind }: ObjectRef) => group === 'apps' && rest
 /** A Pod that the release runs. The one of a hook, such as a test, is none. */
 export const runsPod = ({ ref, relation }: Member) => relation !== 'hook' && isPod(ref);
 
+/** The state alone. How many are ready has a place of its own where this is used. */
+export const bareFace = (shown: Face): Face => ({ ...shown, label: shown.label.replace(/\s\d+\/\d+$/, '') });
+
 /** What to say of an object, whether it was read or not. A hook has the result that Helm stored. */
 export function stateOf(member: Member | Neighbour): Face {
   if (member.relation === 'hook') return hookFace(member.hook.status);
@@ -71,7 +74,7 @@ export const rolloutOf = ({ live }: Member) => valueOf(live)?.rollout;
 
 /** Where the release says so: `r42 · deployment.yaml`, `ReplicaSet · r42`, `r43 · pre-upgrade`. */
 export function evidenceOf(member: Member, { coverage, members }: ReleaseFacts): string {
-  if (member.relation === 'hook') return `${rev(member.revision)} · ${member.hook.events}`;
+  if (member.relation === 'hook') return `${rev(member.revision)} · ${member.hook.events.join(', ')}`;
   if (member.relation === 'manifest') return `${rev(coverage.revision)} · ${member.file ?? 'manifest'}`;
   const owner = members.find(item => item.id === member.owner);
   // A Pod has the template of the set that owns it.

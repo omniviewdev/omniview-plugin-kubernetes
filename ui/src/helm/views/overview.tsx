@@ -1,20 +1,21 @@
-import { Button, DataTable, IconButton, KeyValue, Link, Notice, SectionCard, SectionGrid, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, DataTable, IconButton, KeyValue, Notice, SectionCard, SectionGrid, Stack, Status, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { AccessCard } from './access';
 import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { CredentialsCard } from './credentials';
-import { changeRows } from './differences';
+import { ChangeCard, failedHookIn } from './changed';
 import { givingWay, useWidth } from './collection';
-import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
+import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type Asked, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
-import { blockedBy, canWrite, chartLine, isRolling, isRunning, isUnfinished, hooksOf } from './standing';
+import { blockedBy, canWrite, isRolling, isRunning, isUnfinished } from './standing';
+import { Ref } from './refs';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
 import { VolumesCard } from './volumes';
-import { accessRequest, age, amount, clock, hookFace, makerWord, rev, statusProps, when, writeRequest } from './words';
+import { accessRequest, age, amount, clock, makerWord, rev, statusProps, when, writeRequest } from './words';
 
 /** Why a rollback and an upgrade cannot start now. Nothing where this place offers neither. `note`: what Helm itself says of the operation. */
 export function BlockedNotice({ facts, act, note }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly note?: string | undefined }) {
@@ -34,7 +35,7 @@ const LISTED = 3;
 function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { head, health, now, drift, members, record, connection } = facts;
   const value = valueOf(health), number = rev(head.number), trouble = troubleOf(facts);
-  const failedHook = members.find((item): item is HookMember => item.relation === 'hook' && item.hook.status === 'Failed');
+  const failedHook = failedHookIn(facts);
   // Something that the manifest names and that is not there. What the health says of a workload is not said twice.
   const lost = members.filter(item => item.relation === 'manifest' && item.live.state === 'absent' && item.live.expected && !(trouble?.word === 'Missing' && trouble.failing.includes(item.id)));
   const ways = trouble ? waysOut(facts, act) : [], since = trouble && newIn(facts);
@@ -43,7 +44,7 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
       title={[trouble.title, trouble.since && age(trouble.since, now), since && `since ${rev(since)}`].filter(Boolean).join(' · ')} actions={ways.length > 0 && <Stack direction="row" align="center" gap={8}>{ways.map(({ id, icon, label, disabledReason, go }) => <Button key={id} size="compact" icon={icon} disabledReason={disabledReason} onClick={go}>{label}</Button>)}</Stack>} />}
     {value?.gaps && <Notice icon="circle-help" title={value.gaps} />}
     {lost.length > 0 && <Notice tone="error" title={`Missing: ${lost.slice(0, LISTED).map(item => titleOf(item.ref)).join(', ')}${lost.length > LISTED ? ` +${amount(lost.length - LISTED)}` : ''}`} />}
-    {!trouble && head.status === 'Failed' && <Notice tone="error" live="status" title={`${number} failed`} actions={failedHook && <Button size="compact" icon="workflow" onClick={() => { act.setParams({ sheet: 'hooks' }); }}>Hooks</Button>}>{head.note}</Notice>}
+    {!trouble && head.status === 'Failed' && <Notice tone="error" live="status" title={`${number} failed`} actions={failedHook && <Button size="compact" icon="workflow" onClick={() => { act.openTab('topology', { lens: 'hooks', on: failedHook.id }); }}>Hooks</Button>}>{head.note}</Notice>}
     <BlockedNotice facts={facts} act={act} note={!trouble && isUnfinished(facts) ? head.note : undefined} />
     {!trouble && isUnfinished(facts) && !(canWrite(act) && blockedBy(facts)) && <Notice icon="circle-help" title={`${number} has no result`} description={head.note} />}
     {(head.status === 'Unknown state' || head.status === 'Superseded') && <Notice tone="warning" icon="circle-help" title={head.status === 'Superseded' ? `${number} is superseded, no newer revision` : `${number}: unknown state`}>{head.note}</Notice>}
@@ -119,21 +120,6 @@ function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonly act: 
   </SectionCard>;
 }
 
-function ChangeCard({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { head, now, newer, deployed, health } = facts;
-  if (head.unread) return null;
-  const change = valueOf(head.change);
-  const settled = head === deployed && valueOf(health)?.word === 'Ready';
-  const chart = act.link.chart;
-  const rows = [...(head.comment ? [{ label: 'Note', value: head.comment }] : []), ...(change ? changeRows(change, chart) : head.change.state === 'absent' && chartLine(head) ? [{ label: 'Chart', value: chart && head.version ? <Link to={chart(head.version)}>{chartLine(head)}</Link> : chartLine(head) }] : []),
-    ...hooksOf(facts, head).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
-    ...(settled && newer && chart ? [{ label: 'Newer chart', value: <Link to={chart(newer.version)} label={`Chart ${newer.version}`}>{newer.version}</Link> }] : [])];
-  return <FactsCard title={change || head.change.state !== 'absent' ? `Changed in ${rev(head.number)}` : `Installed as ${rev(head.number)}`} meta={head.at && when(head.at, now)}>
-    {rows.length > 0 && <KeyValue rows={rows} />}
-    {!change && head.change.state !== 'absent' && <Unknown word why={head.change.state === 'unknown' ? head.change.reason : undefined} />}
-    {change && !rows.length && <Text tone="muted">No changes</Text>}
-  </FactsCard>;
-}
 const RecordCard = ({ facts }: { readonly facts: ReleaseFacts }) => {
   const { record, revisions: { missing, omitted }, head, now } = facts;
   const rows = [
@@ -148,11 +134,12 @@ const RecordCard = ({ facts }: { readonly facts: ReleaseFacts }) => {
   return rows.length ? <FactsCard title="Stored record" meta={record.storage}><KeyValue rows={rows} /></FactsCard> : null;
 };
 
-export function Overview({ facts, act }: ReleaseViewProps) {
+/** `compared`: the look into the newest revision and the one before it. */
+export function Overview({ facts, act, compared }: ReleaseViewProps & { readonly compared?: Asked<ChangeSet> | undefined }) {
   const { members, steps, head, health, now, deployed, connection, release } = facts;
   // An install that stopped before it created anything has no Pods and no resources to look at, only the hook that stopped it.
   const stopped = valueOf(health)?.word === 'Not created';
-  const failedHook = deployed ? undefined : members.find((item): item is HookMember => item.relation === 'hook' && item.hook.status === 'Failed');
+  const failedHook = deployed ? undefined : failedHookIn(facts);
   const moves = isRunning(facts) || isRolling(facts);
   const logs = failedHook?.live.state === 'known' && failedHook.hook.logs.state === 'denied' ? failedHook.hook.logs.needs : undefined;
   return <Stack gap={16}>
@@ -160,7 +147,8 @@ export function Overview({ facts, act }: ReleaseViewProps) {
     {moves && <Activity facts={facts} act={act} />}
     <SectionGrid sections={[
       { id: 'objects', content: <Stack gap={16}>
-        {failedHook && <FactsCard title={titleOf(failedHook.ref)}><Stack gap={8}>
+        {failedHook && <FactsCard title="Failed hook"><Stack gap={8}>
+          <Ref connection={connection} of={failedHook.ref} />
           <HookDetails member={failedHook} now={now} />
           {logs && <Stack direction="row"><CopyRequest copy={act.copy} text={accessRequest(connection.label, logs, `The log says why ${titleOf(failedHook.ref)} of ${nameOf(release)} failed.`)} /></Stack>}
         </Stack></FactsCard>}
@@ -170,7 +158,7 @@ export function Overview({ facts, act }: ReleaseViewProps) {
         {steps && <FactsCard title={`What ${rev(head.number)} did`} meta={head.at && when(head.at, now)}><Stack gap={8}>
           {steps.map(({ at, face }) => <Status key={at} {...statusProps(face)}>{`${clock(at, true)} · ${face.label}`}</Status>)}
         </Stack></FactsCard>}
-        {!stopped && <ChangeCard facts={facts} act={act} />}
+        {!stopped && <ChangeCard facts={facts} act={act} compared={compared} />}
         {!stopped && <CredentialsCard facts={facts} act={act} />}
         {!stopped && <VolumesCard facts={facts} act={act} />}
         <RecordCard facts={facts} />

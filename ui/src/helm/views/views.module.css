@@ -114,6 +114,9 @@
     border-radius: var(--ov-radius-control);
   }
 
+  .split[data-alone] {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .view,
   .inspector {
     min-inline-size: 0;
@@ -154,10 +157,6 @@
   }
 
   /* Every state starts on one line, so the column can be scanned down. */
-  .state {
-    display: block;
-    inline-size: 184px;
-  }
 
   /* A name, a path or a value as it is stored. */
   .code {
@@ -188,6 +187,163 @@
   }
 
   /* Glyphs with a count, and the word beside them. */
+  /* An object in columns of its own: its glyph and its kind, then its name. */
+  .kind {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+    min-inline-size: 0;
+  }
+  .kind > :first-child {
+    flex: none;
+  }
+  .cut {
+    overflow: hidden;
+    min-inline-size: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .named {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+  .named[data-strong] {
+    font-weight: 600;
+  }
+  .named > :not(:first-child) {
+    flex: none;
+  }
+  .found {
+    display: flex;
+    min-inline-size: 0;
+  }
+  /* What a row above says already goes first, so that the match stays in sight. */
+  .foundStem {
+    overflow: hidden;
+    flex: 0 1000 auto;
+    min-inline-size: 0;
+    color: var(--ov-fg-muted);
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+  .foundName {
+    overflow: hidden;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+  .find {
+    inline-size: 240px;
+  }
+  /* Eight rows and the header, however many there are. */
+  .happened {
+    --_row: max(var(--ov-row-height), calc(var(--ov-lh-16) + 2 * var(--ov-row-pad)));
+
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    block-size: calc(var(--ov-table-header-height) + 8 * var(--_row));
+    border-block-start: 1px solid var(--ov-border-subtle);
+  }
+  .moment,
+  .read {
+    font-variant-numeric: tabular-nums;
+  }
+  .read {
+    display: inline-flex;
+    justify-content: flex-end;
+    min-inline-size: 56px;
+    min-block-size: var(--ov-lh-16);
+  }
+  .lead {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 16px;
+    color: var(--ov-fg-muted);
+  }
+  .lead[data-tone='warning'] {
+    color: var(--ov-warning-fg);
+  }
+  .lead[data-tone='error'] {
+    color: var(--ov-error-fg);
+  }
+  .lead[data-tone='success'] {
+    color: var(--ov-success-fg);
+  }
+  .diamond {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 16px;
+    color: var(--ov-fg);
+  }
+  .diamond::before {
+    inline-size: 7px;
+    block-size: 7px;
+    background: currentcolor;
+    content: '';
+    transform: rotate(45deg);
+  }
+  .diamond[data-tone='error'] {
+    color: var(--ov-error-fg);
+  }
+  .strip {
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  }
+  .strip:not(:last-child) {
+    border-block-end: 1px solid var(--ov-border-subtle);
+  }
+  .lines {
+    display: grid;
+    grid-template-columns: 16px fit-content(40%) minmax(0, 1fr) minmax(0, 1.25fr);
+    column-gap: var(--ov-spacing-12);
+    margin: 0;
+    padding: var(--ov-spacing-4) var(--ov-spacing-12);
+    list-style: none;
+  }
+  .lines > li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    min-block-size: 24px;
+  }
+  .sign {
+    display: inline-flex;
+    color: var(--ov-icon);
+  }
+  .sign[data-tone='link'] {
+    color: var(--ov-link);
+  }
+  .what {
+    min-inline-size: 0;
+    white-space: nowrap;
+  }
+  .told {
+    min-inline-size: 0;
+  }
+  .told[data-wide] {
+    grid-column: 3 / -1;
+    overflow-wrap: anywhere;
+  }
+  .places {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+    min-inline-size: 0;
+  }
+  .stage {
+    display: flex;
+    justify-content: center;
+  }
+  .stage[data-strong] {
+    color: var(--ov-fg);
+    font-weight: 600;
+  }
+  .stage:is([data-mark='not run'], [data-mark='unknown']) {
+    color: var(--ov-fg-secondary);
+  }
   .mark {
     display: inline-flex;
     align-items: center;

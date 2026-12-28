@@ -1,6 +1,7 @@
-import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
+import { RevisionCard } from './changed';
 import { ChangeLine, PlaceTable } from './changes';
 import { hasPlaces, pairOf } from './compared';
 import { sortIn, sortParam } from './conditions';
@@ -11,9 +12,9 @@ import { BlockedNotice } from './overview';
 import { LiveCard, type LiveReading } from './live';
 import { LifeCard } from './life';
 import type { Life } from './living';
-import { FactsCard, Masked, Unknown, When, Word } from './parts';
-import { busyWord, chartLine, headFace, hooksOf } from './standing';
-import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, statusProps, when } from './words';
+import { Masked, Unknown, When, Word } from './parts';
+import { busyWord, headFace } from './standing';
+import { amount, differences, helmFace, helmRank, makerWord, rev } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
 const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
@@ -53,7 +54,7 @@ type HistoryProps = ReleaseViewProps & {
 };
 /** Every stored revision, and under them what the chosen one changed. */
 export function History({ facts, act, params, compared, arrived, live, life }: HistoryProps) {
-  const { revisions: { items, missing, omitted }, head, deployed, now, release } = facts;
+  const { revisions: { items, missing, omitted }, head, deployed, release } = facts;
   const { link, rollback, setParams, compareLive } = act;
   // Who comes from an object that was changed wants to see the answer about it, which stands further down.
   const place = useRef<HTMLDivElement>(null), came = live?.first, answered = live?.diff !== undefined;
@@ -110,13 +111,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
         {deep && <PlaceTable change={change} to={shown.number} act={act} />}
         {!deep && objects.length > 0 && <DataTable label={`Objects that differ in ${rev(shown.number)}`} rows={objects} maxHeight={240} columns={changedColumns} getRowKey={row => `${row.change}:${row.id}`} />}
       </SectionCard>,
-      record: <FactsCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
-        <KeyValue rows={[
-          ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
-            ...(shown.comment ? [{ label: 'Note', value: shown.comment }] : []), ...(shown.note || !shown.comment ? [{ label: 'Message', value: shown.note }] : []), { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
-          ...hooksOf(facts, shown).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
-        ]} />
-      </FactsCard>,
+      record: <RevisionCard facts={facts} act={act} shown={shown} />,
     })}
   </Stack>;
 }

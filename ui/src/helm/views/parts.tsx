@@ -38,7 +38,7 @@ export function HookDetails({ member: { hook }, now }: { readonly member: HookMe
     ...(hook.attempts === undefined ? [] : [{ label: 'Attempts', value: `${hook.attempts}` }]),
     ...(hook.from ? [{ label: hook.to ? 'Ran' : 'Started', value: hook.to ? <span {...tip(`${utc(hook.from)} to ${utc(hook.to)}`)}>{interval(hook.from, hook.to, now)}</span> : <When at={hook.from} now={now} /> }] : []),
     ...(hook.logs.state === 'known' || hook.logs.state === 'stale' ? [{ label: 'Logs', value: hook.logs.value }] : hook.logs.state === 'denied' ? [{ label: 'Logs', value: `Needs ${hook.logs.needs}` }] : []),
-    { label: 'Event', value: [hook.events, hook.weight !== 0 && `weight ${hook.weight}`].filter(Boolean).join(' · ') },
+    { label: 'Stages', value: hook.events.join(', ') }, ...(hook.weight ? [{ label: 'Weight', value: `${hook.weight}` }] : []),
     ...(hook.deletePolicy ? [{ label: 'Delete policy', value: hook.deletePolicy }] : []),
   ]} />;
 }

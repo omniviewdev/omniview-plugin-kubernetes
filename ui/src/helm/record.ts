@@ -1,4 +1,4 @@
-import { count, each, instant, members, sentence, textOf, type Fields } from './fields';
+import { count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
 import { healthIn, liveOf, managerIn, partRefusedAt, refusedAt } from './live';
 import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail, unseen } from './views/words';
@@ -196,17 +196,16 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    const events = Array.isArray(item.events) ? item.events.filter(event => typeof event === 'string').join(', ') : '', from = instant(item.started), word = hookStatusOf(textOf(item.phase), events);
-    const passed = word === 'Running' && /^pre-(install|upgrade|rollback)$/.test(events) && from !== undefined && applied > Date.parse(from);
+    const events = texts(item.events), from = instant(item.started), word = hookStatusOf(textOf(item.phase), events);
+    const passed = word === 'Running' && events.length === 1 && /^pre-(install|upgrade|rollback)$/.test(events[0]) && from !== undefined && applied > Date.parse(from);
     const gaveUp = word === 'Failed' && !sawFail(textOf(fields.description));
-    return ref && { id: `${idOf(ref)}#${events}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
+    return ref && { id: `${idOf(ref)}#${events.join(', ')}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
       hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : gaveUp ? 'Unknown' : word, from, to: gaveUp ? undefined : instant(item.completed), logs: notRead.logs } };
   });
   const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change }; });
   const items = history.map(({ stored, change }, index): Revision => ({
     ...stored, change: changeOf(stored, history[index + 1]?.stored, change, omitted),
     unusable: stored.status === 'Failed' ? `r${stored.number} was never deployed.` : isPending(stored.status) ? 'It has no result.' : stored.unread ? 'Its record was not read.' : stored.status === 'Deployed' || stored.status === 'Superseded' ? undefined : `Helm records it as ${stored.status.toLowerCase()}.`,
-    ...(index === 0 && hooks.length ? { hooks: hooks.map(({ ref: { name }, hook: { events, status } }) => ({ name, events, status })) } : {}),
   }));
   // A detail always starts with its latest revision. One that does not still has the row.
   const head = items[0]?.number === row.revision ? items[0] : { number: row.revision, status: row.status, at: row.updated, chart: row.chart, version: row.version, app: row.app, note: row.note, unread: row.unread, change: notRead.change };
