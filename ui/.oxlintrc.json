@@ -11,7 +11,7 @@
     "import"
   ],
   "categories": {
-    "correctness": "off"
+    "correctness": "error"
   },
   "env": {
     "browser": true,
@@ -22,6 +22,16 @@
     "src/**/*.js"
   ],
   "rules": {
+    // From Oxlint's correctness category, not followed yet: 5 findings in production files, 0 in tests.
+    "jsx-a11y/control-has-associated-label": "warn",
+    // From Oxlint's correctness category, not followed yet: 36 findings in production files, 0 in tests.
+    "jsx-a11y/prefer-tag-over-role": "off",
+    // From Oxlint's correctness category, not followed yet: 3 findings in production files, 5 in tests.
+    "typescript/no-misused-spread": "warn",
+    // From Oxlint's correctness category, not followed yet: 1 findings in production files, 12 in tests.
+    "typescript/no-useless-default-assignment": "warn",
+    // From Oxlint's correctness category, not followed yet: 1 findings in production files, 3 in tests.
+    "typescript/require-array-sort-compare": "warn",
     "eqeqeq": [
       "error",
       "always",
@@ -248,6 +258,10 @@
   },
   "overrides": [
     {
+      "files": ["**/*.stories.*"],
+      "rules": { "plugin-view/no-background-fetch-content-reset": "error", "plugin-view/no-native-select-in-plugin-views": "error" }
+    },
+    {
       "files": [
         "**/*.test.*",
         "**/*.spec.*",
@@ -312,6 +326,10 @@
         "src/test-setup.ts"
       ],
       "rules": {
+        // From Oxlint's correctness category, not followed yet: 0 findings in production files, 5 in tests.
+        "import/namespace": "off",
+        // 12 findings in tests.
+        "typescript/no-useless-default-assignment": "off",
         // From the published config, not followed yet: 0 findings in production files, 1 in tests.
         "conventions/member-ordering": "off",
         // From the published config, not followed yet: 1 findings in production files, 110 in tests.

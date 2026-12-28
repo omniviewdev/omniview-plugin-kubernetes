@@ -60,3 +60,9 @@ export function useThing(on: boolean) {
     if (name === 'thing.ts') assert.ok(found.includes('typescript(no-floating-promises)'), `${name}: ${found}`);
   }
 });
+
+it('holds stories to the view guards', (t) => {
+  assert.deepEqual(lint(t, view('return query.isFetching ? null : <select />;'), 'View.stories.tsx'), [
+    'plugin-view(no-background-fetch-content-reset)', 'plugin-view(no-native-select-in-plugin-views)',
+  ]);
+});
