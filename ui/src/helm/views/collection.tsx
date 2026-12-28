@@ -147,7 +147,7 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
         state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
         // Nobody counted anything where nothing was read.
         hideFooter={!complete && live.length === 0 && empty?.kind !== 'loading'}
-        footer={lines ? { shown: lines.count(shown), total: { kind: 'exact', value: lines.count(live) }, noun: lines.noun, plural: lines.plural, withoutCount: none, status: { text: [none ? countWord(grasp, 0, noun, plural) : `${amount(counted)} ${counted === 1 ? noun : plural}${complete ? '' : ' loaded'}`, word, status].filter(Boolean).join(' · ') } }
+        footer={lines ? { shown: lines.count(shown), total: { kind: 'exact', value: lines.count(live) }, noun: lines.noun, plural: lines.plural, withoutCount: none, status: { text: [!none && `${amount(counted)} ${counted === 1 ? noun : plural}${complete ? '' : ' loaded'}`, word, status].filter(Boolean).join(' · ') } }
           : { shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, withoutCount: none, status: { text: [none && countWord(grasp, 0, noun, plural), word, status].filter(Boolean).join(' · ') } }} />
     </div>
     {panel && <aside ref={region} tabIndex={-1} aria-label={panel.label} className={styles.panel}>{panel.content}</aside>}
