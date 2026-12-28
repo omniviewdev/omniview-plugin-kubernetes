@@ -2,6 +2,7 @@ package resourcers
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
@@ -285,4 +286,14 @@ func TestDeploymentResourcer_StreamAction_Restart_NotFound(t *testing.T) {
 		events = append(events, ev)
 	}
 	assert.Empty(t, events)
+}
+
+// The check of a paused rollout names resume as its fix: the host offers "Fix all" only for an action that runs on
+// several objects.
+func TestResumeRunsOnSeveralDeployments(t *testing.T) {
+	actions, err := newTestDeploymentResourcer().GetActions(context.Background(), nil)
+	require.NoError(t, err)
+	at := slices.IndexFunc(actions, func(action sdkaction.Descriptor) bool { return action.ID == "resume" })
+	require.GreaterOrEqual(t, at, 0)
+	assert.True(t, actions[at].Bulk)
 }
