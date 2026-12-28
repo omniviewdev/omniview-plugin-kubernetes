@@ -33,7 +33,9 @@ const (
 )
 
 type Hook struct {
-	Name, Kind                string
+	Name, Kind string
+	// APIVersion and Namespace are what the hook's own manifest says, and empty where it says nothing that can be read.
+	APIVersion, Namespace     string
 	Events                    []string
 	Weight                    int
 	Phase, Started, Completed string
@@ -101,7 +103,7 @@ func (d Detail) Object() map[string]any {
 			events[j] = event
 		}
 		hooks[i] = map[string]any{
-			"name": h.Name, "kind": h.Kind, "events": events, "weight": h.Weight,
+			"apiVersion": h.APIVersion, "namespace": h.Namespace, "name": h.Name, "kind": h.Kind, "events": events, "weight": h.Weight,
 			"phase": h.Phase, "started": h.Started, "completed": h.Completed,
 		}
 	}
@@ -456,6 +458,8 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		}
 	})
 	slices.SortStableFunc(detail.Objects, manifests.Object.Compare)
+	// One budget for the manifests of all hooks.
+	heads := new(manifests.Parser)
 	for i, h := range rest.Hooks {
 		if i == maxHooks {
 			detail.MoreHooks = len(rest.Hooks) - maxHooks
@@ -464,6 +468,10 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		hook := Hook{
 			Name: manifests.Clip(h.Name, manifests.MaxText), Kind: manifests.Clip(h.Kind, manifests.MaxText), Weight: h.Weight, Phase: manifests.Clip(h.LastRun.Phase, manifests.MaxText),
 			Started: h.LastRun.StartedAt.String(), Completed: h.LastRun.CompletedAt.String(),
+		}
+		// A manifest that does not read as the one object of the hook says nothing.
+		if found, _, _ := heads.Read([]byte(h.Manifest)); len(found) == 1 && found[0].Kind == h.Kind && found[0].Name == h.Name {
+			hook.APIVersion, hook.Namespace = found[0].APIVersion, found[0].Namespace
 		}
 		for _, event := range h.Events[:min(len(h.Events), 16)] {
 			hook.Events = append(hook.Events, manifests.Clip(event, manifests.MaxText))

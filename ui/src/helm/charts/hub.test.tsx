@@ -12,7 +12,7 @@ import { sourceOf } from '../wizard';
 import { OF_PLUGIN } from '../operate';
 import { chartPages as pagesOf } from '.';
 
-const chartPages = pagesOf(() => undefined);
+const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectVisual: () => undefined }));
 import { allowChart, useHub } from './hub';
 import { choiceIn } from './model';
 

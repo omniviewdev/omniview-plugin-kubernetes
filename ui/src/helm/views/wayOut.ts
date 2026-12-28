@@ -1,6 +1,6 @@
 import { toolOf, valueOf, type ReleaseAct, type ReleaseFacts } from './facts';
 import { ownObjects } from './contents';
-import { isPod, loggedKind, rootOf, templateOf } from './objects';
+import { isPod, loggedKind, openable, rootOf, templateOf } from './objects';
 import { cannotUpgrade, isRunning } from './standing';
 import { rev } from './words';
 
@@ -38,7 +38,7 @@ export function waysOut(facts: ReleaseFacts, act: ReleaseAct): readonly Way[] {
   // Everything here is about the one that the title names, and what that belongs to. Another workload can fail for a reason of its own.
   const { openObject, link, rollback, upgrade, logs } = act, workload = rootOf(first, new Map(members.map(item => [item.id, item])));
   const opened = value.cause === 'config' ? workload : first, since = newIn(facts);
-  const open: Way[] = openObject && link.object?.(opened) ? [{ id: 'open', icon: 'box', label: `Open ${opened.ref.kind}`, go: () => { openObject(opened); } }] : [];
+  const open: Way[] = openObject && openable(link.object?.(opened)) ? [{ id: 'open', icon: 'box', label: `Open ${opened.ref.kind}`, go: () => { openObject(opened); } }] : [];
   // A tool that works on the release would take back what is changed beside it.
   const writes = !toolOf(manager), held = isRunning(facts) ? 'An operation runs' : pending ? `${rev(head.number)} has no result` : undefined;
   // Back to the revision that had another image, and to none that was not compared.

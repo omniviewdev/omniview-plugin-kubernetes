@@ -2,7 +2,7 @@ import { Button, InspectorPanel, Stack, type InspectorPanelRow } from '@omniview
 import type { ReactNode } from 'react';
 
 import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, managerLine, strayLine, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './facts';
-import { evidenceOf, glyphOf, isPod, titleOf, stateOf, releaseAmongOthers } from './objects';
+import { evidenceOf, glyphOf, isPod, openable, titleOf, stateOf, releaseAmongOthers } from './objects';
 import type { Lost } from './looked';
 import { CopyRequest, HookDetails } from './parts';
 import { chartLine, headFace } from './standing';
@@ -49,7 +49,7 @@ export function MemberInspector({ member, facts, act, lost, onClose, children, b
     : live.state === 'absent' && live.expected ? { tone: 'error' as const, title: 'Missing', message: `In the ${rev(facts.coverage.revision)} manifest` } : undefined;
   return <InspectorPanel title={ref.name} visual={glyphOf(connection, ref)} meta={hook ? `${ref.kind} · Hook` : ref.kind} onClose={onClose} rows={rows} notice={notice}
     status={lost ? lostFace(lost) : state.role === 'info' ? undefined : state}
-    primary={target && openObject && { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(member); } }}>
+    primary={openObject && openable(target) ? { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(member); } } : undefined}>
     {children ?? <Stack gap={12}>
       {member.relation === 'hook' ? <HookDetails member={member} now={now} /> : null}
       {((relation === 'manifest' && openManifest) || refused) && <Stack direction="row" gap={8}>
@@ -67,7 +67,7 @@ export function NeighbourInspector({ neighbour, facts, act, lost, children }: In
   const { ref, live, of } = neighbour, { connection, release } = facts, value = valueOf(live), { openObject } = act;
   return <InspectorPanel title={ref.name} visual={glyphOf(connection, ref)} meta={ref.kind} status={lost && lostFace(lost)} rows={[
     { label: 'Release', value: of }, { label: lost ? 'Last state' : 'State', value: stateOf(neighbour).label }, ...(ref.namespace && ref.namespace !== homeOf(release) ? [{ label: 'Namespace', value: ref.namespace }] : []), ...(value?.facts ?? []),
-  ]} primary={lost ? undefined : act.link.object?.(neighbour) && openObject && { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(neighbour); } }}>{children}</InspectorPanel>;
+  ]} primary={!lost && openObject && openable(act.link.object?.(neighbour)) ? { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(neighbour); } } : undefined}>{children}</InspectorPanel>;
 }
 
 export function ReleaseInspector({ facts, act }: Inspecting) {

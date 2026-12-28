@@ -1,6 +1,8 @@
 import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { addressKey, resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
+import * as host from '@omniviewdev/runtime/ui/v2';
+import { addressKey, resourceVisualKey, typeVisualKey, useResourceTypes, type ResourceType } from '@omniviewdev/runtime/ui/v2';
+import { useMemo } from 'react';
 
 import { RELEASE_TYPE, releaseTarget, reviewTarget } from '../helm';
 import { OVERVIEW_ENTRY } from '../overview/entry';
@@ -186,12 +188,6 @@ export function detailTarget({ group, kind, name, namespace }: ObjectRef): LinkT
   return rowTarget(found?.detail, { name, namespace });
 }
 
-/** Where the page of an object is that a stored manifest names: `detailTarget` for a reference that says its API group, because another group can have a kind of the same name. */
-export function objectTarget({ group, kind, name, namespace }: ObjectRef & { readonly group: string }) {
-  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
-  return rowTarget(found?.detail, { name, namespace });
-}
-
 /**
  * The pages of the kinds, by id: the list page of each kind, by the id of its sidebar entry, and the generic page of one object of each kind that has an overview (`detail/page.ts`), by the id of its own, which has
  * no sidebar entry. A kind whose page of one object is its own (the Pod's) is contributed by the plugin's entry, not made here.
@@ -203,13 +199,97 @@ export function kindPages(): Readonly<Record<string, PageV1>> {
   ]);
 }
 
-/** The key of the look of an object's kind in the window's store, which every page of the plugin draws it by, or that of `one` object of it. */
-export function objectVisual({ group, kind }: { readonly group: string; readonly kind: string }, one?: { readonly authority: string; readonly namespace: string; readonly name: string }) {
-  const found = PAGED_KINDS.find((candidate) => candidate.kind === kind && candidate.identity.group === group);
-  if (!found || !one) {
-    return found && typeKeyOf(found);
-  }
+type GroupKind = { readonly group: string; readonly kind: string };
+type OneObject = { readonly authority: string; readonly namespace: string; readonly name: string };
 
-  const key = addressKey({ provider: PROVIDER, authority: one.authority, type: found.type, scope: [{ dimension: 'namespace', value: one.namespace }], id: one.name });
-  return key && resourceVisualKey(key);
+/** The kinds the plugin draws itself, by group and kind (no kind has a slash in it). */
+const DRAWN: ReadonlyMap<string, AnyKind> = new Map(PAGED_KINDS.map((kind) => [`${kind.identity.group}/${kind.kind}`, kind]));
+
+/** The host's page of one object of a type that no plugin draws a page of (`ui-next/plugins/host/schemaPages`): `{ type, id }` and `scope.<dimension>`, its value after a `=`. */
+const SCHEMA_OBJECT_PAGE = 'omniview.schema-object';
+
+/** A host that predates described keys draws the fallback glyph for a kind the catalog does not say. */
+const describes = () => typeof host.describedVisualKey === 'function';
+
+/** The plural `kubectl` guesses for a kind (apimachinery's `UnsafeGuessKindToResource`). */
+function pluralOf(kind: string): string {
+  const singular = kind.toLowerCase();
+  if (singular.endsWith('endpoints')) return singular;
+  if (singular.endsWith('s')) return `${singular}es`;
+  return singular.endsWith('y') ? `${singular.slice(0, -1)}ies` : `${singular}s`;
+}
+
+/** The catalog's type of each group and kind. `null` where two types serve one, which then resolves to nothing, as `facts.Kinds` does on the backend. */
+function servedBy(types: readonly ResourceType[]): ReadonlyMap<string, ResourceType | null> {
+  const served = new Map<string, ResourceType | null>();
+  for (const type of types) {
+    // A type of the API is keyed `k8s:<group>/<resource>`, and its display name is its Kind.
+    if (!type.type.startsWith('k8s:')) continue;
+    const key = `${type.type.slice(4, type.type.indexOf('/'))}/${type.displayName}`;
+    served.set(key, served.has(key) ? null : type);
+  }
+  return served;
+}
+
+function objectsOf(types: readonly ResourceType[]) {
+  const served = servedBy(types);
+  // The key of a kind is asked for every row that names one.
+  const keys = new Map<string, string | undefined>();
+
+  const keyOfKind = (key: string, { group, kind }: GroupKind): string | undefined => {
+    const drawn = DRAWN.get(key);
+    if (drawn) return typeKeyOf(drawn);
+    const type = served.get(key);
+    if (type !== undefined) return type === null ? undefined : typeVisualKey(PROVIDER, type.type);
+    // No cluster says: the store is asked what such a thing would look like, which the packs' rules for a whole group answer.
+    return describes() ? host.describedVisualKey(PROVIDER, `k8s:${group}/${pluralOf(kind)}`, { kind }) : undefined;
+  };
+
+  return {
+    /** Where the page of an object is that a stored manifest names, by its API group, because another group can have a kind of the same name. */
+    objectTarget({ group, kind, name, namespace }: ObjectRef & GroupKind): PageLinkTarget | undefined {
+      const key = `${group}/${kind}`;
+      const drawn = DRAWN.get(key);
+      if (drawn) return rowTarget(drawn.detail, { name, namespace });
+
+      const type = served.get(key);
+      if (!type || !name || !type.capabilities.some(({ operation }) => operation === 'get')) return undefined;
+      const params: Record<string, string> = { type: type.type, id: name };
+      for (const dimension of type.identityDimensions) {
+        if (dimension.name !== 'namespace' || !namespace) return undefined;
+        params['scope.namespace'] = `=${namespace}`;
+      }
+      return { page: SCHEMA_OBJECT_PAGE, params };
+    },
+
+    /** The key of the look of an object's kind in the window's store, which every page of the plugin draws it by, or that of `one` object of it. */
+    objectVisual(object: GroupKind, one?: OneObject): string | undefined {
+      const key = `${object.group}/${object.kind}`;
+      if (one) {
+        const type = DRAWN.get(key)?.type ?? served.get(key)?.type;
+        const address = type && addressKey({ provider: PROVIDER, authority: one.authority, type, scope: [{ dimension: 'namespace', value: one.namespace }], id: one.name });
+        return address ? resourceVisualKey(address) : undefined;
+      }
+
+      if (!keys.has(key)) keys.set(key, keyOfKind(key, object));
+      return keys.get(key);
+    },
+  };
+}
+
+const NO_TYPES: readonly ResourceType[] = [];
+/** One index for each catalog revision, shared by every page that reads it. */
+const indexed = new WeakMap<readonly ResourceType[], ReturnType<typeof objectsOf>>();
+
+/** Where the objects of a connection's catalog are and how they look. Without a catalog: the plugin's own kinds, and the look of the rest by its group. */
+export function objectsIn(types: readonly ResourceType[] = NO_TYPES) {
+  let objects = indexed.get(types);
+  if (!objects) indexed.set(types, (objects = objectsOf(types)));
+  return objects;
+}
+
+/** `objectsIn` of the catalog of `connection`, which the sidebar reads too. */
+export function useObjects(plugin: string, connection: string | undefined) {
+  const route = useMemo(() => ({ connection: connection ?? '' }), [connection]);
+  return objectsIn(useResourceTypes({ pluginID: plugin, route, enabled: connection !== undefined }).resourceTypes.data);
 }

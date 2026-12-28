@@ -170,6 +170,29 @@ data: {leak: ` + strings.Repeat("x", manifests.MaxDocument) + `}
 	}
 }
 
+func TestDescribeSaysTheGroupOfAHookByItsOwnManifest(t *testing.T) {
+	hook := func(name, manifest string) map[string]any {
+		return map[string]any{"name": name, "kind": "Role", "manifest": manifest, "events": []any{"pre-install"}}
+	}
+	hooks := []any{
+		hook("read", "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: read, namespace: ops}\n"),
+		hook("broken", "{[unterminated"),
+		hook("other", "apiVersion: v1\nkind: Secret\nmetadata: {name: other}\n"),
+	}
+	reader := serve(t, stored(t, 1, map[string]any{"hooks": hooks}))
+	got, err := reader.Describe(t.Context(), "payments", "checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var heads []string
+	for _, h := range got.Hooks {
+		heads = append(heads, h.Name+" "+h.APIVersion+" "+h.Namespace)
+	}
+	if want := []string{"read rbac.authorization.k8s.io/v1 ops", "broken  ", "other  "}; !slices.Equal(heads, want) {
+		t.Fatalf("%q", heads)
+	}
+}
+
 func TestDescribeBoundsOneRecord(t *testing.T) {
 	var many strings.Builder
 	for i := range manifests.MaxObjects + 3 {

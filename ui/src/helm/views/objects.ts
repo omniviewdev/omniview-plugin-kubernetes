@@ -1,4 +1,4 @@
-import type { IconName } from '@omniviewdev/kit';
+import type { LinkTarget } from '@omniviewdev/kit';
 
 import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type Neighbour, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
 import { age, hookFace, lastSeen, plural, rev, unanswered, unseen, type Face } from './words';
@@ -22,13 +22,11 @@ export const shownText = (value: Shown, instead = 'value hidden') => value.maske
 
 // ---- Objects ----
 
-const icons: Readonly<Record<string, IconName>> = {
-  Deployment: 'boxes', StatefulSet: 'database', DaemonSet: 'layers', ReplicaSet: 'layers', Pod: 'box', Job: 'workflow', CronJob: 'clock', Service: 'network', Ingress: 'globe',
-  ConfigMap: 'file-cog', Secret: 'key-round', ServiceAccount: 'user', PodDisruptionBudget: 'shield', PersistentVolumeClaim: 'hard-drive',
-};
-
 /** The glyph of an object: that of its kind in the window, then one that needs no store. */
-export const glyphOf = ({ objectVisual }: Pick<Connection, 'objectVisual'>, ref: Pick<ObjectRef, 'group' | 'kind'>) => ({ type: objectVisual?.(ref), fallback: icons[ref.kind] ?? 'box' as const });
+export const glyphOf = ({ objectVisual }: Pick<Connection, 'objectVisual'>, ref: Pick<ObjectRef, 'group' | 'kind'>) => ({ type: objectVisual?.(ref), fallback: 'box' as const });
+
+/** Whether a press can open the page of an object. The host draws a link to one of its own pages (`omniview.`), and ignores a press that asks for one. */
+export const openable = (target: LinkTarget | undefined) => target !== undefined && 'page' in target && !target.page.startsWith('omniview.');
 
 export const titleOf = ({ kind, name }: ObjectRef) => `${kind} ${name}`;
 

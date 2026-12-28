@@ -34,7 +34,7 @@ import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
 import { lookAt, type Looked } from './views/looked';
-import { loggedKind, type LoggedKind } from './views/objects';
+import { loggedKind, openable, type LoggedKind } from './views/objects';
 import { heardOf, isActive } from './views/operations';
 import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
@@ -218,7 +218,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     refresh: reading.state === 'live' && !facts.observedAt && !facts.partRefused ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (facts.observedAt || facts.partRefused || !followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
     link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => catalogTarget({ here: true }, { q: facts.head.chart }) : undefined },
-    openObject(member) { const target = object(member); if (target) openPage?.(target); },
+    openObject(member) { const target = object(member); if (openable(target)) openPage?.(target!); },
     openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
     setParams: change,
     openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },
@@ -232,7 +232,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   {copying && id && context.connections && <ClusterSheet title={`Copy ${name}`} connections={context.connections} close={() => { setCopying(false); }}
     to={cluster => installIn(plugin, cluster, name, written({ ...(source ? installTarget(source).params : {}), ...copyParams({ cluster: id, namespace, name }), ran: [chart, version].filter(Boolean).join(' ') || undefined }))} />}</>;
 }
-/** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
+/** The page of an object, unless the cluster said that it is not there. A hook's object is not read, and Helm can have deleted it, so nobody can say that it is. */
 function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
 }

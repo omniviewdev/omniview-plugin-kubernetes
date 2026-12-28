@@ -2,7 +2,7 @@ import type { CustomPageContextV1, CustomPageV1 } from '@omniviewdev/runtime/ui/
 import type { ReactNode } from 'react';
 
 import { useCarried } from '../connected';
-import type { ObjectVisual } from '../contribution';
+import type { ObjectsHook } from '../contribution';
 import { useRecordOpen } from '../host';
 import { CHART_VISUAL } from '../look';
 
@@ -20,14 +20,14 @@ function InCluster({ context, search, children }: PageProps & { /** What the cat
 }
 
 /** The pages about charts that are not installed. A chart is the same in each cluster, so they are read in no connection, and in one where a person came from its tree. */
-export function chartPages(objectVisual: ObjectVisual) {
+export function chartPages(useObjects: ObjectsHook) {
   const catalog = { kind: 'custom', title: 'Chart catalog', icon: 'archive', layout: 'pane' } as const, beside = { kind: 'custom', title: 'Compare charts', icon: 'git-compare', layout: 'frame' } as const;
   // Another chart is another page. Another version of it is the same one.
   const chart = (list: string) => ({
     kind: 'custom', title: 'Helm chart', icon: 'archive', layout: 'frame',
     definition: { kind: 'Chart', tile: { icon: 'archive', tone: 'blue', type: CHART_VISUAL }, identity: { name: 'name', facets: ['source'] }, list: { page: list, label: 'Chart catalog' } },
   } as const);
-  const One = ({ context }: PageProps) => <Chart key={`${context.route.params.source}/${context.route.params.name}`} context={context} objectVisual={objectVisual} />;
+  const One = ({ context }: PageProps) => <Chart key={`${context.route.params.source}/${context.route.params.name}`} context={context} useObjects={useObjects} />;
   return {
     [CHARTS_PAGE]: { ...catalog, scope: 'plugin', Body: Catalog },
     [CHART_PAGE]: { ...chart(CHARTS_PAGE), scope: 'plugin', Body: One },
