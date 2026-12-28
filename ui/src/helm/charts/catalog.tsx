@@ -2,7 +2,7 @@ import { Button, Chip, CollectionFooter, createMatcher, DataTable, EmptyState, F
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChartMark } from '../look';
-import { countWord, type Grasp } from '../grasp';
+import { type Grasp } from '../grasp';
 import { originOf } from '../views/choice';
 import type { Params } from '../views/facts';
 import { Age } from '../views/parts';
@@ -153,7 +153,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const status = shelf || (listed && term && !unsent) ? <HubState hub={hub} retry={retry} /> : null;
   return <div ref={root} className={styles.page}>
     <PageHeader title={shelf ? shelf.label : 'Chart catalog'} tile={{ icon: shelf ? 'globe' : 'archive', tone: 'blue' }} path={shelf ? [{ label: 'Chart catalog', onSelect: clear }, { label: shelf.label }] : undefined}
-      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: countWord(readOf(sources), page.total, 'chart') }, { text: plural(sources.length, 'source') }] : [])]}
+      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }] : page ? [{ text: plural(sources.length, 'source') }] : [])]}
       commands={{ secondary: [{ id: 'sources', label: 'Sources', icon: 'database', onSelect: () => { openSources(); } }], utility: { id: 'refresh', label: 'Read again', busy: searching || hub.asking, onSelect: () => { again(); hub.renew(); } } }} />
     {faults.length + coming.length > 0 && <div className={styles.faults}>{coming.slice(0, 3).map(({ id, label }) => <Status key={id} role="progress">{`Reading ${label}`}</Status>)}{coming.length > 3 && <Text tone="muted">{`+${coming.length - 3} more`}</Text>}
       {faults.slice(0, 3).map(({ id, label, state }) => <span key={id} className={styles.chips}><Chip size="small" tone="muted" icon="database">{label}</Chip><Status role="attention">{wordsOf(state)}</Status></span>)}
@@ -185,7 +185,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, mark, name }) => { if (isHub(of)) allowChart(of, name); open({ source: of, name, ...(isHub(of) || !others.length ? {} : { mark }) }); }} /></div>}
       {listed && !shelf && term !== '' && charts.length > 0 && (unsent || hub.state !== 'ready') && <div className={styles.hub}><Heading>Artifact Hub</Heading>{unsent ? entry : status}</div>}
       {charts.length > 0 && <div className={styles.footer}><Stack direction="row" align="center" gap={12}>
-        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: matched } : { kind: 'unknown', loaded: charts.length }} noun="chart" plural="charts" status={!page || compared.id === undefined ? undefined : page.installs === 'partial' ? { text: 'Installed: partial' } : page.installs === 'unknown' ? { text: 'Installed: not read' } : undefined} />
+        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: term && !only ? (page?.total ?? 0) + beside : matched } : { kind: 'unknown', loaded: matched }} noun="chart" plural="charts" status={!page || compared.id === undefined ? undefined : page.installs === 'partial' ? { text: 'Installed: partial' } : page.installs === 'unknown' ? { text: 'Installed: not read' } : undefined} />
         {more && <Button size="compact" variant="ghost" busy={searching || hub.asking} onClick={more}>Show more</Button>}
       </Stack></div>}
     </div>

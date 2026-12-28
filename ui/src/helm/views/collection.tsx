@@ -1,8 +1,9 @@
-import { DataView, FilterList, Link, ListFilterInspector, SearchField, Text, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
+import { DataView, FilterList, ListFilterInspector, SearchField, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf, sortIn, sortParam } from './conditions';
 import type { Params } from './facts';
+import { countWord, type Grasp } from '../grasp';
 import styles from './views.module.css';
 import { amount } from './words';
 
@@ -83,6 +84,8 @@ type CollectionProps<T> = {
   readonly empty?: DataViewState | undefined;
   /** False while more rows may exist than were read: the footer then says how many are loaded, not how many there are. */
   readonly complete: boolean;
+  /** How much is known of the rows. The footer says none only where all is known; else it says why there is no number. */
+  readonly grasp?: Grasp | undefined;
   /** The rows are live. */
   readonly holding?: Holding<T> | undefined;
   /** What the panel beside the rows shows. The filters take the same place, one at a time. */
@@ -90,7 +93,7 @@ type CollectionProps<T> = {
 };
 
 /** A list, its conditions and one docked panel. The rows stay in sight beside the filters and beside the thing that is inspected. It fills the box it is given. */
-export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, lines, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
+export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, lines, yields, end, status, empty, complete, grasp = 'known', holding, panel }: CollectionProps<T>) {
   const { rows, columns, was, word, watch } = useSteady(live, table.columns, table.getRowKey, holding);
   const [pinned, setPinned] = useState(defaults);
   const [filtering, setFiltering] = useState(false);
@@ -105,6 +108,7 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
   const counted = was ? live.filter(row => matches(row)).length : shown.length;
   const clear = () => { setParams({ q: undefined, ...Object.fromEntries(facets.map(({ id }) => [id, undefined])) }); };
   const inspecting = panel !== undefined;
+  const none = grasp !== 'known' && live.length === 0;
   useEffect(() => {
     if (!inspecting) return;
     const opener = document.activeElement;
@@ -137,23 +141,23 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
             return <FilterList label={label} onChange={(_, value, checked) => { setParams({ [id]: conditionOf(...(checked ? [...selected, value] : selected.filter(item => item !== value))) }); }}
               groups={[{ id, label: 'Is any of', items: [...Array.from(counts, ([value, count]) => ({ id: value, label: value, count, checked: selected.includes(value) })), ...more] }]} />;
           }}
-          summary={`${amount(counted)} of ${amount(live.length)} ${plural}`} end={end} />
+          summary={counted === live.length ? undefined : `${amount(counted)} of ${amount(live.length)} ${plural}`} end={end} />
       } table={{ ...table, columns, rows: arrange ? arrange(shown) : shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
         ...(beside ? { layout: without(table.columns, givingWay(table.columns, yields, table.layout, width), table.layout), onLayoutChange: undefined } : {}) }}
         state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
         // Nobody counted anything where nothing was read.
         hideFooter={!complete && live.length === 0 && empty?.kind !== 'loading'}
-        footer={lines ? { shown: lines.count(shown), total: { kind: 'exact', value: lines.count(live) }, noun: lines.noun, plural: lines.plural, status: { text: [`${amount(counted)} ${counted === 1 ? noun : plural}${complete ? '' : ' loaded'}`, word, status].filter(Boolean).join(' · ') } }
-          : { shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, status: { text: [word, status].filter(Boolean).join(' · ') } }} />
+        footer={lines ? { shown: lines.count(shown), total: { kind: 'exact', value: lines.count(live) }, noun: lines.noun, plural: lines.plural, withoutCount: none, status: { text: [!none && `${amount(counted)} ${counted === 1 ? noun : plural}${complete ? '' : ' loaded'}`, word, status].filter(Boolean).join(' · ') } }
+          : { shown: counted, total: complete ? { kind: 'exact', value: live.length } : { kind: 'unknown', loaded: live.length }, noun, plural, withoutCount: none, status: { text: [none && countWord(grasp, 0, noun, plural), word, status].filter(Boolean).join(' · ') } }} />
     </div>
     {panel && <aside ref={region} tabIndex={-1} aria-label={panel.label} className={styles.panel}>{panel.content}</aside>}
     <aside ref={setDock} aria-label="Filters" className={styles.panel} hidden={!filterOpen} />
   </div>;
 }
 
-/** The totals of a list as plain text. A count that needs a look is a link that sets the condition it counts. */
-export const Totals = ({ total, items }: { readonly total: string; readonly items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[] }) =>
-  <Text>{total}{items.filter(item => item.count > 0).map(({ count, label, to }) => <Fragment key={label}> · <Link to={to}>{`${amount(count)} ${label}`}</Link></Fragment>)}</Text>;
+/** What of a list needs a look, as facts of the page's header: each count leads to the condition it counts. The footer has the total; with nothing to look at there is no fact. */
+export const attentionFacts = (items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[]) =>
+  items.filter(item => item.count > 0).map(({ count, label, to }) => ({ text: `${amount(count)} ${label}`, to }));
 
 /** The width of the list, once it is drawn. */
 export function useWidth() {

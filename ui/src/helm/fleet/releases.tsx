@@ -1,16 +1,16 @@
-import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout } from '@omniviewdev/kit';
+import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, type DataTableColumn, type DataTableLayout } from '@omniviewdev/kit';
+import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
 
 import { CHARTS_PAGE } from '../charts/model';
 import { ALL_RELEASES_PAGE, RELEASE_VISUAL, VERSIONS_PAGE } from '../releases';
-import { Collection, Totals, type Facet } from '../views/collection';
+import { attentionFacts, Collection, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import { healthFaceOf, healthOf, type Params } from '../views/facts';
 import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
 import { Age, Word } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, face, healthRank, helmRank, standingFace, statusProps, when } from '../views/words';
-import { countWord } from '../grasp';
 
 import type { Fleet } from './clusters';
 import { releaseIn } from './links';
@@ -18,7 +18,7 @@ import { emptyOf, graspOfFleet, factsOf, isWhole, useClusters } from './parts';
 import { grouped, groupingIn, groupOf, type FleetRow, type Grouping } from './rows';
 
 export type Columns = { readonly value: DataTableLayout | undefined; readonly onChange: (next: DataTableLayout) => void; readonly fixed?: string | undefined } | undefined;
-type ListProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly params: Params; readonly setParams: (next: Params) => void; readonly layout: Columns };
+type ListProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly params: Params; readonly setParams: (next: Params) => void; readonly layout: Columns; readonly openPage?: CustomPageContextV1['openPage'] | undefined };
 
 export const releaseVisual = { type: RELEASE_VISUAL, fallback: 'package' } as const;
 export const tile = { type: RELEASE_VISUAL, icon: 'package', tone: 'blue' } as const;
@@ -97,7 +97,7 @@ function ReleaseTable({ plugin, fleet, rows, params, setParams, layout, empty }:
   const awaited = useMemo(() => rows.reduce((sum, row) => sum + Number(row.awaited === true), 0), [rows]);
   // Another grouping is another order, which begins at its top.
   return <Collection<FleetRow> key={by ?? 'none'} label="All Helm releases" noun="release" plural="releases" searchLabel="Search releases by name, cluster, namespace, chart or message" params={params} setParams={setParams}
-    rows={ordered} facets={facets} pinned={pinned} text={searched} yields={['app', 'updated', 'namespace']} empty={empty} complete={isWhole(fleet)}
+    rows={ordered} facets={facets} pinned={pinned} text={searched} yields={['app', 'updated', 'namespace']} empty={empty} complete={isWhole(fleet)} grasp={graspOfFleet(fleet)}
     status={awaited > 0 ? `${amount(awaited)} loading` : ''}
     table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, groupStart: by && (row => starts.has(row.key)), onRowActivate: pressLink, rowMenu: menu, rowsAreImmutable: true }}
     end={<Stack direction="row" align="center" gap={8}>
@@ -108,22 +108,17 @@ function ReleaseTable({ plugin, fleet, rows, params, setParams, layout, empty }:
     </Stack>} />;
 }
 
-/** The two pages about the releases of all clusters, each a press away from the other. */
-export const Views = ({ page }: { readonly page: typeof ALL_RELEASES_PAGE | typeof VERSIONS_PAGE }) => page === ALL_RELEASES_PAGE ? <Link to={{ page: VERSIONS_PAGE }}>Chart versions</Link> : <Link to={{ page: ALL_RELEASES_PAGE }}>All releases</Link>;
-
 /** Every release of every connected cluster. */
 export function AllReleases(props: ListProps) {
-  const { fleet, rows } = props, control = useClusters(fleet);
+  const { fleet, rows, openPage } = props, control = useClusters(fleet);
   const count = useMemo(() => countReleases(rows), [rows]), empty = emptyOf(fleet, control, 'No Helm releases');
   const where = (conditions: Params) => ({ page: ALL_RELEASES_PAGE, params: Object.fromEntries(Object.entries(conditions).filter((entry): entry is [string, string] => !!entry[1])) });
   return <div className={styles.page}>
-    <PageHeader title="All Helm releases" tile={tile} facts={factsOf(fleet)} />
-    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={ALL_RELEASES_PAGE} /></Stack>}>
-      <Totals total={countWord(graspOfFleet(fleet), count.total, 'release')} items={[
-        { count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }, { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-        { count: count.stuck, label: 'stuck', to: where({ attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
-      ]} />
-    </WorkspaceToolbar>
+    <PageHeader title="All Helm releases" tile={tile} facts={[...factsOf(fleet), ...attentionFacts([
+      { count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }, { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
+      { count: count.stuck, label: 'stuck', to: where({ attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+    ])]}
+      commands={{ secondary: [...control.commands, ...(openPage ? [{ id: 'versions', label: 'Chart versions', onSelect: () => { openPage({ page: VERSIONS_PAGE }); } }] : [])] }} />
     <ReleaseTable {...props} empty={empty} />
     {control.sheet}
   </div>;
