@@ -1,7 +1,7 @@
 import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, type DataTableColumn, type DataTableLayout, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
-import { AttentionLinks, Collection, type Facet } from './collection';
+import { attentionFacts, Collection, type Facet } from './collection';
 import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
@@ -170,9 +170,15 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   return <div className={styles.page}>
     <PageHeader title="Helm releases" tile={releaseTile(connection)} stale={since ? { label: since, graceMs: 0 } : undefined}
       facts={[{ text: connection.label, icon: 'server' }, ...(storage === 'Secrets' ? [] : [{ text: storage }]),
-        ...(since ? [{ text: since, icon: 'history' as const }] : reading?.state === 'live' ? [{ text: 'Live' }] : reading?.state === 'read' ? [{ text: clock(reading.at), icon: 'clock' as const }] : [])]}
+        ...(since ? [{ text: since, icon: 'history' as const }] : reading?.state === 'live' ? [{ text: 'Live' }] : reading?.state === 'read' ? [{ text: clock(reading.at), icon: 'clock' as const }] : []),
+        ...attentionFacts([
+          ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
+          { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+          ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),
+        ])]}
       commands={{
         primary: act.install && { id: 'install', label: 'Install chart…', icon: 'plus', onSelect: act.install },
+        secondary: partial ? [{ id: 'coverage', label: 'Partial coverage', icon: 'triangle-alert', onSelect: () => { setCoverage(true); } }] : [],
         utility: refresh && { id: 'refresh', label: 'Refresh releases', onSelect: refresh, busy: refreshing },
       }} />
     {state.kind === 'failed' && releases.length > 0 && <Notice tone="warning" live="status" title={state.message.replace(/\.$/, '')} actions={refresh && <Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>} />}
@@ -186,13 +192,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
       table={{ columns, getRowKey: row => row.key, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined,
         onRowActivate: row => { open(row); }, onRowFocus: row => { if (row && preview) setPreview(row.key); }, rowMenu: menu, rowsAreImmutable: true }}
       end={<Stack direction="row" align="center" gap={8}>
-        <AttentionLinks items={[
-          ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-          { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
-          ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),
-        ]} />
         {scope}
-        {partial && <Button variant="ghost" size="compact" icon="triangle-alert" onClick={() => { setCoverage(true); }}>Partial coverage</Button>}
         {params.sort && <Button variant="ghost" size="compact" onClick={() => { setParams({ sort: undefined }); }}>Attention first</Button>}
         {layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
       </Stack>} />

@@ -6,7 +6,7 @@ import { Pressing } from '../charts/pressed';
 import { CHART_VISUAL } from '../look';
 import { UPDATES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
-import { AttentionLinks, Collection, type Facet } from '../views/collection';
+import { attentionFacts, Collection, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
 import styles from '../views/views.module.css';
@@ -163,8 +163,13 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
   const newer = (['Major', 'Minor', 'Patch'] as const).map(word => ({ word, count: countOf(rows, row => row.verdict === word) })), updates = newer.reduce((sum, item) => sum + item.count, 0);
   const counted = (word: Verdict, label: string) => ({ count: countOf(rows, row => row.verdict === word), label, to: link({ step: word }) });
   return <div className={styles.page}>
-    <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : [])]}
-      commands={{ utility: fetchAll && { id: 'refresh', label: 'Refresh indexes', onSelect: fetchAll, busy: fetching } }} />
+    <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : []),
+      ...(sources.length ? [{ text: silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source'), ...(silent ? { icon: 'triangle-alert' as const } : {}), to: { page: SOURCES_PAGE } }] : []),
+      ...attentionFacts(looked ? [
+      ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
+      { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),
+      ] : [])]}
+      commands={{ secondary: control.commands, utility: fetchAll && { id: 'refresh', label: 'Refresh indexes', onSelect: fetchAll, busy: fetching } }} />
     {fault !== undefined && <Notice tone="warning" live="status" title={fault} />}
     <HoldNotice holds={holds} refused={notHeld} />
     <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" lines={{ noun: 'group', plural: 'groups', count: found => arrange(found).filter(line => line.group).length }} searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}
@@ -175,12 +180,6 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
         : panel === 'reviews' && chosen.length ? { label: 'Reviews', close, content: <ReviewsPanel plugin={plugin} rows={chosen} close={close} /> } : undefined}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, onRowActivate: (line, event) => { if (line.group) toggle(line.key); else pressLink(line, event); }, rowMenu: menu, rowsAreImmutable: true }}
       end={<Stack direction="row" align="center" gap={8}>
-        <AttentionLinks items={looked ? [
-          ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
-          { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),
-        ] : []} />
-        {control.button}
-        {sources.length > 0 && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={{ page: SOURCES_PAGE }}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
         {chosen.length > 0 && <Button size="compact" icon="arrow-up" onClick={() => { setPanel('reviews'); }}>{`Open ${plural(chosen.length, 'review')}…`}</Button>}
         {layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
       </Stack>} />

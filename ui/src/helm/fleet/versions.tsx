@@ -3,7 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 
 import { environmentWord } from '../host';
 import { CHART_VISUAL } from '../look';
-import { ALL_RELEASES_PAGE, COMPARE_PAGE, VERSIONS_PAGE } from '../releases';
+import { ALL_RELEASES_PAGE, COMPARE_PAGE } from '../releases';
 import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
 import styles from '../views/views.module.css';
@@ -15,7 +15,7 @@ import { healthAt, uncheckedIn, unknownIn, unknownWord, type Checked, type Healt
 import { holdRefusal, type Holds } from './holds';
 import { releaseIn } from './links';
 import { emptyOf, graspOfFleet, factsOf, HoldNotice, isWhole, standWord, useClusters } from './parts';
-import { tile, Views } from './releases';
+import { tile } from './releases';
 import { appsIn, chartsIn, isKnown, standOf, type AppCell, type Cluster, type FleetRow, type Homes } from './rows';
 import { compareVersions } from './semver';
 
@@ -44,7 +44,7 @@ export function Versions(props: VersionsProps) {
     <PageHeader title="Chart versions" tile={{ ...tile, icon: 'list-ordered' }} facts={[...factsOf(fleet), ...(apps ? healthFact(health, notKnown, fleet.now) : [])]}
       commands={apps && control.connected ? { secondary: [{ id: 'health', label: 'Check health', icon: 'heart-pulse', busy: health.checking, onSelect: health.check }] } : undefined} />
     <HoldNotice holds={holds} refused={notHeld} />
-    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={VERSIONS_PAGE} /></Stack>}><Text>{countWord(graspOfFleet(fleet), rows.length, 'release')}</Text></WorkspaceToolbar>
+    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Link to={{ page: ALL_RELEASES_PAGE }}>All releases</Link></Stack>}><Text>{countWord(graspOfFleet(fleet), rows.length, 'release')}</Text></WorkspaceToolbar>
     <Grid {...props} notKnown={notKnown} setNotHeld={setNotHeld} apps={apps} whole={isWhole(fleet)} empty={emptyOf(fleet, control, 'No Helm releases')} />
     {control.sheet}
   </div>;
