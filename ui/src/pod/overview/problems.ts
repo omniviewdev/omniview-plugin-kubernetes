@@ -44,10 +44,7 @@ const lastLine = (text: string): string | undefined => text.split('\n').map((lin
 const SAID = ['msg', 'message'];
 const WHY = ['error', 'err'];
 
-/**
- * A text of a JSON line with the credentials in it covered as they are in the line: while an `&` and the end of a line are still written as JSON writes them, since a credential goes on over them there and would end at them here. Undefined where the
- * mask took part of what JSON writes a character as.
- */
+/** A text of a JSON line whose `&` may stand as itself there: covered while it is escaped, as any other end of a credential is. Undefined where the mask took part of an escaped character. */
 function coveredIn(value: string): string | undefined {
   const written = JSON.stringify(value).replaceAll('&', String.raw`\u0026`);
   try {
@@ -70,7 +67,8 @@ export function saidIn(line: string): string {
 
   let read: Readonly<Record<string, unknown>>;
   try {
-    read = JSON.parse(line) as Readonly<Record<string, unknown>>;
+    // Covered as it is written: a credential goes on over a character that stands there as `\u0027`, and would end at it once it is read.
+    read = JSON.parse(coveredText(line)) as Readonly<Record<string, unknown>>;
   } catch {
     return line;
   }

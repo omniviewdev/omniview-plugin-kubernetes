@@ -44,6 +44,9 @@ describe('what is wrong with a Pod', () => {
     ['an &', 'Ab12&Cd34rest'],
     ['the end of a line', String.raw`Ab12\nCd34rest`],
     ['a tab', String.raw`Ab12\tCd34rest`],
+    ['a quote, as .NET writes it', String.raw`Ab12\u0027Cd34rest`],
+    ['a double quote, as .NET writes it', String.raw`Ab12\u0022Cd34rest`],
+    ['a semicolon, written as a number', String.raw`Ab12\u003bCd34rest`],
   ])('covers the whole of a password with %s in it', (_, password) => {
     const message = `{"level":"fatal","msg":"bad login password=${password}","error":"token=${password}"}`;
     const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, message } } })] }), NOW);
