@@ -129,10 +129,10 @@ export function summaryOf(rows: readonly Pick<ConnectionRow, 'state'>[]): readon
   ];
 }
 
-/** The states of the strip of quick filters, after All: two by where a connection stands, two by what the person did with it. */
+/** The values of the State filter: two by where a connection stands, two by what the person did with it. */
 export type Scope = 'connected' | 'attention' | 'pinned' | 'recent';
 
-/** Every scope, in the order the strip draws them (the mock's `renderConnections`). */
+/** Every scope, in the order the filter lists them (the mock's `renderConnections`). */
 export const SCOPES: readonly Scope[] = ['connected', 'attention', 'pinned', 'recent'];
 
 /** A connection needs attention when its start failed: it needs a sign-in, it is refused, its certificate is not trusted, it does not answer or it did not start. One that is stopped, or starting, is not a problem. */
@@ -140,11 +140,9 @@ export const needsAttention = (state: ConnectionStateV1): boolean => state === '
 
 type Standing = Pick<ConnectionRow, 'state' | 'pinned' | 'opened'>;
 
-/** Whether a row is one a filter holds. No filter, which is All, holds every row. */
-function inScope({ state, pinned, opened }: Standing, scope: Scope | null): boolean {
+/** Whether a row is one a value of the State filter holds. */
+function inScope({ state, pinned, opened }: Standing, scope: Scope): boolean {
   switch (scope) {
-    case null:
-      return true;
     case 'connected':
       return state === 'connected';
     case 'attention':
@@ -156,15 +154,15 @@ function inScope({ state, pinned, opened }: Standing, scope: Scope | null): bool
   }
 }
 
-/** How many of the rows each filter holds. The counts are of every row, whatever is searched for: the strip says how the connections stand, and the footer says how many of them the search leaves. */
+/** How many of the rows each value of the State filter holds. */
 export function scopeCounts(rows: readonly Standing[]): Readonly<Record<Scope, number>> {
   const count = (scope: Scope): number => rows.filter((row) => inScope(row, scope)).length;
   return { connected: count('connected'), attention: count('attention'), pinned: count('pinned'), recent: count('recent') };
 }
 
-/** What narrows the rows besides the search: the state filter, and the values of the facets (a connection is left when its fact is one of the values of each facet that has any). No filter is All. */
+/** What narrows the rows besides the search: the values of the filters (a connection is left when, of each filter that has any, it has one of them). No value of any filter is every connection. */
 export type Narrowing = {
-  readonly scope: Scope | null;
+  readonly states: readonly Scope[];
   readonly folder?: string | undefined;
   readonly platform: readonly string[];
   readonly region: readonly string[];
@@ -180,13 +178,13 @@ export type Narrowed = { readonly rows: readonly ConnectionRow[]; readonly unkno
 /**
  * The rows a filter, the facets and a search leave, in the order they were given, and how many the search left out only because it could not say. A search is its terms (`query.ts`): a token is a rule of a folder's kind, true, false or not known of a connection by the evaluator the folders use (`organization/rules.ts`), the positive tokens of one field being alternatives,
  * and a fact that is not known proves nothing, a negative token's too, so a row it leaves is counted and never listed; a word of free text is looked for, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed, why) and what the person wrote of it
- * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
+ * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would.
  */
-export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region, environment }: Narrowing, { groups, free }: Query): Narrowed {
+export function narrowed(rows: readonly ConnectionRow[], { states, folder, platform, region, environment }: Narrowing, { groups, free }: Query): Narrowed {
   const words = free.map(({ text }) => text.toLowerCase());
   let unknown = 0;
   const kept = rows.flatMap((row): readonly ConnectionRow[] => {
-    if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region) || !among(environment, row.environment)) {
+    if ((states.length > 0 && !states.some((scope) => inScope(row, scope))) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region) || !among(environment, row.environment)) {
       return [];
     }
 

@@ -2,7 +2,7 @@ import type * as kit from '@omniviewdev/kit';
 import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, runAction, valueToJSON } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { reviewTarget } from '../fleet/links';
@@ -62,6 +62,8 @@ const press = async (name: string) => { fireEvent.click(button(name)); await set
 const field = () => document.querySelector<HTMLInputElement>('input[type="search"]')!;
 const type = async (value: string) => { fireEvent.change(field(), { target: { value } }); await settle(); };
 const enter = async () => { fireEvent.keyDown(field(), { key: 'Enter' }); await settle(); };
+/** A choice of the Category picker of the toolbar. */
+const category = async (name: string) => { fireEvent.click(screen.getByRole('combobox', { name: 'Category' })); fireEvent.click(screen.getByRole('option', { name })); await settle(); };
 /** The entry of Artifact Hub in the results. */
 const send = () => press('Search Artifact Hub');
 const titles = (label: string) => [...document.querySelectorAll(`[aria-label="${label}"] a[href]`)].map(item => item.textContent);
@@ -229,9 +231,10 @@ it('keeps the own charts when Artifact Hub is paused, silent or answers nonsense
 it('browses a category page by page, in the orders that Artifact Hub has, and keeps it for the way back', async () => {
   answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': ({ offset, sort }) => ready([theirs(`${String(sort)}-${String(offset)}`), theirs('twice')], { total: 120, ...(offset ? {} : { next: 60 }) }) });
   const page = await show('helm-charts');
-  expect(said()).not.toMatch(/Databases \d/);
-  await press('Databases');
+  expect(said()).not.toContain('Databases');
+  await category('Databases');
   expect(toHub().map(({ input }) => input)).toEqual([{ category: 2, sort: 'stars', offset: 0 }]);
+  expect(page.params().cat).toBe('2');
   expect(said()).toContain('120 charts');
   expect(said()).not.toContain('About mine');
   await press('Show more');
@@ -241,6 +244,16 @@ it('browses a category page by page, in the orders that Artifact Hub has, and ke
   await show('helm-charts', params());
   expect(titles('Artifact Hub')).toEqual(['stars-0', 'twice', 'stars-60']);
   expect(toHub()).toHaveLength(2);
+});
+
+it('browses all of Artifact Hub from the Category picker, leaves what narrows to the sources of this computer behind, and comes back with All categories', async () => {
+  answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': () => ready([theirs('any')]) });
+  const page = await show('helm-charts', { show: 'installed', source: 'repo:lab' });
+  await category('Browse Artifact Hub');
+  expect(page.params()).toEqual({ cat: 'all' });
+  expect(titles('Artifact Hub')).toEqual(['any']);
+  await category('All categories');
+  expect(page.params()).toEqual({});
 });
 
 it('ends what it keeps after five minutes, asks for nothing by itself then, and always asks on Read again', async () => {

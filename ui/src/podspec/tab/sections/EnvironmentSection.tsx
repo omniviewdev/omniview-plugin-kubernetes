@@ -1,4 +1,4 @@
-import { Chip, DataTable, Icon, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { Chip, DataTable, Icon, Popover, ResourceChip, SearchField, SectionCard, Select, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useMemo, type ReactNode } from 'react';
 
 import type { Resolve } from '../../../kinds/definition';
@@ -283,13 +283,15 @@ export function EnvironmentSection({
         <>
           <SearchField data-page-entry size="row" label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
           {listed.length > 1 ? (
-            <QuickFilters
-              compact
+            <Select
               label="Source"
-              total={filtered.total}
-              filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
-              selected={filter.source}
-              onSelect={(source) => { onFilter({ ...filter, source }); }}
+              width="normal"
+              value={filter.source ?? ''}
+              options={[
+                { value: '', label: `All sources (${String(filtered.total)})` },
+                ...listed.map((source) => ({ value: source.id, label: source.count === undefined ? source.label : `${source.label} (${String(filtered.counts.get(source.id) ?? 0)})` })),
+              ]}
+              onValueChange={(source) => { onFilter({ ...filter, source: source === '' ? null : source }); }}
             />
           ) : null}
         </>
