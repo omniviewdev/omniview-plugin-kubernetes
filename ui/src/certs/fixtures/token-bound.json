@@ -1,0 +1,18 @@
+{
+  "resourceVersion": "41",
+  "sources": [],
+  "token": {
+    "algorithm": "ES256",
+    "audience": [
+      "https://kubernetes.default.svc"
+    ],
+    "expiresAt": 4102444800000,
+    "issuedAt": 4070908800000,
+    "issuer": "https://kubernetes.default.svc",
+    "namespace": "shop",
+    "serviceAccount": "api",
+    "serviceAccountUid": "uid-api",
+    "subject": "system:serviceaccount:shop:api"
+  },
+  "type": "kubernetes.io/service-account-token"
+}

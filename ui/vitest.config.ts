@@ -1,12 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
-import { resolvePluginId } from './vite/pluginId';
 
-process.env.VITE_OMNIVIEW_PLUGIN_ID = resolvePluginId();
 // Keep test transforms outside dependency trees owned by the workspace supervisor.
 const testCacheDirectory =
   process.env.OMNIVIEW_TEST_CACHE_DIRECTORY ||
@@ -19,73 +18,77 @@ const testCacheDirectory =
       .slice(0, 16),
   );
 
-// jsonpath compiles aesprim with a non-absolute filename, unsupported by Node's VM loader.
-const forksOnly = ['src/entry.routes.test.ts', 'src/components/shared/sidebar/GenericResourceSidebar.test.tsx'];
+// The linked host can resolve a different physical React than Testing Library's renderer.
+const testRequire = createRequire(createRequire(import.meta.url).resolve('@testing-library/react'));
+const renderRequire = createRequire(testRequire.resolve('react-dom/client'));
 
-// These non-JSX tests use browser APIs or load the host's browser-only modules.
-const domTests = [
-  'src/components/kubernetes/resourceActions.test.ts',
-  'src/components/kubernetes/manifest/resourceEditorController.test.ts',
-  'src/components/kubernetes/manifest/resourceEditorServices.test.ts',
-  'src/components/kubernetes/manifest/providers/issue-287/discovery.test.ts',
-  'src/components/kubernetes/manifest/providers/issue-331/StrimziForms.test.ts',
-  'src/components/shared/drawer/actionDeps.test.ts',
-  'src/components/shared/table/ResourceTable/filterOptions.test.ts',
-  'src/features/debug/controller.test.ts',
-  'src/hooks/useConnectionNamespaces.test.ts',
-  'src/hooks/useHubSections.test.ts',
-  'src/hooks/useResourceEvents.test.ts',
-  'src/search/provider.test.ts',
-  'src/utils/clusterIconAssets.test.ts',
-  'src/utils/clusterSearch.test.ts',
-  'src/utils/legacyMigration.test.ts',
+// TSX suites render components. These TypeScript suites also mount React hooks.
+const browserTests = [
+  'src/**/*.{test,spec}.tsx',
+  'src/connection.test.ts',
+  'src/forward/{service,useForward,workload}.test.ts',
+  'src/kinds/data/useDiagnostics.test.ts',
+  'src/landing/organization/{identities,store}.test.ts',
+  'src/pod/forward/command.test.ts',
+  'src/podspec/tab/useRevision.test.ts',
+  'src/rbac/usePermissionWindow.test.ts',
+  'src/writesNotThroughCallAction.test.ts',
+];
+
+// The runtime checks the prototype of certificate fixtures. Structured clones
+// cross VM realms, so run these through native forks rather than relaxing admission.
+const nativeBrowserTests = [
+  'src/certs/useInspectionRead.test.tsx',
+  'src/kinds/{configmaps,secrets}/sections.test.tsx',
+  'src/kinds/data/DataTab.certificate.test.tsx',
 ];
 
 export default defineConfig({
   cacheDir: join(testCacheDirectory, 'vite'),
-  plugins: [
-    react({
-      exclude: [/\/node_modules\//, /\.(?:test|spec)\.[jt]sx?$/],
-      babel: { plugins: [['babel-plugin-react-compiler', { target: '19' }]] },
-    }),
-  ],
   resolve: {
     alias: {
-      '@': fileURLToPath(new URL('./src', import.meta.url)),
+      react: dirname(renderRequire.resolve('react/package.json')),
+      'react-dom': dirname(testRequire.resolve('react-dom/package.json')),
     },
+    dedupe: ['@tanstack/react-query'],
   },
+  plugins: [
+    react({
+      babel: (id) => ({
+        // Match the shipped compiler transform without compiling test fixtures.
+        plugins: id.includes('.test.') ? [] : [['babel-plugin-react-compiler', { target: '19' }]],
+      }),
+    }),
+  ],
   test: {
     fsModuleCachePath: join(testCacheDirectory, 'transforms'),
     globals: true,
-    pool: 'vmForks',
     css: false,
+    pool: 'vmForks',
     projects: [
       {
-        extends: true,
         test: {
           name: 'node',
-          environment: 'node',
           include: ['src/**/*.{test,spec}.ts'],
-          exclude: [...domTests, ...forksOnly],
+          exclude: browserTests,
+          environment: 'node',
         },
       },
       {
-        extends: true,
         test: {
-          name: 'dom',
+          name: 'browser',
+          include: browserTests,
+          exclude: nativeBrowserTests,
           environment: 'jsdom',
-          include: ['src/**/*.{test,spec}.tsx', ...domTests],
-          exclude: forksOnly,
           setupFiles: ['./src/test-setup.ts'],
         },
       },
       {
-        extends: true,
         test: {
-          name: 'forks',
-          environment: 'jsdom',
+          name: 'native-browser',
+          include: nativeBrowserTests,
           pool: 'forks',
-          include: forksOnly,
+          environment: 'jsdom',
           setupFiles: ['./src/test-setup.ts'],
         },
       },

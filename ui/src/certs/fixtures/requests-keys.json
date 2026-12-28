@@ -1,0 +1,154 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "encoding": "pem",
+            "index": 0,
+            "kind": "publicKey",
+            "label": "PUBLIC KEY",
+            "pem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEP1x95ejZHICMZvn7/CkmJaJ3velo\nCprAmx69BaHiiuZ/gDe6xnQoASWDd/f2PVaw7IPTneZ6o2ATGZt7+WXoLg==\n-----END PUBLIC KEY-----\n",
+            "publicKey": {
+              "algorithm": "ECDSA",
+              "bits": 256,
+              "curve": "P-256",
+              "key": "043F5C7DE5E8D91C808C66F9FBFC292625A277BDE9680A9AC09B1EBD05A1E28AE67F8037BAC6742801258377F7F63D56B0EC83D39DE67AA36013199B7BF965E82E",
+              "oid": "1.2.840.10045.2.1",
+              "sha256": "52DBC0156A426D2A8F6C2DCE9CF4BAEEBC471CC64497FD3E4432B5709AE78963"
+            },
+            "size": 91
+          }
+        ]
+      },
+      "key": "public-ec.pem",
+      "size": 178
+    },
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "encoding": "pem",
+            "index": 0,
+            "kind": "publicKey",
+            "label": "RSA PUBLIC KEY",
+            "pem": "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAoVJR75aLQ37YyXQ9Xg/EBKFAQhaKphDFEaAUlJkV35at5FovRrq4\nAlzk5XawMduoFvaLno3vizbvZ3744NommLwN8A1XmgKPSsoHt5f0TiNHmfVi+57T\nvV/be/4QqgalcYPhMP2qMUH8EprCJmRj3nX6C9ro5GU4REFOvBJzHB11whk3tTGs\nPow6nd+GWBkwdjm8nJesk+kdXCj4/Qdsi/M6Mlsz1SORd6sSLCuBEu3mzcbT8g2S\nWRpMlcvf4fDpefuxZQURz2QUOycwWQvggQX2pGBks4WKCHC46E4G8VqQ5gXmg51F\n7c8hbWQAhzIl+rnu1iFRB5wHk7JsOnHVqQIDAQAB\n-----END RSA PUBLIC KEY-----\n",
+            "publicKey": {
+              "algorithm": "RSA",
+              "bits": 2048,
+              "exponent": 65537,
+              "modulus": "A15251EF968B437ED8C9743D5E0FC404A14042168AA610C511A014949915DF96ADE45A2F46BAB8025CE4E576B031DBA816F68B9E8DEF8B36EF677EF8E0DA2698BC0DF00D579A028F4ACA07B797F44E234799F562FB9ED3BD5FDB7BFE10AA06A57183E130FDAA3141FC129AC2266463DE75FA0BDAE8E4653844414EBC12731C1D75C21937B531AC3E8C3A9DDF865819307639BC9C97AC93E91D5C28F8FD076C8BF33A325B33D5239177AB122C2B8112EDE6CDC6D3F20D92591A4C95CBDFE1F0E979FBB1650511CF64143B2730590BE08105F6A46064B3858A0870B8E84E06F15A90E605E6839D45EDCF216D6400873225FAB9EED62151079C0793B26C3A71D5A9",
+              "oid": "1.2.840.113549.1.1.1",
+              "sha256": "4021A53BB6AA7A2D69547D3E8D798C3279DDE00C0A8498EE7823FF0C6978EF00"
+            },
+            "size": 270
+          }
+        ]
+      },
+      "key": "public-rsa.pem",
+      "size": 426
+    },
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "encoding": "pem",
+            "index": 0,
+            "kind": "request",
+            "label": "CERTIFICATE REQUEST",
+            "pem": "-----BEGIN CERTIFICATE REQUEST-----\nMIIC8DCCAdgCAQAwPjELMAkGA1UEBhMCVVMxFTATBgNVBAoMDEV4YW1wbGUgQ29y\ncDEYMBYGA1UEAwwPY3NyLmV4YW1wbGUuY29tMIIBIjANBgkqhkiG9w0BAQEFAAOC\nAQ8AMIIBCgKCAQEAoVJR75aLQ37YyXQ9Xg/EBKFAQhaKphDFEaAUlJkV35at5Fov\nRrq4Alzk5XawMduoFvaLno3vizbvZ3744NommLwN8A1XmgKPSsoHt5f0TiNHmfVi\n+57TvV/be/4QqgalcYPhMP2qMUH8EprCJmRj3nX6C9ro5GU4REFOvBJzHB11whk3\ntTGsPow6nd+GWBkwdjm8nJesk+kdXCj4/Qdsi/M6Mlsz1SORd6sSLCuBEu3mzcbT\n8g2SWRpMlcvf4fDpefuxZQURz2QUOycwWQvggQX2pGBks4WKCHC46E4G8VqQ5gXm\ng51F7c8hbWQAhzIl+rnu1iFRB5wHk7JsOnHVqQIDAQABoG0wawYJKoZIhvcNAQkO\nMV4wXDA1BgNVHREELjAsgg9jc3IuZXhhbXBsZS5jb22CE3d3dy5jc3IuZXhhbXBs\nZS5jb22HBAoJCAcwDgYDVR0PAQH/BAQDAgWgMBMGA1UdJQQMMAoGCCsGAQUFBwMB\nMA0GCSqGSIb3DQEBCwUAA4IBAQAwSc/SU1RXqa5PEbcwTi1TEG27/WroQfybotIs\n2PA+XzJUh12tQFs+49RVMqR6BpVeFExfso/TdiWgOUbhudtnhMBA5cudq8sPQAa2\nijiULfR8OszpJz+q8xMr6ES1fMx0gY7WNkolHhMx/cmgg52Kdbt1NkfZqFvm0aDE\n+XkN/Dnz9r8cgU6FMzETsYG36QuwHphfTPEyPHEoxIRQVbvwZ5NZkvr7fxEdqO/c\ncqR8bXFtCVhGplKIjRdDjsojblF352k/CFZniWz6jmyeCTGGkomrYo5gdWK/3M83\nLIdZlHJQT/utHyEqp1+Tmwh0nbVWfoIfWLYc1NiaRTM8tfJb\n-----END CERTIFICATE REQUEST-----\n",
+            "request": {
+              "extensions": [
+                {
+                  "critical": false,
+                  "kind": "subjectAltName",
+                  "name": "Subject Alternative Name",
+                  "names": [
+                    {
+                      "type": "dns",
+                      "value": "csr.example.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "www.csr.example.com"
+                    },
+                    {
+                      "type": "ip",
+                      "value": "10.9.8.7"
+                    }
+                  ],
+                  "oid": "2.5.29.17"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature",
+                    "Key Encipherment"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    }
+                  ]
+                }
+              ],
+              "publicKey": {
+                "algorithm": "RSA",
+                "bits": 2048,
+                "exponent": 65537,
+                "modulus": "A15251EF968B437ED8C9743D5E0FC404A14042168AA610C511A014949915DF96ADE45A2F46BAB8025CE4E576B031DBA816F68B9E8DEF8B36EF677EF8E0DA2698BC0DF00D579A028F4ACA07B797F44E234799F562FB9ED3BD5FDB7BFE10AA06A57183E130FDAA3141FC129AC2266463DE75FA0BDAE8E4653844414EBC12731C1D75C21937B531AC3E8C3A9DDF865819307639BC9C97AC93E91D5C28F8FD076C8BF33A325B33D5239177AB122C2B8112EDE6CDC6D3F20D92591A4C95CBDFE1F0E979FBB1650511CF64143B2730590BE08105F6A46064B3858A0870B8E84E06F15A90E605E6839D45EDCF216D6400873225FAB9EED62151079C0793B26C3A71D5A9",
+                "oid": "1.2.840.113549.1.1.1",
+                "sha256": "4021A53BB6AA7A2D69547D3E8D798C3279DDE00C0A8498EE7823FF0C6978EF00"
+              },
+              "sha256": "5986107CAA7395C6189ACFD716AA3858F0ED2E9F275B73F06DF1E5A6EAFC9736",
+              "signature": "3049CFD2535457A9AE4F11B7304E2D53106DBBFD6AE841FC9BA2D22CD8F03E5F3254875DAD405B3EE3D45532A47A06955E144C5FB28FD37625A03946E1B9DB6784C040E5CB9DABCB0F4006B68A38942DF47C3ACCE9273FAAF3132BE844B57CCC74818ED6364A251E1331FDC9A0839D8A75BB753647D9A85BE6D1A0C4F9790DFC39F3F6BF1C814E85333113B181B7E90BB01E985F4CF1323C7128C4845055BBF067935992FAFB7F111DA8EFDC72A47C6D716D095846A652888D17438ECA236E5177E7693F085667896CFA8E6C9E0931869289AB628E607562BFDCCF372C87599472504FFBAD1F212AA75F939B08749DB5567E821F58B61CD4D89A45333CB5F25B",
+              "signatureAlgorithm": {
+                "name": "SHA-256 with RSA",
+                "oid": "1.2.840.113549.1.1.11"
+              },
+              "signatureValid": true,
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "csr.example.com"
+                  }
+                ],
+                "text": "CN=csr.example.com,O=Example Corp,C=US"
+              },
+              "version": 1
+            },
+            "size": 756
+          }
+        ]
+      },
+      "key": "request-rsa.pem",
+      "size": 1094
+    }
+  ]
+}

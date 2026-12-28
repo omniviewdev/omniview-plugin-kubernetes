@@ -1,0 +1,33 @@
+types:
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: []
+now: 2026-12-01T00:00:00Z
+subjects:
+# The API server leaves the member out of a Deployment that is not paused.
+- id: rolling
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: web, scope: {namespace: default}}
+  body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: web, namespace: default}, spec: {replicas: 2}}
+- id: resumed
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: api, scope: {namespace: default}}
+  body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: api, namespace: default}, spec: {replicas: 2, paused: false}}
+# OpenKruise holds this one paused for the time of its own rollout.
+- id: kruise
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: canary, scope: {namespace: default}}
+  body: {apiVersion: apps/v1, kind: Deployment, metadata: {name: canary, namespace: default, annotations: {rollouts.kruise.io/in-progressing: '{"rolloutName":"canary"}'}}, spec: {replicas: 2, paused: true}}
+expect:
+- {subject: rolling, check: kubernetes/deployment.paused, outcome: clear}
+- {subject: resumed, check: kubernetes/deployment.paused, outcome: clear}
+- {subject: kruise, check: kubernetes/deployment.paused, outcome: clear}

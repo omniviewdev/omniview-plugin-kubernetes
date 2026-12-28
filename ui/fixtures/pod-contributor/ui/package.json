@@ -1,0 +1,9 @@
+{
+  "name": "k2a-pod-fixture-ui",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@omniviewdev/kubernetes-extension-points": "3.0.0-feature-ui-next.534.1",
+    "@omniviewdev/runtime": "0.36.1-feature-ui-next.1675.1"
+  }
+}

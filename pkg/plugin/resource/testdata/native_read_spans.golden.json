@@ -1,0 +1,47 @@
+{
+  "spans": [
+    {
+      "name": "kubernetes.resource.get",
+      "parent": "",
+      "keys": [
+        "duration_ms",
+        "error.class",
+        "error.reason",
+        "error.type",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.get",
+      "parent": "",
+      "keys": [
+        "duration_ms",
+        "error.class",
+        "error.type",
+        "k8s.reason",
+        "k8s.status_code",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    },
+    {
+      "name": "kubernetes.resource.list",
+      "parent": "",
+      "keys": [
+        "continued",
+        "count",
+        "duration_ms",
+        "items",
+        "names",
+        "namespaces",
+        "omniview.count_bucket",
+        "omniview.k8s.scope",
+        "omniview.resource.kind_class",
+        "outcome"
+      ]
+    }
+  ]
+}

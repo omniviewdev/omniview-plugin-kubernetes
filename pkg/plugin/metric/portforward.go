@@ -4,19 +4,15 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/http"
 	"sync"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/utils"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/portforward"
-	"k8s.io/client-go/transport/spdy"
 )
 
 const (
@@ -38,6 +34,8 @@ type pfSession struct {
 	ready, done        chan struct{}
 	readyClosed        bool
 	err                error
+	// epoch is the generation of the connection that the tunnel was opened under (utils.AdmitFileIdentity).
+	epoch uint64
 }
 
 func (s *pfSession) stop() {
@@ -86,13 +84,20 @@ func (m *PortForwardManager) GetOrCreate(ctx context.Context, connectionID strin
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
+		// The tunnel is a use of clients that were built from the kubeconfig file, so it asks at every use, and what was opened
+		// under another generation, or after the right to the file's identity ended, does not stay.
+		epoch, err := utils.AdmitFileIdentity(connectionID)
+		if err != nil {
+			m.Close(connectionID)
+			return "", err
+		}
 		m.mu.Lock()
 		if m.stopped {
 			m.mu.Unlock()
 			return "", resourcev2.NewError("UNAVAILABLE", "Metric tunnel manager is closed")
 		}
 		if existing := m.sessions[connectionID]; existing != nil {
-			if existing.namespace != namespace || existing.service != service || existing.port != port {
+			if existing.namespace != namespace || existing.service != service || existing.port != port || existing.epoch != epoch {
 				delete(m.sessions, connectionID)
 				m.mu.Unlock()
 				promLog().Debugw(ctx, "metric tunnel target changed; replacing", "connection", connectionID)
@@ -121,39 +126,37 @@ func (m *PortForwardManager) GetOrCreate(ctx context.Context, connectionID strin
 			m.mu.Unlock()
 			return url, nil
 		}
-		// Startup follows the request cancellation. Once ready, the canonical
-		// connection lifecycle and idle reaper own this shared native tunnel.
-		sourceCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		session := &pfSession{namespace: namespace, service: service, port: port, lastAccess: m.nowFunc(), ctx: sourceCtx, cancel: cancel, stopCh: make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{})}
+		// Startup follows the request cancellation. Once ready, the canonical connection lifecycle and idle reaper own this shared native
+		// tunnel, and it ends with the identity it was opened as: when the connection stops signing in as the kubeconfig's identity the
+		// tunnel is closed, whoever else is holding it.
+		scope, endScope, scopeErr := utils.FileIdentitySession(context.WithoutCancel(ctx), connectionID)
+		if scopeErr != nil {
+			m.mu.Unlock()
+			return "", scopeErr
+		}
+		sourceCtx, cancelSource := context.WithCancel(scope)
+		cancel := func() {
+			cancelSource()
+			endScope()
+		}
+		session := &pfSession{namespace: namespace, service: service, port: port, epoch: epoch, lastAccess: m.nowFunc(), ctx: sourceCtx, cancel: cancel, stopCh: make(chan struct{}), ready: make(chan struct{}), done: make(chan struct{})}
+		context.AfterFunc(sourceCtx, session.stop)
 		m.sessions[connectionID] = session
 		m.mu.Unlock()
 		return m.start(ctx, connectionID, config, client, session)
 	}
 }
 
-// SPDY's Dialer has no context argument. Wrap its existing auth-aware transport
-// rather than replacing authentication/TLS or leaving the upgrade uncancellable.
-type metricTunnelTransport struct {
-	base http.RoundTripper
-	ctx  context.Context
-}
-
-func (t metricTunnelTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	return t.base.RoundTrip(request.WithContext(t.ctx))
-}
-
 func (m *PortForwardManager) start(requestCtx context.Context, connectionID string, config *rest.Config, client *kubernetes.Clientset, session *pfSession) (url string, err error) {
 	startedAt := time.Now()
-	_, openSpan := diag.Tracer().Start(requestCtx, "kubernetes.metric.tunnel.open", trace.WithAttributes(
-		attribute.String("connection", connectionID),
-		attribute.String("resource.namespace", session.namespace),
-		attribute.String("resource.id", session.service),
-	))
+	_, openSpan := diag.Tracer().Start(requestCtx, "kubernetes.metric.tunnel.open")
 	defer func() {
 		class := diag.EndSpan(openSpan, err, false)
 		if err != nil {
+			promLog().Debugw(requestCtx, "metric tunnel open failed",
+				"connection", connectionID, "resource_namespace", session.namespace, "resource_id", session.service)
 			promLog().Warnw(requestCtx, "metric tunnel open failed",
-				append([]any{"connection", connectionID, "duration_ms", time.Since(startedAt).Milliseconds()}, class.LogFields()...)...)
+				append([]any{"duration_ms", time.Since(startedAt).Milliseconds()}, class.LogFields()...)...)
 		} else {
 			promLog().Infow(requestCtx, "metric tunnel opened",
 				"connection", connectionID, "resource_namespace", session.namespace, "resource_id", session.service,
@@ -200,25 +203,21 @@ func (m *PortForwardManager) start(requestCtx context.Context, connectionID stri
 	if pod == "" {
 		return "", fmt.Errorf("no ready endpoints found for service %s/%s", session.namespace, session.service)
 	}
-	transport, upgrader, err := spdy.RoundTripperFor(config)
-	if err != nil {
-		return "", fmt.Errorf("failed to build metric tunnel transport: %w", err)
-	}
 	endpoint := client.CoreV1().RESTClient().Post().Namespace(namespace).Resource("pods").Name(pod).SubResource("portforward").URL()
-	dialer := spdy.NewDialer(upgrader, &http.Client{Transport: metricTunnelTransport{base: transport, ctx: session.ctx}}, http.MethodPost, endpoint)
 	ready := make(chan struct{})
-	forwarder, err := portforward.NewOnAddresses(dialer, []string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", session.port)}, session.stopCh, ready, io.Discard, io.Discard)
+	forwarder, err := utils.NewPortForwarder(session.ctx, config, endpoint, []string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", session.port)}, session.stopCh, ready, io.Discard, io.Discard)
 	if err != nil {
 		return "", fmt.Errorf("failed to create metric tunnel: %w", err)
 	}
 	started = true
+	logCtx := context.WithoutCancel(requestCtx) // outlives the request, keeps its trace correlation
 	go func() {
 		forwardErr := forwarder.ForwardPorts()
 		if forwardErr != nil && session.ctx.Err() == nil {
-			promLog().Warnw(context.Background(), "metric tunnel ended with error",
-				append([]any{"connection", connectionID, "resource_id", session.service}, diag.ClassifyError(forwardErr, false).LogFields()...)...)
+			promLog().Debugw(logCtx, "metric tunnel ended with error", "connection", connectionID, "resource_id", session.service)
+			promLog().Warnw(logCtx, "metric tunnel ended with error", diag.ClassifyError(forwardErr, false).LogFields()...)
 		} else {
-			promLog().Debugw(context.Background(), "metric tunnel ended", "connection", connectionID, "resource_id", session.service)
+			promLog().Debugw(logCtx, "metric tunnel ended", "connection", connectionID, "resource_id", session.service)
 		}
 		m.mu.Lock()
 		if forwardErr != nil {

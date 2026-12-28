@@ -1,0 +1,28 @@
+/* The Events tab of an object's page: a column that fills the tab, in which the list takes what is left and scrolls, and the chosen event's whole message stands under it. Kit parts only; this is how they sit. */
+
+.tab {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  gap: var(--ov-spacing-8);
+  min-block-size: 0;
+  min-inline-size: 0;
+  block-size: 100%;
+  overflow: auto;
+}
+
+.list {
+  flex: 1 1 0;
+  /* A screenful of rows stays, however long the chosen event's message is: the tab scrolls then. */
+  min-block-size: 176px;
+}
+
+.chosen {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--ov-spacing-4);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

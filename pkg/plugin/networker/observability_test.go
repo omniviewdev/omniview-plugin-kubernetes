@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	logging "github.com/omniviewdev/plugin-sdk/log"
 	"github.com/omniviewdev/plugin-sdk/log/logtest"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -49,7 +50,7 @@ func TestForwardSetupFailureIsClassifiedAndDoesNotLeakKubeconfigPath(t *testing.
 		Logger:  logger,
 		Connection: &types.Connection{
 			ID:   "cluster",
-			Data: map[string]any{"kubeconfig": "/secret/kube/config-that-does-not-exist"},
+			Data: map[string]any{"kubeconfig": "/secret/kube/config-that-does-not-exist", connid.DataKeyContext: "cluster"},
 		},
 	}
 
@@ -81,7 +82,7 @@ func TestForwardSetupFailureIsClassifiedAndDoesNotLeakKubeconfigPath(t *testing.
 			}
 			assert.Equal(t, "failure", attrs["outcome"])
 			assert.Equal(t, "other", attrs["error.class"])
-			assert.Equal(t, "cluster", attrs["connection"])
+			assert.NotContains(t, attrs, "connection", "the connection id stays off spans")
 			assert.NotContains(t, spans[0].Status.Description, "/secret/kube")
 
 			var b strings.Builder

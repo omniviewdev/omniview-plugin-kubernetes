@@ -1,0 +1,7 @@
+{
+  "source": "kube-apiserver v1.34.0: every object of the cluster as `kubectl get validatingwebhookconfigurations -A -o json` prints it. managedFields removed. Made by hack/kinds-capture/capture-detail.mjs.",
+  "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+  "objects": [
+    {"object":{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingWebhookConfiguration","metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"admissionregistration.k8s.io/v1\",\"kind\":\"ValidatingWebhookConfiguration\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-validating\"},\"webhooks\":[{\"admissionReviewVersions\":[\"v1\"],\"clientConfig\":{\"service\":{\"name\":\"validator\",\"namespace\":\"lists\"}},\"failurePolicy\":\"Ignore\",\"name\":\"widgets.example.test\",\"rules\":[{\"apiGroups\":[\"example.test\"],\"apiVersions\":[\"v1\"],\"operations\":[\"CREATE\"],\"resources\":[\"widgets\"]}],\"sideEffects\":\"None\"}]}\n"},"creationTimestamp":"2026-12-24T07:56:59Z","generation":1,"name":"fixture-validating","resourceVersion":"1182","uid":"5f9ca393-4ca7-44c6-ba35-72316dbc304e"},"webhooks":[{"admissionReviewVersions":["v1"],"clientConfig":{"service":{"name":"validator","namespace":"lists","port":443}},"failurePolicy":"Ignore","matchPolicy":"Equivalent","name":"widgets.example.test","namespaceSelector":{},"objectSelector":{},"rules":[{"apiGroups":["example.test"],"apiVersions":["v1"],"operations":["CREATE"],"resources":["widgets"],"scope":"*"}],"sideEffects":"None","timeoutSeconds":10}]}}
+  ]
+}

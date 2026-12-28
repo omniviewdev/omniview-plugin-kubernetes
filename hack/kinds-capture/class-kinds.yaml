@@ -1,0 +1,32 @@
+# The objects the golden fixtures of the PriorityClass and RuntimeClass lists need (`kubectl apply -f class-kinds.yaml` on a cluster; then `ONLY=priorityclasses,runtimeclasses node capture.mjs <kubeconfig> <dir>`):
+# two PriorityClasses that bound preemption in the two ways, and two RuntimeClasses, one with an overhead and a node selector and one with neither. None is a global default: that class changes every Pod the cluster
+# makes after it, and a fixture must not. The cluster's own classes are part of the lists too: the PriorityClasses `system-cluster-critical` and `system-node-critical`.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: { name: interactive }
+value: 100000
+description: Pods people wait on.
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: { name: batch-low }
+value: 1000
+preemptionPolicy: Never
+description: Pods that may wait, and never push another out.
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: { name: gvisor }
+handler: runsc
+overhead:
+  podFixed: { cpu: 250m, memory: 120Mi }
+scheduling:
+  nodeSelector: { sandbox: gvisor }
+  tolerations:
+    - { key: sandbox, operator: Equal, value: gvisor, effect: NoSchedule }
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: { name: kata }
+handler: kata-qemu

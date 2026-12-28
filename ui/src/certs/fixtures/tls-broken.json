@@ -1,0 +1,21 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [],
+        "skipped": 1
+      },
+      "key": "tls.crt",
+      "size": 1198
+    },
+    {
+      "bundle": {
+        "blocks": []
+      },
+      "key": "tls.key",
+      "size": 0
+    }
+  ],
+  "type": "kubernetes.io/tls"
+}

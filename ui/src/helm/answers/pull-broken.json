@@ -1,0 +1,223 @@
+{
+  "compare": [],
+  "detail": {
+    "appVersion": "3.10",
+    "chart": "web",
+    "chartDescription": "Small pause-based web stand-in",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Install complete",
+    "firstDeployed": "2026-12-23T19:01:07Z",
+    "history": [
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:01:07Z"
+      }
+    ],
+    "hooks": [],
+    "manifestCut": false,
+    "metadata": {
+      "name": "pull-broken",
+      "namespace": "shop"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "NOTES: release \u003chidden\u003e revision \u003chidden\u003e in \u003chidden\u003e",
+    "notesHidden": 3,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "pull-broken-cfg",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "pull-broken",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "name": "pull-broken",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "deployed",
+    "storage": "secret",
+    "updated": "2026-12-23T19:01:07Z"
+  },
+  "live": {
+    "appVersion": "3.10",
+    "at": "2026-12-23T23:56:08.255149Z",
+    "chart": "web",
+    "chartVersion": "1.0.0",
+    "description": "Install complete",
+    "health": {
+      "state": "known",
+      "unobserved": [],
+      "value": {
+        "desired": 1,
+        "failing": [
+          "apps/Deployment//pull-broken"
+        ],
+        "message": "ReplicaSet \"pull-broken-85bf467577\" has timed out progressing.",
+        "problem": true,
+        "ready": 0,
+        "reason": "ProgressDeadlineExceeded",
+        "since": "2026-12-23T19:11:09Z",
+        "unavailable": 1,
+        "updated": 1,
+        "word": "degraded"
+      }
+    },
+    "manifestCut": false,
+    "metadata": {
+      "name": "pull-broken",
+      "namespace": "shop"
+    },
+    "moreObjects": 0,
+    "needsSharedReads": [
+      "pods",
+      "replicasets.apps",
+      "events"
+    ],
+    "notJudged": [],
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:08.25511Z",
+        "created": "2026-12-23T19:01:08Z",
+        "deleting": false,
+        "id": "/ConfigMap//pull-broken-cfg",
+        "kind": "ConfigMap",
+        "name": "pull-broken-cfg",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "61cea825-9e80-47e9-b0cb-e02d77727391"
+      },
+      {
+        "apiVersion": "apps/v1",
+        "at": "2026-12-23T23:56:08.255132Z",
+        "created": "2026-12-23T19:01:08Z",
+        "deleting": false,
+        "health": {
+          "desired": 1,
+          "message": "ReplicaSet \"pull-broken-85bf467577\" has timed out progressing.",
+          "problem": true,
+          "ready": 0,
+          "reason": "ProgressDeadlineExceeded",
+          "since": "2026-12-23T19:11:09Z",
+          "unavailable": 1,
+          "updated": 1,
+          "word": "degraded"
+        },
+        "id": "apps/Deployment//pull-broken",
+        "kind": "Deployment",
+        "name": "pull-broken",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "2e88abce-bb48-4cb2-bee8-8833c5bf701f"
+      },
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:08.255066Z",
+        "created": "2026-12-23T19:01:08Z",
+        "deleting": false,
+        "id": "/Service//pull-broken",
+        "kind": "Service",
+        "name": "pull-broken",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "87c71147-b087-4570-b1ed-8f5a953e2189"
+      }
+    ],
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "deployed",
+    "storage": "secret",
+    "updated": "2026-12-23T19:01:07Z"
+  },
+  "manifests": [
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 1,
+      "hook": false,
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "pull-broken",
+        "namespace": "shop"
+      },
+      "name": "pull-broken-cfg",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: v1\ndata:\n  message: \u003chidden\u003e\nkind: ConfigMap\nmetadata:\n  name: pull-broken-cfg\n"
+    },
+    {
+      "apiVersion": "apps/v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Deployment",
+      "metadata": {
+        "name": "pull-broken",
+        "namespace": "shop"
+      },
+      "name": "pull-broken",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app.kubernetes.io/instance: pull-broken\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/name: web\n    helm.sh/chart: web-1.0.0\n  name: pull-broken\nspec:\n  replicas: 1\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: pull-broken\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/instance: pull-broken\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/name: web\n        helm.sh/chart: web-1.0.0\n    spec:\n      containers:\n      - image: registry.invalid/missing:1\n        imagePullPolicy: IfNotPresent\n        name: web\n      terminationGracePeriodSeconds: 1\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Service",
+      "metadata": {
+        "name": "pull-broken",
+        "namespace": "shop"
+      },
+      "name": "pull-broken",
+      "namespace": "",
+      "revision": 1,
+      "withheld": "",
+      "yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: pull-broken\nspec:\n  ports:\n  - port: 80\n  selector:\n    app.kubernetes.io/instance: pull-broken\n"
+    }
+  ]
+}

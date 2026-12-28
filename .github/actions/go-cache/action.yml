@@ -1,0 +1,41 @@
+name: Go checks cache
+description: Restore one Go cache on PRs; only check existence on trusted producer runs.
+inputs:
+  profile:
+    description: modules, native, windows or race
+    required: true
+outputs:
+  key:
+    description: Exact key for the producer
+    value: ${{ steps.config.outputs.key }}
+  path:
+    description: Directory for the producer
+    value: ${{ steps.config.outputs.path }}
+  hit:
+    description: Whether the exact generation exists
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: config
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+        DEPS: ${{ hashFiles('go.mod', 'go.sum') }}
+        TOOL_DEPS: ${{ hashFiles('tools/telemetrylint/go.mod', 'tools/telemetrylint/go.sum') }}
+      run: |
+        set -euo pipefail
+        case "$PROFILE" in
+          modules) path=$(go env GOMODCACHE); DEPS="$DEPS-$TOOL_DEPS" ;;
+          windows) path="$RUNNER_TEMP/go-build-windows" ;;
+          native|race) path=$(go env GOCACHE) ;;
+          *) exit 1 ;;
+        esac
+        echo "path=$path" >> "$GITHUB_OUTPUT"
+        echo "key=kube-go-v1-$ImageOS-$RUNNER_ARCH-$(go env GOVERSION)-$PROFILE-$DEPS" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@v4
+      with:
+        key: ${{ steps.config.outputs.key }}
+        path: ${{ steps.config.outputs.path }}
+        lookup-only: ${{ github.event_name == 'push' }}

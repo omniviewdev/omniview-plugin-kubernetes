@@ -162,7 +162,7 @@ func TestClassifyErrorRanksContextAndStatusFirst(t *testing.T) {
 		wantReason    string
 		wantErrorType string
 	}{
-		{"deadline under url.Error", &url.Error{Op: "Get", URL: "https://" + secret, Err: context.DeadlineExceeded}, false, "deadline_exceeded", "canceled", "", "context.deadlineExceededError"},
+		{"deadline under url.Error", &url.Error{Op: "Get", URL: "https://" + secret, Err: context.DeadlineExceeded}, false, "deadline_exceeded", "timeout", "", "context.deadlineExceededError"},
 		{"cancel under url.Error", &url.Error{Op: "Get", URL: "https://" + secret, Err: context.Canceled}, false, "canceled", "canceled", "", "*errors.errorString"},
 		{"status wins over transport", &net.OpError{Op: "dial", Err: status}, false, "kubernetes", "failure", "Forbidden", "*errors.StatusError"},
 		{"validation wins over transport", &url.Error{Err: io.EOF}, true, "validation", "failure", "", "*errors.errorString"},

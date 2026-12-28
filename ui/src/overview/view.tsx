@@ -1,0 +1,152 @@
+import type { Cell } from '@omniviewdev/kit';
+import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableColumn, DetailTableSection, DetailView } from '@omniviewdev/runtime/ui/pages/v1';
+
+import { attentionSection, type AttentionShown } from '../attention/section';
+import type { ClusterPlacement } from '../extensions/connection';
+import { utcStamp } from '../kinds/detail/text';
+import { none } from '../kinds/display';
+
+import type { ClusterRow, Figure, OverviewModel, Value, WorkloadRow, Workloads } from './model';
+import type { WarningRow, Warnings } from './warnings';
+
+// The overview as the host draws it (the contribution contract's `DetailView`), from the overview as data (`model.ts`): the header's chip and facts, the Overview tab's sections, all in the
+// main column: the short ones first, so that they share a row (Needs attention, Cluster), then the Workloads table across the width, the Pods by state and the recent warnings. What the page says is the model's; the rows are cells of the vocabulary
+// `omniview.cell/v1`, which the host checks and draws. The header has no command of its own (the page owns Refresh), and no operation.
+
+// --- Workloads ----------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** A number or a state in a cell: text, a link (a count of what fails), or the dash that says what is missing. */
+function figureCell(figure: Figure): Cell {
+  switch (figure.kind) {
+    case 'text':
+      return { kind: 'text', text: figure.text };
+    case 'link':
+      return { kind: 'ref', text: figure.text, to: figure.to };
+    case 'missing':
+      return none(figure.name);
+  }
+}
+
+/** A state with its mark, the word alone where the row has none, and the dash for a kind of which there is nothing. */
+function statusCellOf(status: WorkloadRow['status']): Cell {
+  if (status === undefined) {
+    return none('None');
+  }
+
+  const { role, label } = status;
+  return role === undefined ? { kind: 'text', text: label } : { kind: 'status', label, role };
+}
+
+// The widths are the mock's worksheet (7.2 px a character plus the cell's padding): the longest status here is `Needs attention` with its glyph, the longest figure `None failing`.
+const COLUMNS: ReadonlyArray<DetailTableColumn<WorkloadRow>> = [
+  { id: 'kind', header: 'Kind', cell: (row) => ({ kind: 'ref', text: row.label, to: row.to }) },
+  { id: 'status', header: 'Status', width: 157, cell: ({ status }) => statusCellOf(status) },
+  { id: 'total', header: 'Total', width: 96, align: 'end', cell: (row) => figureCell(row.total) },
+  { id: 'failing', header: 'Failing', width: 120, align: 'end', cell: (row) => figureCell(row.failing) },
+];
+
+function workloadsSection({ rows, retry }: Workloads): DetailTableSection<WorkloadRow> {
+  return {
+    id: 'workloads',
+    kind: 'table',
+    title: 'Workloads',
+    placement: 'main',
+    priority: 20,
+    ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
+    columns: COLUMNS,
+    rows,
+    getRowKey: (row) => row.id,
+  };
+}
+
+// --- Cluster ------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The value of a row of the Cluster section. A fact that is not current is an `attention` state with the instant it was last read in its tip; one that is not known says why in the person's words; a count that could not be refreshed keeps
+ * its link and says so in the tip.
+ */
+function valueCell(value: Value, mono: true | undefined): Cell {
+  switch (value.kind) {
+    case 'text':
+      return { kind: 'text', text: value.text, ...(mono === true ? { mono } : {}), ...(value.tip === undefined ? {} : { tip: value.tip }) };
+    case 'link':
+      return { kind: 'ref', text: value.text, to: value.to, ...(value.note === undefined ? {} : { tip: value.note }) };
+    case 'stale': {
+      const read = value.at === undefined ? 'Last read at an unknown time' : `Last read ${utcStamp(value.at) ?? ''}`;
+      return { kind: 'status', label: value.text, role: 'attention', tip: value.tip === undefined ? read : `${value.tip} \u00b7 ${read}` };
+    }
+
+    case 'loading':
+      return { kind: 'status', label: 'Loading', role: 'progress' };
+    case 'words':
+      return { kind: 'text', text: value.text };
+    case 'ratio':
+      // The tone is the value's own: it is at or above the threshold it came from.
+      return { kind: 'ratio', value: value.value, label: value.label, text: value.text, ...(value.tone === undefined ? {} : { thresholds: [{ at: 0, tone: value.tone }] }) };
+  }
+}
+
+const kvRow = ({ id, label, value, mono, wide }: ClusterRow): DetailKvRow => ({ id, label, cell: valueCell(value, mono), ...(wide === true ? { wide } : {}) });
+
+function clusterSection(rows: readonly ClusterRow[]): DetailKvSection {
+  // Two columns as the mock's `H.kv(rows, { columns: 2 })`, and a label track that holds `Kubernetes version` and no more: a usage bar and its words (`853 MiB of 31.3 GiB`) stand beside it in a narrow window.
+  return { id: 'cluster', kind: 'kv', title: 'Cluster', placement: 'main', priority: 15, columns: 2, labelWidth: 130, rows: rows.map(kvRow) };
+}
+
+// --- Pods by state and recent warnings ------------------------------------------------------------------------------------------------------------------------------------
+
+function podStatesSection(rows: readonly ClusterRow[]): DetailKvSection {
+  return { id: 'pod-states', kind: 'kv', title: 'Pods by state', placement: 'main', priority: 25, columns: 2, labelWidth: 160, rows: rows.map(kvRow) };
+}
+
+const warningRow = ({ id, title, detail, at, to }: WarningRow): DetailListRow => ({
+  id,
+  lead: { kind: 'status', label: 'Warning', role: 'attention' },
+  title: { kind: 'text', text: title },
+  detail,
+  meta: { kind: 'age', at },
+  tip: detail,
+  ...(to === undefined ? {} : { to }),
+});
+
+function warningsSection({ title, rows, note, retry }: Warnings): DetailListSection {
+  return {
+    id: 'warnings',
+    kind: 'list',
+    title,
+    placement: 'main',
+    priority: 30,
+    ...(retry === undefined ? {} : { action: { label: 'Retry', icon: 'refresh' as const, onSelect: retry } }),
+    rows: [...rows.map(warningRow), ...(note === undefined ? [] : [{ id: 'note', title: { kind: 'text' as const, text: note } }])],
+  };
+}
+
+/**
+ * The overview's view: what the host draws while the connection is ready. A section that has nothing to say is left out. `placement` is what the page gives the cards of other plugins (`kubernetes/cluster-overview`: the scope key, which is the
+ * connection, and the card point with the cluster's facts), which the host draws after these sections; absent, the page places nothing.
+ */
+export function overviewView(
+  { state, facts, attention, workloads, cluster, podStates = [], warnings }: OverviewModel,
+  placement?: ClusterPlacement,
+  shown: AttentionShown = { all: false, toggle: () => undefined },
+): DetailView {
+  const sections: ReadonlyArray<DetailSection | undefined> = [
+    attentionSection(attention, shown, 10),
+    cluster.length === 0 ? undefined : clusterSection(cluster),
+    workloads === undefined ? undefined : workloadsSection(workloads),
+    podStates.length === 0 ? undefined : podStatesSection(podStates),
+    warnings === undefined ? undefined : warningsSection(warnings),
+  ];
+  return {
+    state,
+    facts,
+    ...(placement === undefined ? {} : { extensionScopeKey: placement.extensionScopeKey }),
+    tabs: {
+      overview: {
+        kind: 'overview',
+        sections: sections.filter((section): section is DetailSection => section !== undefined),
+        ...(placement === undefined ? {} : { outlets: placement.outlets }),
+      },
+    },
+  };
+}

@@ -13,6 +13,7 @@ import (
 	sdkmetric "github.com/omniviewdev/plugin-sdk/pkg/v1/metric"
 	"github.com/omniviewdev/plugin-sdk/settings"
 
+	"github.com/omniview/kubernetes/pkg/connid"
 	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -79,7 +80,8 @@ func TestCompositeQueryEmitsClassifiedSpan(t *testing.T) {
 		attrs[string(attr.Key)] = attr.Value.String()
 	}
 	assert.Equal(t, "prometheus", attrs["source"])
-	assert.Equal(t, "k8s:/nodes", attrs["resource.type"])
+	assert.Equal(t, "core", attrs["omniview.resource.kind_class"])
+	assert.NotContains(t, attrs, "resource.type")
 	assert.Equal(t, "current", attrs["shape"])
 	assert.Equal(t, "failure", attrs["outcome"])
 	assert.Equal(t, "other", attrs["error.class"])
@@ -170,7 +172,7 @@ func TestNodeMetricsClientErrorDoesNotExposeKubeconfigPath(t *testing.T) {
 		ConnectionID: "cluster",
 		Connection: &types.Connection{
 			ID:   "cluster",
-			Data: map[string]any{"kubeconfig": "/secret/home/user/missing-kubeconfig"},
+			Data: map[string]any{"kubeconfig": "/secret/home/user/missing-kubeconfig", connid.DataKeyContext: "cluster"},
 		},
 	}
 	response, err := queryNodeMetrics(qctx, sdkmetric.QueryRequest{ResourceKey: "k8s:/nodes", ResourceID: "node"})

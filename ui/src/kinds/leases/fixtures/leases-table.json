@@ -1,0 +1,18 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/coordination.k8s.io/v1/leases?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","Holder","Age"],
+      "priorities": [0,0,0],
+      "rows": [
+        {"cells":["k8slists-control-plane","k8slists-control-plane","8m18s"],"object":{"kind":"Lease","apiVersion":"coordination.k8s.io/v1","metadata":{"name":"k8slists-control-plane","namespace":"kube-node-lease","uid":"17a87c65-daea-479f-b7a3-69aa4f93aa70","resourceVersion":"1350","creationTimestamp":"2026-12-24T07:50:37Z","ownerReferences":[{"apiVersion":"v1","kind":"Node","name":"k8slists-control-plane","uid":"89fab749-bd80-4fef-ae9b-15c85b3e589e"}]},"spec":{"holderIdentity":"k8slists-control-plane","leaseDurationSeconds":40,"renewTime":"2026-12-24T07:58:48.013465Z"}}},
+        {"cells":["apiserver-525x5lfkqmqooz3mqurfmkt4vi","apiserver-525x5lfkqmqooz3mqurfmkt4vi_3ed16fee-0dd8-4d8a-81fa-a9fce43ec369","8m20s"],"object":{"kind":"Lease","apiVersion":"coordination.k8s.io/v1","metadata":{"name":"apiserver-525x5lfkqmqooz3mqurfmkt4vi","namespace":"kube-system","uid":"1731aaf3-8027-4c7c-ae51-f62c2b449cf5","resourceVersion":"1357","creationTimestamp":"2026-12-24T07:50:35Z","labels":{"apiserver.kubernetes.io/identity":"kube-apiserver","kubernetes.io/hostname":"k8slists-control-plane"}},"spec":{"holderIdentity":"apiserver-525x5lfkqmqooz3mqurfmkt4vi_3ed16fee-0dd8-4d8a-81fa-a9fce43ec369","leaseDurationSeconds":3600,"renewTime":"2026-12-24T07:58:54.246403Z"}}},
+        {"cells":["kube-controller-manager","k8slists-control-plane_6072cec5-74ad-4994-9e40-eeb40aabd6f8","8m17s"],"object":{"kind":"Lease","apiVersion":"coordination.k8s.io/v1","metadata":{"name":"kube-controller-manager","namespace":"kube-system","uid":"e5afd18e-370c-467a-bbc5-266b31608225","resourceVersion":"1356","creationTimestamp":"2026-12-24T07:50:38Z"},"spec":{"holderIdentity":"k8slists-control-plane_6072cec5-74ad-4994-9e40-eeb40aabd6f8","leaseDurationSeconds":15,"acquireTime":"2026-12-24T07:50:38.234886Z","renewTime":"2026-12-24T07:58:53.347574Z","leaseTransitions":0}}},
+        {"cells":["kube-scheduler","k8slists-control-plane_7fb4e05b-6b01-47b3-a1e6-c68522436a2f","8m16s"],"object":{"kind":"Lease","apiVersion":"coordination.k8s.io/v1","metadata":{"name":"kube-scheduler","namespace":"kube-system","uid":"3da5047a-d049-4b59-9f52-faf1666f64cc","resourceVersion":"1358","creationTimestamp":"2026-12-24T07:50:39Z"},"spec":{"holderIdentity":"k8slists-control-plane_7fb4e05b-6b01-47b3-a1e6-c68522436a2f","leaseDurationSeconds":15,"acquireTime":"2026-12-24T07:50:39.510827Z","renewTime":"2026-12-24T07:58:54.445888Z","leaseTransitions":0}}},
+        {"cells":["unheld","","116s"],"object":{"kind":"Lease","apiVersion":"coordination.k8s.io/v1","metadata":{"name":"unheld","namespace":"lists","uid":"90350595-6e72-4f29-b961-c80e9d25b599","resourceVersion":"1165","creationTimestamp":"2026-12-24T07:56:59Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"coordination.k8s.io/v1\",\"kind\":\"Lease\",\"metadata\":{\"annotations\":{},\"name\":\"unheld\",\"namespace\":\"lists\"},\"spec\":{}}\n"}},"spec":{}}}
+      ]
+    }
+  ]
+}

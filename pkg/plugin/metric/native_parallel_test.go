@@ -142,7 +142,7 @@ func TestNativeWarmConcurrentQueriesShareEveryNamespaceListAtOnce(t *testing.T) 
 	})
 }
 
-func TestNativeQueryReadsAtMostFourNamespacesAtOnce(t *testing.T) {
+func TestNativeQueryReadsAtMostEightNamespacesAtOnce(t *testing.T) {
 	for _, test := range []struct {
 		name     string
 		parallel int
@@ -150,7 +150,7 @@ func TestNativeQueryReadsAtMostFourNamespacesAtOnce(t *testing.T) {
 		elapsed  time.Duration
 	}{
 		{"sequential", 1, 1, 20 * 25 * time.Millisecond},
-		{"default", nativeParallelism, nativeParallelism, 5 * 25 * time.Millisecond},
+		{"default", nativeParallelism, 8, 3 * 25 * time.Millisecond},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -327,10 +327,10 @@ func TestNativeParallelScansShareOneBudget(t *testing.T) {
 	}
 	after := scanSeries(t)
 	// However the scans interleave, what they decoded adds up to exactly the budget.
-	if got := after["objects|operation=namespace"] - before["objects|operation=namespace"]; got != nativeMaxObjects {
+	if got := after["ops|event=object,operation=namespace"] - before["ops|event=object,operation=namespace"]; got != nativeMaxObjects {
 		t.Fatalf("scans decoded %v objects, want exactly the budget of %d", got, nativeMaxObjects)
 	}
-	if got := after["scans|outcome=budget"] - before["scans|outcome=budget"]; got < 1 {
+	if got := after["ops|event=scan,outcome=budget"] - before["ops|event=scan,outcome=budget"]; got < 1 {
 		t.Fatalf("no scan was stopped by the budget")
 	}
 }

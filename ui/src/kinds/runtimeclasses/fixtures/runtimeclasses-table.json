@@ -1,0 +1,15 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/node.k8s.io/v1/runtimeclasses?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "one read of a cluster that holds class-kinds.yaml",
+      "serverDate": "Tue, 15 Dec 2026 02:14:59 GMT",
+      "columns": ["Name","Handler","Age"],
+      "priorities": [0,0,0],
+      "rows": [
+        {"cells":["gvisor","runsc","5s"],"object":{"kind":"RuntimeClass","apiVersion":"node.k8s.io/v1","metadata":{"name":"gvisor","uid":"aab2b4c8-8f5e-4e33-a7a8-72bf35596a9c","resourceVersion":"6462822","creationTimestamp":"2026-12-15T02:14:54Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"node.k8s.io/v1\",\"handler\":\"runsc\",\"kind\":\"RuntimeClass\",\"metadata\":{\"annotations\":{},\"name\":\"gvisor\"},\"overhead\":{\"podFixed\":{\"cpu\":\"250m\",\"memory\":\"120Mi\"}},\"scheduling\":{\"nodeSelector\":{\"sandbox\":\"gvisor\"},\"tolerations\":[{\"effect\":\"NoSchedule\",\"key\":\"sandbox\",\"operator\":\"Equal\",\"value\":\"gvisor\"}]}}\n"}},"handler":"runsc","overhead":{"podFixed":{"cpu":"250m","memory":"120Mi"}},"scheduling":{"nodeSelector":{"sandbox":"gvisor"},"tolerations":[{"key":"sandbox","operator":"Equal","value":"gvisor","effect":"NoSchedule"}]}}},
+        {"cells":["kata","kata-qemu","5s"],"object":{"kind":"RuntimeClass","apiVersion":"node.k8s.io/v1","metadata":{"name":"kata","uid":"811e24ae-868c-43f5-b6ef-c05fe231bc8e","resourceVersion":"6462823","creationTimestamp":"2026-12-15T02:14:54Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"node.k8s.io/v1\",\"handler\":\"kata-qemu\",\"kind\":\"RuntimeClass\",\"metadata\":{\"annotations\":{},\"name\":\"kata\"}}\n"}},"handler":"kata-qemu"}}
+      ]
+    }
+  ]
+}

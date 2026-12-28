@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -70,7 +71,7 @@ func retryNativeRequest(ctx context.Context, request func() error) error {
 		}
 		trace.SpanFromContext(ctx).AddEvent("request.retry", trace.WithAttributes(
 			attribute.Int("attempt", attempt), attribute.String("reason", reason)))
-		if err := policy.pause(ctx, policy.backoff(attempt)); err != nil {
+		if err := checktrace.Pause(ctx, policy.backoff(attempt), policy.pause); err != nil {
 			return err
 		}
 	}

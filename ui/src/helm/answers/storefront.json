@@ -1,0 +1,842 @@
+{
+  "compare": [
+    {
+      "from": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 5,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      "manifest": {
+        "state": "known",
+        "value": {
+          "added": 0,
+          "differs": 1,
+          "moreObjects": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "hidden": true,
+                  "path": "data.message"
+                }
+              ],
+              "hook": false,
+              "kind": "ConfigMap",
+              "moreFields": 0,
+              "name": "storefront-cfg",
+              "namespace": ""
+            }
+          ],
+          "removed": 0,
+          "unidentified": false
+        }
+      },
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "notesDiffer": true,
+      "to": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 6,
+        "status": "deployed",
+        "updated": "2026-12-23T19:09:04Z"
+      },
+      "values": {
+        "state": "known",
+        "value": {
+          "fields": [
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "message"
+            }
+          ],
+          "moreFields": 0
+        }
+      },
+      "withheld": ""
+    },
+    {
+      "from": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 4,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      "manifest": {
+        "state": "known",
+        "value": {
+          "added": 0,
+          "differs": 2,
+          "moreObjects": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "hidden": true,
+                  "path": "data.message"
+                }
+              ],
+              "hook": false,
+              "kind": "ConfigMap",
+              "moreFields": 0,
+              "name": "storefront-cfg",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "moreFields": 0,
+              "name": "storefront",
+              "namespace": ""
+            }
+          ],
+          "removed": 0,
+          "unidentified": false
+        }
+      },
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "notesDiffer": true,
+      "to": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 6,
+        "status": "deployed",
+        "updated": "2026-12-23T19:09:04Z"
+      },
+      "values": {
+        "state": "known",
+        "value": {
+          "fields": [
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "message"
+            },
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "replicas"
+            }
+          ],
+          "moreFields": 0
+        }
+      },
+      "withheld": ""
+    },
+    {
+      "from": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 4,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      "manifest": {
+        "state": "known",
+        "value": {
+          "added": 0,
+          "differs": 2,
+          "moreObjects": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "hidden": true,
+                  "path": "data.message"
+                }
+              ],
+              "hook": false,
+              "kind": "ConfigMap",
+              "moreFields": 0,
+              "name": "storefront-cfg",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "moreFields": 0,
+              "name": "storefront",
+              "namespace": ""
+            }
+          ],
+          "removed": 0,
+          "unidentified": false
+        }
+      },
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "notesDiffer": true,
+      "to": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 5,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      "values": {
+        "state": "known",
+        "value": {
+          "fields": [
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "message"
+            },
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "replicas"
+            }
+          ],
+          "moreFields": 0
+        }
+      },
+      "withheld": ""
+    },
+    {
+      "from": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:03Z"
+      },
+      "manifest": {
+        "state": "known",
+        "value": {
+          "added": 0,
+          "differs": 2,
+          "moreObjects": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "hidden": true,
+                  "path": "data.message"
+                }
+              ],
+              "hook": false,
+              "kind": "ConfigMap",
+              "moreFields": 0,
+              "name": "storefront-cfg",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "2",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "1"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "moreFields": 0,
+              "name": "storefront",
+              "namespace": ""
+            }
+          ],
+          "removed": 0,
+          "unidentified": false
+        }
+      },
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "notesDiffer": true,
+      "to": {
+        "appVersion": "3.10",
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 4,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      "values": {
+        "state": "known",
+        "value": {
+          "fields": [
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "message"
+            },
+            {
+              "change": "differs",
+              "hidden": true,
+              "path": "replicas"
+            }
+          ],
+          "moreFields": 0
+        }
+      },
+      "withheld": ""
+    }
+  ],
+  "detail": {
+    "appVersion": "3.10",
+    "chart": "web",
+    "chartDescription": "Small pause-based web stand-in",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Details withheld.",
+    "firstDeployed": "2026-12-23T19:01:00Z",
+    "history": [
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 5,
+          "differs": 1,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "storefront-cfg",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 1,
+          "unidentified": false,
+          "values": [
+            {
+              "name": "message",
+              "settings": 1
+            }
+          ],
+          "valuesKnown": true
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 6,
+        "status": "deployed",
+        "updated": "2026-12-23T19:09:04Z"
+      },
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 4,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "storefront-cfg",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "Deployment",
+              "name": "storefront",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 2,
+          "unidentified": false,
+          "values": [
+            {
+              "name": "message",
+              "settings": 1
+            },
+            {
+              "name": "replicas",
+              "settings": 1
+            }
+          ],
+          "valuesKnown": true
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 5,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 3,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "storefront-cfg",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "Deployment",
+              "name": "storefront",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 2,
+          "unidentified": false,
+          "values": [
+            {
+              "name": "message",
+              "settings": 1
+            },
+            {
+              "name": "replicas",
+              "settings": 1
+            }
+          ],
+          "valuesKnown": true
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 4,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:05Z"
+      },
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 2,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "storefront-cfg",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "Deployment",
+              "name": "storefront",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 2,
+          "unidentified": false,
+          "values": [
+            {
+              "name": "message",
+              "settings": 1
+            },
+            {
+              "name": "replicas",
+              "settings": 1
+            }
+          ],
+          "valuesKnown": true
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:03Z"
+      },
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 1,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "storefront-cfg",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 2,
+          "unidentified": false,
+          "values": [
+            {
+              "name": "message",
+              "settings": 1
+            },
+            {
+              "name": "replicas",
+              "settings": 1
+            }
+          ],
+          "valuesKnown": true
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:02Z"
+      },
+      {
+        "appVersion": "3.10",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "web",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:01:00Z"
+      }
+    ],
+    "hooks": [],
+    "manifestCut": false,
+    "metadata": {
+      "name": "storefront",
+      "namespace": "shop"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "NOTES: release \u003chidden\u003e revision \u003chidden\u003e in \u003chidden\u003e",
+    "notesHidden": 3,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "storefront-cfg",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "storefront",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "v1",
+        "kind": "Service",
+        "name": "storefront",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 6,
+    "skipped": 0,
+    "status": "deployed",
+    "storage": "secret",
+    "updated": "2026-12-23T19:09:04Z"
+  },
+  "live": {
+    "appVersion": "3.10",
+    "at": "2026-12-23T23:56:05.255893Z",
+    "chart": "web",
+    "chartVersion": "1.0.0",
+    "description": "Details withheld.",
+    "health": {
+      "state": "known",
+      "unobserved": [],
+      "value": {
+        "desired": 2,
+        "failing": [],
+        "problem": false,
+        "ready": 2,
+        "unavailable": 0,
+        "updated": 2,
+        "word": "ready"
+      }
+    },
+    "manifestCut": false,
+    "metadata": {
+      "name": "storefront",
+      "namespace": "shop"
+    },
+    "moreObjects": 0,
+    "needsSharedReads": [
+      "pods",
+      "replicasets.apps",
+      "events"
+    ],
+    "notJudged": [],
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:05.255717Z",
+        "created": "2026-12-23T19:01:00Z",
+        "deleting": false,
+        "id": "/ConfigMap//storefront-cfg",
+        "kind": "ConfigMap",
+        "name": "storefront-cfg",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "a33814fc-a72a-4414-8cdf-d7b7b3f264e0"
+      },
+      {
+        "apiVersion": "apps/v1",
+        "at": "2026-12-23T23:56:05.255495Z",
+        "created": "2026-12-23T19:01:00Z",
+        "deleting": false,
+        "health": {
+          "desired": 2,
+          "problem": false,
+          "ready": 2,
+          "unavailable": 0,
+          "updated": 2,
+          "word": "ready"
+        },
+        "id": "apps/Deployment//storefront",
+        "kind": "Deployment",
+        "name": "storefront",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "284a76eb-088b-4122-be4f-4d093ab93170"
+      },
+      {
+        "apiVersion": "v1",
+        "at": "2026-12-23T23:56:05.255889Z",
+        "created": "2026-12-23T19:01:00Z",
+        "deleting": false,
+        "id": "/Service//storefront",
+        "kind": "Service",
+        "name": "storefront",
+        "namespace": "shop",
+        "owner": "release",
+        "state": "observed",
+        "uid": "fad8461c-058b-45c7-a736-b54a5a2d6567"
+      }
+    ],
+    "payload": "read",
+    "problem": "",
+    "revision": 6,
+    "skipped": 0,
+    "status": "deployed",
+    "storage": "secret",
+    "updated": "2026-12-23T19:09:04Z"
+  },
+  "manifests": [
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 1,
+      "hook": false,
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "name": "storefront-cfg",
+      "namespace": "",
+      "revision": 6,
+      "withheld": "",
+      "yaml": "apiVersion: v1\ndata:\n  message: \u003chidden\u003e\nkind: ConfigMap\nmetadata:\n  name: storefront-cfg\n"
+    },
+    {
+      "apiVersion": "apps/v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Deployment",
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "name": "storefront",
+      "namespace": "",
+      "revision": 6,
+      "withheld": "",
+      "yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app.kubernetes.io/instance: storefront\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/name: web\n    helm.sh/chart: web-1.0.0\n  name: storefront\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: storefront\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/instance: storefront\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/name: web\n        helm.sh/chart: web-1.0.0\n    spec:\n      containers:\n      - image: registry.k8s.io/pause:3.10\n        imagePullPolicy: IfNotPresent\n        name: web\n      terminationGracePeriodSeconds: 1\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Service",
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "name": "storefront",
+      "namespace": "",
+      "revision": 6,
+      "withheld": "",
+      "yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: storefront\nspec:\n  ports:\n  - port: 80\n  selector:\n    app.kubernetes.io/instance: storefront\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 1,
+      "hook": false,
+      "kind": "ConfigMap",
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "name": "storefront-cfg",
+      "namespace": "",
+      "revision": 5,
+      "withheld": "",
+      "yaml": "apiVersion: v1\ndata:\n  message: \u003chidden\u003e\nkind: ConfigMap\nmetadata:\n  name: storefront-cfg\n"
+    },
+    {
+      "apiVersion": "apps/v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Deployment",
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "name": "storefront",
+      "namespace": "",
+      "revision": 5,
+      "withheld": "",
+      "yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  labels:\n    app.kubernetes.io/instance: storefront\n    app.kubernetes.io/managed-by: Helm\n    app.kubernetes.io/name: web\n    helm.sh/chart: web-1.0.0\n  name: storefront\nspec:\n  replicas: 2\n  selector:\n    matchLabels:\n      app.kubernetes.io/instance: storefront\n  template:\n    metadata:\n      labels:\n        app.kubernetes.io/instance: storefront\n        app.kubernetes.io/managed-by: Helm\n        app.kubernetes.io/name: web\n        helm.sh/chart: web-1.0.0\n    spec:\n      containers:\n      - image: registry.k8s.io/pause:3.10\n        imagePullPolicy: IfNotPresent\n        name: web\n      terminationGracePeriodSeconds: 1\n"
+    },
+    {
+      "apiVersion": "v1",
+      "cut": false,
+      "hidden": 0,
+      "hook": false,
+      "kind": "Service",
+      "metadata": {
+        "name": "storefront",
+        "namespace": "shop"
+      },
+      "name": "storefront",
+      "namespace": "",
+      "revision": 5,
+      "withheld": "",
+      "yaml": "apiVersion: v1\nkind: Service\nmetadata:\n  name: storefront\nspec:\n  ports:\n  - port: 80\n  selector:\n    app.kubernetes.io/instance: storefront\n"
+    }
+  ]
+}

@@ -42,8 +42,7 @@ func (d *execDiagnostic) finish(err error) {
 		connection = d.ctx.Connection.ID
 	}
 	attrs := []attribute.KeyValue{attribute.String("action", "exec"), attribute.String("plugin", "kubernetes"),
-		attribute.String("connection", connection), attribute.String("resource.type", "k8s:/pods"),
-		attribute.String("resource.id", d.pod), attribute.String("pod.namespace", d.namespace),
+		attribute.String("resource.type", "k8s:/pods"),
 		attribute.String("stage", d.stage), attribute.String("operation", d.operation), attribute.String("outcome", outcome)}
 	fields := []interface{}{"action", "exec", "plugin", "kubernetes", "connection", connection, "resource_type", "k8s:/pods",
 		"resource_id", d.pod, "pod_namespace", d.namespace, "stage", d.stage, "operation", d.operation, "outcome", outcome}

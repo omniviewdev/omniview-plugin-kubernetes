@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,8 +16,6 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
-	"helm.sh/helm/v3/pkg/action"
-	"helm.sh/helm/v3/pkg/cli"
 )
 
 func captureHelmSpans(t *testing.T) *tracetest.InMemoryExporter {
@@ -53,42 +50,21 @@ func TestTraceRepoIndexRecordsClassificationWithoutURLOrErrorText(t *testing.T) 
 	require.Len(t, spans, 1)
 	require.Equal(t, "kubernetes.helm.repo.index", spans[0].Name)
 	text := spanText(spans[0].Attributes) + spans[0].Status.Description
-	require.Contains(t, text, "repo=stable")
+	require.NotContains(t, text, "stable")
+	require.Contains(t, text, "kind=index")
 	require.Contains(t, text, "outcome=failure")
 	require.Contains(t, text, "error.class=other")
 	require.NotContains(t, text, "s3cr3t-token")
 
 	entries := logs.All()
-	require.Len(t, entries, 1)
-	require.Equal(t, zap.WarnLevel, entries[0].Level)
-	require.NotContains(t, fmt.Sprint(entries[0].Message, entries[0].ContextMap()), "s3cr3t-token")
-}
-
-func TestLocateAndLoadChartRecordsFailureEventWithoutPaths(t *testing.T) {
-	exporter := captureHelmSpans(t)
-	dir := t.TempDir()
-	t.Setenv("HELM_REPOSITORY_CONFIG", filepath.Join(dir, "repositories.yaml"))
-	t.Setenv("HELM_REPOSITORY_CACHE", filepath.Join(dir, "cache"))
-
-	ctx, span := otel.Tracer("test").Start(context.Background(), "parent")
-	_, err := locateAndLoadChart(ctx, &action.ChartPathOptions{}, "missing-repo/missing-chart", cli.New())
-	span.End()
-	require.Error(t, err)
-
-	spans := exporter.GetSpans()
-	require.Len(t, spans, 1)
-	var found bool
-	for _, event := range spans[0].Events {
-		if event.Name != "chart_load_failed" {
-			continue
-		}
-		found = true
-		text := spanText(event.Attributes)
-		require.Contains(t, text, "stage=locate")
-		require.Contains(t, text, "error.class=other")
-		require.NotContains(t, text, dir)
+	require.Len(t, entries, 2)
+	require.Equal(t, zap.DebugLevel, entries[0].Level)
+	require.Equal(t, "stable", entries[0].ContextMap()["repo"])
+	require.Equal(t, zap.WarnLevel, entries[1].Level)
+	require.NotContains(t, entries[1].ContextMap(), "repo")
+	for _, entry := range entries {
+		require.NotContains(t, fmt.Sprint(entry.Message, entry.ContextMap()), "s3cr3t-token")
 	}
-	require.True(t, found, "chart_load_failed event missing")
 }
 
 func TestHelmDebugSinkRoutesToStructuredLoggerAtDebug(t *testing.T) {
@@ -98,11 +74,11 @@ func TestHelmDebugSinkRoutesToStructuredLoggerAtDebug(t *testing.T) {
 	logging.SetDefault(logging.New(logging.Config{Name: "test", Level: level, Backend: logging.NewSinkBackend(sink)}))
 	t.Cleanup(func() { logging.SetDefault(previous) })
 
-	helmDebugSink(context.Background())("creating %d resource(s)", 3)
+	helmDebugSink(context.Background())("creating %d resource(s), %s", 3, "hunter2")
 	records := sink.Records()
 	require.Len(t, records, 1)
 	require.Equal(t, logging.LevelDebug, records[0].Level)
-	require.Equal(t, "creating 3 resource(s)", records[0].Message)
+	require.Equal(t, "creating 3 resource(s), <hidden>", records[0].Message)
 
 	level.Set(logging.LevelInfo)
 	sink.Reset()

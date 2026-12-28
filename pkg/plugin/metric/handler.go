@@ -41,7 +41,7 @@ func compositeQuery(
 	}
 	spanCtx, span := diag.Tracer().Start(metricQueryContext(qctx), "kubernetes.metric.query", trace.WithAttributes(
 		attribute.String("source", source),
-		attribute.String("resource.type", req.ResourceKey),
+		diag.KindClassOfType(req.ResourceKey),
 		attribute.String("shape", metricShapeName(req.Shape)),
 		attribute.Int("metric_ids", len(req.MetricIDs)),
 		attribute.Bool("cache.hit", false),
@@ -255,6 +255,9 @@ func getMetricsClient(qctx *sdkmetric.QueryContext) (metricsclientset.Interface,
 	clients, err := utils.KubeClientsFromContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get kube clients: %w", err)
+	}
+	if err := refuseMoved(ctx.Context, qctx.Connection.ID); err != nil {
+		return nil, err
 	}
 
 	metricsClient, err := metricsclientset.NewForConfig(clients.RestConfig)

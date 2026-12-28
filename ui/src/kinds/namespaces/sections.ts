@@ -1,0 +1,225 @@
+import type { Cell } from '@omniviewdev/kit';
+import type { DetailKvRow, DetailKvSection, DetailListRow, DetailListSection, DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
+
+import { columnsOf, type CellRow, type ColumnShape } from '../detail/table';
+import { bytesText } from '../fields';
+import { quantityOf } from '../quantity';
+
+import type { KindCount, LimitRange, NamespaceLimits, PartState, Quota, QuotaResource } from './summary';
+import type { LimitsRead, SummaryRead } from './useNamespaceSummary';
+
+// What the page of a Namespace says of what it holds, as typed sections of its Overview (`../detail/overview.ts`): the contents by kind, each quota with what is used of it, and the limit ranges. What needs attention there is `../../attention/`'s. Pure: the page's hook gives it what the
+// backend answered (`./summary.ts`) and the one generic view draws what it returns. Nothing is derived here from other objects; the figures are the backend's, and a part the user may not read, or that could not be read, says so in its own words and is never a zero.
+
+/** After the Details card (10), in the main column. */
+const CONTENTS = 15;
+const QUOTAS = 17;
+const LIMITS = 18;
+
+const say = (id: string, title: string, detail: string, meta?: Cell): DetailListRow => ({ id, title: { kind: 'text', text: title }, detail, ...(meta === undefined ? {} : { meta }) });
+
+const grouped = (n: number): string => n.toLocaleString('en-US');
+
+/** `Pod` is `Pods`, `Ingress` is `Ingresses`, `NetworkPolicy` is `NetworkPolicies`: the registry's own plural for every kind the backend counts. */
+export function pluralOf(kind: string): string {
+  if (/[^aeiou]y$/u.test(kind)) {
+    return `${kind.slice(0, -1)}ies`;
+  }
+
+  return /(?:s|x|ch|sh)$/u.test(kind) ? `${kind}es` : `${kind}s`;
+}
+
+export type NamespaceSectionsInput = {
+  readonly read: SummaryRead;
+  readonly retry: () => void;
+};
+
+/** One placeholder says what has not been read, so that the page does not move when it is. */
+function placeholder(row: DetailListRow, action?: DetailListSection['action']): DetailListSection {
+  return { kind: 'list', id: 'contents', title: 'Contents', priority: CONTENTS, rows: [row], ...(action === undefined ? {} : { action }) };
+}
+
+/** The sections of the Overview for what the read says, in the order the design gives them. */
+export function namespaceSections({ read, retry }: NamespaceSectionsInput): readonly DetailSection[] {
+  switch (read.kind) {
+    case 'loading':
+      return [placeholder(say('loading', 'Reading what this Namespace holds', 'Counting its objects and looking at its quotas.'))];
+    case 'denied':
+      return [placeholder(say('denied', "Can't read what this Namespace holds", 'You are not allowed to read it.'))];
+    case 'failed':
+      return [placeholder(say('failed', "Couldn't read what this Namespace holds", 'Asking again may help.'), { label: 'Retry', onSelect: retry })];
+    case 'ready':
+      break;
+  }
+
+  const { summary, standing, limits } = read;
+  const sections: ReadonlyArray<DetailSection | undefined> = [
+    contentsSection(summary.counts, standing.exhaustive),
+    ...limitsSections(limits, retry),
+  ];
+  return sections.filter((section): section is DetailSection => section !== undefined);
+}
+
+/** The quotas and the limit ranges, from the read of their own. While it is on its way nothing is drawn; a refusal or a failure is said once for both, and Retry asks for both again. */
+function limitsSections(limits: LimitsRead, retry: () => void): readonly DetailSection[] {
+  const base = { kind: 'list', id: 'quotas', title: 'Quotas and limit ranges', priority: QUOTAS } as const;
+  switch (limits.kind) {
+    case 'loading':
+      return [];
+    case 'denied':
+      return [{ ...base, rows: [say('denied', "Can't read the quotas and limit ranges", 'You are not allowed to read them.')] }];
+    case 'failed':
+      return [{ ...base, rows: [say('failed', "Couldn't read the quotas and limit ranges", 'Asking again may help.')], action: { label: 'Retry', onSelect: retry } }];
+    case 'ready':
+      return [...quotaSections(limits.limits.quotas), limitRangeSection(limits.limits.limitRanges)].filter((section): section is DetailSection => section !== undefined);
+  }
+}
+
+// --- the contents -----------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** A count is exact only when the read is whole and the backend does not say it stopped reading pages; otherwise it is a floor, and says so with the `+` the backend's own `atLeast` has. */
+function countText({ state, count, atLeast }: KindCount, exhaustive: boolean): string {
+  switch (state) {
+    case 'forbidden':
+      return 'Not allowed';
+    case 'unavailable':
+      return "Couldn't read";
+    case 'ok':
+      return `${grouped(count ?? 0)}${atLeast || !exhaustive ? '+' : ''}`;
+  }
+}
+
+/** The kinds the Namespace holds, one row each with how many. A kind with none is not a row; one that was not read is, in words and never as a zero. */
+function contentsSection(counts: readonly KindCount[], exhaustive: boolean): DetailKvSection | DetailListSection {
+  // A kind with none is not a row. A kind whose count is a floor is one even when the floor is none (`0+`): pages that held no object and did not end say nothing of there being none.
+  const shown = counts.filter((entry) => entry.state !== 'ok' || entry.atLeast || (entry.count ?? 0) > 0);
+  if (shown.length === 0) {
+    // An empty Namespace is said only from a read that is whole.
+    return exhaustive
+      ? placeholder(say('empty', 'Nothing in it', 'This Namespace holds none of the kinds counted here.'))
+      : placeholder(say('unconfirmed', 'Nothing was counted', 'The read is not whole, so this does not say that the Namespace holds nothing.'));
+  }
+
+  const rows: readonly DetailKvRow[] = shown.map((entry) => ({ id: entry.type, label: pluralOf(entry.kind), cell: { kind: 'text', text: countText(entry, exhaustive) } }));
+  return { kind: 'kv', id: 'contents', title: 'Contents', priority: CONTENTS, columns: 3, labelWidth: 160, rows };
+}
+
+// --- the quotas -------------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** A size is said in the units of the rest of the page; a count, and a quantity of cores, as the API says it. */
+function quantityText(resource: string, value: string): string {
+  const bytes = /(?:memory|storage)$/u.test(resource) ? quantityOf(value) : undefined;
+  return bytes === undefined ? value : bytesText(bytes);
+}
+
+const percent = (ratio: number): string => `${Math.round(ratio * 100).toLocaleString('en-US')}%`;
+
+/** A quota near its limit is a warning and one that is spent is an error; the figures beside the bar say the same in words. */
+const TONES = [{ at: 0.9, tone: 'warning' }, { at: 1, tone: 'error' }] as const;
+
+export function quotaRow(quota: Pick<Quota, 'name' | 'scopes'>, resource: Omit<QuotaResource, 'used'> & { readonly used: string | undefined }): CellRow {
+  const used = resource.used === undefined ? undefined : quantityText(resource.name, resource.used);
+  const hard = quantityText(resource.name, resource.hard);
+  const tip = quota.scopes.length === 0 ? resource.name : `${resource.name} \u00b7 applies to ${quota.scopes.join(', ')}`;
+  const { ratio } = resource;
+  // A figure past its limit stays on the track: the share is held at one, and the words beside the bar say the figures.
+  const usage: Cell =
+    used === undefined
+      // The quota's controller has not counted it: not a usage of zero.
+      ? { kind: 'text', text: `Not counted yet, limit ${hard}` }
+      : ratio === undefined
+      ? { kind: 'text', text: `${used} of ${hard}` }
+      : { kind: 'ratio', value: Math.min(ratio, 1), label: resource.name, text: `${used} of ${hard} \u00b7 ${percent(ratio)}`, thresholds: TONES };
+  return { id: `${quota.name}/${resource.name}`, cells: { resource: { kind: 'text', text: resource.name, tip }, usage } };
+}
+
+const PART_SAID: Readonly<Record<Exclude<PartState, 'ok'>, readonly [title: string, detail: string]>> = {
+  forbidden: ["Can't read", 'You are not allowed to list them.'],
+  unavailable: ["Couldn't read", 'The read failed; refresh to read it again.'],
+};
+
+function quotaSections({ state, items }: NamespaceLimits['quotas']): readonly DetailSection[] {
+  if (state !== 'ok') {
+    const [title, detail] = PART_SAID[state];
+    return [{ kind: 'list', id: 'quotas', title: 'Resource quotas', priority: QUOTAS, rows: [say('unread', `${title} the resource quotas`, detail)] }];
+  }
+
+  return items.flatMap((quota): readonly DetailTableSection<CellRow>[] =>
+    quota.resources.length === 0
+      ? []
+      : [
+          {
+            kind: 'table',
+            id: `quota:${quota.name}`,
+            title: `Quota ${quota.name}`,
+            count: quota.resources.length,
+            priority: QUOTAS,
+            placement: 'main',
+            columns: QUOTA_COLUMNS,
+            rows: quota.resources.map((resource) => quotaRow(quota, resource)),
+            getRowKey: (row) => row.id,
+          },
+        ],
+  );
+}
+
+export const QUOTA_COLUMNS = columnsOf([{ id: 'resource', header: 'Resource' }, { id: 'usage', header: 'Used' }]);
+
+// --- the limit ranges -------------------------------------------------------------------------------------------------------------------------------------------------
+
+const LIMIT_SHAPES: readonly ColumnShape[] = [
+  { id: 'type', header: 'Applies to', width: 184 },
+  { id: 'resource', header: 'Resource', width: 96 },
+  { id: 'min', header: 'Min', width: 80, align: 'end' },
+  { id: 'max', header: 'Max', width: 80, align: 'end' },
+  { id: 'default', header: 'Default', width: 80, align: 'end' },
+  { id: 'defaultRequest', header: 'Default request', width: 128, align: 'end' },
+];
+const RATIO: ColumnShape = { id: 'ratio', header: 'Ratio', width: 72, align: 'end' };
+const NAME: ColumnShape = { id: 'range', header: 'Name' };
+
+/** A table of several LimitRanges names each row's; one of a LimitRange's own page does not. The ratio a limit may put between a limit and a request is rare: its column is there only for a table that has one. */
+const COLUMNS = {
+  named: [columnsOf([NAME, ...LIMIT_SHAPES]), columnsOf([NAME, ...LIMIT_SHAPES, RATIO])],
+  own: [columnsOf(LIMIT_SHAPES), columnsOf([...LIMIT_SHAPES, RATIO])],
+} as const;
+
+export const limitColumns = (rows: readonly CellRow[], table: keyof typeof COLUMNS) => COLUMNS[table][rows.some((row) => row.cells.ratio !== undefined) ? 1 : 0];
+
+/** One row for each resource a limit bounds: what it says of the resource, and a dash where it says nothing. */
+export function limitRows(range: LimitRange): readonly CellRow[] {
+  return range.limits.flatMap((limit, index) => {
+    const resources = [...new Set([limit.min, limit.max, limit.default, limit.defaultRequest, limit.maxLimitRequestRatio].flatMap((bounds) => Object.keys(bounds ?? {})))].sort();
+    return resources.map((resource): CellRow => {
+      const at = (id: string, bounds: Readonly<Record<string, string>> | undefined, words: (value: string) => string): Record<string, Cell> => {
+        const value = bounds?.[resource];
+        return value === undefined ? {} : { [id]: { kind: 'text', text: words(value) } };
+      };
+      const quantity = (value: string): string => quantityText(resource, value);
+      return {
+        id: `${range.name}/${index}:${limit.type}/${resource}`,
+        cells: {
+          range: { kind: 'text', text: range.name },
+          type: { kind: 'text', text: limit.type },
+          resource: { kind: 'text', text: resource },
+          ...at('min', limit.min, quantity),
+          ...at('max', limit.max, quantity),
+          ...at('default', limit.default, quantity),
+          ...at('defaultRequest', limit.defaultRequest, quantity),
+          // A ratio is a number of times, not a quantity of the resource.
+          ...at('ratio', limit.maxLimitRequestRatio, (value) => value),
+        },
+      };
+    });
+  });
+}
+
+function limitRangeSection({ state, items }: NamespaceLimits['limitRanges']): DetailSection | undefined {
+  if (state !== 'ok') {
+    const [title, detail] = PART_SAID[state];
+    return { kind: 'list', id: 'limitranges', title: 'Limit ranges', priority: LIMITS, rows: [say('unread', `${title} the limit ranges`, detail)] };
+  }
+
+  const rows = items.flatMap(limitRows);
+  return rows.length === 0 ? undefined : { kind: 'table', id: 'limitranges', title: 'Limit ranges', count: rows.length, priority: LIMITS, placement: 'main', columns: limitColumns(rows, 'named'), rows, getRowKey: (row: CellRow) => row.id };
+}

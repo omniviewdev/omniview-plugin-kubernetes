@@ -31,7 +31,7 @@ func TestNativeMutationVerbsAreIndependent(t *testing.T) {
 				if operation != "create" {
 					backend = boundaryClient(boundaryObject("native-name", "selected"))
 				}
-				record, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{allowed}, boundaryMutation(t, operation), boundaryRepresentation())
+				record, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{allowed}, boundaryMutation(t, operation), boundaryRepresentation())
 				if allowed != operation {
 					require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
 					require.Empty(t, backend.Actions())
@@ -68,7 +68,7 @@ func TestNativeMutationExactIdentityAndScope(t *testing.T) {
 			backend := boundaryClient()
 			request := boundaryMutation(t, "create")
 			test.change(&request)
-			_, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"create"}, request, boundaryRepresentation())
+			_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"create"}, request, boundaryRepresentation())
 			require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 			require.Empty(t, backend.Actions())
 		})
@@ -93,7 +93,7 @@ func TestNativeMutationUpdatePreconditionsAndExactInteger(t *testing.T) {
 		require.Equal(t, int64(9223372036854775807), exact)
 		return false, nil, nil
 	})
-	record, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"update"}, request, boundaryRepresentation())
+	record, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"update"}, request, boundaryRepresentation())
 	require.NoError(t, err)
 	require.Equal(t, "9223372036854775807", record.Body.Map["spec"].Map["exact"].Int)
 	for _, field := range []string{"uid", "resourceVersion"} {
@@ -103,7 +103,7 @@ func TestNativeMutationUpdatePreconditionsAndExactInteger(t *testing.T) {
 			r.Reference.Incarnation = mutationToken("uid-1")
 			r.ExpectedRevision = mutationToken("opaque:9")
 			r.Input.Map["metadata"].Map[field] = resourcev2.Value{Kind: "string", String: "wrong"}
-			_, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"update"}, r, boundaryRepresentation())
+			_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"update"}, r, boundaryRepresentation())
 			require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 			require.Empty(t, backend.Actions())
 		})
@@ -127,7 +127,7 @@ func TestNativeMutationDeleteReturnsOldBodyAndNativePreconditions(t *testing.T) 
 		require.Equal(t, "selected", action.GetNamespace())
 		return false, nil, nil
 	})
-	record, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"delete"}, request, boundaryRepresentation())
+	record, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
 	require.NoError(t, err)
 	require.Equal(t, "9007199254740993", record.Body.Map["spec"].Map["exact"].Int)
 	_, err = backend.Resource(boundaryGVR).Namespace("selected").Get(context.Background(), "native-name", metav1.GetOptions{})
@@ -141,7 +141,7 @@ func TestNativeMutationDeleteReturnsOldBodyAndNativePreconditions(t *testing.T) 
 			r := boundaryMutation(t, "delete")
 			r.Reference.Incarnation = test.uid
 			r.ExpectedRevision = test.revision
-			_, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"delete"}, r, boundaryRepresentation())
+			_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, r, boundaryRepresentation())
 			require.Equal(t, test.code, resourcev2.ErrorCode(err))
 			require.Len(t, backend.Actions(), 1)
 			require.Equal(t, "get", backend.Actions()[0].GetVerb())
@@ -154,7 +154,7 @@ func TestNativeMutationRejectsUint64WithoutRoundingAndCancellation(t *testing.T)
 		backend := boundaryClient()
 		r := boundaryMutation(t, "create")
 		r.Input.Map["number"] = resourcev2.Value{Kind: "uint64", Uint: number}
-		_, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"create"}, r, boundaryRepresentation())
+		_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"create"}, r, boundaryRepresentation())
 		require.Equal(t, "UNSUPPORTED", resourcev2.ErrorCode(err))
 		require.Empty(t, backend.Actions())
 	}
@@ -162,10 +162,45 @@ func TestNativeMutationRejectsUint64WithoutRoundingAndCancellation(t *testing.T)
 		backend := boundaryClient()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err := NativeMutate(ctx, backend, boundaryGVR, true, []string{verb}, boundaryMutation(t, verb), boundaryRepresentation())
+		_, err := NativeMutate(ctx, nil, backend, boundaryGVR, "Pod", true, []string{verb}, boundaryMutation(t, verb), boundaryRepresentation())
 		require.True(t, errors.Is(err, context.Canceled))
 		require.Empty(t, backend.Actions())
 	}
+}
+
+// A delete that names the object and no version is of that object at whatever version the cluster holds when the write arrives. One that names neither is pinned to
+// what was just read, and one that states a version is held to it, incarnation or not.
+func TestNativeMutationDeletePinsWhatTheRequestNames(t *testing.T) {
+	for _, test := range []struct {
+		name                  string
+		incarnation, revision *string
+		pinned                *string
+	}{
+		{"an incarnation", mutationToken("uid-1"), nil, nil},
+		{"an incarnation and a revision", mutationToken("uid-1"), mutationToken("opaque:9"), mutationToken("opaque:9")},
+		{"neither", nil, nil, mutationToken("opaque:9")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			backend := boundaryClient(boundaryObject("native-name", "selected"))
+			request := boundaryMutation(t, "delete")
+			request.Reference.Incarnation, request.ExpectedRevision = test.incarnation, test.revision
+			var sent *metav1.Preconditions
+			backend.PrependReactor("delete", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				sent = action.(interface{ GetDeleteOptions() metav1.DeleteOptions }).GetDeleteOptions().Preconditions
+				return false, nil, nil
+			})
+			_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
+			require.NoError(t, err)
+			require.NotNil(t, sent)
+			require.Equal(t, "uid-1", string(*sent.UID))
+			require.Equal(t, test.pinned, sent.ResourceVersion)
+		})
+	}
+	backend := boundaryClient(boundaryObject("native-name", "selected"))
+	request := boundaryMutation(t, "delete")
+	request.Reference.Incarnation, request.ExpectedRevision = mutationToken("uid-1"), mutationToken("older")
+	_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
+	require.Equal(t, "CONFLICT", resourcev2.ErrorCode(err), "a caller that states an old version is refused")
 }
 
 func TestNativeMutationDeleteGraceIsExact(t *testing.T) {
@@ -184,7 +219,7 @@ func TestNativeMutationDeleteGraceIsExact(t *testing.T) {
 				}
 				return false, nil, nil
 			})
-			_, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"delete"}, request, boundaryRepresentation())
+			_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
 			require.NoError(t, err)
 		})
 	}
@@ -192,7 +227,7 @@ func TestNativeMutationDeleteGraceIsExact(t *testing.T) {
 		backend := boundaryClient()
 		request := boundaryMutation(t, "delete")
 		request.Input = resourcev2.Value{Kind: "map", Map: map[string]resourcev2.Value{"gracePeriodSeconds": value}}
-		_, err := NativeMutate(context.Background(), backend, boundaryGVR, true, []string{"delete"}, request, boundaryRepresentation())
+		_, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
 		require.Error(t, err)
 		require.Empty(t, backend.Actions())
 	}
@@ -203,13 +238,13 @@ func TestNativeMutationClusterScopeHasNoNamespace(t *testing.T) {
 	request := boundaryMutation(t, "create")
 	request.Reference.Address.Scope = []resourcev2.ScopeEntry{}
 	delete(request.Input.Map["metadata"].Map, "namespace")
-	record, err := NativeMutate(context.Background(), backend, boundaryGVR, false, []string{"create"}, request, boundaryRepresentation())
+	record, err := NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", false, []string{"create"}, request, boundaryRepresentation())
 	require.NoError(t, err)
 	require.Empty(t, record.Reference.Address.Scope)
 	require.Empty(t, backend.Actions()[0].GetNamespace())
 	backend = boundaryClient()
 	request = boundaryMutation(t, "create")
-	_, err = NativeMutate(context.Background(), backend, boundaryGVR, false, []string{"create"}, request, boundaryRepresentation())
+	_, err = NativeMutate(context.Background(), nil, backend, boundaryGVR, "Pod", false, []string{"create"}, request, boundaryRepresentation())
 	require.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 	require.Empty(t, backend.Actions())
 }

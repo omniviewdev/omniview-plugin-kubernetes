@@ -46,18 +46,19 @@ func metricOwnerCatalog(*types.PluginContext) (*sdkmetric.MetricOwnerCatalog, er
 		id, name, semantics, query string
 		unit                       string
 	}{
-		{"memory_rss", "Memory RSS", "gauge", `sum` + group + `(container_memory_rss{` + containers + `})`, "bytes"},
-		{"memory_cache", "Memory cache", "gauge", `sum` + group + `(container_memory_cache{` + containers + `})`, "bytes"},
+		// A container that restarted, or a kubelet that is scraped twice, has more than one series for a while.
+		{"memory_rss", "Memory RSS", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (container_memory_rss{` + containers + `}))`, "bytes"},
+		{"memory_cache", "Memory cache", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (container_memory_cache{` + containers + `}))`, "bytes"},
 		{"network_receive", "Network receive", "rate", `sum` + group + `(max by (cluster,namespace,pod,interface) (rate(container_network_receive_bytes_total{` + scope + `,interface!="lo"}[5m])))`, "bytes_per_second"},
 		{"network_transmit", "Network transmit", "rate", `sum` + group + `(max by (cluster,namespace,pod,interface) (rate(container_network_transmit_bytes_total{` + scope + `,interface!="lo"}[5m])))`, "bytes_per_second"},
-		{"disk_read", "Disk read", "rate", `sum` + group + `(rate(container_fs_reads_bytes_total{` + containers + `}[5m]))`, "bytes_per_second"},
-		{"disk_write", "Disk write", "rate", `sum` + group + `(rate(container_fs_writes_bytes_total{` + containers + `}[5m]))`, "bytes_per_second"},
+		{"disk_read", "Disk read", "rate", `sum` + group + `(max by (cluster,namespace,pod,container,device,id) (rate(container_fs_reads_bytes_total{` + containers + `}[5m])))`, "bytes_per_second"},
+		{"disk_write", "Disk write", "rate", `sum` + group + `(max by (cluster,namespace,pod,container,device,id) (rate(container_fs_writes_bytes_total{` + containers + `}[5m])))`, "bytes_per_second"},
 		{"cpu_throttling", "CPU throttled periods", "gauge", `100 * sum` + group + `(rate(container_cpu_cfs_throttled_periods_total{` + containers + `}[5m])) / (sum` + group + `(rate(container_cpu_cfs_periods_total{` + containers + `}[5m])) > 0)`, "percent"},
-		{"restarts", "Container restarts", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_status_restarts_total{` + scope + `}))`, "count"},
-		{"cpu_requests", "CPU requests", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_requests{` + scope + `,resource="cpu",unit="core"}))`, "cores"},
-		{"cpu_limits", "CPU limits", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_limits{` + scope + `,resource="cpu",unit="core"}))`, "cores"},
-		{"memory_requests", "Memory requests", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_requests{` + scope + `,resource="memory",unit="byte"}))`, "bytes"},
-		{"memory_limits", "Memory limits", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_limits{` + scope + `,resource="memory",unit="byte"}))`, "bytes"},
+		{"restarts", "Container restarts, init containers not counted", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_status_restarts_total{` + scope + `}))`, "count"},
+		{"cpu_requests", "CPU requests of regular containers", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_requests{` + scope + `,resource="cpu",unit="core"}))`, "cores"},
+		{"cpu_limits", "CPU limits of regular containers", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_limits{` + scope + `,resource="cpu",unit="core"}))`, "cores"},
+		{"memory_requests", "Memory requests of regular containers", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_requests{` + scope + `,resource="memory",unit="byte"}))`, "bytes"},
+		{"memory_limits", "Memory limits of regular containers", "gauge", `sum` + group + `(max by (cluster,namespace,pod,container) (kube_pod_container_resource_limits{` + scope + `,resource="memory",unit="byte"}))`, "bytes"},
 		{"network_receive_packets", "Network receive packets", "rate", `sum` + group + `(max by (cluster,namespace,pod,interface) (rate(container_network_receive_packets_total{` + scope + `,interface!="lo"}[5m])))`, "count_per_second"},
 		{"network_transmit_packets", "Network transmit packets", "rate", `sum` + group + `(max by (cluster,namespace,pod,interface) (rate(container_network_transmit_packets_total{` + scope + `,interface!="lo"}[5m])))`, "count_per_second"},
 		{"network_receive_drops", "Network receive drops", "rate", `sum` + group + `(max by (cluster,namespace,pod,interface) (rate(container_network_receive_packets_dropped_total{` + scope + `,interface!="lo"}[5m])))`, "count_per_second"},

@@ -21,6 +21,10 @@ func Tracer() trace.Tracer { return otel.Tracer(TracerName) }
 type Classification struct {
 	Outcome, Class, Reason string
 	StatusCode             int
+	// Rule is true for a refusal whose message is a rule's and no missing right's (RuleRefusal). It carries nothing of the message.
+	Rule bool
+	// PathRefused is true for a 401 to a login that the cluster takes for other requests (PathRefused).
+	PathRefused bool
 	// ErrorType is the Go type of the innermost wrapped error, such as
 	// "*net.OpError" or "syscall.Errno". It names a compile-time type and
 	// carries nothing from the error text, so it is safe in logs and spans.
@@ -43,7 +47,7 @@ func classifyError(err error, inValidation bool) Classification {
 		return Classification{Outcome: "canceled", Class: "canceled"}
 	}
 	if errors.Is(err, context.DeadlineExceeded) || resource.ErrorCode(err) == "TIMEOUT" {
-		return Classification{Outcome: "canceled", Class: "deadline_exceeded"}
+		return Classification{Outcome: "timeout", Class: "deadline_exceeded"}
 	}
 	if inValidation {
 		return Classification{Outcome: "failure", Class: "validation"}
@@ -60,7 +64,7 @@ func classifyError(err error, inValidation bool) Classification {
 			metav1.StatusReasonMethodNotAllowed, metav1.StatusReasonGone, metav1.StatusReasonExpired:
 			reason = string(s.Reason)
 		}
-		return Classification{Outcome: "failure", Class: "kubernetes", Reason: reason, StatusCode: int(s.Code)}
+		return Classification{Outcome: "failure", Class: "kubernetes", Reason: reason, StatusCode: int(s.Code), Rule: s.Code == 403 && RuleRefusal(s.Message), PathRefused: s.Code == 401 && s.Message == PathRefused}
 	}
 	if transport, ok := ClassifyTransport(err); ok {
 		return Classification{Outcome: "failure", Class: transport.Class, Reason: transport.Reason}
@@ -100,7 +104,7 @@ func (c Classification) LogFields() []any {
 func EndSpan(span trace.Span, err error, inValidation bool) Classification {
 	c := ClassifyError(err, inValidation)
 	span.SetAttributes(c.SpanAttrs()...)
-	if c.Outcome == "failure" {
+	if c.Outcome == "failure" || c.Outcome == "timeout" {
 		span.SetStatus(codes.Error, c.Class)
 	}
 	span.End()

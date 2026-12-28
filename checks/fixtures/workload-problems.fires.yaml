@@ -1,0 +1,199 @@
+# What each check of the workloads that Pods do not explain says.
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: stuckCreating, kind: stringMap, track: none}, {name: stuckTerminating, kind: stringMap, track: none}, {name: failedPod, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: rollout, kind: stringMap, track: none}]
+- type: "k8s:apps/statefulsets"
+  displayName: StatefulSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: shortOfPods, kind: stringMap, track: none}]
+- type: "k8s:apps/daemonsets"
+  displayName: DaemonSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: shortOfPods, kind: stringMap, track: none}]
+- type: "k8s:batch/jobs"
+  displayName: Job
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: outcome, kind: stringMap, track: none}]
+- type: "k8s:batch/cronjobs"
+  displayName: CronJob
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: lastRun, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: unmade
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: unmade, scope: {namespace: shop}}
+  facts: {"stuckCreating": {"container": "app", "since": "2026-11-30T23:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: lingering
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: lingering, scope: {namespace: shop}}
+  facts: {"stuckTerminating": {"finalizers": "example.com/hold", "since": "2026-11-30T23:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: evicted
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: evicted, scope: {namespace: shop}}
+  facts: {"failedPod": {"reason": "Evicted", "since": "2026-11-30T23:00:00Z"}, "ownerKind": "Deployment", "ownerName": "web"}
+- id: refused
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: refused, scope: {namespace: shop}}
+  facts: {"rollout": {"cannotCreate": "true", "cannotCreateSince": "2026-11-30T23:00:00Z", "refusal": "exceeded quota: pods", "stuck": "false"}}
+- id: late
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: late, scope: {namespace: shop}}
+  facts: {"rollout": {"cannotCreate": "false", "stuck": "true"}}
+- id: gave-up
+  type: "k8s:batch/jobs"
+  provider: kubernetes
+  address: {id: gave-up, scope: {namespace: shop}}
+  facts: {"outcome": {"reason": "BackoffLimitExceeded", "since": "2026-11-30T23:00:00Z"}}
+- id: unsuccessful
+  type: "k8s:batch/cronjobs"
+  provider: kubernetes
+  address: {id: unsuccessful, scope: {namespace: shop}}
+  facts: {"lastRun": {"since": "2026-11-30T23:00:00Z"}}
+- id: quota
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: quota, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-1 in StatefulSet web failed error: pods "web-1" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
+- id: claim
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: claim, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Claim data-web-1 Pod web-1 in StatefulSet web failed error: exceeded quota: shop', count: 4}]}
+    made: {events: []}
+- id: account
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: account, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: pods "log-x2k" is forbidden: error looking up service account shop/log: serviceaccount "log" not found', count: 4}]}
+    made: {events: []}
+- id: admission
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: admission, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: admission webhook "a.example" denied the request', count: 4}]}
+    made: {events: []}
+- id: other
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: other, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: something else', count: 4}]}
+    made: {events: []}
+- id: webhook
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: webhook, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: Internal error occurred: failed calling webhook "a.example": no endpoints', count: 4}]}
+    made: {events: []}
+- id: again
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: again, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:40:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: something else', count: 4}, {at: "2026-11-30T23:20:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: something else', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:30:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
+- id: other-pod
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: other-pod, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-2 in StatefulSet web failed error: exceeded quota: shop', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'create Pod web-1 in StatefulSet web successful', count: 1}]}
+- id: then
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: then, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:20:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-0 in StatefulSet web failed error: pods "web-0" is forbidden: error looking up service account shop/web: not found', count: 4}, {at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-0 in StatefulSet web failed error: pods "web-0" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
+- id: pvc
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: pvc, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-0 in StatefulSet web failed error: failed to create PVC data-web-0: refused', count: 4}]}
+    made: {events: []}
+expect:
+- {subject: unmade, check: kubernetes/pod.stuck-creating, outcome: fire, message: "Its containers are still being made.", evidence: {"since": "2026-11-30T23:00:00Z", "container": "app", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: unmade, check: kubernetes/pod.stuck-terminating, outcome: clear}
+- {subject: unmade, check: kubernetes/pod.failed, outcome: clear}
+- {subject: lingering, check: kubernetes/pod.stuck-creating, outcome: clear}
+- {subject: lingering, check: kubernetes/pod.stuck-terminating, outcome: fire, message: "It is still there (finalizers: example.com/hold).", evidence: {"since": "2026-11-30T23:00:00Z", "finalizers": "example.com/hold", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: lingering, check: kubernetes/pod.failed, outcome: clear}
+- {subject: evicted, check: kubernetes/pod.stuck-creating, outcome: clear}
+- {subject: evicted, check: kubernetes/pod.stuck-terminating, outcome: clear}
+- {subject: evicted, check: kubernetes/pod.failed, outcome: fire, message: "The Pod failed (Evicted).", evidence: {"reason": "Evicted", "ownerKind": "Deployment", "ownerName": "web"}}
+- {subject: refused, check: kubernetes/deployment.cannot-create-pods, outcome: fire, message: "New Pods are refused: exceeded quota: pods", evidence: {"refusal": "exceeded quota: pods", "causeType": "", "causeName": "", "causeState": ""}}
+- {subject: refused, check: kubernetes/deployment.rollout-stuck, outcome: clear}
+- {subject: late, check: kubernetes/deployment.cannot-create-pods, outcome: clear}
+- {subject: late, check: kubernetes/deployment.rollout-stuck, outcome: fire, message: "The new version is past its deadline."}
+- {subject: gave-up, check: kubernetes/job.failed, outcome: fire, message: "It gave up (BackoffLimitExceeded).", evidence: {"reason": "BackoffLimitExceeded"}}
+- {subject: unsuccessful, check: kubernetes/cronjob.failing, outcome: fire, message: "Its runs since the last success have not succeeded."}
+- {subject: quota, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a quota", evidence: {"by": " by a quota", "refusal": "create Pod web-1 in StatefulSet web failed error: pods \"web-1\" is forbidden: exceeded quota: shop"}}
+- {subject: claim, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused for a claim", evidence: {"by": " for a claim", "refusal": "create Claim data-web-1 Pod web-1 in StatefulSet web failed error: exceeded quota: shop"}}
+- {subject: account, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused for a ServiceAccount", evidence: {"by": " for a ServiceAccount", "refusal": "Error creating: pods \"log-x2k\" is forbidden: error looking up service account shop/log: serviceaccount \"log\" not found"}}
+- {subject: admission, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused by admission", evidence: {"by": " by admission", "refusal": "Error creating: admission webhook \"a.example\" denied the request"}}
+- {subject: other, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused", evidence: {"by": "", "refusal": "Error creating: something else"}}
+- {subject: webhook, check: kubernetes/daemonset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a webhook that does not answer", evidence: {"by": " by a webhook that does not answer", "refusal": "Error creating: Internal error occurred: failed calling webhook \"a.example\": no endpoints"}}
+- {subject: again, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused", evidence: {"by": "", "refusal": "Error creating: something else"}}
+- {subject: other-pod, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a quota", evidence: {"by": " by a quota", "refusal": "create Pod web-2 in StatefulSet web failed error: exceeded quota: shop"}}
+- {subject: then, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused by a quota", evidence: {"by": " by a quota", "refusal": "create Pod web-0 in StatefulSet web failed error: pods \"web-0\" is forbidden: exceeded quota: shop"}}
+- {subject: pvc, check: kubernetes/statefulset.cannot-create-pods, outcome: fire, message: "New Pods are refused for a claim", evidence: {"by": " for a claim", "refusal": "create Pod web-0 in StatefulSet web failed error: failed to create PVC data-web-0: refused"}}

@@ -1,0 +1,17 @@
+/* What the Mounts section puts in a volume's source: an address or a path in the code face, as the mock draws its `mono` cells. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`), below
+   the kit's components, so a part's own rule always wins over this file. */
+
+/* The code face, without ligatures: an identifier or a path is read letter by letter (the kit's own code-face parts turn them off too). */
+.mono {
+  font-family: var(--ov-font-code);
+  font-variant-ligatures: none;
+}
+
+/* A fact of a source (a medium, a size, a path): muted text beside the chips, one line, cut at its end or in its middle where it is the last that shows. */
+.fact {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ov-fg-muted);
+  white-space: nowrap;
+}

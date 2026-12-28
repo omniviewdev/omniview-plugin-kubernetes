@@ -1,11 +1,16 @@
 package resource
 
 import (
+	"k8s.io/client-go/rest"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,10 +18,15 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/internal/checktrace"
+	"github.com/omniview/kubernetes/pkg/plugin/credentials"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/sensitive"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
@@ -25,10 +35,59 @@ import (
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	sdkutils "github.com/omniviewdev/plugin-sdk/pkg/utils"
+	"github.com/omniviewdev/plugin-sdk/settings"
 )
+
+// profileLookEvery is how often a watch looks for a directory of the AWS profile files that is not there.
+const profileLookEvery = 10 * time.Second
 
 type kubeConnectionProvider struct {
 	logger *zap.SugaredLogger
+	// credentials is the credential broker's registry. It is nil while the broker is off, and a provider with none starts
+	// every connection from its kubeconfig, as it always did.
+	credentials *credentials.Registry
+	// build builds the clients of a connection from its kubeconfig. It is LoadBoundedResourceClients when it is nil.
+	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
+	// connected is told of every connection that starts. It may be nil.
+	connected ConnectedHook
+	// profileLook is how often a watch looks for a directory of the AWS profile files that is not there yet. Zero is
+	// profileLookEvery.
+	profileLook time.Duration
+	// answerBy brings the end of a request forward, so that there is time to say why it has no answer. It is beforeTheCallerStops when it is nil.
+	answerBy func(context.Context) (context.Context, context.CancelFunc)
+	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
+	stale     chan struct{}
+	staleOnce sync.Once
+}
+
+// listStale is signalled when a start finds that the list the host holds is not what the files say, which the watch may not have heard of: a file that an entry
+// names can lie outside every watched folder.
+func (p *kubeConnectionProvider) listStale() chan struct{} {
+	p.staleOnce.Do(func() { p.stale = make(chan struct{}, 1) })
+	return p.stale
+}
+
+// loadClients builds the clients of the connection from its kubeconfig.
+func (p *kubeConnectionProvider) loadClients(ctx context.Context, conn *types.Connection) (*kubeauth.KubeClientBundle, error) {
+	// Read ahead of the clients: a file that changes in between has them refuse to write rather than write elsewhere.
+	built, guard := writeGuard(conn)
+	// What a person opens is the cluster that is listed: its grants and its drafts are of that one.
+	if conn.Target != "" && built != "" && built != conn.Target {
+		select {
+		case p.listStale() <- struct{}{}:
+		default:
+		}
+		return nil, errClusterChanged
+	}
+	build := p.build
+	if build == nil {
+		build = LoadBoundedResourceClients
+	}
+	bundle, err := build(ctx, conn)
+	if bundle != nil {
+		bundle.GuardWrites(guard)
+	}
+	return bundle, err
 }
 
 // connectionLogger returns the SDK logger for connection diagnostics.
@@ -56,79 +115,72 @@ func logKubeconfigSkipped(ctx context.Context, level logging.Level, index int, e
 	connectionLogger().Debugw(ctx, "kubeconfig context skipped", fields...)
 }
 
-// logDuplicateConnectionSkipped records a context whose ID was already claimed by an earlier kubeconfig.
-// Kubeconfigs are identified by their position in the configured list; paths are never logged.
-// The level follows the caller's, as for an unreadable kubeconfig: a refresh runs on every file
-// event, so a duplicate that stays would otherwise repeat the warning each time.
-func logDuplicateConnectionSkipped(ctx context.Context, level logging.Level, id string, keptIndex, skippedIndex int) {
-	fields := []any{"connection", id, "kept_kubeconfig_index", keptIndex, "skipped_kubeconfig_index", skippedIndex}
-	if level == logging.LevelWarn {
-		connectionLogger().Warnw(ctx, "kubeconfig duplicate connection skipped", fields...)
-		return
-	}
-	connectionLogger().Debugw(ctx, "kubeconfig duplicate connection skipped", fields...)
-}
-
-// mergeKubeconfigConnections builds the connection inventory from the configured kubeconfigs.
-// Connection IDs are context names, so two kubeconfigs can claim the same ID. The first
-// occurrence in configured kubeconfig order wins and each later duplicate is dropped and
-// logged, so one duplicate never discards the rest of the inventory. Context names are unique
-// within a file, so no ordering inside a file can decide a winner. The result is sorted by name.
-// Unreadable kubeconfigs and dropped duplicates are logged at skipLevel.
-func mergeKubeconfigConnections(ctx context.Context, kubeconfigs []string, skipLevel logging.Level) []types.Connection {
-	connections := make([]types.Connection, 0, len(kubeconfigs)*EstimatedContexts)
-	owner := make(map[string]int, len(kubeconfigs)*EstimatedContexts)
-	for i, kubeconfigPath := range kubeconfigs {
-		kubeconfigConnections, err := connectionsFromKubeconfig(kubeconfigPath)
-		if err != nil {
-			logKubeconfigSkipped(ctx, skipLevel, i, err)
-			continue
-		}
-		// contexts of one file are loaded from a map; sort so the report order is stable across runs.
-		sort.Slice(kubeconfigConnections, func(a, b int) bool {
-			return kubeconfigConnections[a].ID < kubeconfigConnections[b].ID
-		})
-		for _, connection := range kubeconfigConnections {
-			if keptIndex, exists := owner[connection.ID]; exists {
-				logDuplicateConnectionSkipped(ctx, skipLevel, connection.ID, keptIndex, i)
-				continue
-			}
-			owner[connection.ID] = i
-			connections = append(connections, connection)
-		}
-	}
-
-	sort.Slice(connections, func(i, j int) bool {
-		return connections[i].Name < connections[j].Name
-	})
-	return connections
-}
-
 // CreateClient creates a new ClientSet from the connection in context.
+//
+// With the credential broker on, a connection that the host bound to a credential is authenticated by the token that the
+// host leases to it, and by nothing of its kubeconfig's user; one that no credential is bound to is built as it always
+// was. The host is told the origin of the server that the connection's clients send the token to, so that it can refuse a
+// connection that was pointed at another server than the one its credential was approved for, and the clients are built from the very
+// endpoint that the origin was taken from: the kubeconfig is read once for a bound start. A bound connection whose credential cannot
+// be had, whose server cannot be told to the host as an origin, or whose cluster is one that a credential is not sent to (it skips
+// the verification of its certificate, or is reached through a proxy), does not start.
 func (p *kubeConnectionProvider) CreateClient(ctx context.Context) (*clients.ClientSet, error) {
 	session, ok := resource.SessionFromContext(ctx)
 	if !ok || session.Connection == nil {
 		return nil, fmt.Errorf("no session/connection in context")
 	}
 
-	bundle, err := LoadBoundedResourceClients(ctx, session.Connection)
+	var generation *credentials.Generation
+	buildCtx := ctx
+	if p.credentials != nil {
+		var err error
+		endpoint, endpointErr := boundEndpointOf(session.Connection)
+		server := func() (string, error) {
+			if endpointErr != nil {
+				return "", endpointErr
+			}
+			return endpoint.Server()
+		}
+		if generation, err = p.credentials.Open(ctx, session.Connection.ID, server); err != nil {
+			return nil, err
+		}
+		if generation.Bound() {
+			buildCtx = kubeauth.WithBoundAuth(ctx, endpoint, generation.Wrap)
+		}
+	}
+
+	bundle, err := p.loadClients(buildCtx, session.Connection)
 	if err != nil {
+		_ = generation.Close()
 		return nil, err
 	}
 
-	return &clients.ClientSet{
+	set := &clients.ClientSet{
 		Clientset:           bundle.Clientset,
 		KubeClient:          bundle.Clientset,
 		DiscoveryClient:     bundle.Discovery,
 		DynamicClient:       bundle.Dynamic,
+		MetadataClient:      bundle.Metadata,
 		RESTConfig:          bundle.RestConfig,
 		HTTPClient:          bundle.HTTPClient,
 		StreamingClientset:  bundle.StreamingClientset,
 		StreamingHTTPClient: bundle.StreamingHTTPClient,
-	}, nil
+		WriteRefusal:        bundle.WriteRefusal,
+		StartAgain:          bundle.StartAgain,
+	}
+	if generation != nil {
+		set.Credential = generation
+		if err := generation.Commit(); err != nil {
+			// A newer start of the connection began while this one was building, so this one is not the connection's:
+			// it is not served, and what it built is ended.
+			_ = p.DestroyClient(ctx, set)
+			return nil, err
+		}
+	}
+	return set, nil
 }
 
-// DestroyClient stops and evicts every leased native informer source.
+// DestroyClient stops and evicts every leased native informer source, and ends the generation's hold on its credential.
 func (p *kubeConnectionProvider) DestroyClient(_ context.Context, client *clients.ClientSet) error {
 	if client == nil {
 		return nil
@@ -137,10 +189,15 @@ func (p *kubeConnectionProvider) DestroyClient(_ context.Context, client *client
 	if client.StreamingHTTPClient != nil {
 		utilnet.CloseIdleConnectionsFor(client.StreamingHTTPClient.Transport)
 	}
+	if client.Credential != nil {
+		return client.Credential.Close()
+	}
 	return nil
 }
 
-// LoadConnections loads all available kubeconfig connections.
+// LoadConnections loads all available kubeconfig connections. It runs when the plugin starts and
+// after the settings change, and builds the inventory the same way as the refresh of a watched
+// file does (see buildInventory).
 func (p *kubeConnectionProvider) LoadConnections(ctx context.Context) ([]types.Connection, error) {
 	session, ok := resource.SessionFromContext(ctx)
 	if !ok || session.PluginConfig == nil {
@@ -152,7 +209,7 @@ func (p *kubeConnectionProvider) LoadConnections(ctx context.Context) ([]types.C
 		return nil, fmt.Errorf("failed to get kubeconfigs from settings: %w", err)
 	}
 
-	return mergeKubeconfigConnections(ctx, kubeconfigs, logging.LevelWarn), nil
+	return buildInventory(ctx, kubeconfigs, logging.LevelWarn), nil
 }
 
 // CheckConnection validates connectivity to the cluster.
@@ -163,22 +220,54 @@ func (p *kubeConnectionProvider) CheckConnection(ctx context.Context, conn *type
 	if conn != nil {
 		connectionID = conn.ID
 	}
-	span.SetAttributes(attribute.String("connection", connectionID))
-
-	result, cause, err := p.checkConnection(ctx, conn, client)
-	if err == nil {
-		diag.ConnectionChecked(result.Status)
+	result, cause, err := p.checkInTime(checktrace.WithOperation(ctx), conn, client)
+	if ctx.Err() == nil {
+		diag.ConnectionChecked(connectionID, result.Status)
 	}
 	span.SetAttributes(attribute.String("status", string(result.Status)), attribute.String("cause", cause))
 	c := diag.EndSpan(span, err, false)
-	fields := append([]any{"connection", connectionID, "status", string(result.Status), "cause", cause,
+	fields := append([]any{"status", string(result.Status), "cause", cause,
 		"duration_ms", time.Since(started).Milliseconds()}, c.LogFields()...)
-	if result.Status != types.ConnectionStatusConnected && err == nil {
+	if result.Status != types.ConnectionStatusConnected && ctx.Err() == nil {
+		connectionLogger().Debugw(ctx, "connection check did not succeed", "connection", connectionID)
 		connectionLogger().Warnw(ctx, "connection check did not succeed", fields...)
 	} else {
-		connectionLogger().Debugw(ctx, "connection checked", fields...)
+		connectionLogger().Debugw(ctx, "connection checked", append(fields, "connection", connectionID)...)
 	}
 	return result, err
+}
+
+// checkPatience is how long a check takes at most whose caller sets no limit, as that of a page does: as long as one of the host. A login that waits for a person
+// would else be waited for until the request ran out of time, and read as a cluster that does not answer. Tests replace it.
+var checkPatience = 10 * time.Second
+
+func (p *kubeConnectionProvider) checkInTime(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {
+	own := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		own, cancel = context.WithTimeout(ctx, checkPatience)
+		defer cancel()
+	}
+	result, cause, err := p.checkConnection(own, conn, client)
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		// The limit is that of the check: it was not the caller who gave up.
+		result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+		cause, err = "timeout", nil
+	}
+	return result, cause, err
+}
+
+// looksForCluster says that requests wait for the cluster and not for a login.
+func looksForCluster(conn *types.Connection) bool {
+	path, name, ok := contextOf(conn)
+	return ok && kubeauth.LooksForCluster(path, name)
+}
+
+func loginIsMade(conn *types.Connection) types.ConnectionStatus {
+	// Neither unauthorized nor silent, after which the host asks no more or speaks of the cluster: a person may be signing in, and all goes on by itself then.
+	return types.ConnectionStatus{
+		Connection: conn, Status: types.ConnectionStatusPending, Error: loginPending + signInAgain, Details: loggingIn, WaitsFor: types.ConnectionWaitsForLogin,
+	}
 }
 
 func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *types.Connection, client *clients.ClientSet) (types.ConnectionStatus, string, error) {
@@ -197,6 +286,11 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			Details:    "No client was provided to check the connection",
 			Error:      "client is required",
 		}, "no_client", nil
+	}
+
+	// A connection that the host still holds as connected, such as a saved one with a configuration of its own, leads elsewhere than its file does: it is not healthy.
+	if err := client.RefuseWrite(); err != nil {
+		return types.ConnectionStatus{Connection: conn, Status: types.ConnectionStatusError, Details: err.Error(), Error: err.Error()}, "cluster_changed", nil
 	}
 
 	if client.DiscoveryClient == nil {
@@ -221,14 +315,35 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 		Status:     types.ConnectionStatusUnknown,
 	}
 
-	groups := &metav1.APIGroupList{}
-	err := client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").Do(ctx).Into(groups)
+	response, sent := p.ask(ctx, conn, client.RESTConfig, func(ctx context.Context) rest.Result {
+		// One request: client-go would ask a server that limits requests again until the check's time was over, and the check would read as unanswered.
+		return client.DiscoveryClient.RESTClient().Get().AbsPath("/apis").MaxRetries(0).Do(ctx)
+	})
+	if !sent {
+		if looksForCluster(conn) {
+			result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+			return result, "timeout", nil
+		}
+		return loginIsMade(conn), "login_pending", nil
+	}
+	var decode trace.Span
+	if body, _ := response.Raw(); len(body) != 0 && trace.SpanFromContext(ctx).IsRecording() {
+		decode = checktrace.StartDecode(ctx)
+	}
+	err := response.Into(&metav1.APIGroupList{})
+	if decode != nil {
+		decode.End()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return result, "canceled", ctx.Err()
 		}
 		cause := "other"
 		switch {
+		case errors.Is(err, kubeauth.ErrLoggingIn):
+			result.Status, result.Error, result.Details = types.ConnectionStatusPending, loggingIn, loggingIn
+			result.WaitsFor = types.ConnectionWaitsForLogin
+			return result, "logging_in", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"
 			result.Status = types.ConnectionStatusUnauthorized
@@ -251,8 +366,8 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Details = "You are not currently authorized to access this connection. Please check your AWS credentials and try again."
 		case strings.Contains(err.Error(), "no such host"):
 			cause = "no_such_host"
-			result.Status = types.ConnectionStatusNotFound
-			result.Error = "Not Found"
+			result.Status = types.ConnectionStatusError
+			result.Error = "Error"
 			result.Details = "The host was not found. Please check the host and try again."
 		case strings.Contains(err.Error(), "connection refused"):
 			cause = "connection_refused"
@@ -273,6 +388,37 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Status = types.ConnectionStatusError
 			result.Error = "Error"
 			result.Details = fmt.Sprintf("Error checking connection: %v", err)
+		}
+		// The host words a cluster as silent by TIMEOUT and UNAVAILABLE alone: no answer, or a refused or broken connection. Whatever else failed keeps its own words.
+		var answered k8serrors.APIStatus
+		failure, transport := diag.ClassifyTransport(err)
+		switch {
+		case result.Status == types.ConnectionStatusForbidden || result.Status == types.ConnectionStatusNotFound:
+		case diag.LoginFailed(err):
+			result.Status, result.Error, result.Details = types.ConnectionStatusUnauthorized, signInAgain, "Login failed"
+		case transport && failure.Class == diag.ClassCertificate: // a status has no word for it, and it may be another server than the one that was trusted
+			result.Status = types.ConnectionStatusError
+			return result, cause, &resource.ResourceOperationError{Code: failure.Code, Message: sentenceOf(failure), Err: err}
+		case result.Status == types.ConnectionStatusUnauthorized:
+		case errors.As(err, &answered):
+			code := answered.Status().Code
+			result.Error = fmt.Sprintf("The server answered with status %d.", code)
+			// A server that cannot serve now is not one that says something of the cluster: what was read of it stays.
+			if code == http.StatusTooManyRequests || code >= http.StatusInternalServerError {
+				result.Status = types.ConnectionStatusUnavailable
+			}
+		default:
+			if _, network := networkFailure(err); !network {
+				break
+			}
+			if failure.Code == "TIMEOUT" { // a window that learns of it by this check shows these words
+				result.Status, result.Error = types.ConnectionStatusTimeout, conn.Name+" does not answer."
+				break
+			}
+			result.Status = types.ConnectionStatusUnavailable
+			if result.Error == "Error" {
+				result.Error = sentenceOf(failure)
+			}
 		}
 		return result, cause, nil
 	}
@@ -304,6 +450,7 @@ func (p *kubeConnectionProvider) GetNamespaces(ctx context.Context, client *clie
 			if len(namespaces) >= resource.MaxValueNodes || bytes > resource.MaxDocumentBytes {
 				return nil, resource.NewError("RESOURCE_LIMIT", "Namespace discovery exceeds the finite output policy")
 			}
+			sensitive.Namespace(namespace.Name)
 			namespaces = append(namespaces, namespace.Name)
 		}
 		continuation = page.Continue
@@ -313,20 +460,34 @@ func (p *kubeConnectionProvider) GetNamespaces(ctx context.Context, client *clie
 	}
 }
 
-// WatchConnections watches kubeconfig files for changes.
+// WatchConnections watches kubeconfig files for changes. The watched set follows the kubeconfigs setting: a path
+// that is added is watched from then on, and one that is removed is not. Re-running discovery after the setting
+// changes is the job of the setting's connection discovery effect (see main.go), not of this watch.
 func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan []types.Connection, error) {
 	session, ok := resource.SessionFromContext(ctx)
 	if !ok || session.PluginConfig == nil {
 		return nil, fmt.Errorf("no session in context")
 	}
 
+	// Subscribed before the setting is read: a change that lands during the set-up is signalled, and handled once the
+	// watch runs, so the watched set never stays on a stale value.
+	configChanged := make(chan struct{}, 1)
+	cancelSubscription := session.PluginConfig.Subscribe(settings.Keys("kubeconfigs"), func(context.Context, settings.ChangeSet) {
+		select {
+		case configChanged <- struct{}{}:
+		default:
+		}
+	})
+
 	kubeconfigs, err := session.PluginConfig.GetStringSlice("kubeconfigs")
 	if err != nil {
+		cancelSubscription()
 		return nil, fmt.Errorf("failed to get kubeconfigs from settings: %w", err)
 	}
 
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
+		cancelSubscription()
 		return nil, fmt.Errorf("failed to create fsnotify watcher: %w", err)
 	}
 
@@ -334,13 +495,24 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 	type watchSet struct {
 		mu    sync.Mutex
+		paths []string
 		files map[string]struct{}
 		dirs  map[string]struct{}
 	}
 	ws := &watchSet{
+		paths: kubeconfigs,
 		files: make(map[string]struct{}),
 		dirs:  make(map[string]struct{}),
 	}
+
+	configured := func() []string {
+		ws.mu.Lock()
+		defer ws.mu.Unlock()
+		return slices.Clone(ws.paths)
+	}
+
+	// What a connection says of its sign-in is read from these too.
+	profiles := awsProfileFiles()
 
 	addWatch := func(path string) {
 		ws.mu.Lock()
@@ -367,12 +539,69 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 	}
 
+	// watchProfiles watches the profile files whose directory is there, and says whether all of them are. One that is not
+	// (no ~/.aws before the first sign-in is set up) cannot be watched, and is no fault to warn of. A path that is there
+	// and is no regular file (AWS_CONFIG_FILE=/dev/null, which switches the file off) says nothing of a sign-in.
+	watchProfiles := func() bool {
+		all := true
+		for _, path := range profiles {
+			if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
+				all = false
+				continue
+			}
+			if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+				continue
+			}
+			addWatch(path)
+		}
+		return all
+	}
+
+	// followSetting makes the watched set the configured set: new paths are watched, paths no longer configured are not.
+	followSetting := func(paths []string) {
+		wantFiles := make(map[string]struct{}, len(paths))
+		wantDirs := make(map[string]struct{}, len(paths))
+		watched := append(slices.Clone(paths), profiles...)
+		for _, path := range watched {
+			expanded, _ := sdkutils.ExpandTilde(path)
+			wantFiles[expanded] = struct{}{}
+			wantDirs[filepath.Dir(expanded)] = struct{}{}
+		}
+		ws.mu.Lock()
+		ws.paths = slices.Clone(paths)
+		for file := range ws.files {
+			if _, keep := wantFiles[file]; !keep {
+				_ = w.Remove(file)
+				delete(ws.files, file)
+			}
+		}
+		for dir := range ws.dirs {
+			if _, keep := wantDirs[dir]; !keep {
+				_ = w.Remove(dir)
+				delete(ws.dirs, dir)
+			}
+		}
+		ws.mu.Unlock()
+		for _, path := range paths {
+			addWatch(path)
+		}
+		watchProfiles()
+	}
+
 	for _, p := range kubeconfigs {
 		addWatch(p)
 	}
 
+	// A directory of the profiles that is made later is looked for until it is there.
+	var appears <-chan time.Time
+	var look *time.Ticker
+	if !watchProfiles() {
+		look = time.NewTicker(cmp.Or(p.profileLook, profileLookEvery))
+		appears = look.C
+	}
+
 	pushRefresh := func() {
-		conns, err := p.loadConnectionsFromPaths(kubeconfigs)
+		conns, err := p.loadConnectionsFromPaths(configured())
 		if err != nil {
 			connectionLogger().Warnw(ctx, "connection refresh failed", diag.ClassifyError(err, false).LogFields()...)
 			return
@@ -399,9 +628,15 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		<-timer.C
 	}
 
+	stale := p.listStale()
+
 	go func() {
 		defer func() {
+			cancelSubscription()
 			_ = w.Close()
+			if look != nil {
+				look.Stop()
+			}
 			close(out)
 		}()
 
@@ -420,12 +655,41 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			case <-ctx.Done():
 				return
 
+			case <-stale:
+				pushRefresh()
+
+			case <-appears:
+				if watchProfiles() {
+					appears = nil
+					look.Stop()
+					trigger()
+				}
+
+			case <-configChanged:
+				paths, err := session.PluginConfig.GetStringSlice("kubeconfigs")
+				if err != nil {
+					connectionLogger().Warnw(ctx, "kubeconfigs setting unreadable; keeping the watched files", diag.ClassifyError(err, false).LogFields()...)
+					continue
+				}
+				followSetting(paths)
+				// The snapshot of the new set goes out now, so a host that does not run the connection discovery
+				// effect rediscovers from what this watch sends all the same.
+				pushRefresh()
+
 			case ev := <-w.Events:
-				for _, p := range kubeconfigs {
+				ofKubeconfig := false
+				for _, p := range configured() {
 					ep, _ := sdkutils.ExpandTilde(p)
 					if filepath.Dir(ep) == filepath.Dir(ev.Name) || ep == ev.Name {
+						ofKubeconfig = true
 						addWatch(p)
 					}
+				}
+				// A folder that is watched for a profile file alone may be a busy one, and every trigger starts the wait
+				// again: only the file counts there.
+				ofProfiles := slices.ContainsFunc(profiles, func(path string) bool { return filepath.Dir(path) == filepath.Dir(ev.Name) })
+				if !ofKubeconfig && ofProfiles && !slices.Contains(profiles, ev.Name) {
+					continue
 				}
 				if ev.Op&(fsnotify.Write|fsnotify.Create|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) != 0 {
 					trigger()
@@ -454,7 +718,12 @@ func (p *kubeConnectionProvider) RefreshClient(ctx context.Context, client *clie
 		return fmt.Errorf("no session/connection in context")
 	}
 
-	fresh, err := LoadBoundedResourceClients(ctx, session.Connection)
+	if client.Credential != nil && client.Credential.Bound() {
+		// The clients it would build run as the identity of the kubeconfig, which is not the one this connection is bound to.
+		return resource.NewError("UNSUPPORTED", "A connection that signs in with a stored credential is refreshed by starting it again.")
+	}
+
+	fresh, err := p.loadClients(ctx, session.Connection)
 	if err != nil {
 		return fmt.Errorf("failed to refresh client: %w", err)
 	}
@@ -465,7 +734,9 @@ func (p *kubeConnectionProvider) RefreshClient(ctx context.Context, client *clie
 	client.Clientset = fresh.Clientset
 	client.KubeClient = fresh.Clientset
 	client.DiscoveryClient = fresh.Discovery
+	client.WriteRefusal = fresh.WriteRefusal
 	client.DynamicClient = fresh.Dynamic
+	client.MetadataClient = fresh.Metadata
 	client.RESTConfig = fresh.RestConfig
 	client.HTTPClient = fresh.HTTPClient
 	client.ResetInformerLifecycle()
@@ -539,6 +810,6 @@ func extractStringSlice(data map[string]any, key string) []string {
 
 // loadConnectionsFromPaths loads connections from a set of kubeconfig paths (no session needed).
 func (p *kubeConnectionProvider) loadConnectionsFromPaths(kubeconfigs []string) ([]types.Connection, error) {
-	// refreshes run on every file event; a missing file would warn repeatedly.
-	return mergeKubeconfigConnections(context.Background(), kubeconfigs, logging.LevelDebug), nil
+	// refreshes run on every file event; a missing file, or a repeated one, would warn repeatedly.
+	return buildInventory(context.Background(), kubeconfigs, logging.LevelDebug), nil
 }

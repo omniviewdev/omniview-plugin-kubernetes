@@ -1,0 +1,108 @@
+{
+ "apiVersion": "v1",
+ "kind": "Pod",
+ "metadata": {
+  "creationTimestamp": "2026-12-27T02:30:14Z",
+  "generation": 1,
+  "name": "turnedaway",
+  "namespace": "c6",
+  "resourceVersion": "2012",
+  "uid": "739c93a6-5d9b-4f60-b6bc-69e24c192c3f"
+ },
+ "spec": {
+  "containers": [
+   {
+    "image": "registry.k8s.io/pause:3.10",
+    "imagePullPolicy": "IfNotPresent",
+    "name": "app",
+    "resources": {
+     "requests": {
+      "cpu": "1k"
+     }
+    },
+    "terminationMessagePath": "/dev/termination-log",
+    "terminationMessagePolicy": "File",
+    "volumeMounts": [
+     {
+      "mountPath": "/var/run/secrets/kubernetes.io/serviceaccount",
+      "name": "kube-api-access-qjxm9",
+      "readOnly": true
+     }
+    ]
+   }
+  ],
+  "dnsPolicy": "ClusterFirst",
+  "enableServiceLinks": true,
+  "nodeName": "ksm-real-worker",
+  "preemptionPolicy": "PreemptLowerPriority",
+  "priority": 0,
+  "restartPolicy": "Always",
+  "schedulerName": "default-scheduler",
+  "securityContext": {},
+  "serviceAccount": "default",
+  "serviceAccountName": "default",
+  "terminationGracePeriodSeconds": 30,
+  "tolerations": [
+   {
+    "effect": "NoExecute",
+    "key": "node.kubernetes.io/not-ready",
+    "operator": "Exists",
+    "tolerationSeconds": 300
+   },
+   {
+    "effect": "NoExecute",
+    "key": "node.kubernetes.io/unreachable",
+    "operator": "Exists",
+    "tolerationSeconds": 300
+   }
+  ],
+  "volumes": [
+   {
+    "name": "kube-api-access-qjxm9",
+    "projected": {
+     "defaultMode": 420,
+     "sources": [
+      {
+       "serviceAccountToken": {
+        "expirationSeconds": 3607,
+        "path": "token"
+       }
+      },
+      {
+       "configMap": {
+        "items": [
+         {
+          "key": "ca.crt",
+          "path": "ca.crt"
+         }
+        ],
+        "name": "kube-root-ca.crt"
+       }
+      },
+      {
+       "downwardAPI": {
+        "items": [
+         {
+          "fieldRef": {
+           "apiVersion": "v1",
+           "fieldPath": "metadata.namespace"
+          },
+          "path": "namespace"
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "status": {
+  "message": "Pod was rejected: Node didn't have enough resource: cpu, requested: 1000000, used: 100, capacity: 18000",
+  "observedGeneration": 1,
+  "phase": "Failed",
+  "qosClass": "Burstable",
+  "reason": "OutOfcpu",
+  "startTime": "2026-12-27T02:30:14Z"
+ }
+}

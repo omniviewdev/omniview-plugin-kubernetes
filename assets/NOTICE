@@ -1,0 +1,11 @@
+Third-party artwork in assets/
+
+icon.svg is the logo of the Kubernetes project, an unmodified copy of
+
+  https://github.com/kubernetes/kubernetes/blob/d9a58a39b69a0eaec5797e0f7a0f9472b4829ab0/logo/logo.svg
+  SHA-256 a8f6c3b81e588eb0eee4b5ae707ad11b16d0c5ce132719871e559eed0e61e6bf
+
+Its files are licensed under a choice of Apache-2.0 or CC-BY-4.0 (logo/LICENSE of that repository).
+
+Kubernetes and its logo are trademarks of The Linux Foundation; the licence grants no right to them. The logo says which project this plugin is for.
+Omniview is not affiliated with, endorsed or sponsored by the Linux Foundation, the CNCF or the Kubernetes project.

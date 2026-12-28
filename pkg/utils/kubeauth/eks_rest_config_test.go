@@ -71,6 +71,39 @@ func writeEKSKubeconfig(t *testing.T, server *httptest.Server) string {
 	}, "eks-user")
 }
 
+// The AWS CLI assumes the role of `eks get-token` under the session name EKSGetTokenAuth, which a trust policy or a cluster's user mapping may check.
+func TestTheRoleIsAssumedUnderTheSessionNameOfTheAWSCLI(t *testing.T) {
+	useSyntheticAWSCredentials(t)
+	named := make(chan string, 1)
+	sts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, r.ParseForm())
+		named <- r.PostForm.Get("RoleSessionName")
+		w.Header().Set("Content-Type", "text/xml")
+		_, _ = io.WriteString(w, `<AssumeRoleResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><AssumeRoleResult><Credentials>`+
+			`<AccessKeyId>assumed</AccessKeyId><SecretAccessKey>assumed</SecretAccessKey><SessionToken>assumed</SessionToken>`+
+			`<Expiration>2999-01-01T00:00:00Z</Expiration></Credentials></AssumeRoleResult></AssumeRoleResponse>`)
+	}))
+	defer sts.Close()
+	t.Setenv("AWS_ENDPOINT_URL_STS", sts.URL)
+	cluster := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, `{}`) }))
+	defer cluster.Close()
+	path := writeTLSKubeconfig(t, cluster, map[string]*clientcmdapi.AuthInfo{"eks-user": {Exec: &clientcmdapi.ExecConfig{
+		APIVersion: "client.authentication.k8s.io/v1beta1",
+		Command:    "aws",
+		Args:       []string{"--region", "us-west-2", "eks", "get-token", "--cluster-name", "c1", "--role", "arn:aws:iam::111122223333:role/r"},
+	}}}, "eks-user")
+	config, err := (&EKSAuthStrategy{}).BuildRestConfig(context.Background(), path, "test-context")
+	require.NoError(t, err)
+	client, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+
+	response, err := client.Get(config.Host + "/version")
+
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	assert.Equal(t, "EKSGetTokenAuth", <-named)
+}
+
 // eksRestConfigConsumers are the ways the plugin turns a published rest.Config
 // into requests without going through the bundle's own clients. Each performs
 // one request against server; the server refuses anything but /version, which

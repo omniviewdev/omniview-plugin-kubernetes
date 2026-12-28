@@ -8,10 +8,35 @@ on:
 permissions:
   contents: read
 
+# A run that started finishes. Of those waiting, only the newest counts: GitHub drops the older.
+concurrency:
+  group: feature-channel-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64 windows_arm64
 
 jobs:
+  # The reports tell the marketplace where this run stands. `building` and `publishing` are steps of jobs that run no
+  # third-party build code; `testing` and the end have none to sit in, so they are jobs of their own, which no job needs.
+  # The API key goes to these and to publish only: never to the job that builds. They use the marketplace's public
+  # address. The marketplace only moves a build forward, so a late report changes nothing, and a report that fails
+  # (action download, lost runner, time limit) does not fail the run.
+  report-testing:
+    continue-on-error: true
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@main
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: testing
+
   resolve:
     runs-on: [omniview]
     outputs:
@@ -19,6 +44,15 @@ jobs:
       channel: ${{ steps.channel.outputs.channel }}
       version: ${{ steps.channel.outputs.version }}
     steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@main
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: building
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -26,7 +60,7 @@ jobs:
           persist-credentials: false
 
       - id: channel
-        uses: omniviewdev/publish-plugin-action/resolve-channel@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action/resolve-channel@main
         with:
           kind: plugin
           channels-url: ${{ vars.OMNIVIEW_API_URL }}/v1/plugins/kubernetes/channels
@@ -87,10 +121,30 @@ jobs:
       host-ref: main
       archive-artifact: plugin-archives
 
+  # The contracts other plugins compile against; no marketplace channel decides them. The package's trusted publisher names
+  # this file.
+  extension-points:
+    if: github.ref == 'refs/heads/feature/ui-next'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/npm-extension-points.yml
+    with:
+      dist-tag: feature-ui-next
+
   publish:
     needs: [resolve, build, archive-smoke]
     runs-on: [omniview]
     steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@main
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: publishing
+
       - uses: actions/download-artifact@v4
         with:
           name: plugin-archives
@@ -126,14 +180,36 @@ jobs:
           exit 1
 
       - name: Publish to marketplace
-        uses: omniviewdev/publish-plugin-action@46937e6bdf076c997b76fb01fc7770c7074d9d9c # v1.3.0
+        uses: omniviewdev/publish-plugin-action@main
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
           api-url: ${{ vars.OMNIVIEW_API_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           version: ${{ needs.resolve.outputs.version }}
-          min-ide-version: "0.35.0"
+          min-ide-version: "0.37.0"
           artifact-path: dist/
           architectures: ${{ needs.build.outputs.platforms }}
           channel: ${{ needs.resolve.outputs.channel }}
+
+  report-end:
+    continue-on-error: true
+    needs: [resolve, build, archive-smoke, publish]
+    # Runs after a failed or cancelled run too. Jobs that were skipped count as neither, so a branch without an active
+    # channel ends as finished.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - uses: omniviewdev/publish-plugin-action/report-build@main
+        timeout-minutes: 1
+        if: always()
+        with:
+          api-key: ${{ secrets.OMNIVIEW_API_KEY }}
+          publisher-slug: omniview
+          plugin-id: kubernetes
+          state: ${{ contains(needs.*.result, 'failure') && 'failed' || contains(needs.*.result, 'cancelled') && 'cancelled' || 'finished' }}
+          failed-job: >-
+            ${{ needs.resolve.result == 'failure' && 'resolve' || needs.build.result == 'failure' && 'build' ||
+            needs.archive-smoke.result == 'failure' && 'archive-smoke' || needs.publish.result == 'failure' && 'publish' || '' }}

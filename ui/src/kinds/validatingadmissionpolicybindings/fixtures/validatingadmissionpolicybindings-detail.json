@@ -1,0 +1,7 @@
+{
+  "source": "kube-apiserver v1.34.0: every object of the cluster as `kubectl get validatingadmissionpolicybindings -A -o json` prints it. managedFields removed. Made by hack/kinds-capture/capture-detail.mjs.",
+  "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+  "objects": [
+    {"object":{"apiVersion":"admissionregistration.k8s.io/v1","kind":"ValidatingAdmissionPolicyBinding","metadata":{"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"admissionregistration.k8s.io/v1\",\"kind\":\"ValidatingAdmissionPolicyBinding\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-replicas-binding.example.test\"},\"spec\":{\"matchResources\":{\"namespaceSelector\":{\"matchLabels\":{\"environment\":\"production\"}}},\"paramRef\":{\"name\":\"limits\",\"namespace\":\"lists\",\"parameterNotFoundAction\":\"Deny\"},\"policyName\":\"fixture-replicas.example.test\",\"validationActions\":[\"Deny\",\"Audit\"]}}\n"},"creationTimestamp":"2026-12-24T07:56:59Z","generation":1,"name":"fixture-replicas-binding.example.test","resourceVersion":"1184","uid":"3e1f6906-2e1b-4a8e-a4d0-acec87f440b2"},"spec":{"matchResources":{"matchPolicy":"Equivalent","namespaceSelector":{"matchLabels":{"environment":"production"}},"objectSelector":{}},"paramRef":{"name":"limits","namespace":"lists","parameterNotFoundAction":"Deny"},"policyName":"fixture-replicas.example.test","validationActions":["Deny","Audit"]}}}
+  ]
+}

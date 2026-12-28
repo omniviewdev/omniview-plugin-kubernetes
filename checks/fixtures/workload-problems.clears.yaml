@@ -1,0 +1,166 @@
+# Objects with no fault, or one too young or too old to say.
+types:
+- type: "k8s:/pods"
+  displayName: Pod
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: stuckCreating, kind: stringMap, track: none}, {name: stuckTerminating, kind: stringMap, track: none}, {name: failedPod, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+- type: "k8s:apps/deployments"
+  displayName: Deployment
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: rollout, kind: stringMap, track: none}]
+- type: "k8s:apps/statefulsets"
+  displayName: StatefulSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: shortOfPods, kind: stringMap, track: none}]
+- type: "k8s:apps/daemonsets"
+  displayName: DaemonSet
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: shortOfPods, kind: stringMap, track: none}]
+- type: "k8s:batch/jobs"
+  displayName: Job
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: outcome, kind: stringMap, track: none}]
+- type: "k8s:batch/cronjobs"
+  displayName: CronJob
+  identityDimensions: [{name: namespace, allowEmpty: false}]
+  queryDimensions: [{name: namespace, allowEmpty: false}]
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: lastRun, kind: stringMap, track: none}]
+now: 2026-12-01T00:00:00Z
+subjects:
+- id: pod
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: pod, scope: {namespace: shop}}
+  facts: {}
+- id: old-failure
+  type: "k8s:/pods"
+  provider: kubernetes
+  address: {id: old-failure, scope: {namespace: shop}}
+  facts: {"failedPod": {"reason": "Error", "since": "2026-11-29T00:00:00Z"}}
+- id: deployment
+  type: "k8s:apps/deployments"
+  provider: kubernetes
+  address: {id: deployment, scope: {namespace: shop}}
+  facts: {}
+- id: job
+  type: "k8s:batch/jobs"
+  provider: kubernetes
+  address: {id: job, scope: {namespace: shop}}
+  facts: {}
+- id: cronjob
+  type: "k8s:batch/cronjobs"
+  provider: kubernetes
+  address: {id: cronjob, scope: {namespace: shop}}
+  facts: {}
+- id: sts-full
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts-full, scope: {namespace: shop}}
+  facts: {}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: pods "a" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
+- id: ds-full
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds-full, scope: {namespace: shop}}
+  facts: {}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: pods "a" is forbidden: exceeded quota: shop', count: 4}]}
+    made: {events: []}
+- id: sts-waiting
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts-waiting, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: []}
+    made: {events: []}
+- id: ds-waiting
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds-waiting, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: []}
+    made: {events: []}
+- id: sts-after
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts-after, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'create Pod web-1 in StatefulSet web failed error: exceeded quota: shop', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'create Pod web-1 in StatefulSet web successful', count: 4}]}
+- id: ds-after
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds-after, scope: {namespace: shop}}
+  facts: {"shortOfPods": {"wanted": "3", "made": "1"}}
+  bindings:
+    refusals: {events: [{at: "2026-11-30T23:30:00Z", reason: FailedCreate, severity: warning, message: 'Error creating: exceeded quota: shop', count: 4}]}
+    made: {events: [{at: "2026-11-30T23:31:00Z", reason: SuccessfulCreate, severity: info, message: 'Created pod: a', count: 4}]}
+- id: sts-no-events
+  type: "k8s:apps/statefulsets"
+  provider: kubernetes
+  address: {id: sts-no-events, scope: {namespace: shop}}
+  facts: {}
+  bindings:
+    refusals: {status: unavailable}
+    made: {status: unavailable}
+- id: ds-no-events
+  type: "k8s:apps/daemonsets"
+  provider: kubernetes
+  address: {id: ds-no-events, scope: {namespace: shop}}
+  facts: {}
+  bindings:
+    refusals: {status: unavailable}
+    made: {status: unavailable}
+expect:
+- {subject: pod, check: kubernetes/pod.stuck-creating, outcome: clear}
+- {subject: pod, check: kubernetes/pod.stuck-terminating, outcome: clear}
+- {subject: pod, check: kubernetes/pod.failed, outcome: clear}
+- {subject: old-failure, check: kubernetes/pod.stuck-creating, outcome: clear}
+- {subject: old-failure, check: kubernetes/pod.stuck-terminating, outcome: clear}
+- {subject: old-failure, check: kubernetes/pod.failed, outcome: clear}
+- {subject: deployment, check: kubernetes/deployment.cannot-create-pods, outcome: clear}
+- {subject: deployment, check: kubernetes/deployment.rollout-stuck, outcome: clear}
+- {subject: job, check: kubernetes/job.failed, outcome: clear}
+- {subject: cronjob, check: kubernetes/cronjob.failing, outcome: clear}
+- {subject: sts-full, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
+- {subject: ds-full, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
+- {subject: sts-waiting, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
+- {subject: ds-waiting, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
+- {subject: sts-after, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
+- {subject: ds-after, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}
+- {subject: sts-no-events, check: kubernetes/statefulset.cannot-create-pods, outcome: clear}
+- {subject: ds-no-events, check: kubernetes/daemonset.cannot-create-pods, outcome: clear}

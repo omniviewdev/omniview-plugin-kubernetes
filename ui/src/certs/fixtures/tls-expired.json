@@ -1,0 +1,134 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "215637F81A5E0E93AC13305AE67E9ED7ED573009",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                }
+              ],
+              "fingerprints": {
+                "sha1": "03765FEFAA47C1C650E81553C6E57BC37722A9A4",
+                "sha256": "544DD00A64828314CAE0E35DF16ACC873F607686D2527DE6E58FC9D68F2BCB11"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "expired.example.com"
+                  }
+                ],
+                "text": "CN=expired.example.com,O=Example Corp"
+              },
+              "notAfter": 1451606400000,
+              "notBefore": 1420070400000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 256,
+                "curve": "P-256",
+                "key": "0466AB6CD06D9BFAC9799038309D6BDABF3979584E5C27221E23D44FFD4AA97C1AD9372741FF9D5E1F5FF03F42566F429C2296F7C0D0F59DA094B6E0BE7C56429F",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "0EA8FB219C3460B70B642B1C7156066316630A11B21F6DF47BAEACF9E3212172"
+              },
+              "selfSigned": true,
+              "serial": "03782CDAED65FE26BD5A208B7CE22295687AF3BF",
+              "signature": "304502206883F2A08238593298592E159B5D3E1504DF5105100CD0DBE1079CBE2ADE9970022100E502260A4F779F4F458F3C2D729B7CD230ABA43122F6486E8AC90CDCC4378976",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-256",
+                "oid": "1.2.840.10045.4.3.2"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Example Corp"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "expired.example.com"
+                  }
+                ],
+                "text": "CN=expired.example.com,O=Example Corp"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIBnjCCAUSgAwIBAgIUA3gs2u1l/ia9WiCLfOIilWh6878wCgYIKoZIzj0EAwIw\nNTEVMBMGA1UECgwMRXhhbXBsZSBDb3JwMRwwGgYDVQQDDBNleHBpcmVkLmV4YW1w\nbGUuY29tMB4XDTE1MDEwMTAwMDAwMFoXDTE2MDEwMTAwMDAwMFowNTEVMBMGA1UE\nCgwMRXhhbXBsZSBDb3JwMRwwGgYDVQQDDBNleHBpcmVkLmV4YW1wbGUuY29tMFkw\nEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZqts0G2b+sl5kDgwnWvavzl5WE5cJyIe\nI9RP/UqpfBrZNydB/51eH1/wP0JWb0KcIpb3wND1naCUtuC+fFZCn6MyMDAwHQYD\nVR0OBBYEFCFWN/gaXg6TrBMwWuZ+ntftVzAJMA8GA1UdEwEB/wQFMAMBAf8wCgYI\nKoZIzj0EAwIDSAAwRQIgaIPyoII4WTKYWS4Vm10+FQTfUQUQDNDb4QecviremXAC\nIQDlAiYKT3efT0WPPC1ym3zSMKukMSL2SG6KyQzcxDeJdg==\n-----END CERTIFICATE-----\n",
+            "size": 418
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "status": "selfSigned"
+            }
+          ],
+          "order": "single",
+          "path": [
+            0
+          ]
+        }
+      },
+      "key": "tls.crt",
+      "size": 623
+    },
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "encoding": "pem",
+            "index": 0,
+            "kind": "privateKey",
+            "label": "PRIVATE KEY",
+            "privateKey": {
+              "algorithm": "Ed25519",
+              "bits": 256,
+              "encrypted": false,
+              "format": "PKCS#8",
+              "sha256": "1577F360524C455C0FB5E7652F3BDF69DEBC41105CE80E52741B992DB4EE32B7"
+            },
+            "size": 48
+          }
+        ]
+      },
+      "key": "tls.key",
+      "size": 119
+    }
+  ],
+  "type": "kubernetes.io/tls"
+}

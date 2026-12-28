@@ -7,8 +7,8 @@ import (
 )
 
 // Register installs finite native Pod/Node metrics and genuine legacy operations.
-// The returned callback retires both authenticated client lifetimes.
-func Register(plugin *sdk.Plugin) func(string) {
+// The returned callback retires both authenticated client lifetimes, and the reader is that of the metrics API.
+func Register(plugin *sdk.Plugin) (func(string), *Reader) {
 	promClient := newPrometheusClient(plugin.SettingsProvider)
 	native := newNativeProvider()
 
@@ -671,5 +671,5 @@ func Register(plugin *sdk.Plugin) func(string) {
 	return func(connectionID string) {
 		native.retireConnection(connectionID)
 		promClient.retireConnection(connectionID)
-	}
+	}, &Reader{native: native}
 }

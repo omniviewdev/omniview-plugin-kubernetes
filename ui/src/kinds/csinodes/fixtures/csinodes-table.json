@@ -1,0 +1,15 @@
+{
+  "source": "kube-apiserver v1.34.0, GET /apis/storage.k8s.io/v1/csinodes?includeObject=Object with Accept application/json;as=Table;g=meta.k8s.io;v=v1: the object and the printer cells of one response. managedFields removed. Made by hack/kinds-capture/capture.mjs.",
+  "captures": [
+    {
+      "label": "lists-kinds.yaml and what a kind cluster holds",
+      "serverDate": "Thu, 24 Dec 2026 07:58:55 GMT",
+      "columns": ["Name","Drivers","Age"],
+      "priorities": [0,0,0],
+      "rows": [
+        {"cells":["fixture-node",2,"86s"],"object":{"kind":"CSINode","apiVersion":"storage.k8s.io/v1","metadata":{"name":"fixture-node","uid":"259bc05e-20f9-4096-82e9-db83cf72bbb5","resourceVersion":"1236","creationTimestamp":"2026-12-24T07:57:29Z","annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{\"apiVersion\":\"storage.k8s.io/v1\",\"kind\":\"CSINode\",\"metadata\":{\"annotations\":{},\"name\":\"fixture-node\"},\"spec\":{\"drivers\":[{\"allocatable\":{\"count\":25},\"name\":\"blocks.csi.example.test\",\"nodeID\":\"node-1\",\"topologyKeys\":[\"topology.kubernetes.io/zone\"]},{\"name\":\"files.csi.example.test\",\"nodeID\":\"node-1\",\"topologyKeys\":[\"topology.kubernetes.io/zone\",\"example.test/rack\"]}]}}\n"}},"spec":{"drivers":[{"name":"blocks.csi.example.test","nodeID":"node-1","topologyKeys":["topology.kubernetes.io/zone"],"allocatable":{"count":25}},{"name":"files.csi.example.test","nodeID":"node-1","topologyKeys":["topology.kubernetes.io/zone","example.test/rack"]}]}}},
+        {"cells":["k8slists-control-plane",0,"8m19s"],"object":{"kind":"CSINode","apiVersion":"storage.k8s.io/v1","metadata":{"name":"k8slists-control-plane","uid":"0644339c-783f-4833-8783-6b804a6665bb","resourceVersion":"67","creationTimestamp":"2026-12-24T07:50:36Z","annotations":{"storage.alpha.kubernetes.io/migrated-plugins":"kubernetes.io/aws-ebs,kubernetes.io/azure-disk,kubernetes.io/azure-file,kubernetes.io/cinder,kubernetes.io/gce-pd,kubernetes.io/portworx-volume,kubernetes.io/vsphere-volume"},"ownerReferences":[{"apiVersion":"v1","kind":"Node","name":"k8slists-control-plane","uid":"89fab749-bd80-4fef-ae9b-15c85b3e589e"}]},"spec":{"drivers":null}}}
+      ]
+    }
+  ]
+}

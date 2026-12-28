@@ -2,17 +2,21 @@ package helm
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
-	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
-	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	"helm.sh/helm/v3/pkg/cli"
-	"helm.sh/helm/v3/pkg/repo"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
+	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	"helm.sh/helm/v3/pkg/cli"
+	"helm.sh/helm/v3/pkg/repo"
 )
 
 func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, request resource.GetRequest) (resource.Record, error) {
@@ -23,16 +27,6 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		return resource.Record{}, resource.NewError("UNSUPPORTED", "unknown Helm representation")
 	}
 	switch request.Reference.Address.Type {
-	case ReleaseType:
-		cfg, err := h.release.getReadConfig(ctx, client, namespaceOf(request.Reference))
-		if err != nil {
-			return resource.Record{}, err
-		}
-		snapshot, err := getNamedRelease(ctx, client, cfg, namespaceOf(request.Reference), request.Reference.Address.ID, nil)
-		if err != nil {
-			return resource.Record{}, err
-		}
-		return helmReleaseRecord(request.Reference, snapshot)
 	case RepositoryType:
 		file, err := loadRepoFile()
 		if err != nil {
@@ -48,7 +42,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 		if len(parts) != 2 {
 			return resource.Record{}, resource.NewError("INVALID_REQUEST", "chart ID must be repo/chart")
 		}
-		index, err := loadIndex(parts[0])
+		index, err := loadIndex(ctx, parts[0])
 		if err != nil {
 			return resource.Record{}, err
 		}
@@ -64,7 +58,7 @@ func (h *HelmAncillary) Get(ctx context.Context, client *clients.ClientSet, requ
 // index is expensive and paged chart reads repeat it, so parsed indexes are kept
 // and reused while the file's modification time and size are unchanged. The
 // returned index is shared and must not be modified.
-func loadIndex(name string) (*repo.IndexFile, error) {
+func loadIndex(ctx context.Context, name string) (*repo.IndexFile, error) {
 	path := filepath.Join(cli.New().RepositoryCache, name+"-index.yaml")
 	info, e := os.Stat(path)
 	if e != nil {
@@ -72,31 +66,53 @@ func loadIndex(name string) (*repo.IndexFile, error) {
 		return nil, e
 	}
 	if info.Size() > maxIndexBytes {
-		return nil, fmt.Errorf("Helm index exceeds 16 MiB")
+		return nil, errors.New("the Helm index exceeds 32 MiB")
 	}
 	if index := parsedIndexes.get(path, info); index != nil {
 		return index, nil
 	}
-	index, err := repo.LoadIndexFile(path)
+	// Parsing takes many times the size of the file for a moment, so one reader does it for all that came with it.
+	select {
+	case parsing <- struct{}{}:
+		defer func() { <-parsing }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if index := parsedIndexes.get(path, info); index != nil {
+		return index, nil
+	}
+	// The server that wrote it, or the Helm client, checked nothing that protects this process. The reading goes on for
+	// the next one when its reader leaves.
+	data, err := readIndex(context.WithoutCancel(ctx), path)
 	if err != nil {
 		return nil, err
 	}
-	parsedIndexes.put(path, info, index)
+	index := new(repo.IndexFile)
+	if err := json.Unmarshal(data, index); err != nil {
+		return nil, helmreleases.ErrNoIndex
+	}
+	weight := int64(len(data))
+	for _, versions := range index.Entries {
+		weight += int64(len(versions)) * versionBytes
+	}
+	parsedIndexes.put(path, info, index, weight)
 	return index, nil
 }
 
-// The parsed index cache is bounded by the total size of the index files it
-// holds, since a parsed index occupies several times its file size, and by entry
-// count. The least recently used entries are dropped first; an index larger than
-// the byte budget by itself is not retained.
+// The parsed index cache is bounded by about what the indexes in it occupy, and by
+// entry count. The least recently used entries are dropped first; an index larger
+// than the byte budget by itself is not retained.
 const (
-	maxParsedIndexBytes = 32 << 20
-	maxParsedIndexes    = 16
+	maxParsedIndexBytes = 64 << 20
+	// versionBytes is what a version occupies beside its texts.
+	versionBytes     = 768
+	maxParsedIndexes = 64 // Reading one again starts a process.
 )
 
 type parsedIndex struct {
 	modTime time.Time
 	size    int64
+	weight  int64
 	index   *repo.IndexFile
 	used    uint64
 }
@@ -110,6 +126,12 @@ type parsedIndexCache struct {
 
 var parsedIndexes parsedIndexCache
 
+// parsing is held by the one reader that parses. A channel, so that a reader who leaves need not wait.
+var parsing = make(chan struct{}, 1)
+
+// readIndex reads an index file in a process of its own. A test counts how often.
+var readIndex = helmreleases.ReadIndex
+
 func (c *parsedIndexCache) get(path string, info os.FileInfo) *repo.IndexFile {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -122,17 +144,17 @@ func (c *parsedIndexCache) get(path string, info os.FileInfo) *repo.IndexFile {
 	return entry.index
 }
 
-func (c *parsedIndexCache) put(path string, info os.FileInfo, index *repo.IndexFile) {
+func (c *parsedIndexCache) put(path string, info os.FileInfo, index *repo.IndexFile, weight int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = make(map[string]*parsedIndex, maxParsedIndexes)
 	}
 	c.removeLocked(path)
-	if info.Size() > maxParsedIndexBytes {
+	if weight > maxParsedIndexBytes {
 		return
 	}
-	for len(c.entries) > 0 && (len(c.entries) >= maxParsedIndexes || c.bytes+info.Size() > maxParsedIndexBytes) {
+	for len(c.entries) > 0 && (len(c.entries) >= maxParsedIndexes || c.bytes+weight > maxParsedIndexBytes) {
 		var oldest string
 		var oldestUse uint64
 		for key, entry := range c.entries {
@@ -143,13 +165,13 @@ func (c *parsedIndexCache) put(path string, info os.FileInfo, index *repo.IndexF
 		c.removeLocked(oldest)
 	}
 	c.clock++
-	c.entries[path] = &parsedIndex{modTime: info.ModTime(), size: info.Size(), index: index, used: c.clock}
-	c.bytes += info.Size()
+	c.entries[path] = &parsedIndex{modTime: info.ModTime(), size: info.Size(), weight: weight, index: index, used: c.clock}
+	c.bytes += weight
 }
 
 func (c *parsedIndexCache) removeLocked(path string) {
 	if entry, ok := c.entries[path]; ok {
-		c.bytes -= entry.size
+		c.bytes -= entry.weight
 		delete(c.entries, path)
 	}
 }
@@ -164,7 +186,7 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 	if r.Target.Representation != "" && r.Target.Representation != helmRepresentation {
 		return resource.SourcePage{}, fmt.Errorf("unknown Helm representation")
 	}
-	if r.Target.Type != ReleaseType && r.Target.Type != RepositoryType && r.Target.Type != ChartType {
+	if r.Target.Type != RepositoryType && r.Target.Type != ChartType {
 		return resource.SourcePage{}, fmt.Errorf("unknown Helm type")
 	}
 	if r.PageSize > 256 {
@@ -173,12 +195,6 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 	scope, err := queryScope(r.Target)
 	if err != nil {
 		return resource.SourcePage{}, err
-	}
-	if r.Target.Type == ReleaseType {
-		if len(scope) == 0 {
-			return finishPage([]resource.Record{}, 0, 0, false), nil
-		}
-		return h.enumerateReleases(ctx, c, r)
 	}
 	size, offset, err := pageBounds(r)
 	if err != nil {
@@ -250,7 +266,7 @@ func (h *HelmAncillary) Enumerate(ctx context.Context, c *clients.ClientSet, r r
 			if len(selected) > 0 && !selected[entry.Name] {
 				continue
 			}
-			index, err := loadIndex(entry.Name)
+			index, err := loadIndex(ctx, entry.Name)
 			if os.IsNotExist(err) {
 				continue
 			}

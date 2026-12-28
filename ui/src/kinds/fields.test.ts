@@ -1,0 +1,75 @@
+import { describe, expect, it } from 'vitest';
+
+import { bytesText, createdAt, nameTail, namesText, versionText } from './fields';
+
+// What every kind's list says the same way, from the object a cluster served (plan 1.3): when it was made and the end of a generated name.
+// A value the object does not hold is undefined, never zero, empty or "Unknown" (ch13 D7).
+
+describe('createdAt', () => {
+  it('reads metadata.creationTimestamp as epoch milliseconds', () => {
+    expect(createdAt({ metadata: { creationTimestamp: '2026-11-16T20:00:00Z' } })).toBe(Date.UTC(2026, 10, 16, 20, 0, 0));
+  });
+
+  it('is undefined when it is missing or not a time', () => {
+    expect(createdAt({})).toBeUndefined();
+    expect(createdAt({ metadata: { creationTimestamp: 'yesterday' } })).toBeUndefined();
+  });
+});
+
+describe('nameTail: the end of a generated name, kept whole when a cell has to cut the name', () => {
+  it('is the length of the last dash group of up to ten letters and digits', () => {
+    expect(nameTail('cart-api-86bf766589-78whc')).toBe('-78whc'.length);
+    expect(nameTail('cart-cache-0')).toBe('-0'.length);
+    expect(nameTail('nightly-report-mdxcg')).toBe('-mdxcg'.length);
+  });
+
+  it('is 0 when the name has no such tail', () => {
+    expect(nameTail('crashloop')).toBe(0);
+    expect(nameTail('')).toBe(0);
+    expect(nameTail('a-very-long-name-with-a-0123456789abc')).toBe(0);
+  });
+});
+
+describe('bytesText: a size in the mock\'s human units (K61.1)', () => {
+  it('is bytes below a KiB, a whole number of KiB and MiB with thousands grouped, and one decimal of GiB and TiB', () => {
+    expect(bytesText(0)).toBe('0 B');
+    expect(bytesText(12)).toBe('12 B');
+    expect(bytesText(1023)).toBe('1,023 B');
+    expect(bytesText(1024)).toBe('1 KiB');
+    expect(bytesText(1337)).toBe('1 KiB');
+    expect(bytesText(1536)).toBe('2 KiB');
+    expect(bytesText(1024 ** 2)).toBe('1 MiB');
+    expect(bytesText(1000 * 1024 ** 2)).toBe('1,000 MiB');
+    expect(bytesText(1558 * 1024 ** 2)).toBe('1.5 GiB');
+    expect(bytesText(32 * 1024 ** 3)).toBe('32 GiB');
+    expect(bytesText(1.25 * 1024 ** 3)).toBe('1.3 GiB');
+    expect(bytesText(2.5 * 1024 ** 4)).toBe('2.5 TiB');
+  });
+});
+
+describe('namesText: the first names of a list, the number of the rest, and every name in the tip', () => {
+  it('says the names whole when they are as many as the list holds', () => {
+    expect(namesText(['a', 'b', 'c'], 3)).toEqual({ text: 'a, b, c' });
+    expect(namesText(['only'], 3)).toEqual({ text: 'only' });
+  });
+
+  it('says the first names and how many more, and keeps the whole list for the tip', () => {
+    expect(namesText(['a', 'b', 'c', 'd', 'e'], 3)).toEqual({ text: 'a, b, c +2', tip: 'a, b, c, d, e' });
+  });
+});
+
+describe('versionText: a version as the mock says it, three numbers, and the whole version for the tip when it says more', () => {
+  it('keeps the three numbers and the leading v, and puts the build the platform added in the tip', () => {
+    expect(versionText('v1.31.4-eks-aeac579')).toEqual({ text: 'v1.31.4', tip: 'v1.31.4-eks-aeac579' });
+    expect(versionText('v1.30.5+k3s1')).toEqual({ text: 'v1.30.5', tip: 'v1.30.5+k3s1' });
+  });
+
+  it('is the version itself, with no tip, when it is three numbers already', () => {
+    expect(versionText('v1.35.0')).toEqual({ text: 'v1.35.0' });
+    expect(versionText('1.35.0')).toEqual({ text: '1.35.0' });
+  });
+
+  it('is the version as given when it is not one the mock knows how to cut: nothing is invented', () => {
+    expect(versionText('custom-build')).toEqual({ text: 'custom-build' });
+  });
+});

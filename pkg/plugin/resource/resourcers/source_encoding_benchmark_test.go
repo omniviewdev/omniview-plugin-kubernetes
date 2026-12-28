@@ -3,6 +3,7 @@ package resourcers
 import (
 	"testing"
 
+	"github.com/omniviewdev/plugin-sdk/pkg/contract"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"google.golang.org/protobuf/proto"
@@ -16,7 +17,7 @@ const sourceEncodingRecords = 256 // resource.MaxSourceBatchItems: one full snap
 // the compact record and metadata.
 func convertBenchmarkObservation(b *testing.B, u *unstructured.Unstructured) resource.SourceObservation {
 	b.Helper()
-	record, err := watchRecord(testWatchTarget(), testWatchRepresentation(), u)
+	record, err := watchRecord(testGVR, testWatchTarget(), testWatchRepresentation(), u)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -47,7 +48,7 @@ func encodeBenchmarkSnapshot(b *testing.B, observations []resource.SourceObserva
 		}
 		snapshot.Observations = append(snapshot.Observations, encoded)
 	}
-	frame := &resourcepb.SourceFrame{Version: resource.WireVersion, SessionId: "bench-session", Generation: "bench-generation", Sequence: 1,
+	frame := &resourcepb.SourceFrame{Version: contract.ResourceWire, SessionId: "bench-session", Generation: "bench-generation", Sequence: 1,
 		Payload: &resourcepb.SourceFrame_Snapshot{Snapshot: snapshot}}
 	wire, err := proto.Marshal(frame)
 	if err != nil {
@@ -70,7 +71,7 @@ func encodeBenchmarkChange(b *testing.B, observation resource.SourceObservation)
 	if err != nil {
 		b.Fatal(err)
 	}
-	frame := &resourcepb.SourceFrame{Version: resource.WireVersion, SessionId: "bench-session", Generation: "bench-generation", Sequence: 1,
+	frame := &resourcepb.SourceFrame{Version: contract.ResourceWire, SessionId: "bench-session", Generation: "bench-generation", Sequence: 1,
 		Payload: &resourcepb.SourceFrame_Changes{Changes: encoded}}
 	wire, err := proto.Marshal(frame)
 	if err != nil {

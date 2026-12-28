@@ -17,11 +17,10 @@ import (
 )
 
 var (
-	apiCalls, _     = sdkdiag.Default().Counter("omniview.plugin.self.api.calls", "1")
-	apiDuration, _  = sdkdiag.Default().Histogram("omniview.plugin.self.api.duration", "s", []float64{0.01, 0.05, 0.1, 0.5, 1, 5, 30})
-	watchStreams, _ = sdkdiag.Default().Gauge("omniview.plugin.self.watch.streams", "1")
-	connChecks, _   = sdkdiag.Default().Counter("omniview.plugin.self.connection.checks", "1")
-	forwards, _     = sdkdiag.Default().Counter("omniview.plugin.self.portforward.sessions", "1")
+	// apiDuration also carries the call count (its _count), by operation and outcome. It is an exponential histogram in milliseconds.
+	apiDuration, _  = sdkdiag.Default().ExpHistogram("omniview.plugin.self.api.duration", "ms")
+	watchStreams, _ = sdkdiag.Default().Gauge("omniview.plugin.self.watch.streams", "{stream}")
+	forwards, _     = sdkdiag.Default().Counter("omniview.plugin.self.portforward.sessions", "{session}")
 
 	watchMu     sync.Mutex
 	openWatches int64
@@ -38,7 +37,7 @@ func addWatches(n int64) {
 
 func attr(key sdkdiag.Key, value string) sdkdiag.Attr { return sdkdiag.Attr{Key: key, Value: value} }
 
-// Transport counts Kubernetes API calls by operation class and outcome class
+// Transport times Kubernetes API calls by operation class and outcome class
 // and tracks open watch streams. It never inspects URLs beyond the method and
 // the watch flag, and records nothing about what was requested.
 func Transport(base http.RoundTripper) http.RoundTripper {
@@ -78,6 +77,14 @@ func operation(req *http.Request) string {
 	return "other"
 }
 
+// durationOperation folds the operation classes into the three that fit the SDK's 16 series per metric with the five outcomes: any method that is neither a read nor a delete changes state, so "other" counts as a write.
+func durationOperation(op string) string {
+	if op == "other" {
+		return "write"
+	}
+	return op
+}
+
 func outcome(status int, err error) string {
 	switch {
 	case err != nil:
@@ -95,15 +102,19 @@ func outcome(status int, err error) string {
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	op := operation(req)
 	start := time.Now()
-	resp, err := t.base.RoundTrip(req)
+	var resp *http.Response
+	var err error
+	if read, _ := req.Context().Value(readKey{}).(*resourceRead); read != nil && req.Method == http.MethodGet {
+		resp, err = read.roundTrip(t.base, req)
+	} else {
+		resp, err = t.base.RoundTrip(req)
+	}
 	status := 0
 	if resp != nil {
 		status = resp.StatusCode
 	}
-	result := outcome(status, err)
-	apiCalls.Add(1, attr(sdkdiag.KeyOperation, op), attr(sdkdiag.KeyOutcome, result))
 	if op != "watch" { // a watch lasts as long as it is open, which says nothing about latency
-		apiDuration.Observe(time.Since(start).Seconds(), attr(sdkdiag.KeyOperation, op))
+		apiDuration.Observe(float64(time.Since(start).Nanoseconds())/1e6, attr(sdkdiag.KeyOperation, durationOperation(op)), attr(sdkdiag.KeyOutcome, outcome(status, err)))
 	}
 	if op == "watch" && err == nil && resp != nil && resp.Body != nil {
 		addWatches(1)
@@ -124,16 +135,19 @@ func (b *watchBody) Close() error {
 	return b.ReadCloser.Close()
 }
 
-// ConnectionChecked records the state a connection check resolved to. Anything
-// outside the known set is reported as "unknown", never as free text.
-func ConnectionChecked(code types.ConnectionStatusCode) {
-	state := strings.ToLower(string(code))
-	switch state {
-	case "connected", "unauthorized", "forbidden", "not_found", "error", "timeout", "unavailable", "failed":
+// ConnectionChecked records the result of a connection check as a connection event, and moves the plugin's health when the connection stops or starts answering. The state it resolved to stays on the span; the metric keeps the closed outcome set. The ID never leaves this package.
+func ConnectionChecked(id string, code types.ConnectionStatusCode) {
+	connectionHealth(id, types.ConnectionStatusCode(strings.ToUpper(string(code))))
+	switch strings.ToLower(string(code)) {
+	case "connected":
+		connectionEvent("check", "success")
+	case "timeout":
+		connectionEvent("check", "timeout")
+	case "unauthorized", "forbidden", "not_found", "error", "unavailable", "failed":
+		connectionEvent("check", "failure")
 	default:
-		state = "unknown"
+		connectionEvent("check", "other")
 	}
-	connChecks.Add(1, attr(sdkdiag.KeyState, state))
 }
 
 // PortForward records a port-forward session transition: started, failed or ended.

@@ -1,0 +1,212 @@
+import type { DetailKvSection, DetailListSection, DetailSection, DetailTableSection } from '@omniviewdev/runtime/ui/pages/v1';
+import { admitCell } from '@omniviewdev/runtime/ui/testing';
+import { describe, expect, it, vi } from 'vitest';
+
+import { namespaceSections, pluralOf } from './sections';
+import type { KindCount, NamespaceLimits, NamespaceSummary } from './summary';
+import { namespaceReadAt, type LimitsRead, type SummaryRead, type SummaryStanding } from './useNamespaceSummary';
+
+// What the page of a Namespace says of what it holds: the contents by kind, a table for each quota and one for the limit ranges. What the backend could not read, or the person may not, is said in words and never as a zero.
+
+const count = (kind: string, n: number, over: Partial<KindCount> = {}): KindCount => ({ type: `k8s:/${kind.toLowerCase()}s`, kind, state: 'ok', count: n, atLeast: false, ...over });
+const unread = (kind: string, state: 'forbidden' | 'unavailable'): KindCount => ({ type: `k8s:/${kind.toLowerCase()}s`, kind, state, atLeast: false });
+function summary(over: Partial<NamespaceSummary> = {}): NamespaceSummary {
+  return {
+    namespace: 'shop',
+    counts: [count('Pod', 12), count('Deployment', 0), count('Service', 3)],
+    ...over,
+  };
+}
+
+const NO_LIMITS: NamespaceLimits = { namespace: 'shop', quotas: { state: 'ok', items: [] }, limitRanges: { state: 'ok', items: [] } };
+const readLimits = (over: Partial<NamespaceLimits> = {}, asOf?: number): LimitsRead => ({ kind: 'ready', limits: { ...NO_LIMITS, ...over }, asOf });
+
+const retry = vi.fn();
+const sections = (read: SummaryRead): readonly DetailSection[] => namespaceSections({ read, retry });
+const FOLLOWED: SummaryStanding = { following: true, asOf: Date.UTC(2026, 11, 20, 10), exhaustive: true };
+const ready = (over: Partial<NamespaceSummary> = {}, standing: SummaryStanding = FOLLOWED, limits: LimitsRead = readLimits()): readonly DetailSection[] => sections({ kind: 'ready', summary: summary(over), standing, limits });
+const byId = <T extends DetailSection>(list: readonly DetailSection[], id: string): T | undefined => list.find((section): section is T => section.id === id);
+const textOf = (cell: { readonly kind: string; readonly text?: string } | undefined): string | undefined => (cell?.kind === 'text' ? cell.text : undefined);
+const kvRows = (section: DetailKvSection | undefined) => section?.rows.map((row) => [row.label, textOf(row.cell)]);
+
+describe('before there is an answer', () => {
+  it('says that it is reading, and counts nothing', () => {
+    const [section, ...rest] = sections({ kind: 'loading' });
+    expect(rest).toEqual([]);
+    expect(section).toMatchObject({ kind: 'list', id: 'contents', title: 'Contents', rows: [{ id: 'loading', title: { text: 'Reading what this Namespace holds' } }] });
+    expect(section).not.toHaveProperty('count');
+  });
+
+  it('says that the person may not read it, with no Retry that cannot help', () => {
+    expect(sections({ kind: 'denied' })[0]).toMatchObject({ rows: [{ id: 'denied' }] });
+    expect(sections({ kind: 'denied' })[0] as DetailListSection).not.toHaveProperty('action');
+  });
+
+  it('says that the read failed, and offers Retry, which asks again', () => {
+    const [section] = sections({ kind: 'failed' }) as [DetailListSection];
+    expect(section.rows).toMatchObject([{ id: 'failed' }]);
+    section.action?.onSelect();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the contents', () => {
+  it('lists the kinds the Namespace holds with how many, groups the thousands, and leaves out a kind that holds none', () => {
+    const card = byId<DetailKvSection>(ready({ counts: [count('Pod', 12_345), count('Deployment', 0), count('Service', 1)] }), 'contents');
+    expect(card).toMatchObject({ kind: 'kv', columns: 3 });
+    expect(kvRows(card)).toEqual([['Pods', '12,345'], ['Services', '1']]);
+  });
+
+  it('says that a count is at least what was read, and says a kind that was not read in words and never as a zero', () => {
+    const card = byId<DetailKvSection>(ready({ counts: [count('Pod', 5000, { atLeast: true }), unread('Secret', 'forbidden'), unread('Ingress', 'unavailable')] }), 'contents');
+    expect(kvRows(card)).toEqual([['Pods', '5,000+'], ['Secrets', 'Not allowed'], ['Ingresses', "Couldn't read"]]);
+  });
+
+  it('says a count is exact only for an answer that is whole: otherwise it is a floor, as one the backend stopped reading is', () => {
+    const rows = (standing: SummaryStanding) => byId<DetailKvSection>(ready({ counts: [count('Pod', 12), count('Service', 3)] }, standing), 'contents')?.rows.map((row) => textOf(row.cell));
+    expect(rows(FOLLOWED)).toEqual(['12', '3']);
+    expect(rows({ ...FOLLOWED, exhaustive: false })).toEqual(['12+', '3+']);
+  });
+
+  it('says that a Namespace holds nothing when every kind was read to its end and none has an object', () => {
+    expect(byId<DetailListSection>(ready({ counts: [count('Pod', 0), count('Service', 0)] }), 'contents')).toMatchObject({ kind: 'list', rows: [{ id: 'empty', title: { text: 'Nothing in it' } }] });
+  });
+
+  it('keeps a kind whose count is only a floor as a row even at none, and does not say that the Namespace holds nothing for it: pages that held no object and did not end say nothing of there being none', () => {
+    const list = ready({ counts: [count('Pod', 0), count('CronJob', 0, { atLeast: true })] });
+    expect(kvRows(byId<DetailKvSection>(list, 'contents'))).toEqual([['CronJobs', '0+']]);
+    expect(byId<DetailListSection>(ready({ counts: [count('Pod', 0)] }, { ...FOLLOWED, exhaustive: false }), 'contents')).toMatchObject({ kind: 'list', rows: [{ id: 'unconfirmed' }] });
+    expect(byId<DetailListSection>(ready({ counts: [count('Pod', 0)] }, { ...FOLLOWED, exhaustive: false }), 'contents')?.rows[0]?.id).not.toBe('empty');
+  });
+
+  it('pluralizes the kinds the backend counts as the registry does', () => {
+    expect(['Pod', 'Ingress', 'NetworkPolicy', 'ServiceAccount', 'HorizontalPodAutoscaler', 'PersistentVolumeClaim'].map(pluralOf)).toEqual(['Pods', 'Ingresses', 'NetworkPolicies', 'ServiceAccounts', 'HorizontalPodAutoscalers', 'PersistentVolumeClaims']);
+  });
+});
+
+describe('the quotas', () => {
+  const quotas = (items: NamespaceLimits['quotas']['items']) => ready({}, FOLLOWED, readLimits({ quotas: { state: 'ok', items } })).filter((section): section is DetailTableSection<never> => section.kind === 'table' && section.id.startsWith('quota:'));
+  const usage = (table: DetailTableSection<never> | undefined) => table?.rows.map((row) => table.columns.find((column) => column.id === 'usage')?.cell(row));
+  const resource = (table: DetailTableSection<never> | undefined, at: number) => {
+    const row = table?.rows[at];
+    return row === undefined ? undefined : table?.columns.find((column) => column.id === 'resource')?.cell(row);
+  };
+
+  it('is a table for each quota, a row for each resource, with what is used as a meter of its fraction and the figures in words', () => {
+    const [table, ...rest] = quotas([{ name: 'compute', scopes: ['NotTerminating'], resources: [{ name: 'pods', hard: '10', used: '4', ratio: 0.4 }, { name: 'requests.memory', hard: '1Gi', used: '512Mi', ratio: 0.5 }, { name: 'requests.cpu', hard: '2', used: '1900m', ratio: 0.95 }, { name: 'limits.cpu', hard: '1', used: '1', ratio: 1 }] }]);
+    expect(rest).toEqual([]);
+    expect(table).toMatchObject({ id: 'quota:compute', title: 'Quota compute' });
+    expect(table?.columns.map((column) => column.header)).toEqual(['Resource', 'Used']);
+    const thresholds = [{ at: 0.9, tone: 'warning' }, { at: 1, tone: 'error' }];
+    expect(usage(table)).toEqual([
+      { kind: 'ratio', value: 0.4, label: 'pods', text: '4 of 10 \u00b7 40%', thresholds },
+      { kind: 'ratio', value: 0.5, label: 'requests.memory', text: '512 MiB of 1 GiB \u00b7 50%', thresholds },
+      { kind: 'ratio', value: 0.95, label: 'requests.cpu', text: '1900m of 2 \u00b7 95%', thresholds },
+      { kind: 'ratio', value: 1, label: 'limits.cpu', text: '1 of 1 \u00b7 100%', thresholds },
+    ]);
+    expect(resource(table, 0)).toEqual({ kind: 'text', text: 'pods', tip: 'pods \u00b7 applies to NotTerminating' });
+    for (const cell of usage(table) ?? []) {
+      expect(typeof admitCell(cell)).toBe('object');
+    }
+  });
+
+  it('keeps a bar on its track for a quota that is over its limit, and says the real figures in the words beside it', () => {
+    const [table] = quotas([{ name: 'a', scopes: [], resources: [{ name: 'pods', hard: '10', used: '15', ratio: 1.5 }] }]);
+    expect(usage(table)).toEqual([expect.objectContaining({ kind: 'ratio', value: 1, text: '15 of 10 \u00b7 150%' })]);
+  });
+
+  it('says what is used of a quota that allows none in words, with no bar, and draws no table for a quota that limits nothing yet', () => {
+    const [table, ...rest] = quotas([{ name: 'a', scopes: [], resources: [{ name: 'count/jobs', hard: '0', used: '2' }] }, { name: 'empty', scopes: [], resources: [] }]);
+    expect(rest).toEqual([]);
+    expect(usage(table)).toEqual([{ kind: 'text', text: '2 of 0' }]);
+  });
+
+  it('says that the quotas were not read, in words, when the person may not list them or the read failed', () => {
+    for (const [state, title] of [['forbidden', "Can't read the resource quotas"], ['unavailable', "Couldn't read the resource quotas"]] as const) {
+      const section = ready({}, FOLLOWED, readLimits({ quotas: { state, items: [] } })).find((candidate) => candidate.id === 'quotas');
+      expect(section).toMatchObject({ kind: 'list', rows: [{ title: { text: title } }] });
+      expect(section).not.toHaveProperty('count');
+    }
+  });
+});
+
+describe('the limit ranges', () => {
+  const rowsOf = (table: DetailTableSection<never> | undefined) => table?.rows.map((row) => Object.fromEntries(table.columns.map((column) => [column.id, textOf(column.cell(row) as { kind: string; text?: string })])));
+
+  it('is one table with a row for each resource a limit bounds, in the units of the page, and a dash where a limit says nothing', () => {
+    const table = byId<DetailTableSection<never>>(ready({}, FOLLOWED, readLimits({ limitRanges: { state: 'ok', items: [{ name: 'defaults', limits: [
+      { type: 'Container', max: { cpu: '1', memory: '512Mi' }, default: { cpu: '200m' }, maxLimitRequestRatio: { cpu: '4' } },
+      { type: 'PersistentVolumeClaim', min: { storage: '1Gi' } },
+    ] }] } })), 'limitranges');
+    expect(table).toMatchObject({ title: 'Limit ranges' });
+    expect(table?.columns.map((column) => column.id)).toEqual(['range', 'type', 'resource', 'min', 'max', 'default', 'defaultRequest', 'ratio']);
+    expect(rowsOf(table)?.map((row) => [row.type, row.resource, row.min, row.max, row.default, row.ratio])).toEqual([
+      ['Container', 'cpu', undefined, '1', '200m', '4'],
+      ['Container', 'memory', undefined, '512 MiB', undefined, undefined],
+      ['PersistentVolumeClaim', 'storage', '1 GiB', undefined, undefined, undefined],
+    ]);
+    const cell = table?.rows[1] === undefined ? undefined : table.columns.find((column) => column.id === 'min')?.cell(table.rows[1]);
+    expect(cell).toEqual({ kind: 'none', reason: 'No min' });
+  });
+
+  it('has no Ratio column for limits that put no ratio between a limit and a request', () => {
+    const table = byId<DetailTableSection<never>>(ready({}, FOLLOWED, readLimits({ limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] } })), 'limitranges');
+    expect(table?.columns.map((column) => column.id)).toEqual(['range', 'type', 'resource', 'min', 'max', 'default', 'defaultRequest']);
+  });
+
+  it('draws nothing for a Namespace with none, and says that they were not read when they were not', () => {
+    expect(byId(ready(), 'limitranges')).toBeUndefined();
+    expect(byId<DetailListSection>(ready({}, FOLLOWED, readLimits({ limitRanges: { state: 'forbidden', items: [] } })), 'limitranges')).toMatchObject({ kind: 'list', rows: [{ title: { text: "Can't read the limit ranges" } }] });
+  });
+});
+
+describe('the quotas and limit ranges, which are a read of their own', () => {
+  const limitsOf = (limits: LimitsRead) => ready({}, FOLLOWED, limits).filter((section) => section.id !== 'contents' && section.id !== 'attention');
+
+  it('draws the rest of the page while they are on its way, and nothing of them', () => {
+    expect(limitsOf({ kind: 'loading' })).toEqual([]);
+    expect(byId(ready({}, FOLLOWED, { kind: 'loading' }), 'contents')).toBeDefined();
+  });
+
+  it('says that the person may not read them, once, without a Retry that cannot help, and the rest of the page is still drawn', () => {
+    const [section, ...rest] = limitsOf({ kind: 'denied' });
+    expect(rest).toEqual([]);
+    expect(section).toMatchObject({ kind: 'list', id: 'quotas', title: 'Quotas and limit ranges', rows: [{ id: 'denied' }] });
+    expect(section).not.toHaveProperty('action');
+    expect(byId(ready({}, FOLLOWED, { kind: 'denied' }), 'contents')).toBeDefined();
+  });
+
+  it('says that the read failed, with Retry, which asks again, and is never a page of no quotas', () => {
+    const [section, ...rest] = limitsOf({ kind: 'failed' }) as [DetailListSection];
+    expect(rest).toEqual([]);
+    expect(section.rows).toMatchObject([{ id: 'failed' }]);
+    section.action?.onSelect();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('says nothing of what is kept current: an answer that is not followed has no card for it', () => {
+  expect(byId(ready({}, { ...FOLLOWED, following: false }), 'freshness')).toBeUndefined();
+});
+
+it('draws the sections in the order of the design: the contents, the quotas and the limit ranges', () => {
+  const list = ready(
+    {},
+    FOLLOWED,
+    readLimits({
+      quotas: { state: 'ok', items: [{ name: 'q', scopes: [], resources: [{ name: 'pods', hard: '1', used: '0', ratio: 0 }] }] },
+      limitRanges: { state: 'ok', items: [{ name: 'l', limits: [{ type: 'Pod', max: { cpu: '1' } }] }] },
+    }),
+  );
+  expect(list.map((section) => [section.id, section.priority])).toEqual([['contents', 15], ['quota:q', 17], ['limitranges', 18]]);
+});
+
+it('dates the page by the oldest of what nothing keeps current', () => {
+  const summaryRead = (standing: SummaryStanding, limits: LimitsRead = readLimits()): SummaryRead => ({ kind: 'ready', summary: summary(), standing, limits });
+  const bounded = readLimits({ quotas: { state: 'ok', items: [{ name: 'compute' } as never] } }, 3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }))).toBeUndefined();
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }))).toBe(5_000);
+  // Nothing follows the quotas, followed counts or not; without any there is nothing of theirs to date.
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, asOf: 5_000 }, bounded))).toBe(3_000);
+  expect(namespaceReadAt(summaryRead({ ...FOLLOWED, following: false, asOf: 5_000 }, readLimits({}, 1_000)))).toBe(5_000);
+});

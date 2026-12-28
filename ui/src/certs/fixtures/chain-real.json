@@ -1,0 +1,1408 @@
+{
+  "resourceVersion": "41",
+  "sources": [
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": false,
+              "extensions": [
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    }
+                  ]
+                },
+                {
+                  "ca": false,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "keyId": "0773DA4E29667EBD846A130956A07D59EFEF82F6",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "keyId": "BB20CA470BFED7E59CF98F092AA38C3745B1BCD8",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://ye1.i.lencr.org/"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                },
+                {
+                  "critical": false,
+                  "kind": "subjectAltName",
+                  "name": "Subject Alternative Name",
+                  "names": [
+                    {
+                      "type": "dns",
+                      "value": "cp.letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "cp.root-x1.letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "cps.letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "cps.root-x1.letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "helloworld.letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "lencr.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "letsencrypt.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "status.letsencrypt.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "www.lencr.org"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "www.letsencrypt.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "www.letsencrypt.org"
+                    }
+                  ],
+                  "oid": "2.5.29.17"
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://ye1.c.lencr.org/29.crl"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "signedCertificateTimestamps",
+                  "name": "Certificate Transparency SCTs",
+                  "oid": "1.3.6.1.4.1.11129.2.4.2",
+                  "scts": [
+                    {
+                      "hash": "SHA-256",
+                      "logId": "001A5D1A1C2D9375B6485578F82F71A1AE6EEF397D297C8AE3157BCADEE1A01E",
+                      "signature": "ECDSA",
+                      "timestamp": 1796673106633,
+                      "version": 1
+                    },
+                    {
+                      "hash": "SHA-256",
+                      "logId": "4C63DC98E59C1DAB88F61E8A3DDEAE8FAB44A3377B5F9B94C3FBA19CFCC1BE26",
+                      "signature": "ECDSA",
+                      "timestamp": 1796673106658,
+                      "version": 1
+                    }
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "FD9F8D1630FCDEF76206C1FEEC1A646E8313B3E2",
+                "sha256": "26B1106EC3C81ADB97DCD3AE8815E30B1D7A4D0570E100C1BFC4E16319C05374"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Let's Encrypt"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "YE1"
+                  }
+                ],
+                "text": "CN=YE1,O=Let's Encrypt,C=US"
+              },
+              "notAfter": 1804445595000,
+              "notBefore": 1796669596000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 256,
+                "curve": "P-256",
+                "key": "04C244A6DA996B9EEE003E7B31358D6B4A8194F8AAFF3ABC4506CCB10F3F368DA971F519BE164CD4FCB35145A90F421E2FF8661E4F2E332B2387DD6500245B34B0",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "85066C594CCDAB3709080198B1F5797695AA8952EE0BA66B077653AE2A0E9ABD"
+              },
+              "selfSigned": false,
+              "serial": "06E93035053A49EED0159CA09DFED063959C",
+              "signature": "3065023028C9A65FD0E945FCC57018BE37041E290CBEB427ABE9D179EB67649242F6689C22712C58B125E94C33A8F2158E0713D202310098DC5CFF09000FF0434EDA1B486CCB610AF35BA77F3E0234C65D95598AACA8D3416C9567309E222C17E8D95441CA7153",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "letsencrypt.org"
+                  }
+                ],
+                "text": "CN=letsencrypt.org"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIEczCCA/mgAwIBAgISBukwNQU6Se7QFZygnf7QY5WcMAoGCCqGSM49BAMDMDMx\nCzAJBgNVBAYTAlVTMRYwFAYDVQQKEw1MZXQncyBFbmNyeXB0MQwwCgYDVQQDEwNZ\nRTEwHhcNMjYxMjA3MTg1MzE2WhcNMjcwMzA3MTg1MzE1WjAaMRgwFgYDVQQDEw9s\nZXRzZW5jcnlwdC5vcmcwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATCRKbamWue\n7gA+ezE1jWtKgZT4qv86vEUGzLEPPzaNqXH1Gb4WTNT8s1FFqQ9CHi/4Zh5PLjMr\nI4fdZQAkWzSwo4IDBDCCAwAwDgYDVR0PAQH/BAQDAgeAMBMGA1UdJQQMMAoGCCsG\nAQUFBwMBMAwGA1UdEwEB/wQCMAAwHQYDVR0OBBYEFAdz2k4pZn69hGoTCVagfVnv\n74L2MB8GA1UdIwQYMBaAFLsgykcL/tflnPmPCSqjjDdFsbzYMDMGCCsGAQUFBwEB\nBCcwJTAjBggrBgEFBQcwAoYXaHR0cDovL3llMS5pLmxlbmNyLm9yZy8wggEHBgNV\nHREEgf8wgfyCEmNwLmxldHNlbmNyeXB0Lm9yZ4IaY3Aucm9vdC14MS5sZXRzZW5j\ncnlwdC5vcmeCE2Nwcy5sZXRzZW5jcnlwdC5vcmeCG2Nwcy5yb290LXgxLmxldHNl\nbmNyeXB0Lm9yZ4IaaGVsbG93b3JsZC5sZXRzZW5jcnlwdC5vcmeCCWxlbmNyLm9y\nZ4IPbGV0c2VuY3J5cHQuY29tgg9sZXRzZW5jcnlwdC5vcmeCFnN0YXR1cy5sZXRz\nZW5jcnlwdC5vcmeCDXd3dy5sZW5jci5vcmeCE3d3dy5sZXRzZW5jcnlwdC5jb22C\nE3d3dy5sZXRzZW5jcnlwdC5vcmcwEwYDVR0gBAwwCjAIBgZngQwBAgEwLgYDVR0f\nBCcwJTAjoCGgH4YdaHR0cDovL3llMS5jLmxlbmNyLm9yZy8yOS5jcmwwggEEBgor\nBgEEAdZ5AgQCBIH1BIHyAPAAdgAAGl0aHC2TdbZIVXj4L3Ghrm7vOX0pfIrjFXvK\n3uGgHgAAAaJSD/LJAAAEAwBHMEUCIGCp74M8im/vwkVq0ceHgDXAZjGOeaCOTliu\nS1OCmqIYAiEAqqovMysq7wFIbaARdJWhcThUDpli6U3eMZj2h6ZyF9UAdgBMY9yY\n5Zwdq4j2Hoo93q6Pq0SjN3tfm5TD+6Gc/MG+JgAAAaJSD/LiAAAEAwBHMEUCID65\nYuIx/mAbtSMTJDrmd27ofNf94e342X7u9qNTO+QGAiEA0KzFLU6oUi1F43gqN1EL\nCQYrFOcKr35ZiH8npjpoKIwwCgYIKoZIzj0EAwMDaAAwZQIwKMmmX9DpRfzFcBi+\nNwQeKQy+tCer6dF562dkkkL2aJwicSxYsSXpTDOo8hWOBxPSAjEAmNxc/wkAD/BD\nTtobSGzLYQrzW6d/PgI0xl2VWYqsqNNBbJVnMJ4iLBfo2VRBynFT\n-----END CERTIFICATE-----\n",
+            "size": 1143
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature",
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    }
+                  ]
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19",
+                  "pathLen": 0
+                },
+                {
+                  "critical": false,
+                  "keyId": "BB20CA470BFED7E59CF98F092AA38C3745B1BCD8",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "keyId": "A3C8265A8EA14CD03563FC9B23C83AAE56F34F56",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://ye.i.lencr.org/"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://ye.c.lencr.org/"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "D09370A9864982A5047DA46373540256D08A3C81",
+                "sha256": "A2372D06431E9716365EEED47EC020351497D182FCC038E457E58168A03CAC07"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "ISRG"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Root YE"
+                  }
+                ],
+                "text": "CN=Root YE,O=ISRG,C=US"
+              },
+              "notAfter": 1851551999000,
+              "notBefore": 1756857600000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 384,
+                "curve": "P-384",
+                "key": "0407655075FE68A695ADA17D2BABCA549C8CF31968E2572F3FCD9C0736B32966F160F2854F42729FB3012422E6F4B0186263486925903F5F74F47C1A9C8320E2230847EB9DBB7FBFE65210F2CB1066DA33A11C7036CDEE9F71B5E226D80BDFFABC",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "6EBCEFB4210B088654A38B03FEA3D7D1C711B4FB1DDC363A45F9B1A4E53DA01E"
+              },
+              "selfSigned": false,
+              "serial": "5DDD70DD31F801C85C186A7A04B80AFE",
+              "signature": "3065023100E08D411A8454FF8770D16A4AA23D9A4BBCF81F67092DE8AD8438C9A1D67BC4CE5F3778C2D87287781829776F4275367D023013589844096F80841B95A839EEDA467FCB54ABBAB1A1E61C4CA723BCAC20F77CCD0B0AD477668651CA970F59E46A46BC",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Let's Encrypt"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "YE1"
+                  }
+                ],
+                "text": "CN=YE1,O=Let's Encrypt,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 1,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIICizCCAhGgAwIBAgIQXd1w3TH4AchcGGp6BLgK/jAKBggqhkjOPQQDAzAuMQsw\nCQYDVQQGEwJVUzENMAsGA1UEChMESVNSRzEQMA4GA1UEAxMHUm9vdCBZRTAeFw0y\nNTA5MDMwMDAwMDBaFw0yODA5MDIyMzU5NTlaMDMxCzAJBgNVBAYTAlVTMRYwFAYD\nVQQKEw1MZXQncyBFbmNyeXB0MQwwCgYDVQQDEwNZRTEwdjAQBgcqhkjOPQIBBgUr\ngQQAIgNiAAQHZVB1/mimla2hfSurylScjPMZaOJXLz/NnAc2sylm8WDyhU9Ccp+z\nASQi5vSwGGJjSGklkD9fdPR8GpyDIOIjCEfrnbt/v+ZSEPLLEGbaM6EccDbN7p9x\nteIm2Avf+ryjge4wgeswDgYDVR0PAQH/BAQDAgGGMBMGA1UdJQQMMAoGCCsGAQUF\nBwMBMBIGA1UdEwEB/wQIMAYBAf8CAQAwHQYDVR0OBBYEFLsgykcL/tflnPmPCSqj\njDdFsbzYMB8GA1UdIwQYMBaAFKPIJlqOoUzQNWP8myPIOq5W809WMDIGCCsGAQUF\nBwEBBCYwJDAiBggrBgEFBQcwAoYWaHR0cDovL3llLmkubGVuY3Iub3JnLzATBgNV\nHSAEDDAKMAgGBmeBDAECATAnBgNVHR8EIDAeMBygGqAYhhZodHRwOi8veWUuYy5s\nZW5jci5vcmcvMAoGCCqGSM49BAMDA2gAMGUCMQDgjUEahFT/h3DRakqiPZpLvPgf\nZwkt6K2EOMmh1nvEzl83eMLYcod4GCl3b0J1Nn0CMBNYmEQJb4CEG5WoOe7aRn/L\nVKu6saHmHEynI7ysIPd8zQsK1HdmhlHKlw9Z5GpGvA==\n-----END CERTIFICATE-----\n",
+            "size": 655
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    }
+                  ]
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "keyId": "A3C8265A8EA14CD03563FC9B23C83AAE56F34F56",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "keyId": "7C4296AEDE4B483BFA92F89E8CCF6D8BA9723795",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://x2.i.lencr.org/"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://x2.c.lencr.org/"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "F37620FC4B1CDDD2A3D74B1D5E8DB42E244CA006",
+                "sha256": "0FC0901CCA2BAE9E9FDBB02D50D02F1094F7B36672086991B9E897626DC485F0"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Internet Security Research Group"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "ISRG Root X2"
+                  }
+                ],
+                "text": "CN=ISRG Root X2,O=Internet Security Research Group,C=US"
+              },
+              "notAfter": 1977782399000,
+              "notBefore": 1778630400000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 384,
+                "curve": "P-384",
+                "key": "043C12FFABE1ADC56A71B068FB081D2377F09FDC7B0CD249398FE54CEB62D2F930B9137CED18448531F5EC4ED7C858D6B0F62120FB7FC333AAC537766FEE1924DCBD203D38632C05F54E736AC0D5C8648D12B54DB73F2E4868798B35BCEE3EFB19",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "B0292AE545978E0FBB98ABBD94C861605E5B18BB32ED523F50D5B7B5C71D47BC"
+              },
+              "selfSigned": false,
+              "serial": "872165FC34B6E5FBA8ADD5B3705FB53A",
+              "signature": "3066023100C535F560AD9B154D0FC50705946899AE3D67B8CFB3AE0399AD1E4EED4E0A155B07FD89EC65779EF60A031E78BA4D46F5023100ED2688B549BBC3CB3625D75E4884FE0B0ADC24D14C5FDA7A8E1B317E36670E3472C454E800B6EA1496D7F21669AB3A76",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "ISRG"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Root YE"
+                  }
+                ],
+                "text": "CN=Root YE,O=ISRG,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 2,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIICpjCCAiugAwIBAgIRAIchZfw0tuX7qK3Vs3BftTowCgYIKoZIzj0EAwMwTzEL\nMAkGA1UEBhMCVVMxKTAnBgNVBAoTIEludGVybmV0IFNlY3VyaXR5IFJlc2VhcmNo\nIEdyb3VwMRUwEwYDVQQDEwxJU1JHIFJvb3QgWDIwHhcNMjYwNTEzMDAwMDAwWhcN\nMzIwOTAyMjM1OTU5WjAuMQswCQYDVQQGEwJVUzENMAsGA1UEChMESVNSRzEQMA4G\nA1UEAxMHUm9vdCBZRTB2MBAGByqGSM49AgEGBSuBBAAiA2IABDwS/6vhrcVqcbBo\n+wgdI3fwn9x7DNJJOY/lTOti0vkwuRN87RhEhTH17E7XyFjWsPYhIPt/wzOqxTd2\nb+4ZJNy9ID04YywF9U5zasDVyGSNErVNtz8uSGh5izW87j77GaOB6zCB6DAOBgNV\nHQ8BAf8EBAMCAQYwEwYDVR0lBAwwCgYIKwYBBQUHAwEwDwYDVR0TAQH/BAUwAwEB\n/zAdBgNVHQ4EFgQUo8gmWo6hTNA1Y/ybI8g6rlbzT1YwHwYDVR0jBBgwFoAUfEKW\nrt5LSDv6kviejM9ti6lyN5UwMgYIKwYBBQUHAQEEJjAkMCIGCCsGAQUFBzAChhZo\ndHRwOi8veDIuaS5sZW5jci5vcmcvMBMGA1UdIAQMMAowCAYGZ4EMAQIBMCcGA1Ud\nHwQgMB4wHKAaoBiGFmh0dHA6Ly94Mi5jLmxlbmNyLm9yZy8wCgYIKoZIzj0EAwMD\naQAwZgIxAMU19WCtmxVND8UHBZRoma49Z7jPs64Dma0eTu1OChVbB/2J7GV3nvYK\nAx54uk1G9QIxAO0miLVJu8PLNiXXXkiE/gsK3CTRTF/aeo4bMX42Zw40csRU6AC2\n6hSW1/IWaas6dg==\n-----END CERTIFICATE-----\n",
+            "size": 682
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    },
+                    {
+                      "name": "TLS Web Client Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.2"
+                    }
+                  ]
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "keyId": "7C4296AEDE4B483BFA92F89E8CCF6D8BA9723795",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": false,
+                  "keyId": "79B459E67BB6E5E40173800888C81A58F6E99B6E",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://x1.i.lencr.org/"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://x1.c.lencr.org/"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "3C34E356C7FC17F5ACF04824BC587C6C623951A2",
+                "sha256": "EE5F7ABD6981BB0255632CD8F49283451B4B18844D12040B44EE00F07B8FE2C6"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Internet Security Research Group"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "ISRG Root X1"
+                  }
+                ],
+                "text": "CN=ISRG Root X1,O=Internet Security Research Group,C=US"
+              },
+              "notAfter": 1977782399000,
+              "notBefore": 1778630400000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 384,
+                "curve": "P-384",
+                "key": "04CD9BD59F80830AEC094AF3164A3E5CCF77ACDE67050D1D07B6DC16FB5A8B14DBE27160C4BA459511898EEA06DFF72A161CA4B9C5C532E003E01E8218388BD745D80A6A6EE60077FB02517D22D80A6E9A5B77DFF0FA41EC39DC75CA68070C1FEA",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "762195C225586EE6C0237456E2107DC54F1EFC21F61A792EBD515913CCE68332"
+              },
+              "selfSigned": false,
+              "serial": "6C8F1DC727C7117F7BAF853AC980F9CD",
+              "signature": "3DBF7BD7EB98CC4DA42574DEA5077A083E315DB0CFDEB8E18A1776AB47F11C9661C04EEF17E38C6117754D5EFE8D0E904162CA7502392224FEF2CBA3BB6DCFA08F01E36559F0B45CD92819E5A02BA8E35EFA3305A1AE187E67D147E8B2131E593B9446A34DE46D34B125C34C1AE9A76FA682F7594236FC2B5D5360C036E5003E60735F6C810BD019E2021292DA0B272634B3ADD64B23E119ED2132A9D476AE48DDD4ABAD2C353E9F74C5CB18E7899546BABE1896130FDE663F755F7922BB809248CE6627ABEA11817448195D7BDA0B3F6EF6254469DB0813BE690062FCA07579BF17404438A8B51A6E97520DFD4670CC06EB7D415CC351E401C603FE69597E743689E085D8C4BB8F7561BFB24F0CAA78E5F9B2926CD8352AEE9915B4BA914528304EA05EE1B0E6FBA0BC874BE51FB7A8CE51F3ABA208FC614C77F2129BD8ADB4AF8D8E82C49D0DDC5D79859C312DD26FA9B025E499118C49DA06979C348F68A861ACD918C258F2550CABE0DABE304272B573539C7A9A01CACDC19955A5C24BD4A06732B3233FB79A9EF5302F71588F7705D7B8ED6E82EDEE02E88B8FB6AD6645BE7FB0E788E677F148BA1859704694FF0BD4E8150D32D715AAE5461E9EE2B50783B61E63F972F78F8589D92001C33525E8E798760A48B7F21365AFA94D3D2643FAF95F203830402269B9FB5C98EF08446517675C9F6C2A270F82ADE4E4910D91",
+              "signatureAlgorithm": {
+                "name": "SHA-256 with RSA",
+                "oid": "1.2.840.113549.1.1.11"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Internet Security Research Group"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "ISRG Root X2"
+                  }
+                ],
+                "text": "CN=ISRG Root X2,O=Internet Security Research Group,C=US"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 3,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIEcDCCAligAwIBAgIQbI8dxyfHEX97r4U6yYD5zTANBgkqhkiG9w0BAQsFADBP\nMQswCQYDVQQGEwJVUzEpMCcGA1UEChMgSW50ZXJuZXQgU2VjdXJpdHkgUmVzZWFy\nY2ggR3JvdXAxFTATBgNVBAMTDElTUkcgUm9vdCBYMTAeFw0yNjA1MTMwMDAwMDBa\nFw0zMjA5MDIyMzU5NTlaME8xCzAJBgNVBAYTAlVTMSkwJwYDVQQKEyBJbnRlcm5l\ndCBTZWN1cml0eSBSZXNlYXJjaCBHcm91cDEVMBMGA1UEAxMMSVNSRyBSb290IFgy\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEzZvVn4CDCuwJSvMWSj5cz3es3mcFDR0H\nttwW+1qLFNvicWDEukWVEYmO6gbf9yoWHKS5xcUy4APgHoIYOIvXRdgKam7mAHf7\nAlF9ItgKbppbd9/w+kHsOdx1ymgHDB/qo4H1MIHyMA4GA1UdDwEB/wQEAwIBBjAd\nBgNVHSUEFjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDwYDVR0TAQH/BAUwAwEB/zAd\nBgNVHQ4EFgQUfEKWrt5LSDv6kviejM9ti6lyN5UwHwYDVR0jBBgwFoAUebRZ5nu2\n5eQBc4AIiMgaWPbpm24wMgYIKwYBBQUHAQEEJjAkMCIGCCsGAQUFBzAChhZodHRw\nOi8veDEuaS5sZW5jci5vcmcvMBMGA1UdIAQMMAowCAYGZ4EMAQIBMCcGA1UdHwQg\nMB4wHKAaoBiGFmh0dHA6Ly94MS5jLmxlbmNyLm9yZy8wDQYJKoZIhvcNAQELBQAD\nggIBAD2/e9frmMxNpCV03qUHegg+MV2wz9644YoXdqtH8RyWYcBO7xfjjGEXdU1e\n/o0OkEFiynUCOSIk/vLLo7ttz6CPAeNlWfC0XNkoGeWgK6jjXvozBaGuGH5n0Ufo\nshMeWTuURqNN5G00sSXDTBrpp2+mgvdZQjb8K11TYMA25QA+YHNfbIEL0BniAhKS\n2gsnJjSzrdZLI+EZ7SEyqdR2rkjd1KutLDU+n3TFyxjniZVGur4YlhMP3mY/dV95\nIruAkkjOZier6hGBdEgZXXvaCz9u9iVEadsIE75pAGL8oHV5vxdARDiotRpul1IN\n/UZwzAbrfUFcw1HkAcYD/mlZfnQ2ieCF2MS7j3Vhv7JPDKp45fmykmzYNSrumRW0\nupFFKDBOoF7hsOb7oLyHS+Uft6jOUfOrogj8YUx38hKb2K20r42OgsSdDdxdeYWc\nMS3Sb6mwJeSZEYxJ2gaXnDSPaKhhrNkYwljyVQyr4Nq+MEJytXNTnHqaAcrNwZlV\npcJL1KBnMrMjP7eanvUwL3FYj3cF17jtboLt7gLoi4+2rWZFvn+w54jmd/FIuhhZ\ncEaU/wvU6BUNMtcVquVGHp7itQeDth5j+XL3j4WJ2SABwzUl6OeYdgpIt/ITZa+p\nTT0mQ/r5XyA4MEAiabn7XJjvCERlF2dcn2wqJw+CreTkkQ2R\n-----END CERTIFICATE-----\n",
+            "size": 1140
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "issuer": 1,
+              "status": "signed"
+            },
+            {
+              "block": 1,
+              "issuer": 2,
+              "status": "signed"
+            },
+            {
+              "block": 2,
+              "issuer": 3,
+              "status": "signed"
+            },
+            {
+              "block": 3,
+              "status": "issuerAbsent"
+            }
+          ],
+          "order": "leaf-first",
+          "path": [
+            0,
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "key": "ca.crt",
+      "size": 5125
+    },
+    {
+      "bundle": {
+        "blocks": [
+          {
+            "certificate": {
+              "ca": false,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "1799A804C16FE42D70A80A103D03D3E91AB82663",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "critical": false,
+                  "keyId": "8CB02A1EAEEE865D000135B1E58B6923A53E3C71",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature"
+                  ]
+                },
+                {
+                  "ca": false,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "oid": "1.3.6.1.4.1.6449.1.2.2.7",
+                      "qualifiers": [
+                        {
+                          "kind": "cps",
+                          "value": "https://sectigo.com/CPS"
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    }
+                  ]
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://crt.sectigo.com/SectigoPublicServerAuthenticationCADVE36.crt"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    },
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://ocsp.sectigo.com"
+                      },
+                      "method": {
+                        "name": "OCSP",
+                        "oid": "1.3.6.1.5.5.7.48.1"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                },
+                {
+                  "critical": false,
+                  "kind": "subjectAltName",
+                  "name": "Subject Alternative Name",
+                  "names": [
+                    {
+                      "type": "dns",
+                      "value": "github.com"
+                    },
+                    {
+                      "type": "dns",
+                      "value": "www.github.com"
+                    }
+                  ],
+                  "oid": "2.5.29.17"
+                },
+                {
+                  "critical": false,
+                  "kind": "signedCertificateTimestamps",
+                  "name": "Certificate Transparency SCTs",
+                  "oid": "1.3.6.1.4.1.11129.2.4.2",
+                  "scts": [
+                    {
+                      "hash": "SHA-256",
+                      "logId": "46A23967C60DB64687C66F3DF999947693A6A611208457D555E7E3D0A1D9B646",
+                      "signature": "ECDSA",
+                      "timestamp": 1793319667488,
+                      "version": 1
+                    },
+                    {
+                      "hash": "SHA-256",
+                      "logId": "A2810018734E176E1D47E09540F381BA546697CD63A84350716EB8094EDAF10D",
+                      "signature": "ECDSA",
+                      "timestamp": 1793319667750,
+                      "version": 1
+                    }
+                  ]
+                }
+              ],
+              "fingerprints": {
+                "sha1": "E652C8BD1CAFD04A44239FA8DAB0C59DEACB79EE",
+                "sha256": "7DC4D85CF1E310971225BC9A9257679043A243D70A3CC2A91CC5D389892C2776"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "GB"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Sectigo Limited"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Sectigo Public Server Authentication CA DV E36"
+                  }
+                ],
+                "text": "CN=Sectigo Public Server Authentication CA DV E36,O=Sectigo Limited,C=GB"
+              },
+              "notAfter": 1801094399000,
+              "notBefore": 1793318400000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 256,
+                "curve": "P-256",
+                "key": "0437CA7789C7FAFEBCEC01FF2DB501B88E685D5B036DB2F04642C10836C399859CAE9C5DF3EF4ED2E3C7A48823010D20053A06CBAEAFE1DEF4C7F8E00E8A2C2B77",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "F205969166BC01F033D2486D45846876CB3B89E40FA6EF1277B0E9A4AF78795A"
+              },
+              "selfSigned": false,
+              "serial": "3E1D6026B4B0AEA279DCA2EFBBCED82B",
+              "signature": "304402202221550B45B55E5E8D7AEB02B7569D797AE77F9E56CD4DAFA3E05527283E8660022005C2B75A6795D3937CECA448A1A215FE1F7B172901382BA5281B024FDA9E9A18",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-256",
+                "oid": "1.2.840.10045.4.3.2"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "github.com"
+                  }
+                ],
+                "text": "CN=github.com"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 0,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIID9DCCA5ugAwIBAgIQPh1gJrSwrqJ53KLvu87YKzAKBggqhkjOPQQDAjBgMQsw\nCQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTcwNQYDVQQDEy5T\nZWN0aWdvIFB1YmxpYyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gQ0EgRFYgRTM2MB4X\nDTI2MTAzMDAwMDAwMFoXDTI3MDEyNzIzNTk1OVowFTETMBEGA1UEAxMKZ2l0aHVi\nLmNvbTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABDfKd4nH+v687AH/LbUBuI5o\nXVsDbbLwRkLBCDbDmYWcrpxd8+9O0uPHpIgjAQ0gBToGy66v4d70x/jgDoosK3ej\nggKAMIICfDAfBgNVHSMEGDAWgBQXmagEwW/kLXCoChA9A9PpGrgmYzAdBgNVHQ4E\nFgQUjLAqHq7uhl0AATWx5YtpI6U+PHEwDgYDVR0PAQH/BAQDAgeAMAwGA1UdEwEB\n/wQCMAAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwSQYDVR0gBEIwQDA0BgsrBgEEAbIx\nAQICBzAlMCMGCCsGAQUFBwIBFhdodHRwczovL3NlY3RpZ28uY29tL0NQUzAIBgZn\ngQwBAgEwgYQGCCsGAQUFBwEBBHgwdjBPBggrBgEFBQcwAoZDaHR0cDovL2NydC5z\nZWN0aWdvLmNvbS9TZWN0aWdvUHVibGljU2VydmVyQXV0aGVudGljYXRpb25DQURW\nRTM2LmNydDAjBggrBgEFBQcwAYYXaHR0cDovL29jc3Auc2VjdGlnby5jb20wJQYD\nVR0RBB4wHIIKZ2l0aHViLmNvbYIOd3d3LmdpdGh1Yi5jb20wggEMBgorBgEEAdZ5\nAgQCBIH9BIH6APgAdQBGojlnxg22RofGbz35mZR2k6amESCEV9VV5+PQodm2RgAA\nAaGKLocgAAAEAwBGMEQCICIQbbpOkqdkpMHlEO4IaqjUE51GdnAX8lTdfJqayeUy\nAiBW+rfEnQghzD2sljP8DmiE364OeNXjRLnoS4/+EDmBMQB/AKKBABhzThduHUfg\nlUDzgbpUZpfNY6hDUHFuuAlO2vENAAABoYouiCYACAAABQAyHujyBAMASDBGAiEA\nqR77xK7WOstHFrsyltQlPHqO5UAlaD5EUGgfV+SyHngCIQCTdXIrVaNFlwq2jVoU\n6eq3LTDtgBbBB8AS6pKHuIF94DAKBggqhkjOPQQDAgNHADBEAiAiIVULRbVeXo16\n6wK3Vp15eud/nlbNTa+j4FUnKD6GYAIgBcK3WmeV05N87KRIoaIV/h97FykBOCul\nKBsCT9qemhg=\n-----END CERTIFICATE-----\n",
+            "size": 1016
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "D122DA4C59F14B5F2638AA9DD6EEEB0DC3FBA961",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "critical": false,
+                  "keyId": "1799A804C16FE42D70A80A103D03D3E91AB82663",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature",
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19",
+                  "pathLen": 0
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    },
+                    {
+                      "name": "TLS Web Client Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.2"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Any Policy",
+                      "oid": "2.5.29.32.0"
+                    },
+                    {
+                      "name": "Domain Validated (CA/Browser Forum)",
+                      "oid": "2.23.140.1.2.1"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://crl.sectigo.com/SectigoPublicServerAuthenticationRootE46.crl"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://crt.sectigo.com/SectigoPublicServerAuthenticationRootE46.p7c"
+                      },
+                      "method": {
+                        "name": "CA Issuers",
+                        "oid": "1.3.6.1.5.5.7.48.2"
+                      }
+                    },
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://ocsp.sectigo.com"
+                      },
+                      "method": {
+                        "name": "OCSP",
+                        "oid": "1.3.6.1.5.5.7.48.1"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                }
+              ],
+              "fingerprints": {
+                "sha1": "566348E656E1FA6C4E2EE6725916E8F4E3738A07",
+                "sha256": "873F0BA80E3AC222656DFD04158CC15C2927D42D5D05F01DEE4A47EB43A916DF"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "GB"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Sectigo Limited"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Sectigo Public Server Authentication Root E46"
+                  }
+                ],
+                "text": "CN=Sectigo Public Server Authentication Root E46,O=Sectigo Limited,C=GB"
+              },
+              "notAfter": 2089756799000,
+              "notBefore": 1616371200000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 256,
+                "curve": "P-256",
+                "key": "0468A1A76C05270589631C39A7FF2521C5EDD32F1298BB2CDCF555E849A08457917BDC585F6BF4A2FD132C9B04C55B747DB3B27A269619166BB8768DEF93F56097",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "6526A0BC3CE396D2E47B05C406E0F1233A56FDDA55C3526EBEF99DD21864CDD6"
+              },
+              "selfSigned": false,
+              "serial": "36E059ED888DD57AEDD570B6727F9BDA",
+              "signature": "306402305B0A9C140387AE25FAFF9A5185A30C224A40CC475141A67300180C88C9F696D1608B4C088C79C6ED2851BEAC21F4D7A902303DD75CB0313829D78BBB58497691E074BBEC1C02B7BF28322C6BA3314F7104908369C9114FDDD51C4134829A6036A755",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "GB"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Sectigo Limited"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Sectigo Public Server Authentication CA DV E36"
+                  }
+                ],
+                "text": "CN=Sectigo Public Server Authentication CA DV E36,O=Sectigo Limited,C=GB"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 1,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIDXzCCAuagAwIBAgIQNuBZ7YiN1Xrt1XC2cn+b2jAKBggqhkjOPQQDAzBfMQsw\nCQYDVQQGEwJHQjEYMBYGA1UEChMPU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1T\nZWN0aWdvIFB1YmxpYyBTZXJ2ZXIgQXV0aGVudGljYXRpb24gUm9vdCBFNDYwHhcN\nMjEwMzIyMDAwMDAwWhcNMzYwMzIxMjM1OTU5WjBgMQswCQYDVQQGEwJHQjEYMBYG\nA1UEChMPU2VjdGlnbyBMaW1pdGVkMTcwNQYDVQQDEy5TZWN0aWdvIFB1YmxpYyBT\nZXJ2ZXIgQXV0aGVudGljYXRpb24gQ0EgRFYgRTM2MFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAEaKGnbAUnBYljHDmn/yUhxe3TLxKYuyzc9VXoSaCEV5F73Fhfa/Si\n/RMsmwTFW3R9s7J6JpYZFmu4do3vk/Vgl6OCAYEwggF9MB8GA1UdIwQYMBaAFNEi\n2kxZ8UtfJjiqndbu6w3D+6lhMB0GA1UdDgQWBBQXmagEwW/kLXCoChA9A9PpGrgm\nYzAOBgNVHQ8BAf8EBAMCAYYwEgYDVR0TAQH/BAgwBgEB/wIBADAdBgNVHSUEFjAU\nBggrBgEFBQcDAQYIKwYBBQUHAwIwGwYDVR0gBBQwEjAGBgRVHSAAMAgGBmeBDAEC\nATBUBgNVHR8ETTBLMEmgR6BFhkNodHRwOi8vY3JsLnNlY3RpZ28uY29tL1NlY3Rp\nZ29QdWJsaWNTZXJ2ZXJBdXRoZW50aWNhdGlvblJvb3RFNDYuY3JsMIGEBggrBgEF\nBQcBAQR4MHYwTwYIKwYBBQUHMAKGQ2h0dHA6Ly9jcnQuc2VjdGlnby5jb20vU2Vj\ndGlnb1B1YmxpY1NlcnZlckF1dGhlbnRpY2F0aW9uUm9vdEU0Ni5wN2MwIwYIKwYB\nBQUHMAGGF2h0dHA6Ly9vY3NwLnNlY3RpZ28uY29tMAoGCCqGSM49BAMDA2cAMGQC\nMFsKnBQDh64l+v+aUYWjDCJKQMxHUUGmcwAYDIjJ9pbRYItMCIx5xu0oUb6sIfTX\nqQIwPddcsDE4KdeLu1hJdpHgdLvsHAK3vygyLGujMU9xBJCDackRT93VHEE0gppg\nNqdV\n-----END CERTIFICATE-----\n",
+            "size": 867
+          },
+          {
+            "certificate": {
+              "ca": true,
+              "extensions": [
+                {
+                  "critical": false,
+                  "keyId": "3AE10986D4CF19C29676744976DCE035C663639A",
+                  "kind": "authorityKeyId",
+                  "name": "Authority Key Identifier",
+                  "oid": "2.5.29.35"
+                },
+                {
+                  "critical": false,
+                  "keyId": "D122DA4C59F14B5F2638AA9DD6EEEB0DC3FBA961",
+                  "kind": "subjectKeyId",
+                  "name": "Subject Key Identifier",
+                  "oid": "2.5.29.14"
+                },
+                {
+                  "critical": true,
+                  "kind": "keyUsage",
+                  "name": "Key Usage",
+                  "oid": "2.5.29.15",
+                  "usages": [
+                    "Digital Signature",
+                    "Certificate Signing",
+                    "CRL Signing"
+                  ]
+                },
+                {
+                  "ca": true,
+                  "critical": true,
+                  "kind": "basicConstraints",
+                  "name": "Basic Constraints",
+                  "oid": "2.5.29.19"
+                },
+                {
+                  "critical": false,
+                  "kind": "extendedKeyUsage",
+                  "name": "Extended Key Usage",
+                  "oid": "2.5.29.37",
+                  "purposes": [
+                    {
+                      "name": "TLS Web Server Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.1"
+                    },
+                    {
+                      "name": "TLS Web Client Authentication",
+                      "oid": "1.3.6.1.5.5.7.3.2"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "certificatePolicies",
+                  "name": "Certificate Policies",
+                  "oid": "2.5.29.32",
+                  "policies": [
+                    {
+                      "name": "Any Policy",
+                      "oid": "2.5.29.32.0"
+                    }
+                  ]
+                },
+                {
+                  "critical": false,
+                  "kind": "crlDistributionPoints",
+                  "name": "CRL Distribution Points",
+                  "oid": "2.5.29.31",
+                  "points": [
+                    {
+                      "names": [
+                        {
+                          "type": "uri",
+                          "value": "http://crl.usertrust.com/USERTrustECCCertificationAuthority.crl"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "access": [
+                    {
+                      "location": {
+                        "type": "uri",
+                        "value": "http://ocsp.usertrust.com"
+                      },
+                      "method": {
+                        "name": "OCSP",
+                        "oid": "1.3.6.1.5.5.7.48.1"
+                      }
+                    }
+                  ],
+                  "critical": false,
+                  "kind": "authorityInfoAccess",
+                  "name": "Authority Information Access",
+                  "oid": "1.3.6.1.5.5.7.1.1"
+                }
+              ],
+              "fingerprints": {
+                "sha1": "3F969989F5310E9C050DFFD7ABC15530E3C13AA0",
+                "sha256": "EA6B89ED6907A209FF9188676FB164E7ACED894B8996DFBE5CE5BBCC22DE4DDD"
+              },
+              "issuer": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "US"
+                  },
+                  {
+                    "label": "State or Province",
+                    "oid": "2.5.4.8",
+                    "type": "ST",
+                    "value": "New Jersey"
+                  },
+                  {
+                    "label": "Locality",
+                    "oid": "2.5.4.7",
+                    "type": "L",
+                    "value": "Jersey City"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "The USERTRUST Network"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "USERTrust ECC Certification Authority"
+                  }
+                ],
+                "text": "CN=USERTrust ECC Certification Authority,O=The USERTRUST Network,L=Jersey City,ST=New Jersey,C=US"
+              },
+              "notAfter": 2147471999000,
+              "notBefore": 1616371200000,
+              "publicKey": {
+                "algorithm": "ECDSA",
+                "bits": 384,
+                "curve": "P-384",
+                "key": "0476FA99A96E20EDF9D777E3073BA8DB3D5F38E8AB55A6564FD648EAEC7F2DAAC3B2C579EC99617F1079C7025AF90437F534352B77CE7F208F52A30089ECD5A7A26D5BE34B9293A080F50194DCF068071ECDEEFE2552B520431C1BFEEB19CE43A3",
+                "oid": "1.2.840.10045.2.1",
+                "sha256": "B0B56335468561F5BB9FA12D801784A633A572705D34F32B643445DFA8B005D1"
+              },
+              "selfSigned": false,
+              "serial": "1A9EAFEC6DE8E19B5C193141B68D90DD",
+              "signature": "30660231008C0B2062B7DF6F5F66DAEB11240DEF983BBBC2D2DC236E4BFD3CAA6A186B99EB5259AF28C5B29F8316911C942572E27A023100B0BD90D70FF9B62A8D470390649B3ED840E14088D0C3E3D2166B6C1D4FB4770ED3836925C7FC1897BFC7F007DB2EE2D5",
+              "signatureAlgorithm": {
+                "name": "ECDSA with SHA-384",
+                "oid": "1.2.840.10045.4.3.3"
+              },
+              "subject": {
+                "attributes": [
+                  {
+                    "label": "Country",
+                    "oid": "2.5.4.6",
+                    "type": "C",
+                    "value": "GB"
+                  },
+                  {
+                    "label": "Organization",
+                    "oid": "2.5.4.10",
+                    "type": "O",
+                    "value": "Sectigo Limited"
+                  },
+                  {
+                    "label": "Common Name",
+                    "oid": "2.5.4.3",
+                    "type": "CN",
+                    "value": "Sectigo Public Server Authentication Root E46"
+                  }
+                ],
+                "text": "CN=Sectigo Public Server Authentication Root E46,O=Sectigo Limited,C=GB"
+              },
+              "version": 3
+            },
+            "encoding": "pem",
+            "index": 2,
+            "kind": "certificate",
+            "label": "CERTIFICATE",
+            "pem": "-----BEGIN CERTIFICATE-----\nMIIDRjCCAsugAwIBAgIQGp6v7G3o4ZtcGTFBto2Q3TAKBggqhkjOPQQDAzCBiDEL\nMAkGA1UEBhMCVVMxEzARBgNVBAgTCk5ldyBKZXJzZXkxFDASBgNVBAcTC0plcnNl\neSBDaXR5MR4wHAYDVQQKExVUaGUgVVNFUlRSVVNUIE5ldHdvcmsxLjAsBgNVBAMT\nJVVTRVJUcnVzdCBFQ0MgQ2VydGlmaWNhdGlvbiBBdXRob3JpdHkwHhcNMjEwMzIy\nMDAwMDAwWhcNMzgwMTE4MjM1OTU5WjBfMQswCQYDVQQGEwJHQjEYMBYGA1UEChMP\nU2VjdGlnbyBMaW1pdGVkMTYwNAYDVQQDEy1TZWN0aWdvIFB1YmxpYyBTZXJ2ZXIg\nQXV0aGVudGljYXRpb24gUm9vdCBFNDYwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAAR2\n+pmpbiDt+dd34wc7qNs9Xzjoq1WmVk/WSOrsfy2qw7LFeeyZYX8QeccCWvkEN/U0\nNSt3zn8gj1KjAIns1aeibVvjS5KToID1AZTc8GgHHs3u/iVStSBDHBv+6xnOQ6Oj\nggEgMIIBHDAfBgNVHSMEGDAWgBQ64QmG1M8ZwpZ2dEl23OA1xmNjmjAdBgNVHQ4E\nFgQU0SLaTFnxS18mOKqd1u7rDcP7qWEwDgYDVR0PAQH/BAQDAgGGMA8GA1UdEwEB\n/wQFMAMBAf8wHQYDVR0lBBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMBEGA1UdIAQK\nMAgwBgYEVR0gADBQBgNVHR8ESTBHMEWgQ6BBhj9odHRwOi8vY3JsLnVzZXJ0cnVz\ndC5jb20vVVNFUlRydXN0RUNDQ2VydGlmaWNhdGlvbkF1dGhvcml0eS5jcmwwNQYI\nKwYBBQUHAQEEKTAnMCUGCCsGAQUFBzABhhlodHRwOi8vb2NzcC51c2VydHJ1c3Qu\nY29tMAoGCCqGSM49BAMDA2kAMGYCMQCMCyBit99vX2ba6xEkDe+YO7vC0twjbkv9\nPKpqGGuZ61JZryjFsp+DFpEclCVy4noCMQCwvZDXD/m2Ko1HA5Bkmz7YQOFAiNDD\n49IWa2wdT7R3DtODaSXH/BiXv8fwB9su4tU=\n-----END CERTIFICATE-----\n",
+            "size": 842
+          }
+        ],
+        "chain": {
+          "leaves": [
+            0
+          ],
+          "links": [
+            {
+              "block": 0,
+              "issuer": 1,
+              "status": "signed"
+            },
+            {
+              "block": 1,
+              "issuer": 2,
+              "status": "signed"
+            },
+            {
+              "block": 2,
+              "status": "issuerAbsent"
+            }
+          ],
+          "order": "leaf-first",
+          "path": [
+            0,
+            1,
+            2
+          ]
+        }
+      },
+      "key": "tls.crt",
+      "size": 3857
+    }
+  ],
+  "type": "Opaque"
+}

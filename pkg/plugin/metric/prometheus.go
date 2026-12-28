@@ -39,7 +39,7 @@ type prometheusClient struct {
 }
 
 func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
-	return &prometheusClient{
+	client := &prometheusClient{
 		settings:  settings,
 		pfManager: NewPortForwardManager(PortForwardOpts{}),
 		clientCache: NewClientCache(ClientCacheOpts{
@@ -48,6 +48,8 @@ func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
 		detector:    NewPrometheusDetector(DetectorOpts{}),
 		proxyFailed: make(map[string]bool),
 	}
+	client.clientCache.moved = client.pfManager.Close
+	return client
 }
 
 func (c *prometheusClient) retireConnection(connectionID string) {
@@ -215,8 +217,9 @@ func (c *prometheusClient) query(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		promLog().Debugw(ctx, "prometheus proxy query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy query failed; falling back to port-forward for this connection",
-			append([]any{"connection", connectionID}, diag.ClassifyError(proxyErr, false).LogFields()...)...)
+			diag.ClassifyError(proxyErr, false).LogFields()...)
 		c.proxyFailedMu.Lock()
 		if c.clientCache.isCurrent(connectionID, clients) {
 			c.proxyFailed[connectionID] = true
@@ -375,8 +378,9 @@ func (c *prometheusClient) queryRange(
 			return nil, err
 		}
 		proxyErr = pErr
+		promLog().Debugw(ctx, "prometheus proxy range query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy range query failed; falling back to port-forward for this connection",
-			append([]any{"connection", connectionID}, diag.ClassifyError(proxyErr, false).LogFields()...)...)
+			diag.ClassifyError(proxyErr, false).LogFields()...)
 		c.proxyFailedMu.Lock()
 		if c.clientCache.isCurrent(connectionID, clients) {
 			c.proxyFailed[connectionID] = true
@@ -582,7 +586,8 @@ func (c *prometheusClient) queryPodPrometheus(
 			} else if len(anyResp.Data.Result) > 0 {
 				promLog().Debugw(ctx, "cAdvisor metrics exist in namespace", "resource_namespace", ns)
 			} else {
-				promLog().Warnw(ctx, "no cAdvisor metrics found in namespace; kubelet/cAdvisor scraping may be unconfigured", "resource_namespace", ns)
+				promLog().Debugw(ctx, "no cAdvisor metrics found in namespace", "resource_namespace", ns)
+				promLog().Warnw(ctx, "no cAdvisor metrics found in namespace; kubelet/cAdvisor scraping may be unconfigured")
 			}
 		}
 	}

@@ -31,6 +31,8 @@ func nativeTestProvider(t *testing.T, transport nativeTestTransport) *nativeProv
 	t.Helper()
 	provider := newNativeProvider()
 	t.Cleanup(provider.cache.Stop)
+	// The tests of the reads of namespaces hold them at any count; the list of all namespaces has tests of its own.
+	provider.clusterAbove = math.MaxInt
 	// Client-side throttling would make tests that issue hundreds of requests wait on the wall clock.
 	clientset, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "https://owned.invalid", QPS: -1}, &http.Client{Transport: transport})
 	if err != nil {
@@ -382,7 +384,7 @@ func TestNativeNameSelectionReducesScanWithoutSplittingBatches(t *testing.T) {
 					t.Fatalf("requested measurement lost by name selection: %+v", result)
 				}
 			}
-			if got := scanSeries(t)["objects|operation=namespace"] - before["objects|operation=namespace"]; got != test.scanned {
+			if got := scanSeries(t)["ops|event=object,operation=namespace"] - before["ops|event=object,operation=namespace"]; got != test.scanned {
 				t.Fatalf("decoded %v objects, want %v", got, test.scanned)
 			}
 		})
@@ -749,7 +751,7 @@ func TestNativeBudgetStopAtFinalDelimiterIsNotCachedAndRecovers(t *testing.T) {
 		t.Fatalf("over-budget body did not end as an incomplete failed read: response=%+v err=%v", first, err)
 	}
 	after := scanSeries(t)
-	if after["scans|outcome=budget"]-before["scans|outcome=budget"] != 1 || after["scans|outcome=failed"] != before["scans|outcome=failed"] {
+	if after["ops|event=scan,outcome=budget"]-before["ops|event=scan,outcome=budget"] != 1 || after["ops|event=scan,outcome=failed"] != before["ops|event=scan,outcome=failed"] {
 		t.Fatalf("budget stop was not counted as a budget stop: before=%v after=%v", before, after)
 	}
 	// Nothing was remembered: the next read reaches the source and succeeds.

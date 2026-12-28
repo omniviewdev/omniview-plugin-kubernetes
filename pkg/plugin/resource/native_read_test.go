@@ -12,11 +12,8 @@ import (
 	"testing"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
-	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
-	resourcepb "github.com/omniviewdev/plugin-sdk/proto/resource/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -117,7 +114,7 @@ func TestNativeGetPreservesCanonicalBodyAndIdentity(t *testing.T) {
 		"large":  strings.Repeat("x", 2<<20),
 	}
 	client := nativeTestClient(object)
-	record, err := NativeGet(context.Background(), client, nativeTestGVR, true, nativeTestGet("selected"), nativeTestRepresentation())
+	record, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, nativeTestGet("selected"), nativeTestRepresentation())
 	require.NoError(t, err)
 	assert.Equal(t, nativeTestGet("selected").Reference.Address, record.Reference.Address)
 	require.NotNil(t, record.Reference.Incarnation)
@@ -143,14 +140,14 @@ func TestNativeGetIncarnationAndOptionalTokens(t *testing.T) {
 		client := nativeTestClient(nativeTestObject("native-name", "selected"))
 		request := nativeTestGet("selected")
 		request.Reference.Incarnation = nativeOptionalToken("previous-uid")
-		_, err := NativeGet(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		assert.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
 	})
 	t.Run("same incarnation", func(t *testing.T) {
 		client := nativeTestClient(nativeTestObject("native-name", "selected"))
 		request := nativeTestGet("selected")
 		request.Reference.Incarnation = nativeOptionalToken("native-uid")
-		_, err := NativeGet(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 	})
 	t.Run("absent tokens", func(t *testing.T) {
@@ -158,7 +155,7 @@ func TestNativeGetIncarnationAndOptionalTokens(t *testing.T) {
 		object.SetUID("")
 		object.SetResourceVersion("")
 		client := nativeTestClient(object)
-		record, err := NativeGet(context.Background(), client, nativeTestGVR, false, nativeTestGet(""), nativeTestRepresentation())
+		record, err := NativeGet(context.Background(), nil, client, nativeTestGVR, false, nativeTestGet(""), nativeTestRepresentation())
 		require.NoError(t, err)
 		assert.Nil(t, record.Reference.Incarnation)
 		assert.Nil(t, record.SourceRevision)
@@ -183,7 +180,7 @@ func TestNativeGetRejectsInvalidScopeBeforeAcquisition(t *testing.T) {
 			client := nativeTestClient()
 			request := nativeTestGet("selected")
 			request.Reference.Address.Scope = test.scope
-			_, err := NativeGet(context.Background(), client, nativeTestGVR, test.namespaced, request, nativeTestRepresentation())
+			_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, test.namespaced, request, nativeTestRepresentation())
 			assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 			assert.Empty(t, client.Actions())
 		})
@@ -209,12 +206,12 @@ func TestNativeEnumerateUsesBoundedSourcePagination(t *testing.T) {
 	})
 	request := nativeTestEnumerate(nativeTestAny())
 	request.PageSize = 1
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Len(t, page.Records, 1)
 	assert.Equal(t, int32(1), calls.Load())
-	assert.Equal(t, "unknown", page.Count.Kind)
-	assert.Nil(t, page.Count.Value)
+	// the server says 100 remain after the one object read: 101 objects, as an estimate
+	requireCount(t, page, "estimate", 101)
 	assert.Equal(t, "complete", page.Coverage.Kind)
 	assert.Equal(t, "bestEffort", page.Consistency)
 	assert.Equal(t, "list-revision", *page.SourceRevision)
@@ -223,7 +220,7 @@ func TestNativeEnumerateUsesBoundedSourcePagination(t *testing.T) {
 	assert.Equal(t, "a", page.Records[0].Reference.Address.Scope[0].Value)
 	assert.Equal(t, request.Target.Type, page.Records[0].Reference.Address.Type)
 	request.Cursor = page.NextCursor
-	page, err = NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	page, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Len(t, page.Records, 1)
 	assert.Nil(t, page.NextCursor)
@@ -255,13 +252,13 @@ func TestNativeEnumerateSelectedNamespaces(t *testing.T) {
 	})
 	request := nativeTestEnumerate(nativeTestOneOf("b", "a", "a"))
 	request.PageSize = 1
-	first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.NotNil(t, first.NextCursor)
 	assert.Nil(t, first.SourceRevision)
 	request.Cursor = first.NextCursor
 	request.Target.Scope = nativeTestOneOf("a", "b")
-	second, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	second, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.Len(t, second.Records, 1)
 	assert.Nil(t, second.NextCursor)
@@ -272,11 +269,11 @@ func TestNativeEnumerateSelectedNamespaces(t *testing.T) {
 func TestNativeEnumerateEmptySelectionAndClusterScope(t *testing.T) {
 	t.Run("empty oneOf", func(t *testing.T) {
 		client := nativeTestClient()
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestOneOf()), nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestOneOf()), nativeTestRepresentation())
 		require.NoError(t, err)
 		assert.Empty(t, page.Records)
 		assert.NotNil(t, page.Records)
-		assert.Equal(t, "unknown", page.Count.Kind)
+		requireCount(t, page, "exact", 0)
 		assert.Nil(t, page.NextCursor)
 		assert.Empty(t, client.Actions())
 	})
@@ -286,7 +283,7 @@ func TestNativeEnumerateEmptySelectionAndClusterScope(t *testing.T) {
 			assert.Empty(t, action.GetNamespace())
 			return true, nativeTestList(nativeTestObject("cluster-name", "")), nil
 		})
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, false, nativeTestEnumerate(resourcev2.QueryScope{}), nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, false, nativeTestEnumerate(resourcev2.QueryScope{}), nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 1)
 		assert.Empty(t, page.Records[0].Reference.Address.Scope)
@@ -304,7 +301,7 @@ func TestNativeEnumerateAcceptsMaximumSourcePageSize(t *testing.T) {
 	})
 	request := nativeTestEnumerate(nativeTestAny())
 	request.PageSize = resourcev2.MaxPageRecords
-	page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+	page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	assert.Empty(t, page.Records)
 	assert.Equal(t, int32(1), calls.Load())
@@ -334,7 +331,7 @@ func TestNativeEnumerateRejectsInvalidScopeAndPageSize(t *testing.T) {
 			client := nativeTestClient()
 			request := nativeTestEnumerate(test.scope)
 			request.PageSize = test.pageSize
-			_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, test.namespaced, request, nativeTestRepresentation())
+			_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, test.namespaced, request, nativeTestRepresentation())
 			assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 			assert.Empty(t, client.Actions())
 		})
@@ -350,7 +347,7 @@ func TestNativeEnumerateCursorBindsSource(t *testing.T) {
 	})
 	original := nativeTestEnumerate(nativeTestOneOf("a", "b"))
 	original.PageSize = 1
-	first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, original, nativeTestRepresentation())
+	first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, original, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.NotNil(t, first.NextCursor)
 	cases := []struct {
@@ -394,7 +391,7 @@ func TestNativeEnumerateCursorBindsSource(t *testing.T) {
 			request.Cursor = first.NextCursor
 			test.change(&request, &gvr, &namespaced)
 			before := len(client.Actions())
-			_, err := NativeEnumerate(context.Background(), client, gvr, namespaced, request, nativeTestRepresentation())
+			_, err := NativeEnumerate(context.Background(), nil, client, gvr, namespaced, request, nativeTestRepresentation())
 			assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 			assert.Len(t, client.Actions(), before)
 		})
@@ -406,12 +403,12 @@ func TestNativeReadsRejectOutOfScopeResponses(t *testing.T) {
 	client.PrependReactor("get", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nativeTestObject("native-name", "unselected"), nil
 	})
-	_, err := NativeGet(context.Background(), client, nativeTestGVR, true, nativeTestGet("selected"), nativeTestRepresentation())
+	_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, nativeTestGet("selected"), nativeTestRepresentation())
 	assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 	client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 		return true, nativeTestList(nativeTestObject("native-name", "unselected")), nil
 	})
-	_, err = NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestOneOf("selected")), nativeTestRepresentation())
+	_, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestOneOf("selected")), nativeTestRepresentation())
 	assert.Equal(t, "INVALID_REQUEST", resourcev2.ErrorCode(err))
 }
 
@@ -421,7 +418,7 @@ func TestNativeEnumerateRejectsUnboundedAndStalledResponses(t *testing.T) {
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nativeTestList(nativeTestObject("a", "ns"), nativeTestObject("b", "ns"), nativeTestObject("c", "ns")), nil
 		})
-		_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+		_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 		assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 	})
 	t.Run("stalled continuation", func(t *testing.T) {
@@ -433,15 +430,16 @@ func TestNativeEnumerateRejectsUnboundedAndStalledResponses(t *testing.T) {
 		})
 		request := nativeTestEnumerate(nativeTestAny())
 		request.PageSize = 1
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		request.Cursor = page.NextCursor
-		_, err = NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		_, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		assert.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
 	})
 }
 
 func TestNativeEnumerateCompleteUnpaginatedLists(t *testing.T) {
+	t.Parallel()
 	t.Run("entire list fits", func(t *testing.T) {
 		client := nativeTestClient()
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
@@ -451,12 +449,12 @@ func TestNativeEnumerateCompleteUnpaginatedLists(t *testing.T) {
 			return true, nativeTestList(first, second), nil
 		})
 		request := nativeTestEnumerate(nativeTestAny())
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 2)
 		assert.Nil(t, page.NextCursor)
 		query := parityQuery("app=test")
-		page, err = NativeQuery(context.Background(), client, nativeTestGVR, true, query, nativeTestRepresentation())
+		page, err = NativeQuery(context.Background(), nil, client, nativeTestGVR, true, query, nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 2)
 		assert.Nil(t, page.NextCursor)
@@ -476,12 +474,12 @@ func TestNativeEnumerateCompleteUnpaginatedLists(t *testing.T) {
 			return nativeTestList(nativeTestObject("b1", "b"), nativeTestObject("b2", "b"))
 		})
 		request := nativeTestEnumerate(nativeTestOneOf("a", "b"))
-		first, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		first, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, first.Records, 1)
 		require.NotNil(t, first.NextCursor)
 		request.Cursor = first.NextCursor
-		second, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		second, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, second.Records, 2)
 		assert.Equal(t, "b1", second.Records[0].Reference.Address.ID)
@@ -502,18 +500,21 @@ func TestNativeEnumerateCompleteUnpaginatedLists(t *testing.T) {
 			list.SetContinue("next")
 			return true, list, nil
 		})
-		_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+		_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 		require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 	})
 	t.Run("complete list over wire budget fails closed", func(t *testing.T) {
 		first, second := nativeTestObject("a", "ns"), nativeTestObject("b", "ns")
-		first.Object["data"] = make([]any, 70000)
-		second.Object["data"] = make([]any, 70000)
+		// Each null costs two wire nodes. The bodies alone fill the SDK
+		// budget, so their envelopes put the complete list over it.
+		data := make([]any, resourcev2.MaxValueNodes/4)
+		first.Object["data"] = data
+		second.Object["data"] = data
 		client := nativeTestClient()
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nativeTestList(first, second), nil
 		})
-		_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+		_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 		require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 	})
 }
@@ -523,7 +524,7 @@ func TestNativeReadsEnforceResourceWireBudgets(t *testing.T) {
 		object := nativeTestObject("native-name", "ns")
 		object.Object["spec"] = map[string]any{"large": strings.Repeat("x", resourcev2.MaxDocumentBytes+1)}
 		client := nativeTestClient(object)
-		record, err := NativeGet(context.Background(), client, nativeTestGVR, true, nativeTestGet("ns"), nativeTestRepresentation())
+		record, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, nativeTestGet("ns"), nativeTestRepresentation())
 		assert.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 		assert.Empty(t, record.Body.Kind)
 	})
@@ -534,13 +535,17 @@ func TestNativeReadsEnforceResourceWireBudgets(t *testing.T) {
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nativeTestList(object), nil
 		})
-		_, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+		_, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 		require.Equal(t, "RESOURCE_LIMIT", resourcev2.ErrorCode(err))
 	})
 }
 
 func TestNativeEnumerateSingleItemSnapshotContinuation(t *testing.T) {
-	large := make([]any, 70000)
+	t.Parallel()
+	// Only b needs to be large. Leave room for its envelope, but not
+	// for either neighbour, at the real SDK limit of two nodes per null.
+	small := make([]any, 512)
+	large := make([]any, resourcev2.MaxValueNodes/2-len(small))
 	var tokens, limits []string
 	var mutex sync.Mutex
 	client := nativeTestHTTPClient(t, func(request *http.Request) *unstructured.UnstructuredList {
@@ -560,7 +565,10 @@ func TestNativeEnumerateSingleItemSnapshotContinuation(t *testing.T) {
 			t.Error("unexpected continuation")
 		}
 		object := nativeTestObject(name, "ns")
-		object.Object["data"] = large
+		object.Object["data"] = small
+		if name == "b" {
+			object.Object["data"] = large
+		}
 		list := nativeTestList(object)
 		if name != "c" {
 			list.SetContinue("next-" + name)
@@ -571,15 +579,10 @@ func TestNativeEnumerateSingleItemSnapshotContinuation(t *testing.T) {
 	request.PageSize = 256
 	var names []string
 	for {
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, request, nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 		require.NoError(t, err)
 		require.Len(t, page.Records, 1)
-		wirePage, err := resourcev2.ToProtoSourcePage(page)
-		require.NoError(t, err)
-		response := &resourcepb.Response{Version: resourcev2.WireVersion, Result: &resourcepb.Response_Page{Page: wirePage}}
-		wire, err := proto.Marshal(response)
-		require.NoError(t, err)
-		require.NoError(t, resourceplugin.ValidateWire(wire, response.ProtoReflect().Descriptor()))
+		requireNativeChunkWire(t, page)
 		names = append(names, page.Records[0].Reference.Address.ID)
 		if page.NextCursor == nil {
 			break
@@ -613,12 +616,12 @@ func TestNativeCursorRejectsChangedConnectionGeneration(t *testing.T) {
 	request := nativeTestEnumerate(nativeTestAny())
 	request.PageSize = 1
 	ctx := resourcev2.WithCatalogRevision(context.Background(), revision1)
-	page, err := NativeEnumerate(ctx, client, nativeTestGVR, true, request, nativeTestRepresentation())
+	page, err := NativeEnumerate(ctx, nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.NoError(t, err)
 	require.NotNil(t, page.NextCursor)
 	request.Cursor = page.NextCursor
 	ctx = resourcev2.WithCatalogRevision(context.Background(), revision2)
-	_, err = NativeEnumerate(ctx, client, nativeTestGVR, true, request, nativeTestRepresentation())
+	_, err = NativeEnumerate(ctx, nil, client, nativeTestGVR, true, request, nativeTestRepresentation())
 	require.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
 	assert.Len(t, client.Actions(), 1)
 }
@@ -641,9 +644,9 @@ func TestNativeReadsCancellationAndSourceErrors(t *testing.T) {
 			}
 			var err error
 			if enumerate {
-				_, err = NativeEnumerate(ctx, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+				_, err = NativeEnumerate(ctx, nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 			} else {
-				_, err = NativeGet(ctx, client, nativeTestGVR, true, nativeTestGet("ns"), nativeTestRepresentation())
+				_, err = NativeGet(ctx, nil, client, nativeTestGVR, true, nativeTestGet("ns"), nativeTestRepresentation())
 			}
 			assert.True(t, errors.Is(err, context.Canceled))
 			if !during {
@@ -656,9 +659,9 @@ func TestNativeReadsCancellationAndSourceErrors(t *testing.T) {
 		client := nativeTestClient()
 		denied := apierrors.NewForbidden(nativeTestGVR.GroupResource(), "native-name", errors.New("denied"))
 		client.PrependReactor("*", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) { return true, nil, denied })
-		_, err := NativeGet(context.Background(), client, nativeTestGVR, true, nativeTestGet("ns"), nativeTestRepresentation())
+		_, err := NativeGet(context.Background(), nil, client, nativeTestGVR, true, nativeTestGet("ns"), nativeTestRepresentation())
 		assert.Same(t, denied, err)
-		_, err = NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+		_, err = NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 		assert.Same(t, denied, err)
 	})
 	t.Run("expired source continuation", func(t *testing.T) {
@@ -667,7 +670,7 @@ func TestNativeReadsCancellationAndSourceErrors(t *testing.T) {
 		client.PrependReactor("list", "widgets", func(action clienttesting.Action) (bool, runtime.Object, error) {
 			return true, nil, expired
 		})
-		page, err := NativeEnumerate(context.Background(), client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
+		page, err := NativeEnumerate(context.Background(), nil, client, nativeTestGVR, true, nativeTestEnumerate(nativeTestAny()), nativeTestRepresentation())
 		assert.Equal(t, "RESET_REQUIRED", resourcev2.ErrorCode(err))
 		assert.Empty(t, page.Records)
 		assert.Len(t, client.Actions(), 1, "expired acquisition must not restart as a fresh list")

@@ -57,15 +57,15 @@ func TestNativeDeadlineDeliversTheNamespacesThatFinished(t *testing.T) {
 			t.Fatalf("complete=%v warnings=%v, want an incomplete response with one warning", response.Complete, response.Warnings)
 		}
 		after := scanSeries(t)
-		if got := after["scans|outcome=ok"] - before["scans|outcome=ok"]; got != 4 {
+		if got := after["ops|event=scan,outcome=ok"] - before["ops|event=scan,outcome=ok"]; got != 4 {
 			t.Fatalf("%v scans finished ok, want 4", got)
 		}
-		if got := after["scans|outcome=timeout"] - before["scans|outcome=timeout"]; got != 1 {
+		if got := after["ops|event=scan,outcome=timeout"] - before["ops|event=scan,outcome=timeout"]; got != 1 {
 			t.Fatalf("%v scans timed out, want 1", got)
 		}
 		// The query delivered, so it is not an abandoned query.
 		for _, reason := range []string{"caller", "deadline", "retired"} {
-			if after["cancellations|reason="+reason] != before["cancellations|reason="+reason] {
+			if after["ops|event=cancellation,reason="+reason] != before["ops|event=cancellation,reason="+reason] {
 				t.Fatalf("a delivered query counted as a %s cancellation", reason)
 			}
 		}
@@ -77,7 +77,7 @@ func TestNativeDeadlineWarnsForEveryNamespaceThatDidNotFinish(t *testing.T) {
 		api := newNativeFakeAPI(nativeAnswers)
 		provider := nativeTestProvider(t, api.RoundTrip)
 		pc := nativeSelectedPC()
-		query := nativeNamespaceQuery(pc, 6)
+		query := nativeNamespaceQuery(pc, 10)
 		// A first query shows that the API answers, so the next one reads
 		// namespaces in parallel.
 		if _, err := provider.query(pc, query); err != nil {
@@ -87,7 +87,7 @@ func TestNativeDeadlineWarnsForEveryNamespaceThatDidNotFinish(t *testing.T) {
 
 		// Now no list returns. Only as many as can be in flight are started; the
 		// rest never begin, and the deadline passes with nothing finished.
-		api.setServe(nativeHangsAt("ns-00", "ns-01", "ns-02", "ns-03", "ns-04", "ns-05"))
+		api.setServe(nativeHangsAt("ns-00", "ns-01", "ns-02", "ns-03", "ns-04", "ns-05", "ns-06", "ns-07", "ns-08", "ns-09"))
 		response, err := provider.query(pc, query)
 		if err != nil {
 			t.Fatal(err)
@@ -100,9 +100,9 @@ func TestNativeDeadlineWarnsForEveryNamespaceThatDidNotFinish(t *testing.T) {
 				t.Fatalf("statuses = %v", nativeStatuses(response))
 			}
 		}
-		want := []string{nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage, nativeDeadlineMessage}
+		want := slices.Repeat([]string{nativeDeadlineMessage}, 10)
 		if response.Complete || !slices.Equal(response.Warnings, want) {
-			t.Fatalf("complete=%v warnings=%v, want one warning for each of the 6 namespaces that did not finish", response.Complete, response.Warnings)
+			t.Fatalf("complete=%v warnings=%v, want one warning for each of the 10 namespaces that did not finish", response.Complete, response.Warnings)
 		}
 	})
 }

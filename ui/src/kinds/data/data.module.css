@@ -1,0 +1,303 @@
+/* The Data tab of a ConfigMap and of a Secret: a bar of what the object holds and what can be done to it, one card for each key, and, while there is something unsaved, the bar that says so. The cards are made of kit parts and a few plain
+   boxes; this is how they sit. The page's tab panel stays the one scroll region. Plugin CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`), below the kit's components, so a part's own rule always
+   wins over this file. Tokens only. */
+
+.tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+}
+
+/* --- the bar ------------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  min-inline-size: 0;
+  color: var(--ov-fg-muted);
+  font-size: var(--ov-fs-13);
+  line-height: var(--ov-lh-20);
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  margin-inline-start: auto;
+}
+
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-12);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* --- a card -------------------------------------------------------------------------------------------------------------------------------------------------------------- */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-island);
+  background: var(--ov-surface-content-cover);
+}
+
+.card[data-state="edited"],
+.card[data-state="new"] {
+  border-color: var(--ov-accent);
+}
+
+.card[data-state="conflict"] {
+  border-color: var(--ov-warning-border);
+}
+
+.card[data-state="removed"] {
+  border-style: dashed;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  min-inline-size: 0;
+  padding: var(--ov-spacing-6) var(--ov-spacing-8) var(--ov-spacing-6) var(--ov-spacing-12);
+}
+
+.identity {
+  display: flex;
+  flex: 1 1 14rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-4) var(--ov-spacing-8);
+  min-inline-size: 0;
+}
+
+.name {
+  min-inline-size: 0;
+  margin: 0;
+  overflow: hidden;
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-13);
+  font-variant-ligatures: none;
+  font-weight: 600;
+  line-height: var(--ov-lh-20);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card[data-state="removed"] .name {
+  color: var(--ov-fg-muted);
+  text-decoration: line-through;
+}
+
+.nameField {
+  flex: 1 1 12rem;
+  min-inline-size: 8rem;
+  max-inline-size: 24rem;
+}
+
+.meta {
+  color: var(--ov-fg-muted);
+  font-size: var(--ov-fs-12);
+  line-height: var(--ov-lh-16);
+  white-space: nowrap;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-2);
+  margin-inline-start: auto;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  min-inline-size: 0;
+  padding: 0 var(--ov-spacing-12) var(--ov-spacing-12);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+}
+
+/* --- a value that is read ------------------------------------------------------------------------------------------------------------------------------------- */
+
+.value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ov-spacing-4);
+  min-inline-size: 0;
+}
+
+.code,
+.dump {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-block-size: 28rem;
+  margin: 0;
+  padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  overflow: auto;
+  border-radius: var(--ov-radius-control);
+  background: var(--ov-bg-editor);
+  color: var(--ov-fg-editor);
+  font-family: var(--ov-font-code);
+  font-size: var(--ov-fs-12);
+  font-variant-ligatures: none;
+  line-height: var(--ov-lh-18);
+  tab-size: 2;
+  white-space: pre;
+}
+
+.line {
+  display: inline;
+}
+
+.dumpRow {
+  display: inline;
+}
+
+.offset {
+  margin-inline-end: var(--ov-spacing-12);
+  color: var(--ov-fg-muted);
+}
+
+.hex {
+  display: inline-block;
+  min-inline-size: 48ch;
+  margin-inline-end: var(--ov-spacing-12);
+}
+
+.ascii {
+  color: var(--ov-fg-muted);
+}
+
+/* The colours of the editor's own languages: the role of the theme that each token names. */
+.key { color: var(--ov-syntax-key); }
+.string { color: var(--ov-syntax-string); }
+.number { color: var(--ov-syntax-number); }
+.keyword { color: var(--ov-syntax-keyword); }
+.comment { color: var(--ov-syntax-comment); font-style: italic; }
+.type { color: var(--ov-syntax-type); }
+.variable { color: var(--ov-syntax-variable); }
+.operator { color: var(--ov-syntax-operator); }
+.annotation { color: var(--ov-syntax-annotation); }
+.function { color: var(--ov-syntax-function); }
+
+/* --- a value that is edited ----------------------------------------------------------------------------------------------------------------------------------- */
+
+.editor {
+  box-sizing: border-box;
+  inline-size: 100%;
+  block-size: clamp(10rem, 40dvh, 28rem);
+  min-inline-size: 0;
+  overflow: hidden;
+  border: 1px solid var(--ov-border-rest);
+  border-radius: var(--ov-radius-control);
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+}
+
+.problem {
+  color: var(--ov-error-fg);
+  font-size: var(--ov-fs-12);
+  line-height: var(--ov-lh-16);
+}
+
+/* --- the bar of what is unsaved ---------------------------------------------------------------------------------------------------------------------------------- */
+
+.changes {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  border: 1px solid var(--ov-accent);
+  border-radius: var(--ov-radius-island);
+  background: var(--ov-surface-sheet-raised-cover);
+  box-shadow: var(--ov-shadow-popup);
+}
+
+.changes > :first-child {
+  margin-inline-end: auto;
+}
+
+/* --- the review ------------------------------------------------------------------------------------------------------------------------------------------------------ */
+
+.review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reviewItem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-spacing-6);
+  padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  border: 1px solid var(--ov-border-subtle);
+  border-radius: var(--ov-radius-control);
+}
+
+.reviewDiff {
+  block-size: clamp(8rem, 30dvh, 20rem);
+  min-inline-size: 0;
+}
+
+.add {
+  color: var(--ov-success-fg);
+}
+
+.remove {
+  color: var(--ov-error-fg);
+}
+
+/* A word for assistive technology that draws nothing: out of the flow, one pixel, clipped. */
+.hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

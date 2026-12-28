@@ -1,0 +1,9 @@
+id: k2a-pod-gates
+version: 0.0.1
+name: K2a Pod Gates
+description: Test-only second contributor to the Kubernetes plugin's Pod points, for the menu items gated on a fact that may not be known and on what the connection serves. Never published.
+license: Apache-2.0
+author:
+  name: Omniview
+capabilities:
+  - ui

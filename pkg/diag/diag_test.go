@@ -12,9 +12,12 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 )
 
+// v2Host is a host of schema 2, the only one the SDK serves: the class keys and the exponential buckets reach it.
+var v2Host = sdkdiag.Options{}
+
 func point(t *testing.T, name string, attrs map[string]string) *lifecyclepb.DiagPoint {
 	t.Helper()
-	metrics, _ := sdkdiag.Default().Snapshot()
+	metrics, _ := sdkdiag.Default().SnapshotFor(v2Host)
 	for _, m := range metrics {
 		if m.Name != name {
 			continue
@@ -69,18 +72,18 @@ func TestTransportClassifiesCallsWithoutRecordingTheRequest(t *testing.T) {
 		"ok": {"operation": "read", "outcome": "ok"}, "client_error": {"operation": "read", "outcome": "client_error"},
 		"throttled": {"operation": "read", "outcome": "throttled"}, "server_error": {"operation": "read", "outcome": "server_error"},
 	} {
-		if p := point(t, "omniview.plugin.self.api.calls", attrs); p == nil || p.Value < 1 {
+		if p := point(t, "omniview.plugin.self.api.duration", attrs); p == nil || p.Count < 1 {
 			t.Errorf("%s not counted", want)
 		}
 	}
 	if _, err := (&http.Client{Transport: Transport(nil)}).Get("http://127.0.0.1:1/"); err == nil {
 		t.Fatal("expected dial failure")
 	}
-	if point(t, "omniview.plugin.self.api.calls", map[string]string{"operation": "read", "outcome": "failed"}) == nil {
+	if point(t, "omniview.plugin.self.api.duration", map[string]string{"operation": "read", "outcome": "failed"}) == nil {
 		t.Error("transport failure not counted")
 	}
 	// Whatever was requested must not appear in any value.
-	metrics, truncated := sdkdiag.Default().Snapshot()
+	metrics, truncated := sdkdiag.Default().SnapshotFor(v2Host)
 	if truncated {
 		t.Error("instruments dropped observations")
 	}
@@ -132,18 +135,36 @@ func TestWatchStreamGaugeFollowsOpenStreams(t *testing.T) {
 	if value() != 0 {
 		t.Fatalf("after all closed = %v", value())
 	}
-	if point(t, "omniview.plugin.self.api.calls", map[string]string{"operation": "watch", "outcome": "ok"}) == nil {
-		t.Error("watch call not counted")
+	if point(t, "omniview.plugin.self.api.duration", map[string]string{"operation": "watch", "outcome": "ok"}) != nil {
+		t.Error("a watch was timed as an API call")
 	}
 }
 
-func TestConnectionStatesAreClosedVocabulary(t *testing.T) {
-	ConnectionChecked("CONNECTED")
-	ConnectionChecked("some arbitrary error: pods/default/secret")
-	if point(t, "omniview.plugin.self.connection.checks", map[string]string{"state": "connected"}) == nil ||
-		point(t, "omniview.plugin.self.connection.checks", map[string]string{"state": "unknown"}) == nil {
-		t.Fatal("states not recorded")
+func TestConnectionChecksFoldIntoClosedOutcomes(t *testing.T) {
+	before := connectionEventCounts(t, "check")
+	ConnectionChecked("conn-a", "CONNECTED")
+	ConnectionChecked("conn-a", "TIMEOUT")
+	ConnectionChecked("conn-a", "FORBIDDEN")
+	ConnectionChecked("conn-a", "some arbitrary error: pods/default/secret")
+	ConnectionRetired("conn-a")
+	after := connectionEventCounts(t, "check")
+	for _, outcome := range []string{"success", "timeout", "failure", "other"} {
+		if got := after[outcome] - before[outcome]; got != 1 {
+			t.Errorf("check outcome %s grew by %v, want 1", outcome, got)
+		}
 	}
+}
+
+// connectionEventCounts returns the connection.events counters of one event, by outcome.
+func connectionEventCounts(t *testing.T, event string) map[string]float64 {
+	t.Helper()
+	out := map[string]float64{}
+	for _, outcome := range []string{"success", "failure", "canceled", "timeout", "other"} {
+		if p := point(t, "omniview.plugin.self.connection.events", map[string]string{"event": event, "outcome": outcome}); p != nil {
+			out[outcome] = p.Value
+		}
+	}
+	return out
 }
 
 type idleCloser struct {

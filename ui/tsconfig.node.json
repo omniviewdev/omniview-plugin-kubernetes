@@ -7,12 +7,12 @@
     "skipLibCheck": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "resolveJsonModule": true,
     "allowSyntheticDefaultImports": true,
     "strict": true
   },
   "include": [
     "vite.config.ts",
-    "vitest.config.ts",
-    "vite/**/*.ts",
+    "vitest.config.ts"
   ]
 }

@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"github.com/omniview/kubernetes/pkg/plugin/helm"
+	"github.com/omniview/kubernetes/pkg/plugin/helmreleases"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -220,6 +221,7 @@ func (p *kubernetesProvider) GetResourceGroups(ctx context.Context, route resour
 			byID[id] = group
 		}
 		helmGroup := helm.HelmResourceGroup()
+		helmGroup.Resources = append(helmGroup.Resources, helmreleases.RunType)
 		helmGroup.ID = "helm:"
 		byID[helmGroup.ID] = helmGroup
 		byID["audit:"] = resourcev2.ResourceGroup{ID: "audit:", Name: "Audits", Resources: []string{auditType}}

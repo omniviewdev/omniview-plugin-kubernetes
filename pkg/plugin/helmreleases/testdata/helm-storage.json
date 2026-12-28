@@ -1,0 +1,113 @@
+[
+  {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+      "name": "sh.helm.release.v1.both.v1",
+      "labels": {
+        "modifiedAt": "1798083498",
+        "name": "both",
+        "owner": "helm",
+        "status": "deployed",
+        "version": "1"
+      },
+      "uid": "8217dea9-eaba-46f5-8e08-0ad76d0bc857"
+    },
+    "data": {
+      "release": "H4sIAAAAAAAC/5VSXW/aMBT9K5H3SmjtrCVY2gusfOxDVYGxNss0OY6TGPwRxQ5ThPjvs0Oh0972Zp97z/U55/oIFJEMYJBpW4EB4KrQAB9BwRtjf+WsFrpjuaujW3QfQhSiaIMgjmIM42E8GkEUJ44myP9050ww2/f1F0MbXluulQOWylgiREC1rH2Ta3CAbY2rXeefBoBWpLFeqGSW5MQSf361orRlxhEPrDHnqXCIhpFDSM23V/CAeqR+Q94P7/xsoekeYNUKMQCWOR3Ez8M/rg9cwRs67IgU3kUvAbw8T+qt3HYUiUO202W+e/hMkGiTj7p8QuM2kUJtvs9+TyUU+Xy2f3leVY98MsrkzCYbXbLIlF/EJ5HNtxVF39qNx9eTcbGGu0Tm46lcVfn84X65sLcZssK/ceYkVbbYCtrdnXE+iZeLGcyilVgu4Lh40h/A6afLhIjWmzmCxqXJKXFn6GzqPfMJVK2yrEE+BUMrJsklh4ILT/MXV5NE8YIZtwAQhmGq3gVr3TaU4aDP/ubfgFL1ljwODjBVe65yHEy1Knj5ldSpuuwRB0efMg78hwxpUZ5S9Yr3InGQXlSmwNX+3rMz4rmmJtSvqSadZMoacPoDq4YYluYCAAA="
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+      "name": "sh.helm.release.v1.one.v1",
+      "labels": {
+        "modifiedAt": "1798083498",
+        "name": "one",
+        "owner": "helm",
+        "status": "superseded",
+        "version": "1"
+      },
+      "uid": "31889808-9119-4d22-8acd-b4b48ee0764f"
+    },
+    "data": {
+      "release": "H4sIAAAAAAAC/5VSXW/aMBT9K5H3SlJsWgaW9gIrH/tQVaC0zTJNjuMkBn9EscMUIf777FDotLe92eeec33vOT4CRSQDGGjFQA9wlWuAjyDntbG/MlYJ3bLMlVEfDUOIQjTYIIgHIwxH0W1/PEQwdjJB/oedMcFsx+suhta8slwrByyVsUSIgGpZeZIjOMA2xtVMU7HasMwpTz1AS1JbP6pklmTEEn9+20Vpy4yTHhz/3BdGKBo4hFR8ewUPqEOqd+Q2uvO9haZ7gFUjRA9Y5iYhvh/+cX3gCt7QqCVS+D26EcDry6Taym1LkTikO11ku/uvBIkm/qyLRzRuYinU5nn2eyqhyOaz/evLqnzgk4+pnNl4ows2MMU38UWk821J0VOz8fh6Ms7XcBfLbDyVqzKb3w+XC9tPkRX+jbMmLtPFVtD27ozzyWi5mMF0sBLLBRznj/oTOP10nhDR+GWOoHZ5cUrcGbo19Z55B8pGWVYj74KhJZPk4kPOhZf5i6tJonjOjAsAhGGYqA/BWjc1ZTjovL/516BEvTuPgwNM1J6rDAdTrXJefCdVoi454uDoXcaB+5EhzYtTot7gbkYcJJchE+Bqf8fs9vBSUxHqU6pIK5myBpz+AOI+e9/mAgAA"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "ConfigMap",
+    "metadata": {
+      "name": "sh.helm.release.v1.one.v2",
+      "labels": {
+        "modifiedAt": "1798083498",
+        "name": "one",
+        "owner": "helm",
+        "status": "deployed",
+        "version": "2"
+      },
+      "uid": "29c68ce9-7b47-4abd-a887-e07635f33b25"
+    },
+    "data": {
+      "release": "H4sIAAAAAAAC/4VSW2/aMBj9K5H3Sih2CiOW9gIrl11UFShrs0yT4ziJiy9R7DAhxH+fHQrd9rI3f+f7znc5x0egiGQAA60Y6AGuCg3wERS8MfZnzmqhDyx3aTRAoxCiEEUbBHE0xnDcvx3EIwQTRxPk/9XDeDSIxr46Z4LZrq4LDG14bblWDnisy4bkLKBa1r7IFRhLbGtc7tr/1AO0Io31i0pmSU4s8e/XS5S2zDjinjXm3BX2UT9yCKn59gruUYfUb8htf+h7C013AKtWiB6wzO1BfD/8/TrgCt7Q/oFI4a/oVgDPT5N6K7cHisQ+e9Fl/nL3mSDRJh91+YDiNpFCbb7Nfk0lFPl8tnt+WlX3fPI+kzObbHTJIlN+EZ9ENt9WFD22G4+vJ3Gxhi+JzOOpXFX5/G60XNhBhqzwM86cpMoWW0EPwzPOJ+PlYgazaCWWCxgXD/oDOP1wmhDR+mOOoHFqckrcG7oz9Y55BapWWdYgr4KhFZPkokPBhaf5wKuvVcFL3+VvYuSJkiheMOPcAWEYpupdsNZtQxkOOmNu/lUvVW+24GAPU7XjKsfBtBvyldSpupiMg6O3AAfus4a0KE+peoW7PXCQXhZJgcv9+QdQr3PP1IR6C2tykExZA06/AV5lvzMBAwAA"
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "type": "helm.sh/release.v1",
+    "metadata": {
+      "name": "sh.helm.release.v1.both.v1",
+      "labels": {
+        "modifiedAt": "1798083499",
+        "name": "both",
+        "owner": "helm",
+        "status": "superseded",
+        "version": "1"
+      },
+      "uid": "8fcabf34-067d-4c96-89c2-d9d5399c1218"
+    },
+    "data": {
+      "release": "SDRzSUFBQUFBQUFDLzVWU1hXK2JNQlQ5SzhoN0RiU1lwUXVXK3BLcytkaUhwaVlaYlJuVFpJd0JKLzVBMkdSQ1VmNzdiTktrMDk3MlpwOTd6dlc5NS9nSUpCWVVJSkFyVTRNUllMSlVBQjFCeVZwdGZoVzA0YXFuaGEzRFczam5oOUNIMFJhR0tKcWdNQTRnbk1Uak9MVXlqditIWFZCT3pjQWJMcHEwckRGTVNRdXNwRGFZYzQ4bzBUaVNKVmpBZE5yV2ROZlFWdFBDS2s4alFHcmNHamVxb0FZWDJHQjNmbDFHS2tPMWxSNHMvOXczREdBUVdRUTNMTG1DQnpnZ3pSdnlQaGk3M2x5UlBVQ3k0M3dFRExXVFlOY1AvYmcrY0FWdlNOQmp3ZDBld3dqZzVYbmFKQ0xwQ2VTSGZLZXFZdmZ3R1VQZXBSOVY5UWpqTGhWY2JwL212MmNpNU1WaXZuOTVYdGZmMlBSREx1WW0zYXFLUnJyNndqL3hmSkhVQkg3dnRnN2ZUT055RSs1U1VjUXpzYTZMeGNQZGFtbHVjMmk0ZStPc1NldDhtWERTajg4NG0wNVd5M21ZUjJ1K1dvWngrYWp1d2VtbjlRVHp6aTF6QkszTml4RnN6NkZkVSsycGM2RHVwS0V0ZEM1b1VsT0JMejZVakR1WnU5aWF3SktWVk5zQWdPLzdtWHpuYlZUWEVvcTh3ZnViZnczSzVKdnp5RHVFbWR3eldTQnZwbVRKcXErNHllUWxSK1FkbmN2SWMxL1NKMlYxeXVRclBneUp2T3d5WlFaczdlK2M3U0pPcXh0TVhFd043Z1dWUm9QVEgvY3F3STNvQWdBQQ=="
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "type": "helm.sh/release.v1",
+    "metadata": {
+      "name": "sh.helm.release.v1.both.v2",
+      "labels": {
+        "modifiedAt": "1798083499",
+        "name": "both",
+        "owner": "helm",
+        "status": "deployed",
+        "version": "2"
+      },
+      "uid": "1aa1cebe-6483-4266-9363-280470d786a1"
+    },
+    "data": {
+      "release": "SDRzSUFBQUFBQUFDLzRWU1hXL2FNQlQ5SzVIM1NtanRRRWNzN1FWV1B2YWhxa0JabTJXYUhNZEpEUDZJWW9jSklmNzc3RkRvdHBlOTJlZmVlM3p1T1Q0Q1JTUURHR1RhVnFBSHVDbzB3RWRROE1iWW56bXJoVDZ3M05YUkxib0xJUXBSdEVZUVJ5TU00ejVDbzNnWUoyNU1rUDkzRDZJQmdsMTN6Z1N6WFY5M01iVGh0ZVZhT2VDcExodVNzNEJxV2ZzbTEyQXNzYTF4dFN2L3FRZG9SUnJyaFVwbVNVNHM4ZWZYVlpTMnpMakJQV3ZNbVJYMlVUOXlDS241NWdydVVZZlViOGlnUC9UY1F0TWR3S29Wb2djc2N6cUk1OFBmcnc5Y3dSdmFQeEFwL0JhZEJQRHlQSzQzY25PZ1NPeXpyUzd6N2YxbmdrU2JmTlRsSTRyYlJBcTEvamI5TlpGUTVMUHA3dVY1V1QzdzhmdE1UbTJ5MWlXTFRQbEZmQkxaYkZOUjlOU3VQYjRheDhVS2JoT1p4eE81clBMWi9kMWlibTh6WklWLzR6eVRWTmw4SStoaGVNYjVlTFNZVDJFV0xjVmlEdVBpVVg4QXB4L09FeUphdjh3Uk5NNU5Ub2s3UTdlbTNqSHZRTlVxeXhya1hUQzBZcEpjZkNpNDhHUCs0dDNYcXVEbDN5ekk0WklvWGpEamdnRmhHS2JxWGJEU2JVTVpEcnBNYnY0MUxsVnZpZUJnRDFPMTR5ckh3YVRqLzBycVZGM3l4Y0hSdTQ4RC8xRkRXcFNuVkwzaW5YZ2NwQmYxS1hDMVAvTkh2UzQ1VXhQcTQ2dkpRVEpsRFRqOUJzOHdWQ0grQWdBQQ=="
+    }
+  },
+  {
+    "apiVersion": "v1",
+    "kind": "Secret",
+    "type": "helm.sh/release.v1",
+    "metadata": {
+      "name": "sh.helm.release.v1.plain.v1",
+      "labels": {
+        "modifiedAt": "1798083499",
+        "name": "plain",
+        "owner": "helm",
+        "status": "deployed",
+        "version": "1"
+      },
+      "uid": "ec5ddf56-79a4-4b8c-b6dc-df0ec23826d2"
+    },
+    "data": {
+      "release": "SDRzSUFBQUFBQUFDLzVWU1hXL2FNQlQ5SzVIM1NsTHNyS1ZZMmd1c2ZPeERWWUZsYlpacGNod25NZmdqaWgwbWhQanZzME9oMDk3MlpwOTd6dlc1NS9vSUZKRU1ZTkFJd2hVWUFLNUtEZkFSbEx3MTlsZkJHcUVQckhBRU5FUjNJVVFoaWpjSTR2Z2V3M0UwakVjUWpsSW5FK1IvMkFVVHpQYTgvbUpveXh2THRYTEFVaGxMaEFpb2xvMG5PWUlEYkdkYzdkci9OQUMwSnEzMVJpV3pwQ0NXK1BQckxFcGJacHh3ejFwejdnb2pGTVVPSVExUHJ1QWU5VWp6aHJ5UGJuMXZvZWtPWU5VSk1RQ1dPUi9FOThNL3JnOWN3UnNhSFlnVWZvcmVBbmg1bmpTSlRBNFVpWDIrMVZXeGZmaE1rT2pTajdwNlF1TXVsVUp0dnM5K1R5VVV4WHkyZTNsZTFZOThNc3JsektZYlhiSFlWRi9FSjVIUGs1cWliOTNHNCt2SnVGekRiU3FMOFZTdTZtTCtjTGRjMkdHT3JQQnZuRFZwblM4U1FRKzNaNXhQN3BlTEdjempsVmd1NExoODBoL0E2YWZMaElqT0QzTUVyVXVUVStMTzBJMnBkOHduVUhmS3NoYjVGQXl0bVNTWEhFb3V2TXhmWEUwU3hVdG0zQUpBR0lhWmVoZXNkZGRTaG9NKys1dC9BOHJVVy9JNDJNTk03YmdxY0REVnF1VFZWOUprNnJKSEhCeDl5ampvZjJSSXkrcVVxZGRDN3hJSDJjVm1CbHp0NzBXN1NiellOSVQybjVvY0pGUFdnTk1mY0s3aTl1Z0NBQUE9"
+    }
+  }
+]

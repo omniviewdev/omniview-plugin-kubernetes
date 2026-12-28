@@ -138,7 +138,7 @@ func editorReadJSON(ctx context.Context, client *clients.ClientSet, path, accept
 	if client == nil || client.RESTConfig == nil {
 		return nil, resourcev2.NewError("UNAVAILABLE", "Kubernetes HTTP transport unavailable")
 	}
-	base, err := url.Parse(client.RESTConfig.Host)
+	base, _, err := rest.DefaultServerUrlFor(client.RESTConfig)
 	if err != nil {
 		return nil, resourcev2.NewError("UNAVAILABLE", "Kubernetes HTTP transport unavailable")
 	}

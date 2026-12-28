@@ -14,8 +14,6 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
-const tigeraEvidenceProtocol = "kubernetes.tigera-evidence.v1"
-
 var observedImageVersion = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?$`)
 
 func evidenceFailure(err error) map[string]any {

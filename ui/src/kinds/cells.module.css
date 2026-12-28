@@ -1,0 +1,37 @@
+/* Shared list cells drawn from kit atoms. Plugin
+   CSS: the build folds it into the bundle inside `@layer ov.plugin` (`omniviewBundleV1()`), below the kit's components, so a part's own rule always wins
+   over this file. */
+
+/* Keep the tile fixed and let the name shrink. */
+.identity {
+  display: flex;
+  align-items: center;
+  gap: var(--ov-spacing-8);
+  min-width: 0;
+}
+
+.identity > :first-child {
+  flex: none;
+}
+
+.name {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.name > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.text {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

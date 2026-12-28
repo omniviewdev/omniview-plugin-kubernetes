@@ -1,0 +1,91 @@
+{
+ "apiVersion": "v1",
+ "kind": "PersistentVolumeClaim",
+ "metadata": {
+  "annotations": {
+   "volume.beta.kubernetes.io/storage-provisioner": "example.test/nobody",
+   "volume.kubernetes.io/selected-node": "ksm-real-worker2",
+   "volume.kubernetes.io/storage-provisioner": "example.test/nobody"
+  },
+  "creationTimestamp": "2026-12-27T02:24:38Z",
+  "finalizers": [
+   "kubernetes.io/pvc-protection"
+  ],
+  "managedFields": [
+   {
+    "apiVersion": "v1",
+    "fieldsType": "FieldsV1",
+    "fieldsV1": {
+     "f:metadata": {
+      "f:annotations": {
+       ".": {},
+       "f:kubectl.kubernetes.io/last-applied-configuration": {}
+      }
+     },
+     "f:spec": {
+      "f:accessModes": {},
+      "f:resources": {
+       "f:requests": {
+        ".": {},
+        "f:storage": {}
+       }
+      },
+      "f:storageClassName": {},
+      "f:volumeMode": {}
+     }
+    },
+    "manager": "kubectl-client-side-apply",
+    "operation": "Update",
+    "time": "2026-12-27T02:24:38Z"
+   },
+   {
+    "apiVersion": "v1",
+    "fieldsType": "FieldsV1",
+    "fieldsV1": {
+     "f:metadata": {
+      "f:annotations": {
+       "f:volume.beta.kubernetes.io/storage-provisioner": {},
+       "f:volume.kubernetes.io/storage-provisioner": {}
+      }
+     }
+    },
+    "manager": "kube-controller-manager",
+    "operation": "Update",
+    "time": "2026-12-27T02:24:51Z"
+   },
+   {
+    "apiVersion": "v1",
+    "fieldsType": "FieldsV1",
+    "fieldsV1": {
+     "f:metadata": {
+      "f:annotations": {
+       "f:volume.kubernetes.io/selected-node": {}
+      }
+     }
+    },
+    "manager": "kube-scheduler",
+    "operation": "Update",
+    "time": "2026-12-27T02:24:51Z"
+   }
+  ],
+  "name": "firstpod",
+  "namespace": "c6",
+  "resourceVersion": "860",
+  "uid": "810ac980-9d0d-4074-8b81-4df9e4ebefc3"
+ },
+ "spec": {
+  "accessModes": [
+   "ReadWriteOnce"
+  ],
+  "resources": {
+   "requests": {
+    "storage": "1Gi"
+   }
+  },
+  "storageClassName": "nobody",
+  "volumeMode": "Filesystem"
+ },
+ "status": {
+  "phase": "Pending"
+ }
+}
