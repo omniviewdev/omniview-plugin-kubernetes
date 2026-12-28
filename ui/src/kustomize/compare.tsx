@@ -1,4 +1,4 @@
-import { Button, Chip, DataTable, EmptyState, IconButton, LoadingBody, Notice, PageHeader, Select, Text, tip, ViewFrame, type DataTableColumn, type SelectOption } from '@omniviewdev/kit';
+import { Button, Chip, DataTable, EmptyState, FieldPath, IconButton, LoadingBody, Notice, PageHeader, Select, Text, ViewFrame, type DataTableColumn, type SelectOption } from '@omniviewdev/kit';
 import type { ConnectionsViewV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -6,7 +6,7 @@ import { Unknown } from '../helm';
 
 import { useAnswer } from './ask';
 import { textOf, told, type Difference } from './differences';
-import { Counts, FieldSide, fieldWidth, Front, ObjectName, short, Sign, useWayBack, Value } from './entries';
+import { Counts, FieldSide, fieldWidth, ObjectName, Sign, useWayBack, Value } from './entries';
 import { comparisonIn, KUSTOMIZE_PAGE, type Folder, type Kustomization, type Problem } from './facts';
 import styles from './kustomize.module.css';
 import { LiveComparison } from './live';
@@ -26,7 +26,7 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' || !field ? 'Only here' : fieldWidth(field, side);
 const columnsOf = (from: string, to: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Difference>[] => [
   { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
-  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: field?.path ?? '', font: 'mono' }], cell: ({ field, renamed, more }) => field ? <FieldPath path={field.path} /> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
   { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
 ];

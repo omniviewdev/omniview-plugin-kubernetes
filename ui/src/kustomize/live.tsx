@@ -1,4 +1,4 @@
-import { Button, Chip, DataTable, EmptyState, IconButton, LoadingBody, Notice, Select, Status, Text, TextInput, tip, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, Chip, DataTable, EmptyState, FieldPath, IconButton, LoadingBody, Notice, Select, Status, Text, TextInput, type DataTableColumn } from '@omniviewdev/kit';
 import type { ConnectionsHostV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { age, Unknown, useNow, type Subject } from '../helm';
 
 import { useAnswer } from './ask';
-import { FieldSide, fieldWidth, Front, ObjectName, short, Sign, useWayBack } from './entries';
+import { FieldSide, fieldWidth, ObjectName, Sign, useWayBack } from './entries';
 import { isMore, liveIn, objectKey, type FieldChange, type Live, type LiveObject } from './facts';
 import styles from './kustomize.module.css';
 import { YamlOfBoth, type InCluster } from './objects';
@@ -37,7 +37,7 @@ function Live({ of: { stands, field, object: { state } } }: { readonly of: Row }
 }
 const columnsOf = (files: string, cluster: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Row>[] => [
   { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, stands, object }) => first && <span className={styles.line}>{stands === 'unknown' ? <Unknown /> : <Sign of={stands === 'missing' ? 'added' : 'changed'} label={stands === 'missing' ? 'Not in the cluster' : undefined} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} />{object.owner && <Text tone="muted">{object.owner}</Text>}</span> },
-  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more, object }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: field?.path ?? '', font: 'mono' }], cell: ({ field, renamed, more, object }) => field ? <FieldPath path={field.path} /> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'files', header: files, fit: 'id', text: ({ field }) => field && !liveSaid(field) ? fieldWidth(field, 'from') : 'Here', cell: row => <InFiles of={row} /> },
   { id: 'cluster', header: cluster, fit: 'id', text: ({ field, stands, object: { state } }) => field ? liveSaid(field) ? [{ text: [liveSaid(field), lastOf(field)].filter(Boolean).join('  '), extra: 40 }] : fieldWidth(field, 'to') : stands === 'unknown' ? [{ text: `Unknown ${verdictOf(state).word}`, extra: 40 }] : 'Not there', cell: row => <Live of={row} /> },
 ];

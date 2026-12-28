@@ -1,16 +1,17 @@
-import { Badge, Button, Chip, Disclosure, IconButton, LoadingBody, Status, Text, tip } from '@omniviewdev/kit';
+import { Badge, Button, Chip, Disclosure, FieldPath, IconButton, LoadingBody, ResourceGlyph, ResourceRef, Status, Text, tip } from '@omniviewdev/kit';
 import { useEffect, useRef, type ReactNode } from 'react';
 
 import { Masked, Unknown } from '../helm';
+import { objectsIn } from '../kinds';
 
 import { entryKey, objectKey, type Change, type Entry, type FieldChange, type KubeObject, type Problem } from './facts';
 import styles from './kustomize.module.css';
 import type { Explained } from './steps';
 import { entrySaid, entryWord } from './says';
-import { cutName, endOf, titleOf } from './words';
+import { cutName, titleOf } from './words';
 
-/** A text that loses its front where there is no room: its end tells it from the others. */
-export const Front = ({ children }: { readonly children: string }) => <span className={styles.front}><bdi dir="ltr">{children}</bdi></span>;
+/** How the kind of an object looks. No cluster is asked, so a kind that the plugin does not draw has a plain one. */
+export const visualOf = ({ apiVersion, kind }: Pick<KubeObject, 'apiVersion' | 'kind'>) => objectsIn().objectGlyph({ group: apiVersion.includes('/') ? apiVersion.slice(0, apiVersion.indexOf('/')) : '', kind });
 /** Gives the focus back to the name of the object that was open, once it is closed. */
 export function useWayBack(open: KubeObject | undefined) {
   const within = useRef<HTMLDivElement>(null), last = useRef<string>(undefined), key = open && objectKey(open);
@@ -21,7 +22,7 @@ export function useWayBack(open: KubeObject | undefined) {
   return within;
 }
 /** Where an object is said: its kind and name, and its namespace. */
-export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span data-object={objectKey(object)} {...tip(titleOf(object))}><Button size="row" variant="ghost" onClick={open}>{narrow ? cutName(titleOf(object)) : titleOf(object)}</Button></span> : <Text>{titleOf(object)}</Text>}{!narrow && object.namespace && <Text tone="muted">{object.namespace}</Text>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
+export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span className={styles.named} data-object={objectKey(object)} {...tip(titleOf(object))}><ResourceGlyph {...visualOf(object)} size={16} label={object.kind} />{!narrow && <Text tone="muted">{object.kind}</Text>}<Button size="row" variant="ghost" onClick={open}>{narrow ? cutName(object.name) : object.name}</Button></span> : <ResourceRef kind={object.kind} name={object.name} {...visualOf(object)} />}{!narrow && object.namespace && <Text tone="muted">{object.namespace}</Text>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
 export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
 type Of = 'from' | 'to';
 /** A side that does not have the field, also where the value of the other one is not told. */
@@ -30,8 +31,7 @@ const isNone = ({ change }: FieldChange, side: Of) => change === (side === 'from
 export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => isNone(field, side) ? <Text tone="muted">–</Text> : field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
 /** What it shows, for the width of its column. The start of a long value is enough: the rest is in its tip and in the YAML. */
 export const fieldWidth = (field: FieldChange, side: Of) => field.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field[side] ?? '').slice(0, 32), font: 'mono' as const }];
-export const short = (path: string) => path.replace(/^spec\.template\.spec\./, '…');
-const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><code className={styles.path} {...tip(path)}>{endOf(path, 40, '.')}</code>
+const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><FieldPath path={path} />
   <span className={styles.sides}>{hidden ? <><Masked label="Hidden" /><Text tone="muted">Hidden</Text></> : change === 'order' ? <Text tone="muted">Other order</Text> : <><Value value={from} /><Text tone="muted">→</Text><Value value={to} /></>}</span></li>;
 const signs = { added: { icon: 'plus', tone: 'success', label: 'Added' }, removed: { icon: 'minus', tone: 'error', label: 'Removed' }, changed: { icon: 'pencil', tone: 'info', label: 'Changed' } } as const;
 export const Sign = ({ of, count, label }: { readonly of: keyof typeof signs; readonly count?: number; readonly label?: string | undefined }) => <Badge {...signs[of]} {...(label ? { label } : {})} count={count} focusable={false} />;
@@ -46,7 +46,7 @@ export function ChangeList({ change: { added, removed, changed, unknown, order, 
   return <ul className={styles.changes}>
     {added.map(object => line(`+${objectKey(object)}`, <Sign of="added" />, object))}{removed.map(object => line(`-${objectKey(object)}`, <Sign of="removed" />, object))}
     {changed.map(object => line(`~${objectKey(object)}`, <Sign of="changed" />, object, <>
-      {object.renamed && <Chip size="small" tone="muted">New name</Chip>}{object.was && titleOf(object.was) !== titleOf(object) && <Text tone="muted">{`Was ${titleOf(object.was)}`}</Text>}
+      {object.renamed && <Chip size="small" tone="muted">New name</Chip>}{object.was && titleOf(object.was) !== titleOf(object) && <Text tone="muted">Was</Text>}{object.was && titleOf(object.was) !== titleOf(object) && <ResourceRef kind={object.was.kind} name={object.was.name} {...visualOf(object.was)} />}
       {object.fields.length > 0 && <ul className={styles.fields}>{object.fields.map((field, at) => <Field key={`${field.path} ${at}`} field={field} />)}</ul>}{object.more > 0 && <Text tone="muted">{`+${object.more} fields`}</Text>}</>))}
     {unknown.map(object => line(`?${object.after} ${objectKey(object)}`, <Unknown why="Fate unknown" />, object, <Text tone="muted">{object.after ? 'After' : 'Before'}</Text>))}
     {order && <li><Text tone="muted">Other order</Text></li>}{more > 0 && <li><Text tone="muted">{`+${more} objects`}</Text></li>}

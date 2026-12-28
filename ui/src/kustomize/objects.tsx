@@ -1,17 +1,17 @@
 import { Button, CodeEditor, DataTable, DiffEditor, EmptyState, InspectorPanel, LoadingBody, Notice, Text, tip, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
-import { Masked, type Subject } from '../helm';
+import { Kind, Masked, type Subject } from '../helm';
 
 import { useAnswer } from './ask';
 import { objectKey, textIn, type KubeObject } from './facts';
-import { useWayBack } from './entries';
+import { useWayBack, visualOf } from './entries';
 import styles from './kustomize.module.css';
 import { verdictOf } from './says';
 import { cutName, titleOf } from './words';
 
 const columnsOf = (open: (key: string) => void, narrow: boolean): readonly DataTableColumn<KubeObject>[] => [
-  { id: 'kind', header: 'Kind', fit: 'id', text: ({ kind }) => kind, cell: ({ kind }) => kind },
+  { id: 'kind', header: 'Kind', fit: 'id', lead: 22, text: ({ kind }) => kind, cell: object => <Kind visual={visualOf(object)}>{object.kind}</Kind> },
   { id: 'name', header: 'Name', fit: 'id', required: true, text: ({ name, generated }) => generated ? `${name} Generated` : name, cell: item => { const { name, generated } = item; return <span className={styles.line}><span data-object={objectKey(item)} {...tip(name)}><Button size="row" variant="ghost" onClick={() => { open(objectKey(item)); }}>{narrow ? cutName(name) : name}</Button></span>{generated && <Text tone="muted">Generated</Text>}</span>; } },
   { id: 'namespace', header: 'Namespace', fit: 'id', text: ({ namespace }) => namespace ?? '', cell: ({ namespace }) => namespace ?? <Text tone="muted">–</Text> },
   { id: 'file', header: 'File', fit: 'flex', text: ({ file }) => file ?? '', cell: ({ file }) => file ?? <Text tone="muted">Unknown</Text> },
@@ -31,7 +31,7 @@ const NotRead = ({ value, fault }: Pick<ReturnType<typeof useYaml>, 'value' | 'f
 
 function Yaml({ object, close, ...at }: At & { readonly object: KubeObject; readonly close: () => void }) {
   const { value, fault, reading } = useYaml(at, object), { kind, namespace, name } = object;
-  return <InspectorPanel title={name} icon="file-code" meta={[kind, namespace].filter(Boolean).join(' · ')} onClose={close}>
+  return <InspectorPanel title={name} visual={visualOf(object)} meta={[kind, namespace].filter(Boolean).join(' · ')} onClose={close}>
     <div className={styles.yaml}>
       {value && <Told {...value} />}
       {value?.text !== undefined ? <div className={styles.editor}><CodeEditor uri={`kustomize:/${at.folder}/${at.path}/${objectKey(object)}`} language="yaml" readOnly wrap value={value.text} accessibleLabel={`YAML of ${titleOf(object)}`} /></div>
@@ -44,7 +44,7 @@ function Yaml({ object, close, ...at }: At & { readonly object: KubeObject; read
 export function YamlOfBoth({ from, to, before, after, differs, live, close, ...at }: Omit<At, 'path'> & { /** A value differs that no side tells, so the texts can be the same. */ readonly differs: boolean; /** The second one is what a cluster has. */ readonly live?: InCluster | undefined; readonly from: string; readonly to: string; readonly before?: KubeObject | undefined; readonly after?: KubeObject | undefined; readonly close: () => void }) {
   const old = useYaml({ ...at, path: from }, before), now = useYaml({ ...at, path: to }, after, live), sides = [...(before ? [old] : []), ...(after ? [now] : [])], failed = sides.find(side => !side.reading && side.value?.text === undefined);
   const object = (after ?? before)!, label = `YAML of ${titleOf(object)}`, uri = `kustomize:/${at.folder}/${from}/${live?.subject.route.connection ?? to}/${objectKey(object)}`, ready = sides.every(({ value }) => value?.text !== undefined);
-  return <InspectorPanel title={object.name} icon="file-code" meta={[object.kind, object.namespace].filter(Boolean).join(' · ')} onClose={close}>
+  return <InspectorPanel title={object.name} visual={visualOf(object)} meta={[object.kind, object.namespace].filter(Boolean).join(' · ')} onClose={close}>
     <div className={styles.yaml}>
       <Told hidden={Math.max(...sides.map(({ value }) => value?.hidden ?? 0))} defaults={(after && now.value?.defaults) ?? 0} cut={sides.some(({ value }) => value?.cut)} />
       {differs && <Text tone="muted">Hidden value differs</Text>}

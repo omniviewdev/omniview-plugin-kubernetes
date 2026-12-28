@@ -25,6 +25,13 @@
     flex-wrap: nowrap;
   }
 
+  .named {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    gap: var(--ov-spacing-6);
+  }
+
   .strip > :first-child {
     flex: 1;
     min-inline-size: 0;
@@ -57,15 +64,6 @@
 
   .compare > .objects {
     flex: 1;
-  }
-
-  .front {
-    display: block;
-    overflow: hidden;
-    direction: rtl;
-    text-align: end;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .clipped {
@@ -183,15 +181,10 @@
     gap: var(--ov-spacing-12);
   }
 
-  .path,
   .value {
     font-family: var(--ov-font-code);
     font-size: var(--ov-fs-12);
     overflow-wrap: anywhere;
-  }
-
-  .path {
-    color: var(--ov-fg-muted);
   }
 
   .objects {
