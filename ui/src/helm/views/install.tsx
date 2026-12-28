@@ -62,7 +62,7 @@ export function InstallReview(given: InstallProps) {
       {plan?.crds.some(({ state }) => state === 'missing') && <Field label="Install CRDs" layout="line"><Toggle checked={!options.skipCrds} onCheckedChange={install => { act.change({ skipCrds: !install }); }} /></Field>}
     </>}>
     {copied}
-    {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions crds={plan.crds} meta="Cluster-wide" />
+    {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions connection={given.facts.connection} crds={plan.crds} meta="Cluster-wide" />
       {stays.length > 0 && <SectionCard title="Kept on uninstall" count={stays.length}><ListRows label="Kept on uninstall" rows={stays.map(name => ({ id: name, title: name.replace('/', ' ') }))} /></SectionCard>}</>}
   </ChangeReview>;
 }

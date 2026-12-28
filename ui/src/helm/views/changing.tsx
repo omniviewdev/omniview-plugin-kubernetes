@@ -1,4 +1,4 @@
-import { Badge, Button, Chip, DataTable, EmptyState, IconButton, menuTrigger, MiddleEllipsis, ResourceRef, SectionCard, Stack, Text, tip, useMenu, type DataTableColumn } from '@omniviewdev/kit';
+import { Badge, Button, Chip, DataTable, EmptyState, FieldPath, IconButton, menuTrigger, ResourceGlyph, ResourceRef, SectionCard, Stack, Text, tip, useMenu, type DataTableColumn } from '@omniviewdev/kit';
 import { useCallback, useMemo, useState } from 'react';
 
 import { ImageName, imagesOf, isImage, SideCell } from './contents';
@@ -7,6 +7,7 @@ import { glyphOf, namedIn, shownText, titleOf, unnamedWord } from './objects';
 import { actionWord, blockers, isCompared, revStep, undoOf, type ChangePlan, type Loss, type Operation, type PlannedAction, type PlannedField, type PlannedObject } from './operations';
 import { Marks, Masked, Moved, Unknown } from './parts';
 import { hasRisk, isWeighty, Reach, reachIndex, risksIn, type Risk } from './reach';
+import { Name, type LinkOf } from './refs';
 import styles from './views.module.css';
 import { plural } from './words';
 
@@ -107,8 +108,8 @@ function Risks({ risks, picked, pick }: { readonly risks: readonly RiskItem[]; r
 }
 
 type ChangesProps = { readonly plan: ChangePlan; readonly noun: Operation; readonly connection: Connection; readonly loss: Loss | undefined; /** The objects that the plan before did something else with. */ readonly fresh: ReadonlySet<string>; readonly openText: (id: string) => void;
-  /** The page of the object, where what was added can be taken away. */ readonly openObject?: ((id: string) => (() => void) | undefined) | undefined; /** What the steps are between, where that is not two revisions. */ readonly step?: string | undefined };
-export function Changes({ plan, noun, connection, loss, fresh, openText, openObject, step }: ChangesProps) {
+  /** The page of the object, where what was added can be taken away. */ readonly openObject?: ((id: string) => (() => void) | undefined) | undefined; readonly linkOf?: LinkOf | undefined; /** What the steps are between, where that is not two revisions. */ readonly step?: string | undefined };
+export function Changes({ plan, noun, connection, loss, fresh, openText, openObject, linkOf, step }: ChangesProps) {
   const { objects, from, result, operation } = plan;
   const [folded, setFolded] = useState<ReadonlyMap<string, boolean>>(new Map()), [only, setOnly] = useState<Risk>();
   const reach = useMemo(() => reachIndex(plan.operation === 'uninstall' ? undefined : plan.reach), [plan]);
@@ -134,9 +135,9 @@ export function Changes({ plan, noun, connection, loss, fresh, openText, openObj
   const columns = useMemo((): readonly DataTableColumn<Row>[] => [
     { id: 'object', header: 'Object', fit: 'id', lead: 64, text: ({ group, object, field, more, rights }) => group ? group.kind : rights ? '' : field?.path ?? more ?? titleOf(object.ref),
       cell: ({ group, object, inside, field, more, rights }) => group ? <span className={styles.object}>
-        <Button size="row" variant="ghost" icon={group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={group.open} onClick={() => { fold(group); }}>{group.kind}</Button><Mark object={group} count={group.objects.length} />
-      </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path === '*' ? 'Fields' : field.path.replace('spec.template.spec.', '') : <Text tone="muted">{more}</Text>}</span> : <span className={styles.object} data-inside={inside || undefined}>
-        <Mark object={object} />{inside ? <MiddleEllipsis>{object.ref.name}</MiddleEllipsis> : <ResourceRef kind={object.ref.kind} name={object.ref.name} {...glyphOf(connection, object.ref)} />}
+        <Button size="row" variant="ghost" icon={group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={group.open} onClick={() => { fold(group); }}>{group.kind}</Button><ResourceGlyph {...glyphOf(connection, group.objects[0].ref)} size={16} decorative /><Mark object={group} count={group.objects.length} />
+      </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path === '*' ? 'Fields' : <FieldPath path={field.path} /> : <Text tone="muted">{more}</Text>}</span> : <span className={styles.object} data-inside={inside || undefined}>
+        <Mark object={object} />{inside ? <Name to={object.action === 'create' ? undefined : linkOf?.(object.id)}>{object.ref.name}</Name> : <ResourceRef kind={object.ref.kind} name={object.ref.name} {...glyphOf(connection, object.ref)} target={object.action === 'create' ? undefined : linkOf?.(object.id)} />}
         {fresh.has(object.id) && <Chip size="small" tone="warning">New in plan</Chip>}
         {loss?.objects.includes(object.id) && <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} />}
         {loss?.later.includes(object.id) && <Badge status="error" label={`Data deleted on ${undoOf(operation)}`} />}
@@ -150,7 +151,7 @@ export function Changes({ plan, noun, connection, loss, fresh, openText, openObj
       cell: ({ field }) => field && strays(field) && (field.stored?.masked ? <Masked label="Stored value differs, withheld" /> : <SideCell side={field.stored} />) } satisfies DataTableColumn<Row>] : []),
     { id: 'open', header: 'Text', hideHeader: true, fit: 'fixed', width: 40, cell: ({ object, field, more, rights }) => object && leaves(field) && field === object.fields.find(leaves) && openObject?.(object.id) ? <IconButton icon="arrow-right" size="row" label={`Open ${titleOf(object.ref)}`} onClick={openObject(object.id)} /> : object && !field && !more && !rights && readable.has(object.id)
       && <span className={styles.reveal}><IconButton icon="file-diff" size="row" label={`${object.text === undefined ? 'Stored' : 'Planned'} text of ${titleOf(object.ref)}`} onClick={() => { openText(object.id); }} /></span> },
-  ], [rows, from, result, step, operation, reach, connection, loss, fresh, readable, openText, openObject, fold]);
+  ], [rows, from, result, step, operation, reach, connection, loss, fresh, readable, openText, openObject, linkOf, fold]);
   if (operation === 'uninstall' ? !objects.length && blockers(plan.checks).length > 0 : !isCompared(plan)) return <SectionCard title="Changes" actions={<Unknown word why="A check failed" />} />;
   const count = (action: PlannedAction) => objects.filter(item => item.action === action).length;
   const history = plan.operation === 'uninstall' ? `${plan.options.keepHistory ? 'Keeps' : 'Deletes'} ${plural(plan.revisions, 'revision')}` : undefined;

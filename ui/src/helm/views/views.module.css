@@ -244,7 +244,7 @@
 
     display: grid;
     grid-template-rows: minmax(0, 1fr);
-    block-size: calc(var(--ov-table-header-height) + 8 * var(--_row));
+    block-size: calc(var(--ov-table-header-height) + 8 * var(--_row) + 1px);
     border-block-start: 1px solid var(--ov-border-subtle);
   }
   .moment,
@@ -979,19 +979,19 @@
     gap: var(--ov-spacing-8);
   }
 
-  /* Two names in one line: each is cut in its own middle. */
-  .pair {
+  /* What a row is about: the kind and one name, or both names with each cut in its own middle. */
+  .about {
     display: flex;
-    min-width: 0;
+    align-items: center;
+    min-inline-size: 0;
+    gap: var(--ov-spacing-6);
   }
 
-  .pair > * {
-    min-width: 0;
-  }
-
-  .pair > span:not([data-ov-clip]) {
-    flex: none;
-    white-space: pre;
+  /* A cell gives what is straight in it a line of one em, which cuts a "g" where the text is cut. */
+  .about > *,
+  .kind > *,
+  .named > * {
+    line-height: var(--ov-lh-16);
   }
 
   .opens [role='region'] {

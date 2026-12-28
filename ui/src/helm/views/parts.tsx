@@ -1,8 +1,7 @@
-import { Badge, Button, KeyValue, Link, MiddleEllipsis, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type SectionCardProps } from '@omniviewdev/kit';
+import { Badge, Button, KeyValue, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type SectionCardProps } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import { type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
-import { podTail } from './objects';
+import { type HookMember, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
 import styles from './views.module.css';
 import { age, clock, hookFace, interval, statusProps, utc, when, type Face } from './words';
 
@@ -19,11 +18,6 @@ export const Needs = ({ needs, text, copy }: { readonly needs: string; readonly 
 /** Deployed, Superseded and other records are not states to look at, so they have no glyph. */
 export const Word = ({ face: { role, label }, face: shown }: { readonly face: Face }) =>
   role === 'stopped' || role === 'info' ? <Text tone="muted">{label}</Text> : <Status {...statusProps(shown)}>{label}</Status>;
-/** The name of a Pod. When there is no room its end stays, because that is all that tells it from its siblings. */
-export function PodName({ pod: { ref: { name } }, to }: { readonly pod: Member; readonly to: ReturnType<NonNullable<ReleaseAct['link']['object']>> }) {
-  const shown = <MiddleEllipsis tail={podTail()}>{name}</MiddleEllipsis>;
-  return to ? <Link to={to}>{shown}</Link> : shown;
-}
 /** How old something is, with the full time in the tip. */
 export const Age = ({ at, now }: { readonly at: string; readonly now: string }) =>
   <time dateTime={at} {...tip(`${when(at, now)} · ${utc(at)}`)}>{age(at, now)}</time>;

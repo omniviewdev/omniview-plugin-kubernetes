@@ -9,9 +9,9 @@ import { ChangeCard, failedHookIn } from './changed';
 import { givingWay, useWidth } from './collection';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type Asked, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
-import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, PodName, Unknown, Unread, When, Word } from './parts';
+import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, isRolling, isRunning, isUnfinished } from './standing';
-import { Ref } from './refs';
+import { Named, Ref, Refs } from './refs';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
 import { VolumesCard } from './volumes';
@@ -43,7 +43,7 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
     {trouble && <Notice key={trouble.word} tone={trouble.word === 'Progressing' ? 'warning' : 'error'} icon={health.state === 'stale' ? 'history' : undefined} live="status" description={trouble.detail}
       title={[trouble.title, trouble.since && age(trouble.since, now), since && `since ${rev(since)}`].filter(Boolean).join(' · ')} actions={ways.length > 0 && <Stack direction="row" align="center" gap={8}>{ways.map(({ id, icon, label, disabledReason, go }) => <Button key={id} size="compact" icon={icon} disabledReason={disabledReason} onClick={go}>{label}</Button>)}</Stack>} />}
     {value?.gaps && <Notice icon="circle-help" title={value.gaps} />}
-    {lost.length > 0 && <Notice tone="error" title={`Missing: ${lost.slice(0, LISTED).map(item => titleOf(item.ref)).join(', ')}${lost.length > LISTED ? ` +${amount(lost.length - LISTED)}` : ''}`} />}
+    {lost.length > 0 && <Notice tone="error" title="Missing" actions={<Refs connection={connection} ids={lost.map(({ id }) => id)} most={LISTED} />} />}
     {!trouble && head.status === 'Failed' && <Notice tone="error" live="status" title={`${number} failed`} actions={failedHook && <Button size="compact" icon="workflow" onClick={() => { act.openTab('topology', { lens: 'hooks', on: failedHook.id }); }}>Hooks</Button>}>{head.note}</Notice>}
     <BlockedNotice facts={facts} act={act} note={!trouble && isUnfinished(facts) ? head.note : undefined} />
     {!trouble && isUnfinished(facts) && !(canWrite(act) && blockedBy(facts)) && <Notice icon="circle-help" title={`${number} has no result`} description={head.note} />}
@@ -52,8 +52,8 @@ function Notices({ facts, act }: { readonly facts: ReleaseFacts; readonly act: R
     {health.state === 'denied' && <Needs needs={health.needs} copy={act.copy} text={accessRequest(connection.label, health.needs, 'It shows whether the release is healthy.')} />}
     {drift.map(({ object, path, stored, live }) => {
       const member = members.find(item => item.id === object);
-      return <Notice key={`${object}:${path}`} tone="warning" icon="file-diff" title={[member && titleOf(member.ref), `${path.replace(/^spec\./, '')}${stored.masked || live.masked ? ' changed' : `: ${stored.text} → ${live.text}`}`].filter(Boolean).join(' ')}
-        actions={act.compareLive && <Button size="compact" icon="file-diff" onClick={() => { act.compareLive?.(); }}>Compare with live</Button>} />;
+      return <Notice key={`${object}:${path}`} tone="warning" icon="file-diff" title={`${path.replace(/^spec\./, '')}${stored.masked || live.masked ? ' changed' : `: ${stored.text} → ${live.text}`}`}
+        actions={<>{member && <Ref connection={connection} of={member.ref} to={act.link.object?.(member)} />}{act.compareLive && <Button size="compact" icon="file-diff" onClick={() => { act.compareLive?.(); }}>Compare with live</Button>}</>} />;
     })}
     {record.deprecated && <Notice title={['Chart', head.chart, 'is deprecated'].filter(Boolean).join(' ')} />}
   </>;
@@ -76,19 +76,19 @@ function PodTable({ pods, columns, usage, mixed }: { readonly pods: readonly Mem
 }
 /** The Pods that were found, or what is known of there being none. While nobody looked, the resources that Helm stored stand alone. */
 function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { members, now, health, pods: looked, usage } = facts;
+  const { members, now, health, pods: looked, usage, connection } = facts;
   const pods = useMemo(() => bySeverity(members.filter(runsPod)), [members]);
   const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
   // A Pod that says the name of its workload needs no column for it.
   const placed = pods.some(pod => !pod.ref.name.startsWith(rootOf(pod, byId).ref.name));
   const templated = pods.some(pod => templateOf(pod, byId));
   const columns = useMemo((): readonly DataTableColumn<Member>[] => [
-    { id: 'name', header: 'Pod', fit: 'id', text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <PodName pod={pod} to={act.link.object?.(pod)} /> },
-    ...(placed ? [{ id: 'workload', header: 'Workload', fit: 'fixed', width: 112, text: pod => rootOf(pod, byId).ref.name, cell: pod => rootOf(pod, byId).ref.name } satisfies DataTableColumn<Member>] : []),
+    { id: 'name', header: 'Pod', fit: 'id', lead: 22, text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <Named connection={connection} of={pod.ref} to={act.link.object?.(pod)} tail={podTail()} /> },
+    ...(placed ? [{ id: 'workload', header: 'Workload', fit: 'fixed', width: 112, text: pod => rootOf(pod, byId).ref.name, cell: pod => { const root = rootOf(pod, byId); return <Named connection={connection} of={root.ref} to={act.link.object?.(root)} />; } } satisfies DataTableColumn<Member>] : []),
     { id: 'status', header: 'Status', fit: 'fixed', width: stateWidth(pods, podWidth(pods)), cell: pod => <Word face={podStatus(pod)} /> },
     ...(templated ? [{ id: 'revision', header: 'Rev.', fit: 'fixed', width: 56, cell: pod => { const template = templateOf(pod, byId); return template ? rev(template) : ''; } } satisfies DataTableColumn<Member>] : []),
     { id: 'age', header: 'Age', fit: 'fixed', width: 66, align: 'end', cell: pod => { const at = valueOf(pod.live)?.created; return at ? <Age at={at} now={now} /> : ''; } },
-  ], [act, byId, now, placed, pods, templated]);
+  ], [act, connection, byId, now, placed, pods, templated]);
   const mixed = new Set(pods.map(pod => templateOf(pod, byId))).size > 1;
   const read = valueOf(looked);
   if (pods.length) return <SectionCard title="Pods" count={read?.total ?? pods.length} meta={[usage && usageLine(usage, read?.total ?? pods.length), read?.more && !usage?.together ? `${amount(pods.length)} listed` : '', read?.ended ? `${amount(read.ended)} ended` : ''].filter(Boolean).join(' · ') || undefined}

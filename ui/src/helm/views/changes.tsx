@@ -2,15 +2,16 @@ import { DataTable, IconButton, Stack, Text, type DataTableColumn } from '@omniv
 import { Fragment, useEffect, useMemo, useRef } from 'react';
 
 import { isSame } from './compared';
-import { fieldColumn, sideColumn, word, type Side } from './contents';
+import { fieldColumn, sideColumn, word, type Differing, type Side } from './contents';
 import { changeParts } from './differences';
-import { valueOf, type ChangedObject, type ChangeSet, type Known, type Place, type ReleaseAct } from './facts';
+import { valueOf, type ChangedObject, type ChangeSet, type Connection, type Known, type Place, type ReleaseAct } from './facts';
 import { namedIn, titleOf, unnamedWord } from './objects';
 import { Unknown } from './parts';
+import type { LinkOf } from './refs';
 import styles from './views.module.css';
 import { amount, differences, rev } from './words';
 
-type Row = { readonly id: string; readonly object?: ChangedObject | undefined; readonly label: string; /** The kind of an object that has another name on each side, and both names. */ readonly pair?: readonly [string, string, string] | undefined; readonly path: string; readonly from: Side; readonly to: Side; /** The line above the rows of a group. */ readonly heads?: true | undefined };
+type Row = Differing & { readonly id: string; readonly object?: ChangedObject | undefined; readonly from: Side; readonly to: Side; /** The line above the rows of a group. */ readonly heads?: true | undefined };
 
 const isCovered = ({ from, to }: Place) => from?.masked === true || to?.masked === true;
 const sides = ({ change, from, to }: Place): Pick<Row, 'from' | 'to'> => change === 'order' ? { from: word(''), to: word('Reordered') } : { from, to };
@@ -22,15 +23,15 @@ function rowsOf({ values, objects }: ChangeSet, both = false): readonly Row[] {
   return [
     ...listed.flatMap((object, index): Row[] => {
       const { change, more = 0, hook } = object, { named: places, unnamed } = namedIn(object.places ?? [], isCovered);
-      const { was, ref } = object, end = hook ? ' (hook)' : '', pair = both && was && was !== ref.name ? [ref.kind, was, `${ref.name}${end}`] as const : undefined;
-      const label = pair ? `${titleOf({ ...ref, name: pair[1] })} / ${pair[2]}` : `${titleOf(ref)}${end}`;
-      const at = (part: number | string) => `${index}:${part}`;
-      if (!places.length && !unnamed && !more) return [{ id: at(''), object, label, pair, path: '', from: word(''), to: word(differences[change]) }];
-      return [...places.map((place, part): Row => ({ id: at(part), object, label, pair, path: place.path, ...sides(place) })), ...(unnamed ? [{ id: at('unnamed'), object, label, pair, path: unnamedWord(unnamed), from: word(''), to: word('') }] : []), ...(more ? [{ id: at('more'), object, label, pair, path: `+${more}`, from: word(''), to: word('') }] : [])];
+      const { was, ref } = object, end = hook ? ' (hook)' : '', pair = both && was && was !== ref.name ? [was, ref.name] as const : undefined;
+      const label = pair ? `${titleOf({ ...ref, name: pair[0] })} / ${pair[1]}${end}` : `${titleOf(ref)}${end}`;
+      const of = { object, label, ref, pair, hook }, at = (part: number | string) => `${index}:${part}`;
+      if (!places.length && !unnamed && !more) return [{ id: at(''), ...of, path: '', from: word(''), to: word(differences[change]) }];
+      return [...places.map((place, part): Row => ({ id: at(part), ...of, path: place.path, ...sides(place) })), ...(unnamed ? [{ id: at('unnamed'), ...of, path: '', note: unnamedWord(unnamed), from: word(''), to: word('') }] : []), ...(more ? [{ id: at('more'), ...of, path: '', note: `+${more}`, from: word(''), to: word('') }] : [])];
     }),
     ...places.map((place, index): Row => ({ id: `values:${index}`, label: 'Value', path: place.path, ...sides(place) })),
-    ...(unnamed > 0 ? [{ id: 'values:unnamed', label: 'Values', path: unnamedWord(unnamed), from: word(''), to: word('') }] : []),
-    ...(unlisted > 0 ? [{ id: 'values:more', label: 'Values', path: `+${unlisted}`, from: word(''), to: word('') }] : []),
+    ...(unnamed > 0 ? [{ id: 'values:unnamed', label: 'Values', path: '', note: unnamedWord(unnamed), from: word(''), to: word('') }] : []),
+    ...(unlisted > 0 ? [{ id: 'values:more', label: 'Values', path: '', note: `+${unlisted}`, from: word(''), to: word('') }] : []),
   ];
 }
 
@@ -44,7 +45,7 @@ export function ChangeLine({ change }: { readonly change: Known<ChangeSet> }) {
 }
 
 /** An object that only one of two releases has. A revision after another one adds or removes it. */
-const present = (rows: readonly Row[]) => rows.map((row): Row => row.object && !row.path && row.object.change !== 'differs' ? { ...row, from: word(row.object.change === 'added' ? 'Missing' : 'Present'), to: word(row.object.change === 'added' ? 'Present' : 'Missing') } : row);
+const present = (rows: readonly Row[]) => rows.map((row): Row => row.object && !row.path && !row.note && row.object.change !== 'differs' ? { ...row, from: word(row.object.change === 'added' ? 'Missing' : 'Present'), to: word(row.object.change === 'added' ? 'Present' : 'Missing') } : row);
 
 /** Places that are no difference. They are listed after the others when a person asks for them. */
 type OwnNames = { readonly count: number; readonly change: ChangeSet; readonly open: boolean };
@@ -78,18 +79,18 @@ function useArrival(open: boolean, before: number) {
   }, [open]); // oxlint-disable-line react/exhaustive-deps
   return box;
 }
-type PlaceTableProps = { readonly change: ChangeSet; readonly own?: OwnNames | undefined } & ({ readonly to: number; readonly act: ReleaseAct; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly act?: undefined });
+type PlaceTableProps = { readonly change: ChangeSet; readonly connection: Pick<Connection, 'objectGlyph'>; readonly own?: OwnNames | undefined } & ({ readonly to: number; readonly act: ReleaseAct; readonly linkOf: LinkOf; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly act?: undefined; readonly linkOf?: undefined });
 /** Every place that differs, of every object, in one list. */
-export function PlaceTable({ change, to, act, titles, own }: PlaceTableProps) {
+export function PlaceTable({ change, connection, to, act, linkOf, titles, own }: PlaceTableProps) {
   const [before, after] = titles ?? [rev(change.against), rev(to)], openManifest = act?.openManifest;
   const places = useMemo(() => titles ? present(rowsOf(change, true)) : rowsOf(change), [change, titles]);
   const sided = useMemo((): readonly DataTableColumn<Row>[] => {
     return [
-      fieldColumn(), sideColumn('from', before, ({ from }) => from), sideColumn('to', after, row => row.to, true),
+      fieldColumn(connection, ({ object }) => linkOf?.(object?.id)), sideColumn('from', before, ({ from }) => from), sideColumn('to', after, row => row.to, true),
       ...(openManifest ? [{ id: 'open', header: 'Stored text', hideHeader: true, fit: 'fixed', width: 40,
         cell: ({ object, label }: Row) => object && <IconButton icon="file-diff" size="row" label={`Stored text of ${label}`} onClick={() => { openManifest(object.id, true); }} /> } satisfies DataTableColumn<Row>] : []),
     ];
-  }, [before, after, openManifest]);
+  }, [connection, linkOf, before, after, openManifest]);
   const { rows, columns } = useMemo(() => withOwn(places, own, sided), [places, sided, own?.count, own?.change, own?.open]); // oxlint-disable-line react/exhaustive-deps
   const box = useArrival(own?.open === true && own.count > 0, places.length);
   // Only a whole comparison says that nothing differs.

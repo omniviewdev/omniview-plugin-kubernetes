@@ -15,8 +15,7 @@ import { COPY_PAGE, INSTALL_PAGE, RECOVERY_PAGE, RELEASE_PAGE, UPGRADE_PAGE } fr
 import { useNow } from './source';
 import { useUninstall } from './uninstallDialog';
 import { useKept, useStored, written } from './useRelease';
-import { homeOf } from './views/facts';
-import { movedRecord, noPast, pastIn, pastOf, pastParams, refIn, type LiveRun } from './views/operations';
+import { movedRecord, noPast, pastIn, pastOf, pastParams, type LiveRun } from './views/operations';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
 import type { PodEvidence as Evidence, PodQuestion } from './views/rollout';
@@ -44,7 +43,7 @@ export function RollbackReview(props: ReleaseProps) {
   return <Review facts={facts} to={to} options={options} standing={standing} affected={affected} asked={asked} texts={texts} act={{
     ...act, ...own, change: next => { act.setParams(optionParams({ ...options, ...next })); },
     openText: (object, hook) => { act.setParams({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
-    openObject: object => { const ref = refIn(object), target = ref && props.objectTarget({ ...ref, namespace: ref.namespace ?? homeOf(facts.release) }); return target && openPage ? () => { openPage(target); } : undefined; },
+    openObject: object => { const target = act.linkOf(object); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />;
 }
 
@@ -73,7 +72,7 @@ function Kept({ plugin, record, question: { run, object, pod }, read, draw }: { 
 }
 
 export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly PodEvidence: PodReader }) {
-  const { objectTarget, context: { openPage, setParams, panel, stopRun, route: { connection: where } } } = props;
+  const { context: { openPage, setParams, panel, stopRun, route: { connection: where } } } = props;
   const { plugin, params, release, act, missing, facts: read, connection, run, record, subject, reading, now, id } = useChange(props, true, false);
   // What this page saw step by step stays when a later answer knows less.
   const [last, setLast] = useState<{ readonly run: LiveRun; readonly record: Subject | undefined }>(), seen = last?.run;
@@ -99,7 +98,6 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
   const facts = read ?? (run?.source === 'live' || seen ? { release, connection, visual: told } : undefined);
   const { ask, dialog } = useUninstall(props);
   if (!facts) return missing;
-  const home = homeOf(facts.release);
   const again = ({ plan, operation, options }: LiveRun) => {
     const with_ = { ...optionParams(options), step: 'values', gone: typedGone(plan) ? '1' : undefined };
     openPage?.(operation === 'install' ? { page: options.copyOf ? COPY_PAGE : INSTALL_PAGE, params: written({ ...with_, namespace: release.namespace, again: release.name, ...(options.copyOf ? copyParams(options.copyOf) : {}) }) } : { page: UPGRADE_PAGE, params: written({ ...with_, ...release, again: '1' }) });
@@ -113,7 +111,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
     stopInHost: stopRun && target && about ? none => { stopInHost(about, () => stopRun(target), none); } : undefined,
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}
       draw={({ warnings, eventsDenied, ...rest }) => { const read: Evidence = { ...rest, events: warnings, denied: eventsDenied ? 'events' : undefined }; return !quiet && (went || read.state === 'gone') ? <Kept plugin={plugin} record={record} question={question} read={read} draw={draw} /> : draw(read); }} />; },
-    openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
+    openObject: object => { const target = act.linkOf(object); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />{dialog}</>;
 }
 

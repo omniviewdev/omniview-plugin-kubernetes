@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+
 import checkoutAnswer from './answers/checkout.json';
 import mixedAnswer from './answers/mixed';
 import brokenAnswer from './answers/pull-broken.json';
@@ -15,7 +16,7 @@ import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { snapshotOf, useNow } from './source';
-import { act, endLast } from './testing';
+import { act, endLast, textIn } from './testing';
 import { absent, denied, known, noPods, text, unknown, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
@@ -92,7 +93,7 @@ function show(view: ReactNode): string {
   act(() => { root!.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
   return said();
 }
-const said = () => (document.body.textContent ?? '').replaceAll('\u00a0', ' ');
+const said = () => textIn(document.body);
 /** What a page draws no word for: names, tips and descriptions. */
 const heard = () => document.body.innerHTML;
 const times = (whole: string, part: string) => whole.split(part).length - 1;
@@ -296,7 +297,7 @@ describe('a release', () => {
   it('keeps a value that is masked out of a difference with the cluster', () => {
     const facts = factsFrom(storefront);
     const page = overview({ ...facts, drift: [{ object: facts.members[0]!.id, path: 'spec.replicas', stored: { masked: true }, live: text('5') }] });
-    expect(page).toMatch(/replicas changedR/);
+    expect(page).toMatch(/replicas changed/);
   });
 
   it('gives the focus to the tab that a control in the page opened', () => {
@@ -1048,7 +1049,7 @@ describe('the live state', () => {
     expect(calm).toContain('2 workloads unknown');
     const lost = facts.members.find(({ ref }) => ref.kind === 'ConfigMap')!;
     const page = overview({ ...facts, health: known({ word: 'Ready', ready: 1, desired: 1, title: 'All ready', failing: [] }), members: facts.members.map(item => item === lost ? { ...item, live: { state: 'absent', expected: true } } : item) } as ReleaseFacts);
-    expect(page).toContain(`Missing: ConfigMap ${lost.ref.name}`);
+    expect(page).toContain(`MissingConfigMap ${lost.ref.name}`);
   });
   it('says how many Pods there are when not every one is listed, and which could not be read', () => {
     const facts: ReleaseFacts = { ...base(), pods: known({ total: 2000, ready: 1990, more: 1999, gap: denied('list pods in shop') }) };

@@ -6,7 +6,7 @@ import { newestOf, useNow } from '../source';
 import { PlaceTable } from '../views/changes';
 import { Collection, type Facet } from '../views/collection';
 import { isSame } from '../views/compared';
-import { valueOf, type Params } from '../views/facts';
+import { valueOf, type ObjectGlyph, type Params } from '../views/facts';
 import { chartOf } from '../views/listing';
 import { Marks, Unknown, Word } from '../views/parts';
 import styles from '../views/views.module.css';
@@ -55,7 +55,7 @@ const titlesOf = (one: Place, other: Place, label: (cluster: string) => string):
   return alike ? [one.name, other.name] : [at(one), at(other)];
 };
 
-type CompareProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly params: Params; readonly setParams: (next: Params, options?: SetParamsOptionsV1) => void; readonly health: HealthCheck };
+type CompareProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly params: Params; readonly setParams: (next: Params, options?: SetParamsOptionsV1) => void; readonly health: HealthCheck; readonly objectGlyph: ObjectGlyph };
 
 /** Two releases side by side: what runs, and what differs in their values and objects. Without a second one it asks for it. */
 export function Compare(props: CompareProps) {
@@ -75,7 +75,7 @@ export function Compare(props: CompareProps) {
   </div>;
 }
 
-function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { readonly one: Place; readonly other: Place }) {
+function Pair({ plugin, fleet, rows, health, objectGlyph, one, other }: CompareProps & { readonly one: Place; readonly other: Place }) {
   const { clusters } = fleet, [turn, again] = useState(0), a = rows.find(row => isAt(row, one)), b = rows.find(row => isAt(row, other));
   // A release that this page had is removed when it is there no more. One that it never had is not found.
   const [seen, see] = useState({ one: false, other: false });
@@ -109,12 +109,12 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
     <SectionCard title="Releases" actions={<Stack direction="row" gap={12}>{[[one, titles[0]], [other, titles[1]]].map(([place, title], at) => <Link key={at} to={releaseIn(plugin, (place as Place).cluster, place as Place)} label={`Open ${(place as Place).name} in ${title as string}`}>{`Open ${title as string}`}</Link>)}</Stack>}>
       <DataTable label="Both releases" rows={facts} columns={columns} getRowKey={row => row.id} />
     </SectionCard>
-    <Differences found={found} titles={titles} now={now} gaps={gaps} connect={fleet.connect} retry={() => { again(turn + 1); }} />
+    <Differences objectGlyph={objectGlyph} found={found} titles={titles} now={now} gaps={gaps} connect={fleet.connect} retry={() => { again(turn + 1); }} />
   </Stack>;
 }
 
-type DifferencesProps = { readonly found: Beside; readonly titles: readonly [string, string]; readonly now: string; readonly gaps: readonly [Gap | 'reading' | undefined, Gap | 'reading' | undefined]; readonly connect: Fleet['connect']; readonly retry: () => void };
-function Differences({ found, titles, now, gaps, connect, retry }: DifferencesProps) {
+type DifferencesProps = { readonly objectGlyph: ObjectGlyph; readonly found: Beside; readonly titles: readonly [string, string]; readonly now: string; readonly gaps: readonly [Gap | 'reading' | undefined, Gap | 'reading' | undefined]; readonly connect: Fleet['connect']; readonly retry: () => void };
+function Differences({ objectGlyph, found, titles, now, gaps, connect, retry }: DifferencesProps) {
   const [refused, refuse] = useState<string>(), [names, showNames] = useState(false), { last } = found, missing = gaps.flatMap((gap, at) => gap && gap !== 'reading' ? [{ ...gap, title: titles[at] }] : []);
   const press = (id: string) => { refuse(undefined); void connect(id).then(answer => { if (!answer.ok && !answer.cancelled) refuse(answer.reason); }); };
   const lines = <>
@@ -135,7 +135,7 @@ function Differences({ found, titles, now, gaps, connect, retry }: DifferencesPr
       {change.withheld && <Status role="attention">Values withheld</Status>}
     </Stack>}
     {isSame(change) && <Stack pad={12}><Status role="healthy">Same</Status></Stack>}
-    {(!isSame(change) || names) && <PlaceTable change={change} titles={titles} own={{ ...own, open: names }} />}
+    {(!isSame(change) || names) && <PlaceTable connection={{ objectGlyph }} change={change} titles={titles} own={{ ...own, open: names }} />}
   </SectionCard>;
 }
 

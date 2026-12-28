@@ -1,8 +1,9 @@
-import { MiddleEllipsis, MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
+import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
 
 import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
 import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf } from './objects';
 import { Masked, Word } from './parts';
+import { Kind, Ref } from './refs';
 import styles from './views.module.css';
 import { type Face } from './words';
 
@@ -29,10 +30,14 @@ export const stateColumn = (members: readonly Member[]): DataTableColumn<Member>
   cell: member => { const face = stateOf(member); return face.role === 'info' ? <MiddleEllipsis tail={0}>{face.label}</MiddleEllipsis> : <Word face={face} />; },
 });
 
+/** What a row of differences is about. `label`: the same in words, for a button and a screen reader. `pair`: an object that has another name on each side. `note`: what is said of the places that are not named. */
+export type Differing = { readonly label: string; readonly ref?: ObjectRef | undefined; readonly pair?: readonly [string, string] | undefined; readonly hook?: boolean | undefined; readonly path: string; readonly note?: string | undefined };
 /** The object of a row of differences, and the place in it. */
-export const fieldColumn = <T extends { readonly label: string; readonly pair?: readonly [string, string, string] | undefined; readonly path: string }>(): DataTableColumn<T> => ({
-  id: 'field', header: 'Object and field', fit: 'id', text: ({ label, path }) => label.length > path.length ? label : path,
-  cell: ({ label, pair, path }) => <>{pair ? <div className={styles.pair}><span>{`${pair[0]} `}</span><MiddleEllipsis>{pair[1]}</MiddleEllipsis><span>{' / '}</span><MiddleEllipsis>{pair[2]}</MiddleEllipsis></div> : <div>{label}</div>}{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
+export const fieldColumn = <T extends Differing>(connection: Pick<Connection, 'objectGlyph'>, linkOf?: (row: T) => LinkTarget | undefined): DataTableColumn<T> => ({
+  id: 'field', header: 'Object and field', fit: 'id', lead: 22, text: ({ label, path }) => label.length > path.length ? label : path,
+  cell: row => { const { label, ref, pair, hook, path, note } = row; return <>
+    <div className={styles.about}>{!ref ? label : pair ? <><Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind><MiddleEllipsis>{pair[0]}</MiddleEllipsis><span>/</span><MiddleEllipsis>{pair[1]}</MiddleEllipsis></> : <Ref connection={connection} of={ref} to={linkOf?.(row)} />}{hook && <Text tone="muted">hook</Text>}</div>
+    {path ? <FieldPath path={path} /> : note && <Text variant="caption" tone="muted">{note}</Text>}</>; },
 });
 /** One side of such a row: a value, one that is withheld, none, or a word about the place. */
 export type Side = Shown | { readonly word: string } | undefined;

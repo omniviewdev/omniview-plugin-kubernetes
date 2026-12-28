@@ -1,7 +1,8 @@
-import { Button, Chip, IconButton, Link, SectionCard, Status, Text, tip } from '@omniviewdev/kit';
+import { Button, Chip, IconButton, Link, ResourceGlyph, SectionCard, Status, Text, tip } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import type { ReleaseName } from '../views/facts';
+import type { ObjectGlyph, ReleaseName } from '../views/facts';
+import { glyphOf } from '../views/objects';
 import { grantWord, some } from '../views/operations';
 import { Unknown } from '../views/parts';
 import { plural } from '../views/words';
@@ -21,11 +22,11 @@ type Row = { readonly label: string; readonly draw: (at: number) => ReactNode };
 const SHOWN = 8;
 
 /** What is new and what is gone of a kind. The chip leads to its first template, in the version that has it. */
-function Kinds({ kinds, from, to }: { readonly kinds: readonly KindChange[]; readonly from: Column; readonly to: Column }) {
+function Kinds({ kinds, objectGlyph, from, to }: { readonly objectGlyph: ObjectGlyph; readonly kinds: readonly KindChange[]; readonly from: Column; readonly to: Column }) {
   const [all, showAll] = useState(false), shown = all ? kinds : kinds.slice(0, SHOWN);
   return <>{shown.map(({ kind, group, file, added, gone, names }) => {
     const { chart, version } = added ? to : from, more = added + gone - names.length;
-    return <span key={`${group}/${kind}`} className={styles.chips} {...tip([...names.map(called), ...(more > 0 ? [`+${more} more`] : [])].join(', '))}><Chip size="small" tone="muted">{[added && `+${added}`, gone && `−${gone}`].filter(Boolean).join(' ')}</Chip><Link to={chartTarget({ ...chart, version }, { tab: 'templates', file })}>{kind}</Link></span>;
+    return <span key={`${group}/${kind}`} className={styles.chips} {...tip([...names.map(called), ...(more > 0 ? [`+${more} more`] : [])].join(', '))}><Chip size="small" tone="muted">{[added && `+${added}`, gone && `−${gone}`].filter(Boolean).join(' ')}</Chip><ResourceGlyph {...glyphOf({ objectGlyph }, { group, kind })} size={16} decorative /><Link to={chartTarget({ ...chart, version }, { tab: 'templates', file })}>{kind}</Link></span>;
   })}{shown.length < kinds.length && <Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`+${plural(kinds.length - shown.length, 'kind')}`}</Button>}</>;
 }
 export const Cells = ({ children }: { readonly children: ReactNode }) => <span className={styles.facts}>{children}</span>;
@@ -62,7 +63,7 @@ const Rights = ({ rights, before }: { readonly rights: UpgradeChange['rights']; 
   return <Chip key={grant} size="small" tone="warning" tip={`${who.replace('/', ' ')} · ${where === '' ? 'All namespaces' : where}`}>{`+ ${grantWord(grant)}`}</Chip>;
 })}</>;
 
-function rowsOf(columns: readonly Column[]): { readonly rows: readonly Row[]; readonly same: readonly string[] } {
+function rowsOf(columns: readonly Column[], objectGlyph: ObjectGlyph): { readonly rows: readonly Row[]; readonly same: readonly string[] } {
   const outlines = columns.map(({ answer }) => answer?.state === 'ready' ? answer.value : undefined), told = outlines.filter(outline => outline !== undefined), rows: Row[] = [], same: string[] = [];
   // Whoever is not read yet is neither the same nor another one.
   const all = told.length === columns.length;
@@ -79,7 +80,7 @@ function rowsOf(columns: readonly Column[]): { readonly rows: readonly Row[]; re
   if (are('Objects') && !changes.some(change => change && moved(change))) same.push('Objects');
   else if (told.length) rows.push({ label: 'Objects', draw: at => {
     const outline = outlines[at], change = changes[at];
-    return outline && (outline.state !== 'ready' ? <Stand outline={outline} again={columns[at].again} /> : <Cells>{outline.objects}{change?.partial && <Unknown word why={notCompared} />}{change === silent && <IconButton icon="refresh" size="row" label="Compare again" onClick={columns[at].again} />}{change && <Kinds kinds={change.kinds} from={columns[at - 1]} to={columns[at]} />}{change && change.changed > 0 && <Text tone="muted">{`${change.changed} changed`}</Text>}{change?.asks && <Text tone="muted">Asks the cluster</Text>}</Cells>);
+    return outline && (outline.state !== 'ready' ? <Stand outline={outline} again={columns[at].again} /> : <Cells>{outline.objects}{change?.partial && <Unknown word why={notCompared} />}{change === silent && <IconButton icon="refresh" size="row" label="Compare again" onClick={columns[at].again} />}{change && <Kinds objectGlyph={objectGlyph} kinds={change.kinds} from={columns[at - 1]} to={columns[at]} />}{change && change.changed > 0 && <Text tone="muted">{`${change.changed} changed`}</Text>}{change?.asks && <Text tone="muted">Asks the cluster</Text>}</Cells>);
   } });
   if (!whole) return { rows, same };
   const add = (label: string, has: (change: UpgradeChange) => boolean, draw: (change: UpgradeChange) => ReactNode) => { if (changes.some(change => change && has(change))) rows.push({ label, draw: at => { const change = changes[at]; return change && draw(change); } }); };
@@ -102,11 +103,11 @@ function rowsOf(columns: readonly Column[]): { readonly rows: readonly Row[]; re
 }
 
 /** `release`: the one that has the version before, where it is known. Its name decides over the names of its objects. */
-export function WhatChanges({ asking, from, fitsOf, release }: { readonly asking: Asking; readonly from: string; /** Whether the cluster is one that a version allows. */ readonly fitsOf: (version: string) => Fits | undefined; readonly release?: ReleaseName | undefined }) {
+export function WhatChanges({ asking, objectGlyph, from, fitsOf, release }: { readonly asking: Asking; readonly objectGlyph: ObjectGlyph; readonly from: string; /** Whether the cluster is one that a version allows. */ readonly fitsOf: (version: string) => Fits | undefined; readonly release?: ReleaseName | undefined }) {
   const { chart, version } = asking, before = useOutline({ ...asking, version: from, digest: undefined });
   // Without the version before there is nothing to compare with, and that is no fault of this one.
   const after = useOutline(asking, before.answer?.state === 'failed' ? undefined : from, release);
-  const columns: readonly Column[] = [{ version: from, chart, fits: fitsOf(from), ...before }, { version, chart, fits: fitsOf(version), ...after }], { rows, same } = rowsOf(columns);
+  const columns: readonly Column[] = [{ version: from, chart, fits: fitsOf(from), ...before }, { version, chart, fits: fitsOf(version), ...after }], { rows, same } = rowsOf(columns, objectGlyph);
   const kubes = [...new Set(columns.flatMap(({ answer }) => answer?.state === 'ready' && answer.value.kube ? [answer.value.kube.replace(/^v/, '')] : []))];
   return <SectionCard title="What changes" meta={['Default values', ...(release ? [`Release ${release.name}`] : []), ...(kubes.length ? [`Kubernetes ${kubes.join(' → ')}`] : [])].join(' · ')} pad>
     <table className={styles.versus} aria-label="What changes">

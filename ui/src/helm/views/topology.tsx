@@ -1,4 +1,4 @@
-import { Button, DataTable, EmptyState, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, tip, type DataTableColumn, type IconName, type TimeBand, type TimeInstant } from '@omniviewdev/kit';
+import { Button, DataTable, EmptyState, FieldPath, InspectorPanel, KeyValue, Notice, SegmentedControl, Text, TimeAxis, tip, type DataTableColumn, type IconName, type TimeBand, type TimeInstant } from '@omniviewdev/kit';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 
 import { hasState } from './contents';
@@ -6,11 +6,12 @@ import { coverageLine, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, 
 import { edgeId, type Looked } from './looked';
 import { Hooks } from './hooks';
 import { lostFace, MemberInspector, NeighbourInspector, ReleaseInspector } from './inspector';
-import { isFailing, isWorkload, titleOf, podStatus, podTail, stateWidth, runsPod } from './objects';
-import { Age, CopyRequest, PodName, Unknown, Word } from './parts';
+import { isFailing, isWorkload, podStatus, podTail, stateWidth, runsPod } from './objects';
+import { Age, CopyRequest, Unknown, Word } from './parts';
 import { isGroup, OutlineTools, Ownership, ProblemsToggle, RELEASE, useOutline } from './ownership';
 import { isFold, LISTED_FROM, pathLine, pathOf, rootOf } from './path';
 import { Connections, FoldInspector, PathGraph, PathList } from './pathMap';
+import { linkTo, Named, nodeRef, Ref, useLinks, type LinkOf } from './refs';
 import styles from './views.module.css';
 import { amount, accessRequest, plural } from './words';
 
@@ -65,7 +66,7 @@ function nodeWords(nodes: readonly string[]) {
 }
 type PlacementProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly problems: boolean; readonly selected: string | undefined; readonly select: (id: string) => void };
 function Placement({ facts, act, problems, selected, select }: PlacementProps) {
-  const { members, now, pods: looked } = facts;
+  const { members, now, pods: looked, connection } = facts;
   const pods = useMemo(() => members.filter(runsPod), [members]);
   const zoned = pods.some(zoneOf);
   // The node with a failing Pod comes first, and its failing Pod before the others.
@@ -77,11 +78,11 @@ function Placement({ facts, act, problems, selected, select }: PlacementProps) {
   const nodeWord = useMemo(() => nodeWords(pods.map(nodeOf)), [pods]);
   const columns = useMemo((): readonly DataTableColumn<Member>[] => [
     ...(zoned ? [{ id: 'zone', header: 'Zone', fit: 'fixed', width: 96, cell: zoneOf } satisfies DataTableColumn<Member>] : []),
-    { id: 'node', header: 'Node', fit: 'flex', text: pod => nodeWord(nodeOf(pod)), keepEnd: () => 6, cell: pod => nodeOf(pod) ? <span {...tip(nodeOf(pod))}><MiddleEllipsis tail={6}>{nodeWord(nodeOf(pod))}</MiddleEllipsis></span> : <Text tone="muted">Not scheduled</Text> },
-    { id: 'pod', header: 'Pod', fit: 'id', text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <PodName pod={pod} to={act.link.object?.(pod)} /> },
+    { id: 'node', header: 'Node', fit: 'flex', lead: 22, text: pod => nodeWord(nodeOf(pod)), keepEnd: () => 6, cell: pod => nodeOf(pod) ? <span {...tip(nodeOf(pod))}><Named connection={connection} of={nodeRef(nodeOf(pod))} to={linkTo(act, nodeRef(nodeOf(pod)))} tail={6}>{nodeWord(nodeOf(pod))}</Named></span> : <Text tone="muted">Not scheduled</Text> },
+    { id: 'pod', header: 'Pod', fit: 'id', lead: 22, text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <Named connection={connection} of={pod.ref} to={act.link.object?.(pod)} tail={podTail()} /> },
     { id: 'status', header: 'Status', fit: 'fixed', width: stateWidth(pods, 196), cell: pod => <Word face={podStatus(pod)} /> },
     { id: 'age', header: 'Age', fit: 'fixed', width: 72, cell: pod => { const at = valueOf(pod.live)?.created; return at ? <Age at={at} now={now} /> : ''; } },
-  ], [act, now, nodeWord, pods, zoned]);
+  ], [act, connection, now, nodeWord, pods, zoned]);
   if (!pods.length && isUnanswered(looked)) return <NotAnswered fact={looked} what="Pods" facts={facts} act={act} />;
   if (!rows.length) return <EmptyState icon="map-pin" title={pods.length ? 'No problems' : 'No Pods'} />;
   return <DataTable label="Pods by zone and node" rows={rows} columns={columns} getRowKey={pod => pod.id} groupStart={pod => rows.find(item => nodeOf(item) === nodeOf(pod)) === pod}
@@ -102,9 +103,11 @@ const NoPath = () => <EmptyState icon="route" title="No workloads" />;
 /** `Routes in team-b`, where the other namespaces have an answer. */
 const Gaps = ({ facts: { routes, services, needs } }: { readonly facts: ReleaseFacts }) => [...routes.map(gap => ({ kind: 'Routes', ...gap })), ...services.map(gap => ({ kind: 'Services', ...gap })), ...needs.map(gap => ({ kind: 'Needs', ...gap }))].map(({ kind, namespace, why }) =>
   <Fragment key={`${kind}/${namespace ?? ''}`}><Text tone="muted">{namespace ? `${kind} in ${namespace}` : kind}</Text><Unknown word why={whyNot(why)} /></Fragment>);
-function EdgeInspector({ edge, lost, facts: { members, neighbours } }: { readonly edge: Edge; readonly lost?: Looked['lost']; readonly facts: ReleaseFacts }) {
-  const end = (id: string) => { const member = [...members, ...neighbours].find(item => item.id === id); return member ? titleOf(member.ref) : id; };
-  return <InspectorPanel title="Connection" icon="link" status={lost && lostFace(lost)} meta={{ routes: 'Routes to', selects: 'Selects', needs: 'Needs' }[edge.kind]} rows={[{ label: 'From', value: end(edge.from) }, { label: 'To', value: end(edge.to) }, { label: 'Proof', value: edge.named ? 'Named' : 'Declared' }, { label: 'Field', value: edge.field, mono: true }]} notice={edge.fault ? { tone: 'error', title: edge.fault, message: '' } : undefined} />;
+function EdgeInspector({ edge, lost, linkOf, facts: { members, neighbours, connection } }: { readonly linkOf: LinkOf; readonly edge: Edge; readonly lost?: Looked['lost']; readonly facts: ReleaseFacts }) {
+  const end = (id: string) => { const member = [...members, ...neighbours].find(item => item.id === id); return member ? <Ref connection={connection} of={member.ref} to={linkOf(id)} /> : id; };
+  return <InspectorPanel title="Connection" icon="link" status={lost && lostFace(lost)} meta={{ routes: 'Routes to', selects: 'Selects', needs: 'Needs' }[edge.kind]} notice={edge.fault ? { tone: 'error', title: edge.fault, message: '' } : undefined}>
+    <KeyValue rows={[{ label: 'From', value: end(edge.from) }, { label: 'To', value: end(edge.to) }, { label: 'Proof', value: edge.named ? 'Named' : 'Declared' }, { label: 'Field', value: <FieldPath path={edge.field} /> }]} />
+  </InspectorPanel>;
 }
 
 // ---- The view ----
@@ -117,7 +120,7 @@ function firstOf({ health, members }: ReleaseFacts): string {
 export function Topology({ facts, act, params, looked, time, extra, opened, onOpened }: TopologyProps) {
   const { members, neighbours, coverage, health } = facts;
   const edges = valueOf(facts.path);
-  const pods = members.filter(runsPod);
+  const pods = members.filter(runsPod), linkOf = useLinks(facts, act);
   const hooks = members.filter(item => item.relation === 'hook').length;
   const wanted = lenses.find(item => item.value === params.lens && (item.value !== 'hooks' || hooks > 0))?.value, outline = useOutline(facts, params);
   const onExtra = extra && (params.lens === extra.value || (extra.first && !params.lens)) ? extra : undefined;
@@ -177,7 +180,7 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
             denied: needs => <NotAnswered fact={{ state: 'denied', needs }} what="Path" facts={facts} act={act} />, unknown: reason => <NotAnswered fact={{ state: 'unknown', reason }} what="Path" facts={facts} act={act} /> })}
       </div>
       {(lens !== 'hooks' || onExtra || hook) && <aside className={styles.inspector} aria-label="Selected resource">
-        {onExtra ? onExtra.inspector : line ? <EdgeInspector edge={line} lost={seenLine && lost} facts={facts} />
+        {onExtra ? onExtra.inspector : line ? <EdgeInspector linkOf={linkOf} edge={line} lost={seenLine && lost} facts={facts} />
           : lens === 'hooks' && hook ? <MemberInspector key={hook.id} member={hook} facts={facts} act={act} onClose={() => { select(undefined); }} />
           : member ? <MemberInspector key={member.id} member={member} lost={seenHere && lost} facts={facts} act={act} beside={near} />
           : neighbour ? <NeighbourInspector key={neighbour.id} neighbour={neighbour} lost={seenHere && lost} facts={facts} act={act}>{near}</NeighbourInspector>

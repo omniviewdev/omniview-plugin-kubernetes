@@ -7,13 +7,14 @@ import { amount } from '../views/words';
 import { useAnswer, useFile, type Answer, type Asking } from './ask';
 import type { ChartAct } from './chart';
 import { WhatChanges } from './changes';
+import type { ObjectGlyph } from '../views/facts';
 import styles from './charts.module.css';
 import { byName, chartTarget, comparisonOf, isOlder, stateWords, type Change, type Changes, type ChartRef, type ChartVersion, type ChartVersions } from './model';
 import { ChangeMark, ChartChips, Fault, Leading } from './parts';
 import { Pressing } from './pressed';
 import { languageOf } from './tree';
 
-type VersionsProps = { readonly asking: Asking; readonly listing: Answer<ChartVersions> | undefined; /** The version that the one on screen is compared with. */ readonly from: string | undefined; readonly now: string; readonly act: ChartAct };
+type VersionsProps = { readonly objectGlyph: ObjectGlyph; readonly asking: Asking; readonly listing: Answer<ChartVersions> | undefined; /** The version that the one on screen is compared with. */ readonly from: string | undefined; readonly now: string; readonly act: ChartAct };
 
 const changeColumns: readonly DataTableColumn<Change>[] = [
   { id: 'change', header: 'Change', fit: 'fixed', width: 40, hideHeader: true, cell: ({ change }) => <ChangeMark change={change} /> },
@@ -61,7 +62,7 @@ function UpgradeTo({ chart, version, from, versions, act: { upgrade, origin } }:
   </>;
 }
 
-export function Versions({ asking, listing, from, now, act }: VersionsProps) {
+export function Versions({ asking, objectGlyph, listing, from, now, act }: VersionsProps) {
   const { chart, version } = asking, [query, setQuery] = useState(''), versions = listing?.state === 'ready' ? listing.value : undefined, items = versions?.items ?? [];
   const { change } = act;
   // A registry tells only the numbers, and three columns of nothing say less than none.
@@ -84,7 +85,7 @@ export function Versions({ asking, listing, from, now, act }: VersionsProps) {
     <Stack direction="row" align="center" gap={8}><Select label="Compare with" value={from} options={items.filter(item => item.version !== version).map(item => ({ value: item.version, label: item.version }))} onValueChange={next => { act.change({ from: next }); }} />
       <Text>{`→ ${version}`}</Text><Button size="compact" variant="ghost" icon="list" onClick={() => { act.change({ from: undefined }); }}>All versions</Button>
       <UpgradeTo chart={chart} version={version} from={from} versions={versions} act={act} /></Stack>
-    <WhatChanges key={`${chart.name} ${from} ${version}`} asking={asking} from={from} fitsOf={of => items.find(item => item.version === of)?.fits} release={known.length === 1 ? known[0] : undefined} />
+    <WhatChanges objectGlyph={objectGlyph} key={`${chart.name} ${from} ${version}`} asking={asking} from={from} fitsOf={of => items.find(item => item.version === of)?.fits} release={known.length === 1 ? known[0] : undefined} />
     <Comparison key={`${from} ${version}`} asking={asking} from={from} />
   </Stack>;
   return <div className={styles.whole}>
