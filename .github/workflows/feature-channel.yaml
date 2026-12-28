@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64
+  PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64 windows_arm64
 
 jobs:
   # The reports tell the marketplace where this run stands. `building` and `publishing` are steps of jobs that run no
