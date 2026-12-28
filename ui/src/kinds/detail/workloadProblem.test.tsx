@@ -105,6 +105,14 @@ describe('a broken workload says why', () => {
     expect(vi.mocked(useKindSource).mock.calls.at(-1)![1]).toMatchObject({ connectionID: expect.any(String), scope: { kind: 'oneOf', namespaces: ['shop'] } });
   });
 
+  it('says what a last line of JSON says, and keeps the line behind it', () => {
+    const line = '{"level":"fatal","msg":"no database url","error":"unset"}';
+    read.pods = [pod('web-7d9-aaa')];
+    read.lines = { 'web-7d9-aaa': ['starting', line] };
+
+    expect(problem(sections(deployment()))!.rows[0]).toMatchObject({ detail: 'Exit 1 \u00b7 5 restarts \u00b7 no database url: unset', note: line });
+  });
+
   // A log before the current one is not served by every cluster, and is gone once the node has collected it.
   it.each([
     ['the run before, where the log under the name cannot be read', [false], [false, true], 'panic: no database url'],

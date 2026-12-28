@@ -94,7 +94,7 @@ describe('the versions', () => {
 
     expect(screen.getByRole('heading', { name: 'Restarted' })).toBeInTheDocument();
     const facts = screen.getAllByRole('region', { name: HISTORY.detail.facts })[0] as HTMLElement;
-    expect(within(facts).getByText('Status')).toBeInTheDocument();
+    expect(within(facts).getByText('Phase')).toBeInTheDocument();
     expect(within(facts).getByText('Running')).toBeInTheDocument();
     expect(within(facts).getByText('Restarts')).toBeInTheDocument();
     const partial = within(facts).getByRole('img', { name: MARKS.partial.label });

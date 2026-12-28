@@ -24,6 +24,19 @@ describe('what is wrong with a Pod', () => {
     }
   });
 
+  it('says what a line of JSON says, with why, and keeps the line behind it', () => {
+    const said = (message: string) => podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, message } } })] }), NOW).problems[0];
+    const line = '{"time":"2026-12-25T11:58:00Z","level":"fatal","msg":"cannot open the store","error":"dial tcp: refused","shard":7}';
+
+    expect(said(`starting\n${line}\n`)).toMatchObject({ detail: 'cannot open the store: dial tcp: refused', note: `starting\n${line}\n` });
+    expect(said('{"severity":"ERROR","message":"no store","err":{"message":"refused"}}')?.detail).toBe('no store: refused');
+    expect(said('{"msg":"failed: refused","error":"refused"}')?.detail).toBe('failed: refused');
+    expect(said('{\n  "message": "no store"\n}')?.detail).toBe('no store');
+    for (const other of ['{"level":"fatal","code":3}', '{"msg":"cut', '[1,2]', '{"msg":{"a":1}}', '{"msg":" "}']) {
+      expect(said(other)?.detail).toBe(other);
+    }
+  });
+
   it('says nothing of a container that runs, however often it was started again long ago', () => {
     const old = { terminated: { ...crashed.terminated, finishedAt: '2026-12-20T00:00:00Z' } };
     const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ ready: true, state: { running: {} }, lastState: old })] }), NOW);

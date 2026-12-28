@@ -39,6 +39,36 @@ export type PodProblems = {
 
 const lastLine = (text: string): string | undefined => text.split('\n').map((line) => line.trim()).filter((line) => line !== '').at(-1);
 
+/** The members of a structured log line that say what happened, and those that say why. */
+const SAID = ['msg', 'message'];
+const WHY = ['error', 'err'];
+
+const textIn = (from: Readonly<Record<string, unknown>>, names: readonly string[]): string | undefined =>
+  names.map((name) => from[name]).find((value): value is string => typeof value === 'string' && value.trim() !== '');
+
+/** What a line of JSON says, with why where it says that too. Any other text says itself. */
+export function saidIn(line: string): string {
+  if (!line.trimStart().startsWith('{')) {
+    return line;
+  }
+
+  let read: Readonly<Record<string, unknown>>;
+  try {
+    read = JSON.parse(line) as Readonly<Record<string, unknown>>;
+  } catch {
+    return line;
+  }
+
+  const said = textIn(read, SAID);
+  const cause = WHY.map((name) => read[name]).find((value) => typeof value === 'object' && value !== null);
+  const why = textIn(read, WHY) ?? (cause === undefined ? undefined : textIn(cause as Readonly<Record<string, unknown>>, SAID));
+  if (said === undefined) {
+    return why ?? line;
+  }
+
+  return why === undefined || said.includes(why) ? said : `${said}: ${why}`;
+}
+
 /** Notes a moment at which a rule that waits on the time comes due. */
 type Due = (at: number) => void;
 
@@ -95,7 +125,9 @@ function containerProblem(status: ContainerStatusDetail, serves: boolean, now: n
   const word = killed ? 'OOMKilled' : waiting?.reason ?? (restartCount >= LOOP_RESTARTS ? 'CrashLoopBackOff' : stopped?.reason ?? 'Error');
   // The message of a back-off says only that the kubelet waits.
   const note = stopped?.message || (waiting?.reason === 'CrashLoopBackOff' ? undefined : waiting?.message) || undefined;
-  const detail = note === undefined ? undefined : lastLine(note);
+  const whole = note === undefined ? undefined : saidIn(note);
+  const last = note === undefined ? undefined : lastLine(note);
+  const detail = whole !== note ? whole : last === undefined ? undefined : saidIn(last);
   const figures = [stopped?.exitCode === undefined ? undefined : `Exit ${String(stopped.exitCode)}`, restarted(restartCount)].filter((figure) => figure !== undefined);
   return {
     problem: { key: name, word, role: 'error', subject: name, ...(detail === undefined ? {} : { detail }), ...(figures.length === 0 ? {} : { meta: figures.join(' · ') }), ...(note === undefined ? {} : { note }) },
