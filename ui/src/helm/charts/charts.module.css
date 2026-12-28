@@ -292,11 +292,11 @@
   }
 
   .search {
-    inline-size: clamp(200px, 22vw, 320px);
+    inline-size: clamp(200px, 16vw, 320px);
   }
 
   .pick {
-    inline-size: clamp(140px, 11vw, 208px);
+    inline-size: clamp(144px, 10vw, 208px);
   }
 
   /* For a screen reader alone. */
