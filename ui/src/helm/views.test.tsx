@@ -58,7 +58,7 @@ vi.mock('./host', async original => ({
   useRecordOpen: () => undefined, useServerVersion: () => 'v1.34.0',
 }));
 const tasks: ObjectTaskProps[] = [];
-const { 'helm-releases': releases, 'helm-release': release } = helmPages(() => ({ objectTarget: ({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, objectVisual: () => undefined }), () => null, task => { tasks.push(task); return null; });
+const { 'helm-releases': releases, 'helm-release': release } = helmPages(() => ({ objectTarget: ({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, task => { tasks.push(task); return null; });
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';
@@ -1091,7 +1091,7 @@ describe('what a revision changed', () => {
 describe('the objects of a release', () => {
   it('have the glyph that the window has for their kind, in the list, the tree and the graph', () => {
     const facts = base();
-    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ group, kind }) => `type:${group}/${kind}` }, members: [...facts.members, pod], path: known([]) };
+    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectGlyph: ({ group, kind }) => ({ type: `type:${group}/${kind}`, fallback: 'box' }) }, members: [...facts.members, pod], path: known([]) };
     const asked = new Set<string>();
     const source = { get(key: string) { asked.add(key); return undefined; }, subscribe: () => () => undefined };
     const keys = (view: ReactNode) => { asked.clear(); show(<VisualSourceProvider source={source}>{view}</VisualSourceProvider>); return [...asked]; };

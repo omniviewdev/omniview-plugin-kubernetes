@@ -1,3 +1,4 @@
+import type { IconName } from '@omniviewdev/kit';
 import type { LinkTarget } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
@@ -44,13 +45,15 @@ export type Shown = { readonly text: string; readonly masked?: never } | { reado
 export const text = (value: string): Shown => ({ text: value });
 export const masked: Shown = { masked: true };
 
+/** The key of the look of an object's kind in the window's store, and the glyph that stands until the store has one. */
+export type ObjectGlyph = (object: Pick<ObjectRef, 'group' | 'kind'>) => { readonly type?: string | undefined; readonly fallback: IconName };
 /** Where the facts come from. Opaque: whose connection it is, and what it points to, is not a view's business. */
 export type Connection = {
   readonly id: string; readonly label: string;
   /** The key of the look that every release has in the window's store. */
   readonly releaseVisual: string;
-  /** The key of the look of an object's kind in the same store. */
-  readonly objectVisual?: ((object: Pick<ObjectRef, 'group' | 'kind'>) => string | undefined) | undefined;
+  /** How an object's kind looks. */
+  readonly objectGlyph?: ObjectGlyph | undefined;
   /** The key of the look of one workload: the logo of what it runs. */
   readonly logo?: ((object: ObjectRef) => string | undefined) | undefined;
 };

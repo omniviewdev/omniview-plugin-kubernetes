@@ -1,5 +1,3 @@
-import type { LinkTarget } from '@omniviewdev/kit';
-
 import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type Neighbour, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
 import { age, hookFace, lastSeen, plural, rev, unanswered, unseen, type Face } from './words';
 
@@ -22,11 +20,8 @@ export const shownText = (value: Shown, instead = 'value hidden') => value.maske
 
 // ---- Objects ----
 
-/** The glyph of an object: that of its kind in the window, then one that needs no store. */
-export const glyphOf = ({ objectVisual }: Pick<Connection, 'objectVisual'>, ref: Pick<ObjectRef, 'group' | 'kind'>) => ({ type: objectVisual?.(ref), fallback: 'box' as const });
-
-/** Whether a press can open the page of an object. The host draws a link to one of its own pages (`omniview.`), and ignores a press that asks for one. */
-export const openable = (target: LinkTarget | undefined) => target !== undefined && 'page' in target && !target.page.startsWith('omniview.');
+/** The glyph of an object: that of its kind. */
+export const glyphOf = ({ objectGlyph }: Pick<Connection, 'objectGlyph'>, ref: Pick<ObjectRef, 'group' | 'kind'>) => objectGlyph?.(ref) ?? { fallback: 'box' as const };
 
 export const titleOf = ({ kind, name }: ObjectRef) => `${kind} ${name}`;
 

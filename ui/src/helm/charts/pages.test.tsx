@@ -7,7 +7,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { chartPages as pagesOf } from '.';
 
-const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectVisual: () => undefined }));
+const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }));
 
 // What a person reads and can do on the two pages about charts. The host is a double: it keeps what it was asked, and a test tells it what to answer.
 

@@ -458,7 +458,7 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		}
 	})
 	slices.SortStableFunc(detail.Objects, manifests.Object.Compare)
-	// One budget for the manifests of all hooks.
+	// The aliases of all hooks share one budget. Each hook has its own separators, so a dense one takes nothing from the next.
 	heads := new(manifests.Parser)
 	for i, h := range rest.Hooks {
 		if i == maxHooks {
@@ -469,6 +469,7 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 			Name: manifests.Clip(h.Name, manifests.MaxText), Kind: manifests.Clip(h.Kind, manifests.MaxText), Weight: h.Weight, Phase: manifests.Clip(h.LastRun.Phase, manifests.MaxText),
 			Started: h.LastRun.StartedAt.String(), Completed: h.LastRun.CompletedAt.String(),
 		}
+		heads.NextManifest()
 		// A manifest that does not read as the one object of the hook says nothing.
 		if found, _, _ := heads.Read([]byte(h.Manifest)); len(found) == 1 && found[0].Kind == h.Kind && found[0].Name == h.Name {
 			hook.APIVersion, hook.Namespace = found[0].APIVersion, found[0].Namespace

@@ -193,6 +193,21 @@ func TestDescribeSaysTheGroupOfAHookByItsOwnManifest(t *testing.T) {
 	}
 }
 
+func TestOneDenseHookTakesNoGroupFromTheNext(t *testing.T) {
+	hooks := []any{
+		map[string]any{"name": "dense", "kind": "Job", "manifest": "a: [" + strings.Repeat(",", 1<<20+1) + "]"},
+		map[string]any{"name": "next", "kind": "Job", "manifest": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: next}\n"},
+	}
+	reader := serve(t, stored(t, 1, map[string]any{"hooks": hooks}))
+	got, err := reader.Describe(t.Context(), "payments", "checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hooks) != 2 || got.Hooks[1].APIVersion != "batch/v1" {
+		t.Fatalf("%+v", got.Hooks)
+	}
+}
+
 func TestDescribeBoundsOneRecord(t *testing.T) {
 	var many strings.Builder
 	for i := range manifests.MaxObjects + 3 {

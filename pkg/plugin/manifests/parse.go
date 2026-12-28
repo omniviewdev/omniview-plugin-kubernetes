@@ -55,6 +55,9 @@ func separatorsIn(document []byte) (n int) {
 // the document: that takes far more memory than its text.
 func Dense(document []byte) bool { return separatorsIn(document) > maxSeparators/2 }
 
+// NextManifest gives the next manifest its own separators. What aliases add stays shared.
+func (p *Parser) NextManifest() { p.separators = 0 }
+
 // Renew gives it its whole budget again.
 func (p *Parser) Renew() { *p = Parser{} }
 

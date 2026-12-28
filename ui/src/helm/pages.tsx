@@ -9,7 +9,7 @@ import { ClusterSheet } from './charts/clusters';
 import { installTarget, registryOf } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
-import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
+import type { ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
 import { useTypeOver } from './connected';
 import { copyParams } from './copying';
 import { installIn } from './fleet/links';
@@ -34,7 +34,7 @@ import { History } from './views/history';
 import { ReleaseList } from './views/list';
 import { listParams, markStuck } from './views/listing';
 import { lookAt, type Looked } from './views/looked';
-import { loggedKind, openable, type LoggedKind } from './views/objects';
+import { loggedKind, type LoggedKind } from './views/objects';
 import { heardOf, isActive } from './views/operations';
 import { Overview } from './views/overview';
 import { MissingRelease, ReleaseFrame } from './views/release';
@@ -104,15 +104,15 @@ export function Releases(props: ReleaseProps) {
 }
 
 const nothing: readonly never[] = [], nothingMore = {};
-export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo };
 /** One press on an object that is not done yet. */
 type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
 export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {
-  const { context, objectTarget, objectVisual, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
+  const { context, objectTarget, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
-  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
+  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, props);
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
@@ -218,7 +218,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
     refresh: reading.state === 'live' && !facts.observedAt && !facts.partRefused ? undefined : () => { if (reading.state !== 'live') refresh?.(); if (facts.observedAt || facts.partRefused || !followed) readAgain(); },
     // Helm does not say which source a chart is from, so its name leads to a search in all of them.
     link: { tab: (tab, more) => ({ page: RELEASE_PAGE, params: at(tab, more) }), object, chart: facts.head.chart ? () => catalogTarget({ here: true }, { q: facts.head.chart }) : undefined },
-    openObject(member) { const target = object(member); if (openable(target)) openPage?.(target!); },
+    openObject(member) { const target = object(member); if (target) openPage?.(target); },
     openTab: (tab, more) => { setParams(at(tab, more), { history: 'push' }); },
     setParams: change,
     openManifest: (object, changed) => { change({ sheet: 'manifest', object, ...(changed ? { diff: '1', from: from ? rev(from) : undefined, to: to ? rev(to) : undefined } : { diff: undefined, at: rev(facts.coverage.revision) }) }); },

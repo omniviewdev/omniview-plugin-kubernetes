@@ -12,16 +12,18 @@ import { SOURCES_PAGE } from './sources/facts';
 import { Sources } from './sources/page';
 import { Upgrade } from './upgradePage';
 import { usePageConnection } from './useRelease';
-import type { ObjectRef } from './views/facts';
+import type { ObjectGlyph, ObjectRef } from './views/facts';
+
+export type { ObjectGlyph };
 
 // Both pages are custom pages: the plugin draws them whole. The host's list page has no place for the totals that are links, for the preview and for what of the namespaces was not read, and its detail page has no way to open one of its own tabs.
 
 /** Where the plugin's own page of an object is, or nothing for a kind that has none. */
 export type ObjectTarget = (object: ObjectRef) => { readonly page: string; readonly params?: Readonly<Record<string, string>> } | undefined;
-/** The key of the glyph that the window has for the kind of an object, or for `one` object in a namespace, and nothing for a kind that the plugin has none for. */
-export type ObjectVisual = (object: Pick<ObjectRef, 'group' | 'kind'>, one?: { readonly authority: string; readonly namespace: string; readonly name: string }) => string | undefined;
-/** The links and glyphs of the objects of the cluster `connection`. */
-export type ObjectsHook = (plugin: string, connection: string | undefined) => { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
+/** The key of the look of one object in a namespace: the logo of what it runs. Nothing for a kind that nothing tells of. */
+export type ObjectLogo = (object: Pick<ObjectRef, 'group' | 'kind'>, one: { readonly authority: string; readonly namespace: string; readonly name: string }) => string | undefined;
+/** The links and looks of the objects of the cluster `connection`. */
+export type ObjectsHook = (plugin: string, connection: string | undefined) => { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo };
 /** Reads what one Pod says of itself, the end of a log and its warnings, for as long as it is drawn. */
 export type PodReader = (props: PodEvidenceOptions & { readonly draw: (read: PodEvidenceRead) => ReactNode }) => ReactNode;
 

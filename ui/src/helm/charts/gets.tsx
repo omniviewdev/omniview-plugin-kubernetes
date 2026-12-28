@@ -1,7 +1,7 @@
 import { Button, Chip, IconButton, KeyValue, Link, LoadingBody, ResourceGlyph, SectionCard, Status, Text, tip } from '@omniviewdev/kit';
 import { useMemo, useState } from 'react';
 
-import type { ObjectVisual } from '../contribution';
+import type { ObjectGlyph } from '../contribution';
 import { glyphOf } from '../views/objects';
 import { some } from '../views/operations';
 import type { ReleaseName } from '../views/facts';
@@ -57,14 +57,14 @@ export function Reaches({ outline: { cluster, others, grants, unknown, strange }
   </span>;
 }
 
-function Gets({ outline, asking: { chart, version }, objectVisual }: { readonly outline: Outline; readonly asking: Asking; readonly objectVisual: ObjectVisual }) {
+function Gets({ outline, asking: { chart, version }, objectGlyph }: { readonly outline: Outline; readonly asking: Asking; readonly objectGlyph: ObjectGlyph }) {
   const { objects, kinds, data, requests, images } = outline;
   const [all, showAll] = useState(false), [every, showEvery] = useState(false), shown = all ? kinds : kinds.slice(0, SHOWN), some = every ? images : images.slice(0, IMAGES);
   return <div className={styles.gets}>
     <div className={styles.kinds}>
       <div className={styles.objects}><b>{objects}</b>{objects === 1 ? ' object' : ' objects'}</div>
       <ul aria-label="Kinds">{shown.map(({ kind, group, count, file }) => <li key={`${group}/${kind}`} {...tip(kind)}>
-        <ResourceGlyph {...glyphOf({ objectVisual }, { group, kind })} size={16} decorative /><Link to={chartTarget({ ...chart, version }, { tab: 'templates', file })}>{kind}</Link><b>{count}</b>
+        <ResourceGlyph {...glyphOf({ objectGlyph }, { group, kind })} size={16} decorative /><Link to={chartTarget({ ...chart, version }, { tab: 'templates', file })}>{kind}</Link><b>{count}</b>
       </li>)}</ul>
       {shown.length < kinds.length && <Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`+${plural(kinds.length - shown.length, 'kind')}`}</Button>}
     </div>
@@ -87,14 +87,14 @@ export function useOutline({ plugin, charts, chart: { source, mark, name }, vers
 }
 
 /** The card of a chart above its readme. Nothing waits for it. */
-export function WhatYouGet({ asking, objectVisual }: { readonly asking: Asking; readonly objectVisual: ObjectVisual }) {
+export function WhatYouGet({ asking, objectGlyph }: { readonly asking: Asking; readonly objectGlyph: ObjectGlyph }) {
   const { chart, version } = asking, { source } = chart, { answer, again } = useOutline(asking);
   const outline = answer?.state === 'ready' ? answer.value : undefined, retry = <IconButton icon="refresh" size="row" label="Render again" onClick={again} />;
   const at = outline?.where && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: outline.where })}>{outline.where}</Link>;
   return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}${asking.charts.kube || asking.charts.about === undefined ? '' : ', cluster not known'}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
     {answer?.state === 'failed' ? <Fault refused={answer.refused} source={source} retry={again} />
       : !outline ? <LoadingBody label="What you get" columns={2} />
-      : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectVisual={objectVisual} />
+      : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectGlyph={objectGlyph} />
       : outline.state === 'needsValues' ? <span className={styles.facts}><Status role="attention">Needs values</Status>{outline.needs.map(path => <Link key={path} to={chartTarget({ ...chart, version }, { tab: 'values', field: path })}><code className={styles.mono}>{path}</code></Link>)}{!outline.needs.length && at}</span>
       : <span className={styles.facts}><Status role="attention">{whyNot(outline)}</Status>{at}{outline.limit !== 'size' && retry}</span>}
   </SectionCard>;

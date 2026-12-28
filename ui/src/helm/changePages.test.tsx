@@ -83,7 +83,7 @@ vi.mock('@omniviewdev/kit', async original => ({
 vi.mock('./host', async original => ({ ...await original<typeof import('./host')>(), useChosenConnection: () => fake.gone ? { chosen: undefined, named: undefined, unchosen: fake.gone, pending: false } : { chosen: { id: 'work' }, named: 'work', pending: false }, useRecordOpen: () => undefined }));
 
 const call = vi.mocked(callAction), start = vi.mocked(runAction);
-const pages = helmPages(() => ({ objectTarget: ({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, objectVisual: () => undefined }), ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null, () => null);
+const pages = helmPages(() => ({ objectTarget: ({ kind, name }) => kind === 'Job' || kind === 'Deployment' ? { page: kind.toLowerCase(), params: { name } } : undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), ({ draw }) => fake.pod ? draw({ state: fake.pod, warnings: [], eventsDenied: false }) : null, () => null);
 const DETAIL = 'helm.release.detail', RUN = 'helm.run';
 
 const record = (type: string, body: { readonly metadata: typeof answers.release }): HostRecord => ({
@@ -4303,7 +4303,7 @@ it('says which connection is gone on the list of releases, and reads none', asyn
 
 it('keeps no subject for a change once the page has no connection to read', async () => {
   const context = { plugin: 'kubernetes', route: { page: 'helm-release', params: answers.release } } as unknown as CustomPageContextV1;
-  const { result, rerender } = renderHook(() => useRelease(context, () => undefined));
+  const { result, rerender } = renderHook(() => useRelease(context, { objectGlyph: () => ({ fallback: 'box' }), objectLogo: () => undefined }));
   await settle();
   expect(result.current.subject?.route.connection).toBe('work');
   fake.gone = 'Choose a connection.';

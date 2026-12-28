@@ -17,7 +17,6 @@ import { useUninstall } from './uninstallDialog';
 import { useKept, useStored, written } from './useRelease';
 import { homeOf } from './views/facts';
 import { movedRecord, noPast, pastIn, pastOf, pastParams, refIn, type LiveRun } from './views/operations';
-import { openable } from './views/objects';
 import { Recovery } from './views/recovery';
 import { NoTarget, Review } from './views/review';
 import type { PodEvidence as Evidence, PodQuestion } from './views/rollout';
@@ -45,7 +44,7 @@ export function RollbackReview(props: ReleaseProps) {
   return <Review facts={facts} to={to} options={options} standing={standing} affected={affected} asked={asked} texts={texts} act={{
     ...act, ...own, change: next => { act.setParams(optionParams({ ...options, ...next })); },
     openText: (object, hook) => { act.setParams({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
-    openObject: object => { const ref = refIn(object), target = ref && props.objectTarget({ ...ref, namespace: ref.namespace ?? homeOf(facts.release) }); return openable(target) && openPage ? () => { openPage(target!); } : undefined; },
+    openObject: object => { const ref = refIn(object), target = ref && props.objectTarget({ ...ref, namespace: ref.namespace ?? homeOf(facts.release) }); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />;
 }
 
@@ -114,7 +113,7 @@ export function Rollout({ PodEvidence, ...props }: ReleaseProps & { readonly Pod
     stopInHost: stopRun && target && about ? none => { stopInHost(about, () => stopRun(target), none); } : undefined,
     evidence: (question, draw) => { const { namespace, pod, previous, once, quiet, went } = question; return <PodEvidence key={pod.uid} quiet={quiet} plugin={plugin} connection={id} scope={connection.label} panel={panel} namespace={namespace} name={pod.name} uid={pod.uid} container={pod.container} previous={previous} once={once}
       draw={({ warnings, eventsDenied, ...rest }) => { const read: Evidence = { ...rest, events: warnings, denied: eventsDenied ? 'events' : undefined }; return !quiet && (went || read.state === 'gone') ? <Kept plugin={plugin} record={record} question={question} read={read} draw={draw} /> : draw(read); }} />; },
-    openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return openable(target) && openPage ? () => { openPage(target!); } : undefined; },
+    openObject: object => { const ref = refIn(object), target = ref && objectTarget({ ...ref, namespace: ref.namespace ?? home }); return target && openPage ? () => { openPage(target); } : undefined; },
   }} />{dialog}</>;
 }
 

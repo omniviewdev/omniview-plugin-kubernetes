@@ -58,7 +58,7 @@ const row = (type: string, id: string, body: object, namespace?: string): HostRe
 const tell = (key: string, ...rows: readonly HostRecord[]) => act(async () => { fake.rows[key] = rows; fake.version += 1; for (const listener of fake.listeners) listener(); });
 
 type Place = { readonly page: string; readonly params: Readonly<Record<string, string>> };
-const pages = helmPages(() => ({ objectTarget: () => undefined, objectVisual: () => undefined }), () => null) as Readonly<Record<string, { readonly scope?: string; readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
+const pages = helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null) as Readonly<Record<string, { readonly scope?: string; readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
 /** One tab of the host: a link and a page that is asked for take the place of the page that is there. */
 function openTab(first: Place) {
   let at = first;
