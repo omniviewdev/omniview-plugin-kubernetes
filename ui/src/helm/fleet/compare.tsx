@@ -63,7 +63,7 @@ export function Compare(props: CompareProps) {
   const { clusters } = fleet, listed = (place: Place | undefined) => !place || clusters.some(({ id }) => id === place.cluster), label = (id: string) => clusters.find(cluster => cluster.id === id)?.label ?? id;
   // The tab says the pair by the address. It follows a cluster that a person gave another name.
   const pair = one && listed(one) && listed(other) ? pairName(one, other, label) : params.pair;
-  useEffect(() => { if (pair !== params.pair) setParams({ pair }); }, [pair, params.pair]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (pair !== params.pair) setParams({ pair }); }, [pair, params.pair]); // oxlint-disable-line react/exhaustive-deps
   /** Back goes to the pair of before, or to the choice. */
   const go = (first: Place, second: Place | undefined, more: Params = {}) => { setParams({ ...more, ...placeParams(first, second), pair: pairName(first, second, label) }, { history: 'push' }); };
   return <div className={styles.page}>
@@ -87,7 +87,7 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
   const label = (id: string) => clusters.find(cluster => cluster.id === id)?.label ?? id, titles = titlesOf(one, other, label);
   // A person who opens two releases wants to know which one is well. It is read once for each revision, and at a press.
   const { check } = health;
-  useEffect(() => { if (open) check(); }, [open, runs, turn]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) check(); }, [open, runs, turn]); // oxlint-disable-line react/exhaustive-deps
   // An upgrade ends some time after its revision is there. It is looked at for two minutes at most, and only while it goes on.
   const settling = open && !health.checking && [a, b].some(row => row && healthAt(health.found, row)?.word === 'Progressing'), [looks, look] = useState({ of: runs, count: 0 });
   const count = looks.of === runs ? looks.count : 0;
@@ -95,7 +95,7 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
     if (!settling || count >= 12) return;
     const timer = window.setTimeout(() => { look({ of: runs, count: count + 1 }); check(); }, 10_000);
     return () => { window.clearTimeout(timer); };
-  }, [settling, runs, count]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [settling, runs, count]); // oxlint-disable-line react/exhaustive-deps
   const { last } = found, tick = useNow(newestOf([last?.at, a?.updated, b?.updated])), now = newestOf([fleet.now, tick])!;
   const sideOf = (cluster: Cluster | undefined, row: FleetRow | undefined, gap: Gap | 'reading' | undefined, stored: Stored | undefined): Side => ({ kube: cluster?.kube ?? row?.kube, checking: health.checking || gap === 'reading' || (open && !health.asked), reading: gap === 'reading' || (!gap && !stored && found.state === 'reading'), gap: gap === 'reading' ? undefined : gap, health: row && healthAt(health.found, row),
     // Until the records are read the list has what is known of the newest revision.
@@ -104,7 +104,7 @@ function Pair({ plugin, fleet, rows, health, one, other }: CompareProps & { read
   const facts = factsOf(sides, now), columns = useMemo((): readonly DataTableColumn<Fact>[] => {
     const head = (id: 'one' | 'other', title: string): DataTableColumn<Fact> => ({ id, header: title, fit: 'flex', text: row => row.text, cell: row => row[id] });
     return [{ id: 'label', header: 'Fact', hideHeader: true, fit: 'fixed', width: 120, cell: row => <Text tone="muted">{row.label}</Text> }, head('one', titles[0]), head('other', titles[1])];
-  }, [titles[0], titles[1]]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [titles[0], titles[1]]); // oxlint-disable-line react/exhaustive-deps
   return <Stack gap={12}>
     <SectionCard title="Releases" actions={<Stack direction="row" gap={12}>{[[one, titles[0]], [other, titles[1]]].map(([place, title], at) => <Link key={at} to={releaseIn(plugin, (place as Place).cluster, place as Place)} label={`Open ${(place as Place).name} in ${title as string}`}>{`Open ${title as string}`}</Link>)}</Stack>}>
       <DataTable label="Both releases" rows={facts} columns={columns} getRowKey={row => row.id} />
@@ -142,7 +142,7 @@ function Differences({ found, titles, now, gaps, connect, retry }: DifferencesPr
 /** The releases to compare with: those of the same chart first. */
 function Picker({ first, fleet, rows, empty, choose, button, params, setParams }: CompareProps & { readonly first: Place | undefined; readonly empty: DataViewState; readonly choose: (row: FleetRow) => void; readonly button: ReactNode }) {
   const chart = rows.find(row => isAt(row, first))?.chart;
-  const shown = useMemo(() => rows.filter(row => !isAt(row, first) && !row.removed).sort((a, b) => Number(b.chart === chart) - Number(a.chart === chart) || Number(b.name === first?.name) - Number(a.name === first?.name)), [rows, first?.cluster, first?.namespace, first?.name, chart]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => rows.filter(row => !isAt(row, first) && !row.removed).sort((a, b) => Number(b.chart === chart) - Number(a.chart === chart) || Number(b.name === first?.name) - Number(a.name === first?.name)), [rows, first?.cluster, first?.namespace, first?.name, chart]); // oxlint-disable-line react/exhaustive-deps
   const columns = useMemo((): readonly DataTableColumn<FleetRow>[] => [
     { id: 'name', header: 'Release', fit: 'id', text: row => row.name, cell: row => <Button size="row" variant="ghost" onClick={() => { choose(row); }}>{row.name}</Button> },
     { id: 'cluster', header: 'Cluster', fit: 'flex', text: row => row.clusterLabel, cell: row => row.clusterLabel },

@@ -1,5 +1,4 @@
 import { Checkbox, Link, tip, type LinkTarget } from '@omniviewdev/kit';
-import type { ReactNode } from 'react';
 
 import { ChartMark } from '../look';
 import { age } from '../views/words';
@@ -12,7 +11,7 @@ import { MOST, pickKey, type Picked } from './picks';
 // The cards of the catalog. A card of the Kit has one line for what a thing is, and nobody chooses a chart by that. All of them have one size, whatever they are of.
 
 /** A part of the catalog, with how many charts it has. */
-export const Heading = ({ children, count, end }: { readonly children: string; readonly count?: string | undefined; readonly end?: ReactNode }) => <div className={styles.heading}><h2>{children}</h2>{count && <span className={styles.count}>{count}</span>}{end && <span className={styles.end}>{end}</span>}</div>;
+export const Heading = ({ children, count }: { readonly children: string; readonly count?: string | undefined }) => <div className={styles.heading}><h2>{children}</h2>{count && <span className={styles.count}>{count}</span>}</div>;
 
 /** The charts that a person puts beside each other. */
 export type Picks = { readonly picks: readonly Picked[]; readonly toggle: (pick: Picked) => void };

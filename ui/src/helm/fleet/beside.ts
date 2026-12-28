@@ -78,7 +78,7 @@ export function useBeside(plugin: string, one: Place, other: Place, state: strin
       (error: unknown) => { if (!signal.aborted) end({ of: state, why: refusalOf(error).message }); });
     return () => { controller.abort(); };
   // The places are those of the page for as long as it is this one, and `state` is what is known to run there.
-  }, [plugin, lender.subject, borrower.subject, state, mayKeep]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [plugin, lender.subject, borrower.subject, state, mayKeep]); // oxlint-disable-line react/exhaustive-deps
   const why = !asked ? undefined : over ? ended.why : lender.why ?? borrower.why, shown = last?.by === mayKeep ? last : undefined;
   return why !== undefined ? { state: 'failed', why, last: shown } : { state: !asked ? 'waiting' : over ? 'ready' : 'reading', last: shown };
 }

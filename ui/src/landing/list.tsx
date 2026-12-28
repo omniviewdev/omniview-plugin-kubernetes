@@ -1,10 +1,11 @@
 import {
   DataView,
+  FilterList,
+  ListFilterInspector,
   PageHeader,
   SearchField,
   SegmentedControl,
-  ValuePicker,
-  WorkspaceToolbar,
+  Text,
   resolveColumns,
   type CardGridContent,
   type CollectionFooterProps,
@@ -12,9 +13,7 @@ import {
   type DataViewApplied,
   type DataViewState,
   type PageHeaderMenuItem,
-  type QuickFiltersProps,
   type SegmentedOption,
-  type ValuePickerOption,
 } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState, useSyncExternalStore } from 'react';
@@ -24,9 +23,10 @@ import { ColumnsCommand } from '../ColumnsCommand';
 
 import { allColumns, connectionCard } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS } from './entry';
-import { facetOptions, groupsOf, statedForMost, type FacetKey } from './facets';
+import { facetOptions, groupsOf, statedForMost } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
-import { narrowed, rowsOf, scopeCounts, type ConnectionRow, type Scope } from './model';
+import styles from './landing.module.css';
+import { narrowed, rowsOf, SCOPES, scopeCounts, type ConnectionRow, type Scope } from './model';
 import { ENVIRONMENTS } from './organization/environments';
 import { DeleteFolderDialog, FolderDialog } from './organization/FolderDialogs';
 import { useFolders, type Folder } from './organization/folders';
@@ -39,16 +39,16 @@ import { useOrganization } from './organization/store';
 import { ViewDialog, type ViewAsk } from './organization/ViewDialogs';
 import { useViews } from './organization/views';
 import { AnswerNotice, OrganizationNotice } from './parts';
-import { BY_NAME, paramsOf, placeOf, scopeOf, type Presentation } from './place';
+import { BY_NAME, paramsOf, placeOf, type Place, type Presentation } from './place';
 import { queryOf, without } from './query';
 
-// The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the strip of quick filters (All, Connected, Needs attention and, once the person has any, Pinned and Recent),
-// a search, the facets (the platform and, where most connections state one, the region), the choice between the table and the cards, the filters in force as removable chips, the connections in either, and the footer that counts them. The connections are the
-// window's (`context.connections`), narrowed here by what the person asks for. The state filter, the folder, the facets, the search, the table or the cards and the order are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
-// at the one it was, and the page changes it itself with `context.setParams`: the strip pushes an entry in the tab's history (Back returns to the filter it left) and a facet, the search, the switch and the order replace the page's own, so a choice among the
-// values of a facet is not a step back. A saved view is a name for a place: the page tied to one (`view`) says so, and says it is modified once the place is not the view's, which changes nothing that is stored (`organization/views.ts`). A picker that is open stays across a change of the place.
+// The page of all the connections (the mock's `renderConnections`, k8s-connections.js): a data view that owns its page, with the header and its Refresh, the filter bar of the resource lists (a search, Filter and its docked panel, the filters in force in the lane), the choice between the table and the cards,
+// the folder, the saved view and the search's tokens in force as removable chips, the connections in either, and the footer that counts them. The filters are State (Connected, Needs attention and, once the person has any, Pinned and Recent), the platform, the environment and, where most connections state one, the region. The connections are the
+// window's (`context.connections`), narrowed here by what the person asks for. The filters, the folder, the search, the table or the cards and the order are the page's place, which its route says (`place.ts`): the sidebar's entries open the page at one, a reload is
+// at the one it was, and the page changes it itself with `context.setParams`: the State filter pushes an entry in the tab's history (Back returns to what it left) and another filter, the search, the switch and the order replace the page's own, so a choice among the
+// values of one is not a step back. A saved view is a name for a place: the page tied to one (`view`) says so, and says it is modified once the place is not the view's, which changes nothing that is stored (`organization/views.ts`). The panel stays open across a change of the place.
 //
-// What the mock has and this has not: the grouping of the cards by environment (they stay grouped by platform) and the Debug presentation. The environment the person chose (`organization/environments.ts`) is a facet of its own beside the platform and the region, and is said in the second line of a row and of a card. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the
+// What the mock has and this has not: the grouping of the cards by environment (they stay grouped by platform) and the Debug presentation. The environment the person chose (`organization/environments.ts`) is a filter of its own beside the platform and the region, and is said in the second line of a row and of a card. The person's pins (`organization/`) are drawn beside the name and lead only on the home page, and so do the
 // connections opened lately after them (`organization/recent.ts`): this page's default order is the mock's, by name. The table's columns are the mock's (`collection.tsx`): four start shown, and the kit's Columns chooser at the end of the toolbar shows, hides and orders every one, and the
 // widths are dragged; the host keeps what the person chose with the choices of every other table (`context.columns`, filed under this page's scope), and what the previous picker kept of these columns is not read (see `MIGRATING.md`); a saved view does not hold them. The tags and the note the person wrote of a connection (`organization/identities.ts`) are found by the search, which says why a row is there; the tags are also a column.
 
@@ -67,23 +67,29 @@ const PRESENTATIONS: ReadonlyArray<SegmentedOption<Presentation>> = [
 
 const countText = (count: number): string => `${count.toLocaleString('en-US')} ${count === 1 ? 'connection' : 'connections'}`;
 
-/** A facet's options for the picker: each value with how many connections have it. */
-const optionsOf = (rows: readonly ConnectionRow[], key: FacetKey): readonly ValuePickerOption[] =>
-  facetOptions(rows, key).map(({ value, count }) => ({ value, label: value, description: countText(count) }));
+const STATE_WORDS: Readonly<Record<Scope, string>> = { connected: 'Connected', attention: 'Needs attention', pinned: 'Pinned', recent: 'Recent' };
 
-type FacetProps = {
+type FilterKey = 'state' | 'platform' | 'environment' | 'region';
+
+/** The filters that start pinned at the top of the panel. */
+const PINNED: readonly string[] = ['state', 'platform', 'environment', 'region'];
+
+/** One filter of the bar: the values the connections have, what is chosen, what choosing changes in the place, and how many of some rows have a value. */
+type Filter = {
+  readonly id: FilterKey;
   readonly label: string;
-  readonly all: string;
   readonly empty: string;
-  readonly options: readonly ValuePickerOption[];
-  readonly values: readonly string[];
-  readonly onChange: (values: readonly string[]) => void;
+  readonly chosen: readonly string[];
+  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+  readonly with: (values: readonly string[]) => Partial<Place>;
+  readonly count: (rows: readonly ConnectionRow[]) => (value: string) => number;
 };
 
-/** One facet of the toolbar (the mock's inline pickers of platform and environment): its name for no narrowing, the values the connections have, and what it says while none has a value. */
-function Facet({ label, all, empty, options, values, onChange }: FacetProps) {
-  return <ValuePicker label={label} allOption={all} options={options} value={values} onValueChange={onChange} disabledReason={options.length === 0 ? empty : undefined} />;
-}
+/** The values some connections have of a fact, and the chosen ones that none has, so that what narrows the list can always be seen and taken off. */
+const factOptions = (rows: readonly ConnectionRow[], key: 'platform' | 'region', chosen: readonly string[]): Filter['options'] =>
+  [...new Set([...facetOptions(rows, key).map(({ value }) => value), ...chosen])].map((value) => ({ value, label: value }));
+
+const countBy = (of: (row: ConnectionRow) => string | undefined): Filter['count'] => (rows) => (value) => rows.filter((row) => of(row) === value).length;
 
 export function ConnectionsList({ context }: { readonly context: CustomPageContextV1 }) {
   const { connections, plugin, route, setParams, settings } = context;
@@ -142,12 +148,11 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
   const drawn = useMemo(() => resolveColumns(columns, choice.layout), [columns, choice.layout]);
   const sort = drawn.some((column) => column.id === chosen.column) ? chosen : BY_NAME;
   const renderCard = useMemo(() => connectionCard({ plugin, menu, open }), [plugin, menu, open]);
-  const counts = scopeCounts(rows);
-  const platforms = useMemo(() => optionsOf(rows, 'platform'), [rows]);
-  const regions = useMemo(() => optionsOf(rows, 'region'), [rows]);
-  // The environment's facet lists the choices that some connection has, in the order of the choices and by their labels: an id this build does not know is no choice to make.
-  const environments = useMemo(() => ENVIRONMENTS.flatMap(({ id, label }) => { const count = rows.filter((row) => row.environment === id).length; return count === 0 ? [] : [{ value: id, label, description: countText(count) }]; }), [rows]);
-  // The region is a facet only where most connections state one; a region that is chosen stays, so that what narrows the list can always be seen and taken off.
+  const totals = scopeCounts(rows);
+  const [pinned, setPinned] = useState(PINNED);
+  const [filtering, setFiltering] = useState(false);
+  const [dock, setDock] = useState<HTMLElement | null>(null);
+  // The region is a filter only where most connections state one; a region that is chosen stays, so that what narrows the list can always be seen and taken off.
   const regional = place.region.length > 0 || statedForMost(rows, 'region');
   const groups = useMemo(() => (presentation === 'cards' ? groupsOf(shown) : undefined), [presentation, shown]);
 
@@ -161,22 +166,42 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
           ? { kind: 'no-match' }
           : { kind: 'ready' };
 
-  // Pinned and Recent are filters of the person's own: the strip has each only while it holds a connection (the mock's), or while it is the page's place, so that what narrows the list can always be seen and taken off.
-  const personal = (scope: Scope, label: string): QuickFiltersProps['filters'] => (counts[scope] > 0 || place.scope === scope ? [{ id: scope, label, count: view.loaded ? counts[scope] : undefined }] : []);
-  const quickFilters: QuickFiltersProps = {
-    label: 'Connection state',
-    total: view.loaded ? rows.length : undefined,
-    selected: place.scope,
-    narrowed: place.folder !== undefined,
-    onSelect: (id) => {
-      setParams(paramsOf({ ...place, scope: scopeOf(id), folder: undefined }), { history: 'push' });
+  // Pinned and Recent are values of the person's own: the State filter has each only while it holds a connection (the mock's), or while it is chosen.
+  const filters: readonly Filter[] = [
+    {
+      id: 'state',
+      label: 'State',
+      empty: 'No states',
+      chosen: place.states,
+      options: SCOPES.filter((scope) => scope === 'connected' || scope === 'attention' || totals[scope] > 0 || place.states.includes(scope)).map((value) => ({ value, label: STATE_WORDS[value] })),
+      with: (values) => ({ states: SCOPES.filter((scope) => values.includes(scope)) }),
+      count: (of) => { const counted = scopeCounts(of); return (value) => counted[value as Scope]; },
     },
-    filters: [
-      { id: 'connected', label: 'Connected', count: view.loaded ? counts.connected : undefined, tone: 'success' },
-      { id: 'attention', label: 'Needs attention', count: view.loaded ? counts.attention : undefined, tone: 'warning' },
-      ...personal('pinned', 'Pinned'),
-      ...personal('recent', 'Recent'),
-    ],
+    { id: 'platform', label: 'Platform', empty: 'No platforms', chosen: place.platform, options: factOptions(rows, 'platform', place.platform), with: (platform) => ({ platform }), count: countBy((row) => row.platform) },
+    {
+      id: 'environment',
+      label: 'Environment',
+      empty: 'No environments',
+      chosen: place.environment,
+      // The choices that some connection has, in the order of the choices and by their labels: an id this build does not know is no choice to make.
+      options: ENVIRONMENTS.filter(({ id }) => place.environment.includes(id) || rows.some((row) => row.environment === id)).map(({ id, label }) => ({ value: id, label })),
+      with: (environment) => ({ environment }),
+      count: countBy((row) => row.environment),
+    },
+    ...(regional ? [{ id: 'region', label: 'Region', empty: 'No regions', chosen: place.region, options: factOptions(rows, 'region', place.region), with: (region: readonly string[]) => ({ region }), count: countBy((row) => row.region) } satisfies Filter] : []),
+  ];
+  // A change of the State filter is a step of the history, as the sidebar's entries of the same states are; the others replace.
+  const choose = (filter: Filter, values: readonly string[]) => {
+    const next = paramsOf({ ...place, ...filter.with(values) });
+    if (filter.id === 'state') {
+      setParams(next, { history: 'push' });
+    } else {
+      setParams(next);
+    }
+  };
+  const clear = () => {
+    setDraft('');
+    setParams(paramsOf({ ...place, query: '', folder: undefined, states: [], platform: [], region: [], environment: [], view: undefined }), { history: 'push' });
   };
   // What a search could not settle is said beside the count, so that it is never silently wrong: a fact that is not known leaves a connection out, and the page says how many; a name before a colon that no rule reads is searched as text, and the page says which.
   const notes = [
@@ -191,9 +216,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
     plural: 'connections',
     status: notes.length === 0 ? undefined : { text: notes.join(' · '), busy: refreshing || undefined },
   };
-  // The filters in force, each a chip that takes off only itself, by the route as the control that set it does (the folder is a step of the history, the values of a facet and the search are not); the search is a chip for each of its tokens (`query.ts`) and one for the rest of its text, and a chip takes only its own terms out of the text. Clear filters takes them all off and leaves the strip's state. The first is the saved view the page is tied to: taking it off unties the page and changes nothing it shows.
-  const valueChips = (facet: 'platform' | 'region' | 'environment', name: string) =>
-    place[facet].map((value) => ({ id: `${facet}:${value}`, label: `${name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, [facet]: place[facet].filter((other) => other !== value) })); } }));
+  // What is in force and is no filter of the bar, each a chip that takes off only itself, by the route as what set it does (the folder is a step of the history, the search is not); the search is a chip for each of its tokens (`query.ts`) and one for the rest of its text, and a chip takes only its own terms out of the text. Clear filters takes everything off, the filters of the bar too. The first is the saved view the page is tied to: taking it off unties the page and changes nothing it shows.
   const applied: DataViewApplied = {
     items: [
       ...(place.view === undefined || saved === undefined ? [] : [{ id: 'view', label: saved.loading ? 'View' : `View: ${tied?.name ?? 'Missing view'}${modified ? ' (modified)' : ''}`, onRemove: () => { setParams(paramsOf({ ...place, view: undefined })); } }]),
@@ -204,13 +227,8 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         const name = FIELDS[field].label;
         return { id: `token:${String(at)}`, label: `${op.startsWith('not-') ? `Not ${name.toLowerCase()}` : name}: ${value}`, onRemove: () => { setParams(paramsOf({ ...place, query: without(query, [token]) })); } };
       }),
-      ...valueChips('platform', 'Platform'),
-      ...valueChips('environment', 'Environment'),
-      ...valueChips('region', 'Region'),
     ],
-    onClear: () => {
-      setParams(paramsOf({ ...place, query: '', folder: undefined, platform: [], region: [], environment: [], view: undefined }), { history: 'push' });
-    },
+    onClear: clear,
   };
   const frame = {
     label: 'Connections',
@@ -224,51 +242,50 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         {saved?.sentence === undefined ? null : <OrganizationNotice sentence={saved.sentence} />}
       </>
     ),
-    quickFilters,
+    toolbarLayout: 'compact' as const,
     toolbar: (
-      <WorkspaceToolbar
-        label="Search, filter and view connections"
+      <ListFilterInspector
+        label="Filter connections"
+        container={dock}
+        open={filtering}
+        onOpen={() => { setFiltering(true); }}
+        onClose={() => { setFiltering(false); }}
+        search={<SearchField label="Search connections" placeholder="Search, or platform:eks" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />}
+        fields={filters.map(({ id, label, chosen, options }) => ({ id, label, ...(chosen.length === 0 ? {} : { readSelection: () => ({ rules: [{ op: 'anyOf' as const, values: chosen.map((value) => ({ label: options.find((option) => option.value === value)?.label ?? value })) }] }) }) }))}
+        pinned={pinned}
+        onPinnedChange={setPinned}
+        onRemoveField={(key) => { const filter = filters.find(({ id }) => id === key); if (filter !== undefined) { choose(filter, []); } }}
+        onClear={clear}
+        onClearFields={() => { setParams(paramsOf(filters.reduce((next, filter) => ({ ...next, ...filter.with([]) }), place))); }}
+        renderEditor={(key) => {
+          const filter = filters.find(({ id }) => id === key);
+          if (filter === undefined) {
+            return null;
+          }
+
+          const { id, label, empty, options, chosen } = filter;
+          if (options.length === 0) {
+            return <Text tone="muted">{empty}</Text>;
+          }
+
+          // Each value says how many connections the search and the other filters leave that have it.
+          const count = filter.count(narrowed(rows, { ...place, folder: missing ? undefined : place.folder, ...filter.with([]) }, terms).rows);
+          return (
+            <FilterList
+              label={label}
+              onChange={(_, value, checked) => { choose(filter, checked ? [...chosen, value] : chosen.filter((other) => other !== value)); }}
+              groups={[{ id, label: 'Is any of', items: options.map(({ value, label: word }) => ({ id: value, label: word, count: view.loaded ? count(value) : undefined, checked: chosen.includes(value) })) }]}
+            />
+          );
+        }}
+        summary={view.loaded ? `${shown.length.toLocaleString('en-US')} of ${countText(rows.length)}` : undefined}
         end={
           <>
             <SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />
             {presentation === 'table' && choice.kept ? <ColumnsCommand columns={columns} choice={choice} /> : null}
           </>
         }
-      >
-        <SearchField label="Search connections" placeholder="Search, or platform:eks -tag:prod" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />
-        <Facet
-          label="Platform"
-          all="All platforms"
-          empty="No platforms"
-          options={platforms}
-          values={place.platform}
-          onChange={(platform) => {
-            setParams(paramsOf({ ...place, platform }));
-          }}
-        />
-        <Facet
-          label="Environment"
-          all="All environments"
-          empty="No environments"
-          options={environments}
-          values={place.environment}
-          onChange={(environment) => {
-            setParams(paramsOf({ ...place, environment }));
-          }}
-        />
-        {regional ? (
-          <Facet
-            label="Region"
-            all="All regions"
-            empty="No regions"
-            options={regions}
-            values={place.region}
-            onChange={(region) => {
-              setParams(paramsOf({ ...place, region }));
-            }}
-          />
-        ) : null}
-      </WorkspaceToolbar>
+      />
     ),
     applied,
     footer,
@@ -281,12 +298,17 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       : { groups: groups.map(({ id, title, rows: members }) => ({ id, title, meta: countText(members.length), items: members })), getKey: rowKey, renderCard };
 
   return (
-    <>
-      {presentation === 'table' ? (
-        <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
-      ) : (
-        <DataView<ConnectionRow> {...frame} cards={cards} />
-      )}
+    <div className={styles.page}>
+      <div className={styles.docked}>
+        <div className={styles.list}>
+          {presentation === 'table' ? (
+            <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
+          ) : (
+            <DataView<ConnectionRow> {...frame} cards={cards} />
+          )}
+        </div>
+        <aside ref={setDock} aria-label="Filters" className={styles.dock} hidden={!filtering} />
+      </div>
       {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
       {asked === undefined || filing === undefined ? null : asked.kind === 'edit' ? (
@@ -297,6 +319,6 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       {naming === undefined || saved === undefined ? null : (
         <ViewDialog views={saved} ask={naming} onLeave={() => { setParams(paramsOf({ ...place, view: undefined })); }} onClose={(id) => { setNaming(undefined); if (id !== undefined) { setParams(paramsOf({ ...place, view: id })); } }} />
       )}
-    </>
+    </div>
   );
 }

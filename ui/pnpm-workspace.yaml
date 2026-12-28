@@ -14,8 +14,3 @@ minimumReleaseAgeExclude:
   - '@omniviewdev/*'
 allowBuilds:
   esbuild: true
-  unrs-resolver: false
-# `@eslint-react` takes `@typescript-eslint/typescript-estree` as `^8.72.0`. From 8.73 on its optional peer `@typescript/native` wants a TypeScript 7.1
-# build, and this project's native check runs 7.0.2: stay on the version `typescript-eslint` itself resolves until the two meet.
-overrides:
-  '@typescript-eslint/typescript-estree': 8.72.1

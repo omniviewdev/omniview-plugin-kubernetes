@@ -3,7 +3,7 @@ import type { DataTableSort } from '@omniviewdev/kit';
 import { SCOPES, type Narrowing, type Scope } from './model';
 
 // The place of the page of all the connections, as its route says it. The window keeps a place for a tab (its page and its parameters) and saves it with the tab, so what is in the route survives a reload, is what the
-// sidebar's entries open the page with and what Back and Forward step through: the state filter the strip shows (the route's `state`: Connected, Needs attention, Pinned or Recent), the folder, the values of the facets, the search, how the connections
+// sidebar's entries open the page with and what Back and Forward step through: the values of the State filter (the route's `state`: Connected, Needs attention, Pinned, Recent), the folder, the values of the other filters, the search, how the connections
 // are drawn (the table or the cards), the order of the table, and the saved view the page is tied to (`view`, `organization/views.ts`: a view holds the others, under these names). A change of the parameters alone keeps the page's Body (`context.setParams`, a link,
 // an entry of the sidebar, Back and Forward all give the same Body the new `context.route.params`), so the Body keeps only what is not a place: the focus, a picker that is open.
 
@@ -44,8 +44,11 @@ const decoded = (value: string): string => {
 /** The values of a facet as a parameter holds them: each encoded, so that no value can pass for two, and separated by commas. */
 const valuesOf = (text: string | undefined): readonly string[] => (text === undefined ? [] : text.split(',').filter((value) => value !== '').map(decoded));
 
-/** The scope a text names: one of the strip's filters, and otherwise none (every connection). */
-export const scopeOf = (text: string | null | undefined): Scope | null => SCOPES.find((scope) => scope === text) ?? null;
+/** The values of the State filter a parameter names, separated by commas, each once and in the filter's order; what is not one of them is left out. */
+function statesOf(text: string | undefined): readonly Scope[] {
+  const named = new Set(text?.split(','));
+  return SCOPES.filter((scope) => named.has(scope));
+}
 
 /** The sort a text names, `<column>:<direction>`: a column of `SORTABLE` and a direction, and otherwise none (by name). */
 function sortOf(text: string | undefined): DataTableSort | undefined {
@@ -56,14 +59,14 @@ function sortOf(text: string | undefined): DataTableSort | undefined {
 /** The place a route's parameters say. A route with none says every connection; what is not known is left out: a state that is not one. */
 export function placeOf(params: Readonly<Record<string, string>>): Place {
   const text = (name: string): string | undefined => (params[name] === '' ? undefined : params[name]);
-  return { scope: scopeOf(params[STATE]), folder: text(FOLDER), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]), environment: valuesOf(params[ENVIRONMENT]), query: text(SEARCH), presentation: params[PRESENTATION] === 'cards' ? 'cards' : undefined, sort: sortOf(params[SORT]), view: text(VIEW) };
+  return { states: statesOf(params[STATE]), folder: text(FOLDER), platform: valuesOf(params[PLATFORM]), region: valuesOf(params[REGION]), environment: valuesOf(params[ENVIRONMENT]), query: text(SEARCH), presentation: params[PRESENTATION] === 'cards' ? 'cards' : undefined, sort: sortOf(params[SORT]), view: text(VIEW) };
 }
 
 /** The route parameters that say a place: only what is not the default, so that every connection has none. */
-export function paramsOf({ scope, folder, platform, region, environment, query, presentation, sort, view }: Place): Readonly<Record<string, string>> {
+export function paramsOf({ states, folder, platform, region, environment, query, presentation, sort, view }: Place): Readonly<Record<string, string>> {
   const encode = (values: readonly string[]): string => values.map(encodeURIComponent).join(',');
   return {
-    ...(scope === null ? {} : { [STATE]: scope }),
+    ...(states.length === 0 ? {} : { [STATE]: states.join(',') }),
     ...(folder === undefined ? {} : { [FOLDER]: folder }),
     ...(query === undefined || query === '' ? {} : { [SEARCH]: query }),
     ...(platform.length === 0 ? {} : { [PLATFORM]: encode(platform) }),
@@ -76,7 +79,7 @@ export function paramsOf({ scope, folder, platform, region, environment, query, 
 }
 
 /** The page of all the connections narrowed to one folder and to nothing else: where the home page's link to a folder goes. */
-export const folderParams = (folder: string): Readonly<Record<string, string>> => paramsOf({ scope: null, folder, platform: [], region: [], environment: [] });
+export const folderParams = (folder: string): Readonly<Record<string, string>> => paramsOf({ states: [], folder, platform: [], region: [], environment: [] });
 
 /** The page as a saved view opens it: the view's own parameters, read through the route's parser, and its id. */
 export const viewParams = ({ id, params }: { readonly id: string; readonly params: Readonly<Record<string, string>> }): Readonly<Record<string, string>> => paramsOf({ ...placeOf(params), view: id });
