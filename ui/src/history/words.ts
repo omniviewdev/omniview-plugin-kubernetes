@@ -40,8 +40,8 @@ const FACT_WORDS: Readonly<Record<string, string>> = {
 /** The facts that are a time, in Unix milliseconds. */
 const TIMES: ReadonlySet<string> = new Set(['createdAt', 'startedAt', 'dataChangedAt']);
 
-/** The role of a state, which the backend names for the color it is drawn in. */
-const ROLES: Readonly<Record<string, string>> = { healthy: 'Healthy', progress: 'In progress', attention: 'Needs attention', error: 'Error', stopped: 'Stopped' };
+/** The role of a state, which the backend names for the color it is drawn in: each that it gives (`TestTheHistoryHasAWordForEveryRole`). */
+const ROLES: Readonly<Record<string, string>> = { healthy: 'Healthy', running: 'Running', progress: 'In progress', attention: 'Needs attention', error: 'Error', stopped: 'Stopped' };
 
 /** The order facts are listed in: what a person looks for first. A fact the plugin adds later is listed after these, by name. */
 export const FACT_ORDER: readonly string[] = ['status', 'statusRole', 'phase', 'restarts', 'desiredReplicas', 'readyReplicas', 'ready', 'primaryImage', 'images', 'imageReferences', 'image', 'createdAt', 'startedAt'];

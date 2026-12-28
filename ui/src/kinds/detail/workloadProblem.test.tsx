@@ -110,7 +110,7 @@ describe('a broken workload says why', () => {
     read.pods = [pod('web-7d9-aaa')];
     read.lines = { 'web-7d9-aaa': ['starting', line] };
 
-    expect(problem(sections(deployment()))!.rows[0]).toMatchObject({ detail: 'Exit 1 \u00b7 5 restarts \u00b7 no database url: unset', note: line });
+    expect(problem(sections(deployment()))!.rows[0]).toMatchObject({ detail: 'Exit 1 \u00b7 5 restarts \u00b7 no database url \u00b7 unset', note: line });
   });
 
   // A log before the current one is not served by every cluster, and is gone once the node has collected it.

@@ -1,5 +1,6 @@
 import type { Problem } from '../../kinds/detail/problemSection';
 import type { ContainerStatusDetail, PodDetail } from '../data/object';
+import { coveredText } from '../../podspec/command';
 
 // What is wrong with a Pod, from its status. A container that keeps stopping is told the same way while it waits to start again and while it briefly runs, so that the page does not change shape with every turn.
 
@@ -43,8 +44,23 @@ const lastLine = (text: string): string | undefined => text.split('\n').map((lin
 const SAID = ['msg', 'message'];
 const WHY = ['error', 'err'];
 
-const textIn = (from: Readonly<Record<string, unknown>>, names: readonly string[]): string | undefined =>
-  names.map((name) => from[name]).find((value): value is string => typeof value === 'string' && value.trim() !== '');
+/**
+ * A text of a JSON line with the credentials in it covered as they are in the line: while an `&` and the end of a line are still written as JSON writes them, since a credential goes on over them there and would end at them here. Undefined where the
+ * mask took part of what JSON writes a character as.
+ */
+function coveredIn(value: string): string | undefined {
+  const written = JSON.stringify(value).replaceAll('&', String.raw`\u0026`);
+  try {
+    return JSON.parse(`"${coveredText(written.slice(1, -1))}"`) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+const textIn = (from: Readonly<Record<string, unknown>>, names: readonly string[]): string | undefined => {
+  const text = names.map((name) => from[name]).find((value): value is string => typeof value === 'string' && value.trim() !== '');
+  return text === undefined ? undefined : coveredIn(text);
+};
 
 /** What a line of JSON says, with why where it says that too. Any other text says itself. */
 export function saidIn(line: string): string {
@@ -66,7 +82,8 @@ export function saidIn(line: string): string {
     return why ?? line;
   }
 
-  return why === undefined || said.includes(why) ? said : `${said}: ${why}`;
+  // No colon: what follows one after the name of a credential is covered as its value.
+  return why === undefined || said.includes(why) ? said : `${said} \u00b7 ${why}`;
 }
 
 /** Notes a moment at which a rule that waits on the time comes due. */

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { MASK } from '../../kinds/detail/metadata';
+import { problemSection } from '../../kinds/detail/problemSection';
 import { hostRecord } from '../../kinds/testing';
 import { podDetail } from '../data/object';
 
@@ -28,13 +30,34 @@ describe('what is wrong with a Pod', () => {
     const said = (message: string) => podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, message } } })] }), NOW).problems[0];
     const line = '{"time":"2026-12-25T11:58:00Z","level":"fatal","msg":"cannot open the store","error":"dial tcp: refused","shard":7}';
 
-    expect(said(`starting\n${line}\n`)).toMatchObject({ detail: 'cannot open the store: dial tcp: refused', note: `starting\n${line}\n` });
-    expect(said('{"severity":"ERROR","message":"no store","err":{"message":"refused"}}')?.detail).toBe('no store: refused');
+    expect(said(`starting\n${line}\n`)).toMatchObject({ detail: 'cannot open the store \u00b7 dial tcp: refused', note: `starting\n${line}\n` });
+    expect(said('{"severity":"ERROR","message":"no store","err":{"message":"refused"}}')?.detail).toBe('no store \u00b7 refused');
     expect(said('{"msg":"failed: refused","error":"refused"}')?.detail).toBe('failed: refused');
     expect(said('{\n  "message": "no store"\n}')?.detail).toBe('no store');
     for (const other of ['{"level":"fatal","code":3}', '{"msg":"cut', '[1,2]', '{"msg":{"a":1}}', '{"msg":" "}']) {
       expect(said(other)?.detail).toBe(other);
     }
+  });
+
+  it.each([
+    ['an &, as Go writes it', String.raw`Ab12\u0026Cd34rest`],
+    ['an &', 'Ab12&Cd34rest'],
+    ['the end of a line', String.raw`Ab12\nCd34rest`],
+    ['a tab', String.raw`Ab12\tCd34rest`],
+  ])('covers the whole of a password with %s in it', (_, password) => {
+    const message = `{"level":"fatal","msg":"bad login password=${password}","error":"token=${password}"}`;
+    const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, message } } })] }), NOW);
+    const [row] = problemSection(found.problems, { of: 'Container', figure: 'Last exit' })!.rows;
+
+    expect(row.detail).toBe(`bad login password=${MASK} \u00b7 token=${MASK}`);
+    expect(row.detail).not.toMatch(/Ab12|Cd34/);
+  });
+
+  it('covers no cause that follows the name of a credential', () => {
+    const message = '{"msg":"failed to get secret","error":"permission denied"}';
+    const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 1, message } } })] }), NOW);
+
+    expect(problemSection(found.problems, { of: 'Container', figure: 'Last exit' })!.rows[0].detail).toBe('failed to get secret \u00b7 permission denied');
   });
 
   it('says nothing of a container that runs, however often it was started again long ago', () => {
