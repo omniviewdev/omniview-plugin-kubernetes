@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,8 +39,9 @@ import (
 	"github.com/omniviewdev/plugin-sdk/settings"
 )
 
-// profileLookEvery is how often a watch looks for a directory of the AWS profile files that is not there.
-const profileLookEvery = 10 * time.Second
+// lookEvery is how often a watch looks for a folder that it could not watch, or lost: that of a kubeconfig or of an AWS
+// profile file that is made later, or removed and made again.
+const lookEvery = 10 * time.Second
 
 type kubeConnectionProvider struct {
 	logger *zap.SugaredLogger
@@ -50,9 +52,8 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
-	// profileLook is how often a watch looks for a directory of the AWS profile files that is not there yet. Zero is
-	// profileLookEvery.
-	profileLook time.Duration
+	// look is how often a watch looks for a folder that it does not watch. Zero is lookEvery.
+	look time.Duration
 	// answerBy brings the end of a request forward, so that there is time to say why it has no answer. It is beforeTheCallerStops when it is nil.
 	answerBy func(context.Context) (context.Context, context.CancelFunc)
 	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
@@ -498,11 +499,14 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		paths []string
 		files map[string]struct{}
 		dirs  map[string]struct{}
+		// refused are the folders that could not be watched, which is warned of once.
+		refused map[string]struct{}
 	}
 	ws := &watchSet{
-		paths: kubeconfigs,
-		files: make(map[string]struct{}),
-		dirs:  make(map[string]struct{}),
+		paths:   kubeconfigs,
+		files:   make(map[string]struct{}),
+		dirs:    make(map[string]struct{}),
+		refused: make(map[string]struct{}),
 	}
 
 	configured := func() []string {
@@ -523,10 +527,15 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		dir := filepath.Dir(expandedPath)
 		if _, ok := ws.dirs[dir]; !ok {
 			if err := w.Add(dir); err != nil {
-				connectionLogger().Warnw(ctx, "kubeconfig watch add failed", append([]any{"target", "dir", "cause", kubeconfigLoadCause(err)}, diag.ClassifyError(err, false).LogFields()...)...)
-			} else {
-				ws.dirs[dir] = struct{}{}
+				// A folder that is not there yet is looked for (look), and is no fault to warn of.
+				if _, warned := ws.refused[dir]; !warned && !errors.Is(err, fs.ErrNotExist) {
+					ws.refused[dir] = struct{}{}
+					connectionLogger().Warnw(ctx, "kubeconfig watch add failed", append([]any{"target", "dir", "cause", kubeconfigLoadCause(err)}, diag.ClassifyError(err, false).LogFields()...)...)
+				}
+				return
 			}
+			ws.dirs[dir] = struct{}{}
+			delete(ws.refused, dir)
 		}
 
 		if _, ok := ws.files[expandedPath]; !ok {
@@ -539,22 +548,44 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 	}
 
-	// watchProfiles watches the profile files whose directory is there, and says whether all of them are. One that is not
-	// (no ~/.aws before the first sign-in is set up) cannot be watched, and is no fault to warn of. A path that is there
-	// and is no regular file (AWS_CONFIG_FILE=/dev/null, which switches the file off) says nothing of a sign-in.
-	watchProfiles := func() bool {
-		all := true
+	// watchProfiles watches the profile files. A path that is there and is no regular file (AWS_CONFIG_FILE=/dev/null, which
+	// switches the file off) says nothing of a sign-in.
+	watchProfiles := func() {
 		for _, path := range profiles {
-			if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
-				all = false
-				continue
-			}
 			if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
 				continue
 			}
 			addWatch(path)
 		}
-		return all
+	}
+
+	// look watches what is to be watched and is not: a folder that was not there, or one that was removed or renamed, which
+	// ends its watch. It says whether a folder is watched that was not, and may hold a file by now.
+	look := func() bool {
+		held := w.WatchList()
+		ws.mu.Lock()
+		maps.DeleteFunc(ws.dirs, func(dir string, _ struct{}) bool { return !slices.Contains(held, dir) })
+		maps.DeleteFunc(ws.files, func(file string, _ struct{}) bool { return !slices.Contains(held, file) })
+		before := len(ws.dirs)
+		ws.mu.Unlock()
+		unwatched := func(path string) bool {
+			expanded, _ := sdkutils.ExpandTilde(path)
+			ws.mu.Lock()
+			defer ws.mu.Unlock()
+			_, watched := ws.dirs[filepath.Dir(expanded)]
+			return !watched
+		}
+		for _, path := range configured() {
+			if unwatched(path) {
+				addWatch(path)
+			}
+		}
+		if slices.ContainsFunc(profiles, unwatched) {
+			watchProfiles()
+		}
+		ws.mu.Lock()
+		defer ws.mu.Unlock()
+		return len(ws.dirs) > before
 	}
 
 	// followSetting makes the watched set the configured set: new paths are watched, paths no longer configured are not.
@@ -592,13 +623,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		addWatch(p)
 	}
 
-	// A directory of the profiles that is made later is looked for until it is there.
-	var appears <-chan time.Time
-	var look *time.Ticker
-	if !watchProfiles() {
-		look = time.NewTicker(cmp.Or(p.profileLook, profileLookEvery))
-		appears = look.C
-	}
+	watchProfiles()
+	looks := time.NewTicker(cmp.Or(p.look, lookEvery))
 
 	pushRefresh := func() {
 		conns, err := p.loadConnectionsFromPaths(configured())
@@ -634,9 +660,7 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		defer func() {
 			cancelSubscription()
 			_ = w.Close()
-			if look != nil {
-				look.Stop()
-			}
+			looks.Stop()
 			close(out)
 		}()
 
@@ -658,10 +682,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			case <-stale:
 				pushRefresh()
 
-			case <-appears:
-				if watchProfiles() {
-					appears = nil
-					look.Stop()
+			case <-looks.C:
+				if look() {
 					trigger()
 				}
 
