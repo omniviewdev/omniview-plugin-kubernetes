@@ -130,7 +130,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 it('searches with each key, and keeps the charts in sight until the next answer', async () => {
   answer({ 'helm.charts.search': ({ query }: Asked['input']) => catalog(query === 'red' ? [chart('redis', { installed: 2, update: true })] : [chart('web', { installed: 1 }), chart('old', { deprecated: true })]) });
   const page = await show('helm-charts', {});
-  expect(said()).toContain('10,000 charts');
+  expect(said()).toContain('2 charts');
   expect(said()).toMatch(/web.*Installed.*old.*Deprecated/);
   act(() => { fireEvent.change(search(), { target: { value: 'red' } }); });
   expect(said()).toContain('About web');
@@ -428,7 +428,7 @@ it('reads charts with no connected cluster, connects none, and says that nobody 
   for (const list of [[], [connection('work', 'disconnected')]]) {
     among(...list);
     await show('helm-charts', {});
-    expect(said()).toContain('10,000 charts');
+    expect(said()).toContain('1 chart');
     expect(document.querySelector('[aria-label="Installed in"]')).toBeNull();
     cleanup();
     await show('helm-chart', web);
@@ -458,7 +458,7 @@ it('asks through the cluster that the address names and never another, chooses n
   routes = [];
   place.silent = true;
   await show('helm-charts', { cluster: 'work' });
-  expect(said()).toContain('10,000 charts');
+  expect(said()).toContain('1 chart');
   expect(new Set(routes)).toEqual(new Set(['']));
 });
 

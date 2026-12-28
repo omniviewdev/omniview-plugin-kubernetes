@@ -1,13 +1,12 @@
-import { Badge, Button, Chip, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MissingValue, PageHeader, ProgressBar, ResourceGlyph, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type MenuItem } from '@omniviewdev/kit';
+import { Badge, Button, Chip, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MissingValue, PageHeader, ProgressBar, ResourceGlyph, Stack, Status, Text, tip, useMenu, type DataTableColumn, type DataViewState, type MenuItem } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
-import { Collection, Totals, type Facet } from '../views/collection';
+import { AttentionLinks, Collection, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import type { Params } from '../views/facts';
 import { Age, When } from '../views/parts';
 import styles from '../views/views.module.css';
 import { amount, plural, statusProps } from '../views/words';
-import { countWord } from '../grasp';
 
 import { causeFace, faceOf, isFixed, kindWord, loginWord, marksOf, seen, SOURCES_PAGE, stateRank, takesLogin, type Progress, type Source } from './facts';
 
@@ -125,15 +124,17 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
       ...(rows.length || empty.kind !== 'empty' ? { primary: { id: 'add', label: 'Add source…', icon: 'plus', onSelect: act.add } } : {}),
       ...(rows.length ? { secondary: [{ id: 'refresh', label: 'Refresh all', icon: 'refresh', busy, onSelect: () => { if (!busy) act.refresh?.([]); } }] } : {}),
     }} />
-    <WorkspaceToolbar label="Totals" endSizing="remaining" end={busy && <Stack direction="row" align="center" gap={8} justify="end">
-      <div className={styles.progress}><ProgressBar label="Refresh" value={progress?.total ? ended / progress.total * 100 : 'indeterminate'} valueText={progress ? `${ended} of ${progress.total}` : undefined} /></div>
-      {progress && <Text tone="muted">{`${amount(ended)} of ${amount(progress.total)}${failed ? ` · ${amount(failed)} failed` : ''}`}</Text>}
-      {act.stop && <Button size="compact" icon="square" onClick={act.stop}>Stop</Button>}
-    </Stack>}>
-      <Totals total={countWord(complete ? 'known' : empty.kind === 'loading' ? 'reading' : 'unread', rows.length, 'source')} items={totals} />
-    </WorkspaceToolbar>
     <Collection label="Chart sources" noun="source" plural="sources" searchLabel="Search sources by name or address" params={params} setParams={act.setParams} complete={complete}
+      grasp={complete ? 'known' : empty.kind === 'loading' ? 'reading' : 'unread'}
       rows={sorted} facets={facets} pinned={pinned} text={textIn} yields={['marks', 'login', 'fetched', 'charts', 'address', 'kind']} empty={empty} status="" holding={{ scope: place }}
+      end={<Stack direction="row" align="center" gap={8}>
+        <AttentionLinks items={totals} />
+        {busy && <Stack direction="row" align="center" gap={8} justify="end">
+          <div className={styles.progress}><ProgressBar label="Refresh" value={progress?.total ? ended / progress.total * 100 : 'indeterminate'} valueText={progress ? `${ended} of ${progress.total}` : undefined} /></div>
+          {progress && <Text tone="muted">{`${amount(ended)} of ${amount(progress.total)}${failed ? ` · ${amount(failed)} failed` : ''}`}</Text>}
+          {act.stop && <Button size="compact" icon="square" onClick={act.stop}>Stop</Button>}
+        </Stack>}
+      </Stack>}
       panel={chosen && { label: 'Source details', close: () => { act.setParams({ source: undefined }); }, content: <SourcePanel row={chosen} now={now} visual={visual} menu={more} act={act} going={goingOf(chosen.id)} busy={busy} /> }}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, onRowActivate: row => { act.setParams({ source: row.id }); }, onRowFocus: row => { if (row && chosen) act.setParams({ source: row.id }); }, rowMenu: menu, rowsAreImmutable: false }} />
   </>;

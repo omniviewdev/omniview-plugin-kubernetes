@@ -1,7 +1,7 @@
 import { IconButton, Stack, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
-import { Collection, Totals, type Facet } from './collection';
+import { AttentionLinks, Collection, type Facet } from './collection';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { apiVersionOf, coverageLine, homeOf, isUnanswered, whyNot, type Member, type ReleaseViewProps } from './facts';
 import { MemberInspector } from './inspector';
@@ -9,7 +9,7 @@ import type { Looked } from './looked';
 import { evidenceOf, isIssue, isPast, issueOf, stateOf, titleOf } from './objects';
 import { NoContents, Unknown } from './parts';
 import styles from './views.module.css';
-import { plural, relations } from './words';
+import { relations } from './words';
 
 const facets = (members: readonly Member[], placed: boolean): readonly Facet<Member>[] => [
   ...(hasState(members) ? [{ id: 'attention', label: 'Attention', read: (member: Member) => isIssue(member) ? 'Needs attention' : 'No known issue' }] : []),
@@ -39,13 +39,14 @@ export function Resources({ facts, act, params, looked }: ReleaseViewProps & { r
   if (!members.length) return <div><NoContents title="Resources" facts={facts} /></div>;
   const close = () => { act.setParams({ on: undefined }); };
   const text = (item: Member) => [item.ref.kind, item.ref.name, item.ref.namespace, stateOf(item).label, evidenceOf(item, facts), issueOf(item, facts.now)].join(' ');
-  return <div className={styles.fill}><Stack direction="row" align="center" gap={8}>
-    <Totals total={plural(rows.length, 'resource')} items={[{ count: state ? issues : 0, label: isPast(rows) ? 'needed attention' : issues === 1 ? 'needs attention' : 'need attention', to: act.link.tab('resources', { attention: 'Needs attention' }) }]} />
-    {!state && (health.state !== 'unknown' || !health.word) && <Unknown word why={isUnanswered(health) ? whyNot(health) : 'The state in the cluster is not read'} />}
-  </Stack>
+  return <div className={styles.fill}>
     <Collection label="Release resources" noun="resource" plural="resources" searchLabel="Search resources by kind, name or evidence" params={params} setParams={act.setParams} complete
       rows={rows} facets={facets(members, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'source', 'version']}
       status={coverageLine(facts)}
+      end={<Stack direction="row" align="center" gap={8}>
+        <AttentionLinks items={[{ count: state ? issues : 0, label: isPast(rows) ? 'needed attention' : issues === 1 ? 'needs attention' : 'need attention', to: act.link.tab('resources', { attention: 'Needs attention' }) }]} />
+        {!state && (health.state !== 'unknown' || !health.word) && <Unknown word why={isUnanswered(health) ? whyNot(health) : 'The state in the cluster is not read'} />}
+      </Stack>}
       panel={current && { label: 'Resource details', close, content: <MemberInspector key={lost} member={current} lost={seen && lost} facts={facts} act={act} onClose={close} /> }}
       table={{ columns, getRowKey: item => item.id, onRowActivate: item => { act.setParams({ on: item.id }); }, onRowFocus: item => { if (item && current && item !== current) act.setParams({ on: item.id }); }, rowsAreImmutable: true }} />
   </div>;

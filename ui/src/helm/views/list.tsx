@@ -1,7 +1,7 @@
-import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
+import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, type DataTableColumn, type DataTableLayout, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
-import { Collection, Totals, type Facet } from './collection';
+import { AttentionLinks, Collection, type Facet } from './collection';
 import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
@@ -10,7 +10,7 @@ import { Age, Clock, Needs, Unknown, Word } from './parts';
 import { noUpgradeNow } from './standing';
 import styles from './views.module.css';
 import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRank, helmStatuses, isPending, plural, removedFace, rev, runningWord, staleSince, standingFace, statusProps, when } from './words';
-import { countWord, emptyState } from '../grasp';
+import { emptyState } from '../grasp';
 
 /** The health of a row in words. While the list is old, nothing in it has the look of a verdict. */
 const healthIn = (row: ReleaseRow, stale: boolean) => { const shown = healthFaceOf(row.health); return stale && row.health.state === 'known' ? face('stopped', `Was ${shown.label}`) : shown; };
@@ -176,17 +176,8 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
         utility: refresh && { id: 'refresh', label: 'Refresh releases', onSelect: refresh, busy: refreshing },
       }} />
     {state.kind === 'failed' && releases.length > 0 && <Notice tone="warning" live="status" title={state.message.replace(/\.$/, '')} actions={refresh && <Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>} />}
-    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>
-      {scope}
-      {partial && <Button variant="ghost" size="compact" icon="triangle-alert" onClick={() => { setCoverage(true); }}>Partial coverage</Button>}
-    </Stack>}>
-      <Totals total={countWord(state.kind === 'loading' ? 'reading' : state.kind === 'failed' ? 'unread' : state.kind === 'denied' ? 'denied' : partial || !complete ? 'partly' : 'known', count.total, 'release')} items={[
-        ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-        { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
-        ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),
-      ]} />
-    </WorkspaceToolbar>
     <Collection label="Helm releases" noun="release" plural="releases" searchLabel="Search releases by name, namespace, chart or message" params={params} setParams={setParams} complete={complete}
+      grasp={state.kind === 'loading' ? 'reading' : state.kind === 'failed' ? 'unread' : state.kind === 'denied' ? 'denied' : partial || !complete ? 'partly' : 'known'}
       rows={releases} facets={facets} pinned={pinned} text={text} yields={['updated', 'chart', 'manager', 'app', 'note']} empty={empty}
       holding={{ scope: listed?.join(',') ?? '', gone: complete ? goneRow : undefined }}
       status={[namespaces.narrowed && `${namespaces.narrowed.to} only`, gaps && 'Incomplete', byName > 0 && `${byName} by name only`, refused > 0 && `${refused} no access`, count.awaited > 0 && `${amount(count.awaited)} loading`, count.unread > 0 && `${amount(count.unread)} unknown`,
@@ -195,6 +186,13 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
       table={{ columns, getRowKey: row => row.key, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined,
         onRowActivate: row => { open(row); }, onRowFocus: row => { if (row && preview) setPreview(row.key); }, rowMenu: menu, rowsAreImmutable: true }}
       end={<Stack direction="row" align="center" gap={8}>
+        <AttentionLinks items={[
+          ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
+          { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+          ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),
+        ]} />
+        {scope}
+        {partial && <Button variant="ghost" size="compact" icon="triangle-alert" onClick={() => { setCoverage(true); }}>Partial coverage</Button>}
         {params.sort && <Button variant="ghost" size="compact" onClick={() => { setParams({ sort: undefined }); }}>Attention first</Button>}
         {layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
       </Stack>} />

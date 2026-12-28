@@ -459,7 +459,8 @@ describe('the list', () => {
   it('counts what failed and what was not read, and says once that nobody looked at the workloads', () => {
     answers(() => ({ state: { phase: 'ready' }, data: [...rows, stored('shop', 'later', { payload: 'pending' })] }));
     const page = pageOf(releases, {});
-    expect(page).toContain('3 releases · 1 failed');
+    expect(page).toContain('1 failed');
+    expect(times(page, '3 releases')).toBe(1);
     expect(page).toContain('1 loading');
     expect(times(page, 'Health unknown')).toBe(1);
     expect(page).toContain('Live');
@@ -667,7 +668,8 @@ describe('the list', () => {
       const page = pageOf(releases, params);
       expect(names()).toEqual(['front', 'back', 'third', 'new']);
       expect(page).toContain('Removed');
-      expect(page).toContain('3 releases · 2 failed');
+      expect(page).toContain('2 failed');
+      expect(times(page, '3 releases')).toBe(1);
       expect(page).toContain('1 new');
       over('pointerout', document.querySelector('tbody td')!, document.body);
       expect(names()).toEqual(['new', 'third', 'back']);
