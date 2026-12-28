@@ -1252,10 +1252,9 @@ clear `~/.omniview` as a test prerequisite: doing so hides upgrade-state defects
 
 The release workflow uses the Go version declared in `go.mod`, Node.js 26.13.0,
 and native pnpm 12.14.0 to build five platform archives on a GitHub-hosted runner.
-Marketplace publishing runs on the self-hosted `omniview` runners, which can
-reach the API inside its cluster. Set `OMNIVIEW_API_URL` to the intended marketplace;
-the publisher action's default is not a substitute for the configured target.
-`OMNIVIEW_API_KEY` must authorize publisher `omniview` on that marketplace.
+Marketplace publishing runs on GitHub-hosted runners too, against the public
+address in `MARKETPLACE_URL` of the workflow. `OMNIVIEW_API_KEY` must authorize
+publisher `omniview` on that marketplace.
 The publisher action submits the version for review; a successful workflow does
 not establish marketplace approval. Confirm approval and installability in the
 target registry before announcing availability. GitHub release notes are only

@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  MARKETPLACE_URL: https://mkt.omniview.dev
   PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64 windows_arm64
 
 jobs:
@@ -38,7 +39,7 @@ jobs:
           state: testing
 
   resolve:
-    runs-on: [omniview]
+    runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.channel.outputs.enabled }}
       channel: ${{ steps.channel.outputs.channel }}
@@ -63,7 +64,7 @@ jobs:
         uses: omniviewdev/publish-plugin-action/resolve-channel@main
         with:
           kind: plugin
-          channels-url: ${{ vars.OMNIVIEW_API_URL }}/v1/plugins/kubernetes/channels
+          channels-url: ${{ env.MARKETPLACE_URL }}/v1/plugins/kubernetes/channels
 
   build:
     needs: resolve
@@ -134,7 +135,7 @@ jobs:
 
   publish:
     needs: [resolve, build, archive-smoke]
-    runs-on: [omniview]
+    runs-on: ubuntu-latest
     steps:
       - uses: omniviewdev/publish-plugin-action/report-build@main
         continue-on-error: true
@@ -155,35 +156,13 @@ jobs:
         run: sha256sum --check --strict checksums_sha256.txt
 
       - name: Check marketplace
-        env:
-          OMNIVIEW_API_URL: ${{ vars.OMNIVIEW_API_URL }}
-        run: |
-          if [ -z "$OMNIVIEW_API_URL" ]; then
-            echo "::error::Repository variable OMNIVIEW_API_URL is not set"
-            exit 1
-          fi
-          curl -fsS --retry 3 --max-time 15 "${OMNIVIEW_API_URL%/}/v1/health" > /dev/null
-
-      - name: Pin storage host
-        env:
-          STORAGE_HOST: ${{ vars.OMNIVIEW_STORAGE_HOST }}
-        run: |
-          [ -n "$STORAGE_HOST" ] || exit 0
-          for attempt in 1 2 3 4 5; do
-            ip=$(getent ahostsv4 "$STORAGE_HOST" | awk 'NR==1 {print $1}')
-            if [ -n "$ip" ]; then
-              echo "$ip $STORAGE_HOST" | sudo tee -a /etc/hosts
-              exit 0
-            fi
-            echo "lookup of $STORAGE_HOST failed (attempt $attempt), retrying"; sleep 5
-          done
-          exit 1
+        run: curl -fsS --retry 3 --max-time 15 "$MARKETPLACE_URL/v1/health" > /dev/null
 
       - name: Publish to marketplace
         uses: omniviewdev/publish-plugin-action@main
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          api-url: ${{ vars.OMNIVIEW_API_URL }}
+          api-url: ${{ env.MARKETPLACE_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           version: ${{ needs.resolve.outputs.version }}
