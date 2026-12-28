@@ -85,7 +85,7 @@ export type DebugContainerCommand = {
   readonly operation?: PageOperation | undefined;
 };
 
-type Asked = { readonly incarnation: string | undefined; readonly pod: string; readonly target: string };
+type Asked = { readonly incarnation: string | undefined; readonly namespace: string; readonly pod: string; readonly target: string };
 
 export type DebugContainerInputs = {
   readonly plugin: string;
@@ -118,7 +118,7 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
   const { pod, targets, reason } = debuggable(terminal, record);
   // A row's entry mounts the form open, for the first container that runs.
   const [asked, setAsked] = useState<Asked | undefined>(() => (opened && record !== undefined && reason === undefined
-    ? { incarnation: record.record.reference.incarnation, pod: record.record.reference.address.id, target: targets[0] ?? '' }
+    ? { incarnation: record.record.reference.incarnation, namespace: record.record.reference.address.scope[0]?.value ?? '', pod: record.record.reference.address.id, target: targets[0] ?? '' }
     : undefined));
   const [failed, setFailed] = useState<{ readonly incarnation: string | undefined; readonly words: string }>();
   // What "Start debugging" runs once the form is gone. A Sheet gives the focus back to its opener as it closes, so a terminal opened while it is up would lose the focus to that button. The press is still the person's: the host
@@ -136,7 +136,7 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
   const ask = (target: string) => {
     if (reason !== undefined || record === undefined || pod === undefined) return;
     focusPressed();
-    setAsked({ incarnation: record.record.reference.incarnation, pod: record.record.reference.address.id, target });
+    setAsked({ incarnation: record.record.reference.incarnation, namespace: record.record.reference.address.scope[0]?.value ?? '', pod: record.record.reference.address.id, target });
   };
 
   async function start(current: HostRecord, shells: NonNullable<PanelHostV1['terminal']>, image: string, targetContainerName: string, access: DebugMode) {
@@ -184,6 +184,7 @@ export function useDebugContainer({ plugin, terminal, record, opened = false }: 
   const replaced = asked !== undefined && record !== undefined && record.record.reference.incarnation !== asked.incarnation;
   const dialog = asked === undefined ? undefined : (
     <DebugSheet
+      namespace={asked.namespace}
       pod={asked.pod}
       target={asked.target}
       targets={targets}

@@ -1,93 +1,64 @@
-import {
-  deploymentActions,
-  deploymentTabs,
-  serviceActions,
-  serviceTabs,
-} from '@omniviewdev/kubernetes-extension-points';
-import {
-  defineMenuOffer,
-  definePlugin,
-  defineViewOffer,
-} from '@omniviewdev/runtime/ui/extensions/v2';
+import { deploymentFacts, serviceFacts } from '@omniviewdev/kubernetes-extension-points';
+import { defineOffer, definePlugin, hostPoints } from '@omniviewdev/runtime/ui/extensions/v2';
 
-// A TEST-ONLY contributor to the Deployment and Service points of the Kubernetes plugin, written the way another plugin would write one against the owner's published package (`@omniviewdev/kubernetes-extension-points`): see
-// `ui/fixtures/pod-contributor` for the Pod points. It has no backend, nothing here reads data of its own, and nothing of the plugin imports it. Packaged (`ui/fixtures/package.mjs`) it is installed beside the plugin in a real host.
+// A TEST-ONLY contributor about Deployments, Services and kinds the plugin never had a point on, written the way another plugin would write one: see `ui/fixtures/pod-contributor` for Pods. It has no backend, nothing here reads data of its own,
+// and nothing of the plugin imports it. Packaged (`ui/fixtures/package.mjs`) it is installed beside the plugin in a real host.
 //
-// The host shows at most THREE of one contributor's offers in a menu, in a strip of tabs or in an Overview at a time (`SOURCE_LIMIT`: after their conditions, in the ASCII order of the offers' IDs), so the Deployment menu has
-// three offers, one of each kind of action, and the Service menu two: an object that meets every condition is offered all of them.
+// The host shows at most THREE of one contributor's offers in a menu or in a strip of tabs at a time, after their conditions, in the ASCII order of the offers' IDs, so a Deployment's menu has three offers, one of each kind of action, and a
+// Service's two: an object that meets every condition is offered all of them.
 
-// EVERY fact the points of a Deployment and of a Service publish (the tabs and the menu of an object publish the same): what the tabs, the commands and the information items below ask for, so that a real host can be seen to publish each one.
-const everyDeploymentFact = [
-  'name',
-  'namespace',
-  'uid',
-  'createdAt',
-  'clusterCapabilities',
-  'replicas',
-  'readyReplicas',
-  'labelKeys',
-  'appName',
-  'appInstance',
-  'appVersion',
-  'appComponent',
-  'appPartOf',
-  'appManagedBy',
-  'managedBy',
-] as const;
-const everyServiceFact = [
-  'name',
-  'namespace',
-  'uid',
-  'createdAt',
-  'clusterCapabilities',
-  'type',
-  'clusterIP',
-  'labelKeys',
-  'appName',
-  'appInstance',
-  'appVersion',
-  'appComponent',
-  'appPartOf',
-  'appManagedBy',
-  'managedBy',
-] as const;
+// EVERY fact of a Deployment and of a Service an offer can ask for: the host's own that say which object it is, and the set's.
+const everyDeploymentFact = ['name', 'scope', 'type', 'desiredReplicas', 'readyReplicas'] as const;
+const everyServiceFact = ['name', 'scope', 'type', 'serviceType', 'clusterIP'] as const;
 
 // The TABS the menu items open, which draw what they were told: a Deployment's, and a Service's.
-const deployment = defineViewOffer(deploymentTabs.protocol, {
+const deployment = defineOffer(hostPoints.resourceTab, {
   label: 'Fixture Deployment',
+  facts: deploymentFacts,
   requests: everyDeploymentFact,
-  targets: [deploymentTabs],
 });
 // A second Deployment tab, only for a Deployment that has NO replica ready: a condition on `readyReplicas` equal to 0, which holds for a Deployment scaled to zero (or with none ready) and never for one whose count is not known.
-const idle = defineViewOffer(deploymentTabs.protocol, {
+const idle = defineOffer(hostPoints.resourceTab, {
   label: 'Fixture idle',
+  facts: deploymentFacts,
   requests: ['name', 'readyReplicas'],
-  targets: [{ point: deploymentTabs, when: [{ field: 'readyReplicas', equals: 0 }] }],
+  when: { facts: { readyReplicas: 0 } },
 });
-const neighbours = defineViewOffer(serviceTabs.protocol, {
+const neighbours = defineOffer(hostPoints.resourceTab, {
   label: 'Fixture neighbours',
+  facts: serviceFacts,
   requests: everyServiceFact,
-  targets: [serviceTabs],
+});
+// A tab on kinds the plugin places nothing on, a custom resource among them: a test of the type, and the host's own facts alone.
+const elsewhere = defineOffer(hostPoints.resourceTab, {
+  label: 'Fixture elsewhere',
+  requests: ['name', 'type'],
+  when: {
+    type: [
+      { provider: 'kubernetes', type: 'k8s:apps/statefulsets' },
+      { provider: 'kubernetes', type: 'k8s:batch/jobs' },
+      { provider: 'kubernetes', type: 'k8s:argoproj.io/applications' },
+    ],
+  },
 });
 
 // The Deployment's menu, one item of each kind of action: `info` tells a result as a notice; `openView` opens the tab above on the page of the Deployment, from a row or from the page's header; `command` runs code after the host's own
-// question, with every fact the menu publishes (it logs what it received, the Deployment's name among it). The question and the notice of the command name the Deployment (the host says it).
-const describe = defineMenuOffer(deploymentActions.protocol, {
+// question (it logs what it received, the Deployment's name among it). A command asks for facts that hold still. The question and the notice of the command name the Deployment (the host says it).
+const describe = defineOffer(hostPoints.resourceItem, {
   label: 'Describe Deployment',
-  requests: ['name', 'namespace', 'replicas', 'readyReplicas', 'createdAt', 'clusterCapabilities'],
-  targets: [deploymentActions],
+  facts: deploymentFacts,
+  requests: ['name', 'scope', 'desiredReplicas', 'readyReplicas'],
   action: { kind: 'info' },
 });
-const openDeployment = defineMenuOffer(deploymentActions.protocol, {
+const openDeployment = defineOffer(hostPoints.resourceItem, {
   label: 'Open fixture Deployment',
-  requests: [],
-  targets: [deploymentActions],
-  action: { kind: 'openView', point: deploymentTabs, offer: 'deployment' },
+  facts: deploymentFacts,
+  opens: 'deployment',
 });
-const record = defineMenuOffer(deploymentActions.protocol, {
+const record = defineOffer(hostPoints.resourceItem, {
   label: 'Record Deployment…',
-  requests: everyDeploymentFact,
-  targets: [deploymentActions],
+  facts: deploymentFacts,
+  requests: ['name', 'scope', 'desiredReplicas'],
   action: {
     kind: 'command',
     confirm: {
@@ -98,18 +69,17 @@ const record = defineMenuOffer(deploymentActions.protocol, {
   },
 });
 
-// The Service's menu: an `info` item that tells every fact the menu has, and one that opens the tab above on the page of the Service.
-const about = defineMenuOffer(serviceActions.protocol, {
+// The Service's menu: an `info` item that tells every fact it was given, and one that opens the tab above on the page of the Service.
+const about = defineOffer(hostPoints.resourceItem, {
   label: 'Describe Service',
+  facts: serviceFacts,
   requests: everyServiceFact,
-  targets: [serviceActions],
   action: { kind: 'info' },
 });
-const openNeighbours = defineMenuOffer(serviceActions.protocol, {
+const openNeighbours = defineOffer(hostPoints.resourceItem, {
   label: 'Open fixture neighbours',
-  requests: [],
-  targets: [serviceActions],
-  action: { kind: 'openView', point: serviceTabs, offer: 'neighbours' },
+  facts: serviceFacts,
+  opens: 'neighbours',
 });
 
 export default definePlugin({
@@ -118,6 +88,7 @@ export default definePlugin({
     idle,
     deployment,
     neighbours,
+    elsewhere,
     describe,
     'open-deployment': openDeployment,
     record,

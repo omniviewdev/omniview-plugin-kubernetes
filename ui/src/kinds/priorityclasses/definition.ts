@@ -42,7 +42,6 @@ export const priorityClassDefinition: KindDefinition<PriorityClassRow> = {
         id: 'globalDefault',
         label: 'Global default',
         visual: { icon: 'check', tone: 'teal' },
-        description: 'Match whether the class is the one that Pods which name none get.',
         kind: 'choice',
         options: [
           { value: 'true', label: 'Yes' },

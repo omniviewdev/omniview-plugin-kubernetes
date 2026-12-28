@@ -7,10 +7,10 @@ import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTa
 import { ManifestSheet, type Texts } from './manifest';
 import { loggedKind, releaseTile, restarts, titleOf } from './objects';
 import { Clock, FactsCard, HookDetails, Masked, When } from './parts';
-import { cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
+import { busyWord, cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
 import { waysOut } from './wayOut';
-import { absolute, amount, clock, face, isPending, makerWord, rev, runningWord, when, type Face } from './words';
+import { absolute, amount, clock, face, isPending, makerWord, rev, when, type Face } from './words';
 
 /** An operation that runs leads. Otherwise health does, as in the list. Where nobody read it, Helm's own state does, if it asks for attention at all. */
 function chipOf(facts: ReleaseFacts): Face | undefined {
@@ -38,7 +38,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): 
     id: 'compare', label: `Compare ${rev(against)} vs ${rev(head.number)}`, icon: 'git-compare', onSelect: () => { act.openTab('history', { from: rev(against), to: rev(head.number) }); } }];
   const { rollback: goBack, recover, upgrade: goUp, compareLive, openRun, install, uninstall } = act;
   const recovery: PageHeaderMenuItem[] = recover ? [{ id: 'recover', icon: 'undo', label: 'Review recovery…', onSelect: recover }] : [];
-  const busy = isRunning(facts) ? runningWord(head.status) : undefined;
+  const busy = busyWord(facts);
   const rollback: PageHeaderCommand[] = back && goBack ? [{ id: 'rollback', label: `Review rollback to ${rev(back.to)}…`, icon: 'undo', disabledReason: busy, onSelect: () => { goBack(back.to); } }] : [];
   const { logs: read, restart: again, working } = act, speaking = read ? ownObjects(members, loggedKind) : [], turning = again ? ownObjects(members, restarts) : [];
   const logs: PageHeaderCommand[] = read && speaking[0] ? [{ id: 'logs', label: 'Logs', icon: 'scroll-text', busy: working === 'logs', onSelect: () => { read(speaking[0]); }, ...(speaking.length > 1 ? { menu: choicesOf(speaking, act, read) } : {}) }] : [];

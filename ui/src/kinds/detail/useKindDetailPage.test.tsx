@@ -567,6 +567,14 @@ describe('useKindDetailPage: sections a kind adds from its backend', () => {
     expect(useSections).toHaveBeenLastCalledWith({ pluginID: 'kubernetes', shown: RECORD, record: RECORD, target, resolve, onRefresh: expect.any(Function) });
   });
 
+  it('draws a section of an id the kind\'s own page has in that section\'s place, once', () => {
+    const overview = () => ({ ...EMPTY, sections: [{ ...section, title: 'As read' }, { ...section, id: 'last' }] });
+    useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
+    const drawn = mount({}, { ...WITH, detail: { ...WITH.detail, overview } } as DetailedKind).result.current.source.view?.tabs.overview;
+
+    expect(drawn?.kind === 'overview' && drawn.sections.map(({ id, title }) => `${id} ${title}`)).toEqual(['access Access', 'last Access']);
+  });
+
   it('lets the hook hear the person\'s Refresh, before the object is read again: a read that nothing follows is read again with it, and nothing hears it once it has let go', async () => {
     useKindObject.mockReturnValue(view({ readableRecord: RECORD, readableTarget: target }));
     const { source } = mount({}, WITH).result.current;
@@ -608,7 +616,7 @@ describe('useKindDetailPage: an object that is read and not followed', () => {
 
   // The header draws the text alone, cut to its room: it starts with the fact. The reason is the slot's name.
   it('says in the header that the object is not followed and what reads it again, and why in the name of the slot', () => {
-    expect(said({})).toEqual({ title: 'Not followed: you may not list Deployments in namespace checkout', state: 'paused', text: 'Not followed. Refresh to read again.' });
+    expect(said({})).toEqual({ title: 'No list access: Deployments in checkout', state: 'paused', text: 'Not followed. Refresh to read again.' });
   });
 
   it('says it once, and on no tab of its own', () => {

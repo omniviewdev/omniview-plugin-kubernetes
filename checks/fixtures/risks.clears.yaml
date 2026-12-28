@@ -1,5 +1,14 @@
 # No fault: no fact of one, a certificate with time left, one that renews itself each day, and a Secret of another type.
 types:
+- type: "k8s:apiextensions.k8s.io/customresourcedefinitions"
+  displayName: CustomResourceDefinition
+  identityDimensions: []
+  queryDimensions: []
+  representations: []
+  capabilities: []
+  acquireOnConnect: false
+  environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
+  facts: [{name: storedOld, kind: stringMap, track: none}]
 - type: "k8s:/resourcequotas"
   displayName: ResourceQuota
   identityDimensions: [{name: namespace, allowEmpty: false}]
@@ -38,6 +47,11 @@ types:
   facts: [{name: secretType, kind: string, track: none}, {name: certNotBefore, kind: number, track: none}, {name: certNotAfter, kind: number, track: none}]
 now: 2026-12-01T00:00:00Z
 subjects:
+- id: widgets
+  type: "k8s:apiextensions.k8s.io/customresourcedefinitions"
+  provider: kubernetes
+  address: {id: widgets}
+  facts: {}
 - id: quota
   type: "k8s:/resourcequotas"
   provider: kubernetes
@@ -90,6 +104,7 @@ subjects:
   address: {id: opaque, scope: {namespace: shop}}
   facts: {"secretType": "Opaque"}
 expect:
+- {subject: widgets, check: kubernetes/definition.old-version-stored, outcome: clear}
 - {subject: quota, check: kubernetes/quota.full, outcome: clear}
 - {subject: budget, check: kubernetes/budget.blocks-drain, outcome: clear}
 - {subject: just-blocked, check: kubernetes/budget.blocks-drain, outcome: clear}

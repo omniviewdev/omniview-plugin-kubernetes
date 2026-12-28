@@ -1254,7 +1254,7 @@ describe('Refresh', () => {
     expect(fake.metadataRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('does not reject for the facts of the connection that could not be refreshed: they say so themselves', async () => {
+  it('does not reject for the facts of the connection that not refreshed: they say so themselves', async () => {
     const { result } = mount();
     facts();
     answer(TROUBLE);

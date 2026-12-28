@@ -1,8 +1,11 @@
 package resource
 
 import (
+	_ "embed"
+	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"google.golang.org/protobuf/proto"
@@ -25,6 +28,8 @@ const (
 
 var (
 	nativeCreatedField = resourcev2.FieldPath{"metadata", "creationTimestamp"}
+	// Where an object says when it was asked to go.
+	nativeLeavingField = resourcev2.FieldPath{"metadata", "deletionTimestamp"}
 	nativePhaseField   = resourcev2.FieldPath{"status", "phase"}
 	// The paths the server owns: a person never writes them, and a diff of an edit leaves them out. A status is one of them only
 	// where a subresource of its own writes it.
@@ -46,6 +51,23 @@ var (
 		"Available": resourcev2.StatusRoleHealthy, "Unavailable": resourcev2.StatusRoleAttention,
 	}
 )
+
+// pagedTypes are the types that have a page of the plugin's own: ui/src/kinds, whose test (pagedTypes.test.ts) holds the file to its pages.
+//
+//go:embed paged_types.json
+var pagedTypes []byte
+
+var nativePagedTypes = sync.OnceValue(func() map[string]bool {
+	var listed []string
+	if err := json.Unmarshal(pagedTypes, &listed); err != nil {
+		panic(err) // The file is part of the build.
+	}
+	paged := make(map[string]bool, len(listed))
+	for _, one := range listed {
+		paged[one] = true
+	}
+	return paged
+})
 
 // nativeBuiltinStatus says what the status of each built-in kind that has one holds: a phase, conditions or both.
 var nativeBuiltinStatus = map[[2]string]struct{ phase, conditions bool }{
@@ -76,6 +98,10 @@ func nativeBasePresentation(binding nativeType) *resourcev2.TypePresentation {
 	}
 	if !nativeBuiltinGroup(binding.GVR.Group) {
 		presentation.Group = nativeCustomResourcesGroup
+	}
+	// The host draws the pages of what the plugin has none for, and says Deleting over its conditions while this holds a time. A page of the plugin's own says it by itself.
+	if !nativeBuiltinGroup(binding.GVR.Group) || !nativePagedTypes()["k8s:"+binding.GVR.Group+"/"+binding.GVR.Resource] {
+		presentation.LeavingField = nativeLeavingField
 	}
 	return presentation
 }
@@ -294,6 +320,7 @@ func nativeCostOf(p *resourcev2.TypePresentation) nativePresentationCost {
 	cost := nativePresentationCost{nodes: 1, fields: nativeMessageMembers, bytes: len(p.Group) + nativeMessageBytes}
 	cost.path(p.CreatedField)
 	cost.path(p.StatusField)
+	cost.path(p.LeavingField)
 	for _, path := range p.ReadOnlyPaths {
 		cost.path(path)
 	}

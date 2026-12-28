@@ -50,7 +50,6 @@ export const priorityLevelConfigurationDefinition: KindDefinition<PriorityLevelC
         id: 'type',
         label: 'Type',
         visual: { icon: 'list-filter', tone: 'purple' },
-        description: 'Match whether the level limits its requests.',
         kind: 'choice',
         options: [
           { value: 'Limited', label: 'Limited' },

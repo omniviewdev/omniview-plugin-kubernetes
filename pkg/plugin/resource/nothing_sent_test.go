@@ -142,7 +142,7 @@ func TestThePlacesThatCountByHandAreKnown(t *testing.T) {
 		"plugin/helmreleases/internal/operate/operations.go": 1, // A run of Helm that outlives its action.
 		"plugin/helmsources/ask.go":                          1, // Files and logins of this machine.
 		"plugin/helmsources/files.go":                        1,
-		"plugin/helmsources/logins.go":                       2,
+		"plugin/helmsources/logins.go":                       1,
 		"plugin/helmsources/store.go":                        1,
 	}, found)
 }

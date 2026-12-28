@@ -29,7 +29,7 @@ export const ingressClassOverview = overviewModel((host, resolve): KindOverview 
     createdAt: row.createdAt,
     details: facts(
       textFact('controller', 'Controller', row.controller, { mono: true, wide: true }),
-      textFact('default', 'Default class', meta.annotations[DEFAULT_CLASS] === 'true' ? 'Yes' : undefined, { tip: 'An Ingress that names no class is served by this one.' }),
+      textFact('default', 'Default class', meta.annotations[DEFAULT_CLASS] === 'true' ? 'Yes' : undefined),
       kind === undefined || name === undefined
         ? undefined
         : textFact('parameters', 'Parameters', `${kind} ${scope === 'Namespace' && namespace !== undefined ? `${namespace}/` : ''}${name}`, group === undefined || group === '' ? {} : { tip: `API group ${group}` }),

@@ -67,7 +67,7 @@ func (o *Operations) PlanRecovery(ctx context.Context, from host.Connection, key
 		reads := look.plain
 		in, stored, other, err := find(ctx, reads, key, storage)
 		if err != nil {
-			return err
+			return namesRight(err)
 		}
 		head := stored[0]
 		if !pending(head.status) {
@@ -220,7 +220,7 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 		}
 		in, stored, _, err := find(ctx, reads, key, p.storage)
 		if err != nil {
-			return err
+			return namesRight(err)
 		}
 		if !stored[0].is(p.head) {
 			return changed

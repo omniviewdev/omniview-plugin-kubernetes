@@ -861,6 +861,7 @@ func (x *execution) settleAway(err error) {
 	} else {
 		x.last.Info = x.was
 	}
+	x.failure.code, x.failure.text = code, text
 	if !x.stores() {
 		return
 	}
@@ -869,7 +870,10 @@ func (x *execution) settleAway(err error) {
 	if why != nil {
 		state, _, _ = toldStop(why)
 	}
-	x.conclude(state, &outcome{code: code, text: text, notReady: x.failure.notReady})
+	if !x.touched() && code != "objectTaken" { // That one says it.
+		text += " Nothing of the release was deleted."
+	}
+	x.conclude(state, x.grounds(&outcome{code: code, text: text, notReady: x.failure.notReady}))
 }
 
 // leavesClaims names the claims of the sets that are gone. They are read now, because a hook can have deleted some. When
@@ -914,22 +918,32 @@ func (x *execution) stores() bool {
 		return true
 	}
 	x.mu.Unlock()
+	if x.denied != nil {
+		text := x.notStored()
+		x.end(atResult, failed, "", text)
+		if x.last.Info.Status == common.StatusUninstalled {
+			text += " Every object is gone."
+		}
+		x.finish(failed, "recordDenied", text)
+		return false
+	}
 	x.end(atResult, failed, "", "The result could not be stored.")
 	if x.last.Info.Status == common.StatusUninstalled {
 		x.finish(unknown, "recordUnknown", "Every object is gone, but the cluster did not confirm the record.")
 		return false
 	}
-	x.finish(failed, "clusterLost", "The uninstall did not end, and its result could not be stored.")
+	x.finish(failed, "clusterLost", x.failure.text+" The result could not be stored.")
 	return false
 }
 
 func (x *execution) wasTaken() {
+	x.countsHooks()
 	if x.last.Info.Status == common.StatusUninstalling {
 		x.give()
 	}
 	x.learn()
 	x.end(atResult, failed, "", "The release is another client's now.")
-	x.finish(stopped, "takenOver", "Another client changed the release, so Omniview stopped.")
+	x.conclude(stopped, x.grounds(&outcome{code: "takenOver", text: "Another client changed the release, so Omniview stopped."}))
 }
 
 // goneAll ends an uninstall whose objects are all gone. The record says so before the history goes: when that is
@@ -955,7 +969,7 @@ func (x *execution) goneAll() {
 		} else if text != "" {
 			x.learn()
 			x.end(atResult, failed, "", text)
-			x.finish(failed, "historyLeft", "Every object is gone. "+text)
+			x.finish(failed, "historyLeft", text+" Every object is gone.")
 			return
 		}
 	}
@@ -1013,6 +1027,6 @@ func (x *execution) supersede() {
 func (r *Run) awayAnswer(out map[string]any) {
 	delete(out, "from")
 	if told, ok := out["outcome"].(map[string]any); ok {
-		told["left"] = manifests.List(r.leaves())
+		told["left"], told["unread"] = manifests.List(r.leaves()), manifests.List(r.unread)
 	}
 }

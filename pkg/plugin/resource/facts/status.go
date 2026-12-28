@@ -22,12 +22,15 @@ var (
 		{Name: Status, Kind: resource.FactKindString, Track: resource.FactTrackLatest, Description: "The state word shown in the list."},
 		{Name: StatusRole, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "The list's role for the state word, absent for a word without a role."},
 	}
+	// Status, Phase and Restarts, and DesiredReplicas and ReadyReplicas of a Deployment below, are fields of the sets the point package publishes to other
+	// plugins (ui/extension-points/index.ts): what each means is fixed for the set's major, not only its name and kind.
+	//
 	// A phase is a state with a few values, and each change of it is an event
 	// worth a timeline. The restarts are a counter that grows with every crash
 	// loop: the last count is what a person looks for, so a version keeps it.
 	podStatusFields = slices.Concat(wordFields, []resource.FactField{
 		{Name: Phase, Kind: resource.FactKindString, Track: resource.FactTrackChanges, Description: "Phase of the Pod as the Pods table shows it: Terminating once the Pod is being deleted, else status.phase."},
-		{Name: Restarts, Kind: resource.FactKindNumber, Track: resource.FactTrackLatest, Description: "Restarts of the regular containers, summed."},
+		{Name: Restarts, Kind: resource.FactKindNumber, Track: resource.FactTrackLatest, Description: "Restarts of the regular containers, summed; absent until each of them has reported its own."},
 		{Name: Ready, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "Whether all regular containers are ready, once container statuses are reported."},
 		{Name: StartedAt, Kind: resource.FactKindNumber, Track: resource.FactTrackChanges, Description: "Pod status.startTime, in Unix milliseconds."},
 		{Name: PodReady, Kind: resource.FactKindBool, Track: resource.FactTrackChanges, Description: "Whether the Pod's PodReady condition is True, which readiness gates can hold false while every container is ready. Absent while the Pod reports no such condition: unknown, never false."},

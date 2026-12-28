@@ -40,6 +40,8 @@ test('a packed archive holds the plugin and says what it uses', () => {
     'plugin.yaml',
     'contract.json',
     'README.md',
+    'assets/NOTICE',
+    'assets/icon.svg',
     platform.startsWith('windows') ? 'bin/plugin.exe' : 'bin/plugin',
     'checks/cluster.yaml',
     'checks/risks.yaml',

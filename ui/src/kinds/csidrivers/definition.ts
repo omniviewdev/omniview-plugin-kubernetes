@@ -44,7 +44,6 @@ export const csiDriverDefinition: KindDefinition<CSIDriverRow> = {
         id: 'attach',
         label: 'Attach required',
         visual: { icon: 'check', tone: 'teal' },
-        description: 'Match whether the volumes of the driver are attached to a node first.',
         kind: 'choice',
         options: [
           { value: 'true', label: 'Yes' },

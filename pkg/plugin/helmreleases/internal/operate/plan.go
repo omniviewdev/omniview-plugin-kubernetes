@@ -363,6 +363,23 @@ func within(ctx context.Context, from host.Connection, f func(context.Context, w
 	})
 }
 
+// unlisted says that a login may not list the records of a store.
+type unlisted struct {
+	error
+	text string
+}
+
+func (u unlisted) Unwrap() error { return u.error }
+
+// namesRight answers a review with the right that is missing. For the class of a refusal the host has words of its own, which name none.
+func namesRight(err error) error {
+	var u unlisted
+	if errors.As(err, &u) {
+		return refusal("INVALID_REQUEST", "storage", u.text)
+	}
+	return err
+}
+
 // find answers the store that holds a release, what it holds, and what the other store has of the same name.
 func find(ctx context.Context, g *getter, key Key, storage string) (in store, stored []mark, other besides, err error) {
 	stores, err := newStores(g)
@@ -374,6 +391,9 @@ func find(ctx context.Context, g *getter, key Key, storage string) (in store, st
 	var refused error
 	for i, s := range stores {
 		held[i], failures[i] = s.marks(ctx, key.Name)
+		if apierrors.IsForbidden(failures[i]) {
+			failures[i] = unlisted{failures[i], "This login may not list " + s.resource() + " in " + key.Namespace + "."}
+		}
 		if storage != "" && storage != s.kind {
 			continue
 		}
@@ -409,7 +429,7 @@ func (o *Operations) plan(ctx context.Context, from host.Connection, w *work) (a
 	err = within(ctx, from, func(ctx context.Context, access way.Looking) error {
 		w.ctx, w.from, w.seen = ctx, access, &o.occupied
 		if err := w.do(o.running(w.key)); err != nil {
-			return err
+			return namesRight(err)
 		}
 		var p *plan
 		p, answer = o.keep(w)

@@ -9,7 +9,7 @@ import { count, member, text } from '../object';
 import { resourceFilters } from '../resourceFilters';
 import { problemFilter, workloadRule } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
-import { workloadStateFilter, workloadStateLegacy } from '../workload';
+import { workloadStateFilter } from '../workload';
 
 import { statefulSetOverview, statefulSetPodCounts } from './detail';
 import { statefulSetRecord, statefulSetRow, statefulSetRows, statefulSetSearchText, type StatefulSetRow } from './row';
@@ -55,7 +55,6 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         id: 'strategy',
         label: 'Rollout strategy',
         visual: { icon: 'repeat', tone: 'blue' },
-        description: 'Match how the StatefulSet replaces its Pods.',
         kind: 'choice',
         options: [
           { value: 'RollingUpdate', label: 'Rolling update' },
@@ -68,14 +67,13 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
         id: 'service',
         label: 'Governing Service',
         visual: { icon: 'network', tone: 'blue' },
-        description: 'Match the exact name of the Service governing the StatefulSet.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/serviceName'],
         read: (row) => row.service,
       },
       problemFilter<StatefulSetRow>(workloadRule, ['/spec/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas']),
-    ], { legacy: workloadStateLegacy }),
+    ]),
   },
   fields: [
     {

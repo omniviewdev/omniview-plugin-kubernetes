@@ -47,7 +47,6 @@ export const validatingAdmissionPolicyBindingDefinition: KindDefinition<Validati
         id: 'policy',
         label: 'Policy',
         visual: { icon: 'scale', tone: 'blue' },
-        description: 'Match the exact name of the policy that is bound.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/policyName'],

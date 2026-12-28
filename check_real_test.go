@@ -50,13 +50,9 @@ func said(t *testing.T, id string, o object, now string) string {
 	native := facts.NewNative(group, servedAs[kind], kind, facts.NewKinds(0)).For(pluginid.ResourceProvider, "cluster")
 	derived := resource.Derive[*unstructured.Unstructured](native, &unstructured.Unstructured{Object: o})
 	require.NotNil(t, derived)
-	for _, pack := range []check.Pack{workloadPack(t), clusterPack(t)} {
-		library, issues := eval.Compile(pluginid.ID, pack)
-		require.Empty(t, issues)
-		compiled, ok := library.Check(pluginid.ID + "/" + id)
-		if !ok {
-			continue
-		}
+	library, issues := eval.Compile(pluginid.ID, packsOfManifest(t)...)
+	require.Empty(t, issues)
+	if compiled, ok := library.Check(pluginid.ID + "/" + id); ok {
 		require.True(t, compiled.Matches(pluginid.ResourceProvider, "k8s:"+group+"/"+servedAs[kind]), "the check reads the kind")
 		program, problems := compiled.Program(eval.Env{})
 		require.Empty(t, problems)
@@ -178,7 +174,7 @@ func TestChecksOnObjectsOfARealCluster(t *testing.T) {
 		"progressing":                                   {"deployment.rollout-stuck", "deploy-stuck", "2026-12-27T02:26:00Z", "", set("Progressing", object{"status": "True"})},
 		"refused, which says more":                      {"deployment.rollout-stuck", "deploy-refused", "2026-12-27T02:26:00Z", "", set("Progressing", object{"status": "False", "reason": "ProgressDeadlineExceeded"})},
 		"a Job at its backoff limit":                    {"job.failed", "job-gaveup", "2026-12-27T03:00:00Z", gaveUp, nil},
-		"a day ago":                                     {"job.failed", "job-gaveup", "2026-12-28T02:25:00Z", "", nil},
+		"a day ago":                                     {"job.failed", "job-gaveup", "2026-12-28T02:25:00Z", gaveUp, nil},
 		"not given up":                                  {"job.failed", "job-gaveup", "2026-12-27T03:00:00Z", "", set("Failed", object{"status": "False"})},
 		"a Job of a CronJob":                            {"job.failed", "job-gaveup", "2026-12-27T03:00:00Z", "", ownedBy("CronJob")},
 		"a Node whose kubelet stopped":                  {"node.not-ready", "node-notready", "2026-12-27T02:35:00Z", notReady, nil},

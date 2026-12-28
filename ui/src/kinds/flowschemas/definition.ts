@@ -38,7 +38,6 @@ export const flowSchemaDefinition: KindDefinition<FlowSchemaRow> = {
         id: 'priority-level',
         label: 'Priority level',
         visual: { icon: 'list-filter', tone: 'blue' },
-        description: 'Match the exact name of the priority level the FlowSchema uses.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/priorityLevelConfiguration/name'],

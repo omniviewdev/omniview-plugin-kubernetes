@@ -24,7 +24,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the displayed namespace state, including namespaces marked for deletion.',
       kind: 'choice',
       options: [
         { value: 'active', label: 'Active', visual: { role: 'healthy' } },
@@ -37,12 +36,6 @@ const filters = resourceFilters(
       },
     },
   ],
-  {
-    legacy: {
-      active: { field: 'state', value: 'active' },
-      terminating: { field: 'state', value: 'terminating' },
-    },
-  },
 );
 
 export const namespaceListing: KindDefinition<NamespaceRow> = {

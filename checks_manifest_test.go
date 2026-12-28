@@ -100,16 +100,10 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	require.Contains(t, meta.Capabilities, string(capability.Checks))
 	require.NotNil(t, meta.Checks)
 	require.Equal(t, []string{"checks/workloads.yaml", "checks/cluster.yaml", "checks/security.yaml", "checks/risks.yaml"}, meta.Checks.Packs)
-	for _, path := range meta.Checks.Packs {
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		pack, err := check.DecodePack(data)
-		require.NoError(t, err)
-		require.Empty(t, check.Validate(meta.ID, pack), path)
-	}
+	require.Empty(t, check.Validate(meta.ID, packsOfManifest(t)...))
 	require.Len(t, clusterPack(t).Checks, 8)
 	require.Len(t, packsOfManifest(t)[2].Checks, 10)
-	require.Len(t, packsOfManifest(t)[3].Checks, 8)
+	require.Len(t, packsOfManifest(t)[3].Checks, 9)
 
 	file, err := os.OpenInRoot(".", meta.Checks.Packs[0])
 	require.NoError(t, err)
@@ -121,8 +115,7 @@ func TestWorkloadChecksManifest(t *testing.T) {
 	require.NoError(t, err)
 	pack, err := check.DecodePack(data)
 	require.NoError(t, err)
-	require.Empty(t, check.Validate(meta.ID, pack))
-	require.Len(t, pack.Checks, 20)
+	require.Len(t, pack.Checks, 22)
 
 	rule := checkNamed(t, pack, meta.ID+"/pod.restarts")
 	require.Equal(t, meta.ID+"/pod.restarts", rule.ID)

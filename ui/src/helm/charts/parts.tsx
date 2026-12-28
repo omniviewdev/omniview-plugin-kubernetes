@@ -17,7 +17,7 @@ export const ChartChips = ({ library, deprecated, children }: { readonly library
 /** How the installed releases of a chart stand to it. */
 function InstalledMark({ installed, update }: { readonly installed: number; readonly update: boolean }) {
   if (!installed) return null;
-  return update ? <Chip size="small" tone="info" icon="arrow-up" tip={`${installed} installed, one of them older`}>Update</Chip> : <Chip size="small" tone="success" icon="check" tip={`${installed} installed`}>Installed</Chip>;
+  return update ? <Chip size="small" tone="info" icon="arrow-up" tip={`${installed} installed, some older`}>Update</Chip> : <Chip size="small" tone="success" icon="check" tip={`${installed} installed`}>Installed</Chip>;
 }
 
 /** The repository of a chart on Artifact Hub, and its host. The mark is about these two, and never about the name that a publisher gives itself. The host is there whole, so the name of the repository goes where the host says it, or `named`: the name of the publisher stands beside it. */
@@ -51,6 +51,8 @@ export function Copied({ text, label, children }: { readonly text: string; reado
 }
 
 function faultWords({ code, field, message }: Refused, source: string): { readonly title: string; readonly tone: 'warning' | 'error' } {
+  // No login was sent, so none was refused.
+  if (field === '/login') return { tone: 'warning', title: message };
   switch (code) {
     case 'CONFLICT': return { tone: 'error', title: field === '/source' ? 'Source changed' : field === '/version' || field === '/name' ? 'Package is another chart' : 'Digest does not match' };
     case 'NOT_FOUND': return { tone: 'warning', title: field === '/source' || field === '/repository' ? isHub(source) ? 'Artifact Hub removed' : 'Source removed' : field === '/name' ? 'Chart not found' : 'Version not found' };

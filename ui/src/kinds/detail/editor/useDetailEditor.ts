@@ -119,8 +119,8 @@ export function useDetailEditor(
     draft.write(undefined);
   };
   const failureMessage = state.kind === 'failed' ? state.message : undefined;
-  const unavailable = access === 'denied' ? { title: `Access to the ${kind.kind} is denied`, message: failureMessage } :
-    access === 'needs-sign-in' ? { title: `Sign in to open the ${kind.kind} editor`, message: failureMessage } :
+  const unavailable = access === 'denied' ? { title: 'No access', message: failureMessage } :
+    access === 'needs-sign-in' ? { title: 'Sign-in needed', message: failureMessage } :
     draftInAnotherConnection ? { title: 'Local draft unavailable', message: 'This draft belongs to the original connection.' } :
     privateDraft ? { title: 'Local draft unavailable', message: `The draft stays hidden until the original ${kind.kind} can be read.` } :
     !ownsDraft && readable === undefined ? { title: 'Manifest unavailable', message: `The editor stays hidden until this ${kind.kind} can be read.` } : undefined;

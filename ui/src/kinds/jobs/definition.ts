@@ -27,7 +27,6 @@ const filters = resourceFilters(jobRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match the reported state of the Job.',
     kind: 'choice',
     options: [
       { value: 'running', label: 'Running', visual: { role: 'running' } },
@@ -54,7 +53,6 @@ const filters = resourceFilters(jobRecord, [
     id: 'completion-mode',
     label: 'Completion mode',
     visual: { icon: 'list-ordered', tone: 'blue' },
-    description: 'Match whether the Job assigns an index to each completion.',
     kind: 'choice',
     options: [
       { value: 'NonIndexed', label: 'Non-indexed' },
@@ -69,7 +67,6 @@ const filters = resourceFilters(jobRecord, [
   {
     id: 'suspend-request',
     label: 'Suspend request',
-    description: 'Match the requested suspension, even before the controller reports it.',
     kind: 'choice',
     options: [
       { value: 'true', label: 'Requested' },
@@ -82,14 +79,7 @@ const filters = resourceFilters(jobRecord, [
     },
   },
   problemFilter<JobRow>(jobRule, ['/metadata/deletionTimestamp', '/status/conditions/*/type', '/status/conditions/*/status']),
-], {
-  legacy: {
-    running: { field: 'state', value: 'running' },
-    complete: { field: 'state', value: 'complete' },
-    failed: { field: 'state', value: 'failed' },
-    suspended: { field: 'state', value: 'suspended' },
-  },
-});
+]);
 
 /**
  * The span a Job ran: from its start to its completion, to the second; a Job that has not finished (still running, or Failed, which has no completion time) is read from its start to now and the page's

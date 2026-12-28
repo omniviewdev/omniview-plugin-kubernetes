@@ -146,7 +146,7 @@ function foldersOf(row: ConnectionRow, { save, unavailable, create }: Organize, 
  * The items of the menu of one connection, by the mock's groups (`connectionMenuItems`): its quick view first (where the host has a place to draw it: `quick.ts`), what opens it (in the window, in a tab, and where the host has windows to open, in one of its own), pinning it and editing its tags (where the host keeps the
  * person's organization: the items are left out where it does not), the verbs on its connection, the page of its settings (where the host can open a page), its name, and removing it. An item the host would refuse says why.
  */
-function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | 'run' | 'organize' | 'identify'> & { readonly credentials: (() => void) | undefined; readonly windows: boolean; readonly quick: { readonly show: () => void; readonly unavailable: string | undefined } | undefined; readonly settings: (() => void) | undefined }): readonly MenuItem[] {
+function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | 'run' | 'organize' | 'identify'> & { readonly credentials: (() => void) | undefined; readonly windows: boolean; readonly quick: { readonly show: () => void; readonly unavailable: string | undefined } | undefined; readonly settings: (() => void) | undefined; readonly cancel: ((key: string) => Promise<void>) | undefined }): readonly MenuItem[] {
   const allowed = allowedOf(row);
   const { organize, identify } = actions;
   const { folders } = organize;
@@ -163,7 +163,9 @@ function itemsOf(row: ConnectionRow, actions: Pick<ConnectionActions, 'open' | '
     ...(actions.windows ? [{ kind: 'action', id: 'open-window', label: 'Open in new window', icon: 'external-link', disabled: allowed.open, onSelect: () => { actions.open(row, { newWindow: true }); } } satisfies MenuItem] : []),
     ...(organizing.length === 0 ? [] : [{ kind: 'separator', id: 'organize' } satisfies MenuItem, ...organizing]),
     { kind: 'separator', id: 'verbs' },
-    { kind: 'action', id: 'connect', label: 'Connect', icon: 'plug', disabled: allowed.connect, onSelect: () => { actions.run('connect', row); } },
+    row.state === 'connecting' && actions.cancel !== undefined
+      ? { kind: 'action', id: 'cancel', label: 'Cancel', icon: 'close', onSelect: () => { void actions.cancel?.(row.key); } }
+      : { kind: 'action', id: 'connect', label: 'Connect', icon: 'plug', disabled: allowed.connect, onSelect: () => { actions.run('connect', row); } },
     ...(row.credentialRefused === true && actions.credentials !== undefined ? [{ kind: 'action', id: 'credentials', label: 'Open Credentials', icon: 'key-round', onSelect: actions.credentials } satisfies MenuItem] : []),
     { kind: 'action', id: 'check', label: 'Check connection', icon: 'circle-check', disabled: allowed.check, onSelect: () => { actions.run('check', row); } },
     { kind: 'action', id: 'disconnect', label: 'Disconnect…', icon: 'unplug', disabled: allowed.disconnect, onSelect: () => { actions.run('disconnect', row); } },
@@ -255,7 +257,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
         const was = known?.name ?? row.name;
         setEditing({ key: row.key, name: row.name, unread: sentence, rename: rename === undefined ? undefined : { was, source: known?.sourceName, apply: (name) => rename(row.key, name) } });
       } else {
-        setAnswer({ tone: 'error', title: `Couldn't edit the tags of ${row.name}.`, text: sentence });
+        setAnswer({ tone: 'error', title: `${row.name}: tags unchanged`, text: sentence });
       }
     },
     [connections, identities, rename],
@@ -269,7 +271,7 @@ export function useConnectionActions(context: Pick<CustomPageContextV1, 'connect
       return undefined;
     }
 
-    const own = itemsOf(row, { open, run, windows, credentials: openCredentials, quick: context.inspector === undefined ? undefined : { show: () => { peek(row.key); }, unavailable: context.inspector.hasRoom?.() === false ? NO_ROOM : undefined }, settings: openPage === undefined ? undefined : () => { openPage({ page: CONNECTION_PAGE, params: { [CONNECTION_PARAM]: row.key } }); }, organize, identify });
+    const own = itemsOf(row, { open, run, windows, credentials: openCredentials, quick: context.inspector === undefined ? undefined : { show: () => { peek(row.key); }, unavailable: context.inspector.hasRoom?.() === false ? NO_ROOM : undefined }, settings: openPage === undefined ? undefined : () => { openPage({ page: CONNECTION_PAGE, params: { [CONNECTION_PARAM]: row.key } }); }, organize, identify, cancel: (connections as typeof connections & { readonly cancel?: (key: string) => Promise<void> }).cancel });
     const known = connections.getSnapshot().connections.find((candidate) => candidate.key === row.key);
     // What a command chosen in the menu says it was chosen for: the card's name, which the host takes at 256 characters (and says in one line of at most 80). It is for the person: the facts a contributor is given do not hold it.
     return extensions === undefined || known === undefined ? own : extensions.menu(connectionMenu(known, readOf(row.key)), row.key, own, row.name.slice(0, 256));

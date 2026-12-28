@@ -1,8 +1,6 @@
 import { useAccessSections } from '../../rbac/useAccessSections';
 import { serviceAccountPermissionsTab } from '../../rbac/workloadTab';
-import { serviceAccountTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { serviceAccountPlacement } from '../../extensions/details';
 import { GENERIC_TILE, column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, countCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -51,7 +49,6 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
         id: 'automount-token',
         label: 'Automount token',
         visual: { icon: 'key-round', tone: 'purple' },
-        description: 'Match the explicit ServiceAccount setting. Pods can override it.',
         kind: 'choice',
         options: [
           { value: 'enabled', label: 'Enabled' },
@@ -93,7 +90,5 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     useSections: useAccessSections,
     hostDelete: true,
     usedBy: true,
-    placeExtensions: serviceAccountPlacement,
-    tabPoints: [serviceAccountTabs.id],
   },
 };

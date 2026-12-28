@@ -14,7 +14,7 @@ func TestSettingsPagesLayout(t *testing.T) {
 
 	// Stored values are keyed by id: none may be renamed or dropped.
 	for _, id := range []string{
-		"kubeconfigs", "connection_acquisition_timeout_seconds", "client_log_level", "layout",
+		"kubeconfigs", "connection_acquisition_timeout_seconds", "client_log_level",
 		"prometheus_service_name", "prometheus_service_namespace", "prometheus_service_port",
 		"node_shell_image", "node_shell_namespace",
 	} {
@@ -30,7 +30,9 @@ func TestSettingsPagesLayout(t *testing.T) {
 	require.Equal(t, "metrics", groups["prometheus"].Parent)
 	require.True(t, groups["diagnostics"].Collapsed)
 	require.Equal(t, settings.DisplayList, pages[0].Settings["kubeconfigs"].Display)
-	require.Equal(t, settings.DisplaySegmented, pages[0].Settings["layout"].Display)
+	// Nothing read "layout": a stored value of it is ignored, for the host pushes a plugin the settings it declares alone.
+	require.NotContains(t, pages[0].Settings, "layout")
+	require.NotContains(t, groups, "views")
 	require.Equal(t, "s", pages[0].Settings["connection_acquisition_timeout_seconds"].Unit)
 	for _, s := range pages[0].Settings {
 		require.NotContains(t, s.Label, "(")

@@ -1238,7 +1238,7 @@ it('does not reveal a clean Pod manifest replayed after a 403', async () => {
 
   present(initial, { failure: { kind: 'denied' }, readableRecord: undefined, currentRecord: undefined });
   page.rerender(<Page />);
-  expect(screen.getByText('Access to the Pod is denied')).toBeVisible();
+  expect(screen.getByText('No access')).toBeVisible();
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 
   setConnections(fallbackConnection);
@@ -1264,8 +1264,8 @@ it('does not reveal a clean Pod manifest replayed after a 403', async () => {
 });
 
 it.each([
-  ['a 401', 'needs-sign-in', 'Sign in to open the Pod editor'],
-  ['a 403', 'denied', 'Access to the Pod is denied'],
+  ['a 401', 'needs-sign-in', 'Sign-in needed'],
+  ['a 403', 'denied', 'No access'],
 ] as const)('keeps the draft private after %s until a readable Pod returns', async (_label, kind, title) => {
   const page = await mountEditor(<Page />);
   fireEvent.change(source(), { target: { value: source().value.replace('busybox:1', 'local:2') } });

@@ -301,7 +301,7 @@ describe('CPU and memory on the page of a workload', () => {
     expect((host.asked as SignalQueryOptions[]).filter((options) => options.window !== undefined).every((options) => options.subjects.length <= 1)).toBe(true);
   });
 
-  const MORE = /another cluster may be in it$/;
+  const MORE = /mixed clusters/;
   const titled = (found: readonly DetailSection[]) => found.filter((each) => each.kind === 'chart').map(({ title }) => title);
   /** The count the source gives, at moments this long before and after now. */
   const counted = (...points: ReadonlyArray<readonly [number, number]>) => hour('web', 'pods.deployment_count', series(points.map(([ms, value]) => [NOW + ms, value])));
@@ -334,6 +334,24 @@ describe('CPU and memory on the page of a workload', () => {
     vi.useRealTimers();
   });
 
+  // A deleted Pod is gone from the list, so the newest start or end the page can see says nothing of when it went: the source's last moments may still count it.
+  it('says nothing of another cluster on a page opened after a scale-down, before the source has counted 90 s of it', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-50), 1], [t(10), 1]]));
+    }
+    counted([-60_000, 8], [0, 8]);
+    host.pods = many(2);
+    const { result, rerender } = page();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.setSystemTime(NOW + 180_000);
+    counted([0, 8], [100_000, 2], [160_000, 2]);
+    rerender();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.useRealTimers();
+  });
+
   it('tells it where the source keeps counting more, in the place of the charts and at their height', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
@@ -345,10 +363,14 @@ describe('CPU and memory on the page of a workload', () => {
     const { result, rerender } = page();
     const found = () => result.current.sections.filter((each) => each.kind === 'chart');
 
-    // The Pods on screen were made long ago: told as the page opens.
+    // Told once the source has counted more for two moments that are 90 s past the opening.
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.setSystemTime(NOW + 180_000);
+    counted([100_000, 8], [160_000, 8]);
+    rerender();
     expect(found().map(({ id, title }) => [id, title])).toEqual([
-      ['history-cpu', 'CPU: more Pods than this cluster has, another cluster may be in it'],
-      ['history-memory', 'Memory: more Pods than this cluster has, another cluster may be in it'],
+      ['history-cpu', 'CPU: maybe mixed clusters'],
+      ['history-memory', 'Memory: maybe mixed clusters'],
     ]);
     // The charts stay, empty: nothing under them moves.
     expect(found().map((each) => each.kind === 'chart' && [each.series[0]!.points.length, each.thresholds?.length])).toEqual([[0, 2], [0, 2]]);
@@ -357,8 +379,8 @@ describe('CPU and memory on the page of a workload', () => {
     host.pods = many(3);
     rerender();
     expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
-    vi.setSystemTime(NOW + 180_000);
-    counted([100_000, 8], [160_000, 8]);
+    vi.setSystemTime(NOW + 360_000);
+    counted([280_000, 8], [340_000, 8]);
     rerender();
     expect(titled(result.current.sections).every((title) => MORE.test(title))).toBe(true);
     vi.useRealTimers();

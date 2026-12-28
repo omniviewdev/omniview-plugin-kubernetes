@@ -45,6 +45,33 @@ func TestWhatWillBreak(t *testing.T) {
 		})
 	}
 
+	definition := func(stored []any, versions ...any) map[string]any {
+		return map[string]any{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": map[string]any{"name": "widgets.acme.example.com"},
+			"spec": map[string]any{"versions": versions}, "status": map[string]any{"storedVersions": stored}}
+	}
+	version := func(name string, storage bool) any {
+		return map[string]any{"name": name, "served": true, "storage": storage}
+	}
+	for _, row := range []struct {
+		name   string
+		object map[string]any
+		want   string
+	}{
+		{"one version", definition([]any{"v1"}, version("v1", true)), ""},
+		{"an old one is served and no longer stored", definition([]any{"v1"}, version("v1", true), version("v1beta1", false)), ""},
+		{"objects from before", definition([]any{"v1beta1", "v1"}, version("v1", true), version("v1beta1", false)), "v1beta1"},
+		{"a new one is served and not written yet", definition([]any{"v1beta1"}, version("v1", false), version("v1beta1", true)), ""},
+		{"two old ones", definition([]any{"v1alpha1", "v1beta1", "v1"}, version("v1", true), version("v1beta1", false), version("v1alpha1", false)), "v1alpha1, v1beta1"},
+		{"no list", definition(nil, version("v1", true)), unknown},
+		{"none is written", definition([]any{"v1"}, version("v1", false)), unknown},
+	} {
+		t.Run("definition "+row.name, func(t *testing.T) {
+			if got := said("apiextensions.k8s.io", "customresourcedefinitions", "CustomResourceDefinition", StoredOld, "versions", row.object); got != row.want {
+				t.Errorf("stored %q, want %q", got, row.want)
+			}
+		})
+	}
+
 	budget := func(spec, status map[string]any, deleting bool) map[string]any {
 		metadata := map[string]any{"name": "b", "namespace": "shop"}
 		if deleting {

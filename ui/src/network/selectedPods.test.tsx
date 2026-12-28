@@ -326,7 +326,7 @@ describe('the Pods an object selects, read through the graph', () => {
     expect(result.current.read).toMatchObject({ kind: 'ready', value: { total: 1, refreshFailed: true } });
   });
 
-  it('says the last answer could not be refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
+  it('says the last answer not refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
     held(answer([{ name: 'a', podReady: true }]), {});
     refresh.mockRejectedValueOnce(new Error('transport'));
     const record = service();

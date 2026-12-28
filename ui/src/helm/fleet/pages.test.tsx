@@ -229,6 +229,7 @@ it('shows which cluster is behind in the versions of a chart', async () => {
   await answers();
   expect(screen.getByRole('button', { name: 'eu: web 1.0.0, behind 1.1.0' })).toBeTruthy();
   expect(document.body.innerHTML).toContain('eu: 1 chart behind');
+  expect(said()).toMatch(/Differs 1(?! known)/);
   expect(document.body.innerHTML).not.toContain('us: 1 chart behind');
 });
 
@@ -401,6 +402,7 @@ it('counts what is refused, what is lost and what is not connected apart, and is
   open('helm-versions', connections.handle);
   await answers();
   expect(screen.getByRole('columnheader', { name: /us · No access/ })).toBeTruthy();
+  expect(said()).toContain('Differs not known');
   connections.tell(connection('eu', 'connected'));
   expect(said()).toMatch(/1 cluster.{0,3}Live/);
 });

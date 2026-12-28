@@ -115,12 +115,7 @@ describe('the filter catalog', () => {
     throw new Error('Expected claim State and Storage class filters');
   }
 
-  it('preserves the state presets with their displayed glyphs', () => {
-    expect(filters.legacy).toEqual({
-      bound: { field: 'state', value: 'bound' },
-      pending: { field: 'state', value: 'pending' },
-      lost: { field: 'state', value: 'lost' },
-    });
+  it('offers its states with their displayed glyphs', () => {
     expect(state.options).toMatchObject([
       { value: 'bound', label: 'Bound', visual: { role: 'healthy' } },
       { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true } },

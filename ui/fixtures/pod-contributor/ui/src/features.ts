@@ -8,12 +8,16 @@ import type plugin from './extension.js';
 
 type Offers = typeof plugin.offers;
 
+/** The namespace of a Pod, as the host says its scope. */
+const namespaceOf = (scope: readonly string[] | undefined) =>
+  scope?.find((part) => part.startsWith('namespace='))?.slice('namespace='.length);
+
 // What the executable offers do: each is an exported function named by its offer's local ID, given only the facts it asked for and nothing of the owner (a missing fact is absent, so each says what it was not told).
 
 export function describe(input: OfferInput<Offers['describe']>): OfferResult<Offers['describe']> {
   const where = input.node === undefined ? 'no node yet' : `node ${input.node}`;
   return {
-    text: `${input.namespace ?? '?'}/${input.name ?? '?'} is ${input.phase ?? 'in no phase yet'}, on ${where}`,
+    text: `${namespaceOf(input.scope) ?? '?'}/${input.name ?? '?'} is ${input.phase ?? 'in no phase yet'}, on ${where}`,
   };
 }
 
@@ -27,7 +31,7 @@ export async function record(
   const containers = input.containers ?? [];
   return {
     ok: true,
-    message: `Recorded ${input.namespace ?? '?'}/${input.name ?? '?'} with ${String(containers.length)} container${containers.length === 1 ? '' : 's'}: ${containers.join(', ')}`,
+    message: `Recorded ${namespaceOf(input.scope) ?? '?'}/${input.name ?? '?'} with ${String(containers.length)} container${containers.length === 1 ? '' : 's'}: ${containers.join(', ')}`,
   };
 }
 

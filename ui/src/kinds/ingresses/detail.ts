@@ -113,14 +113,18 @@ export const routeRows = (routes: readonly IngressRoute[], namespace: string | u
     meta: backendValue(route.backend, namespace, resolve),
   }));
 
-export const tlsRows = (tls: readonly IngressTls[], namespace: string | undefined, resolve?: Resolve): readonly DetailListRow[] =>
+export const tlsRows = (tls: readonly IngressTls[], namespace: string | undefined, resolve?: Resolve, certificate?: (secretName: string) => Cell | undefined): readonly DetailListRow[] =>
   tls.map((entry, index) => ({
     id: `tls-${index}`,
     title: entry.secretName === undefined
       ? { kind: 'text', text: 'Controller default certificate' }
       : refCell({ kind: 'Secret', name: entry.secretName, ...(namespace === undefined ? {} : { namespace }) }, entry.secretName, 'No Secret', resolve),
     detail: entry.hosts.length === 0 ? 'Every host the Ingress serves' : firstOf(entry.hosts, 8, 'hosts'),
+    meta: entry.secretName === undefined ? undefined : certificate?.(entry.secretName),
   }));
+
+/** The card of the TLS entries, on the page as it is read and again with what is said of each certificate (`./certificates.ts`). */
+export const tlsSection = (rows: readonly DetailListRow[]) => listOf('tls', 'TLS', rows, { priority: 22 });
 
 /** The class as the object says it: `spec.ingressClassName`, else the annotation that older Ingresses carry (`kubernetes.io/ingress.class`, deprecated in the API but still read by controllers). */
 const LEGACY_CLASS = 'kubernetes.io/ingress.class';
@@ -130,7 +134,7 @@ function classFact(meta: DetailMeta, name: string | undefined, resolve: Resolve 
     return refFact('class', 'Class', { kind: 'IngressClass', name }, { text: name, resolve });
   }
 
-  return textFact('class', 'Class', meta.annotations[LEGACY_CLASS], { tip: 'Named by the annotation kubernetes.io/ingress.class, which the API deprecated for spec.ingressClassName.' });
+  return textFact('class', 'Class', meta.annotations[LEGACY_CLASS], { tip: 'Deprecated annotation' });
 }
 
 export const ingressOverview = overviewModel((host, resolve): KindOverview => {
@@ -144,14 +148,14 @@ export const ingressOverview = overviewModel((host, resolve): KindOverview => {
     createdAt: row.createdAt,
     details: facts(
       classFact(meta, row.className, resolve),
-      textFact('address', 'Address', addresses.length === 0 ? 'Not assigned yet' : addresses.join(', '), addresses.length === 0 ? { tip: 'No controller has given the Ingress an address.' } : { mono: true }),
+      textFact('address', 'Address', addresses.length === 0 ? 'Not assigned yet' : addresses.join(', '), addresses.length === 0 ? {} : { mono: true }),
       managedByFact(meta),
       helmReleaseFact(meta),
       ownerFact(meta, resolve),
     ),
     sections: presentSections(
       listOf('routes', 'Rules', routeRows(ingressRoutes(spec), meta.namespace, resolve), { priority: 20 }),
-      listOf('tls', 'TLS', tlsRows(ingressTls(spec), meta.namespace, resolve), { priority: 22 }),
+      tlsSection(tlsRows(ingressTls(spec), meta.namespace, resolve)),
     ),
     conditions: [],
     labels: labelModels(meta.labels),

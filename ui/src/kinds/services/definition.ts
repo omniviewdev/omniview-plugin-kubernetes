@@ -1,8 +1,4 @@
-import { serviceTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { useRowCapabilities } from '../../extensions/capabilities';
-import { serviceMenu, servicePlacement } from '../../extensions/details';
-import { rowMenu } from '../../extensions/row';
 import { serviceSessions } from '../../forward/service';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
@@ -57,7 +53,6 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
         label: 'Type',
         aliases: ['Kind', 'Exposure'],
         visual: { icon: 'waypoints', tone: 'blue' },
-        description: 'Match the Service type declared in its spec.',
         kind: 'choice',
         options: [
           { value: 'ClusterIP', label: 'ClusterIP' },
@@ -72,7 +67,6 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
         id: 'headless',
         label: 'Headless',
         visual: { icon: 'waypoints', tone: 'blue' },
-        description: 'Headless Services set their cluster IP to None.',
         kind: 'choice',
         options: [
           { value: 'yes', label: 'Headless' },
@@ -85,9 +79,6 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
         },
       },
     ], { pinned: ['type'] }),
-    // The menu of a Service's row: the `service-actions` point and the facts of the row's own Service, made when the row's menu opens from the record the row came from (`rowMenu`: located the way its page locates it, so a row and the page say the same of the same Service).
-    rowOutlet: (row) => rowMenu(serviceRecord(row), row, serviceDefinition, serviceMenu),
-    useRowFacts: useRowCapabilities,
   },
   fields: [
     {
@@ -122,7 +113,7 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
       display: ({ createdAt }) => ageCell(createdAt, 'The Service has no creation time.'),
     },
   ],
-  // The page of one Service (`./detail.ts`), drawn by the generic detail page. It places the tabs of `service-tabs` and the menu of its header (`service-actions`), and says the tabs ahead of its data (`tabPoints`), which is also what lets a row's menu open one of them.
+  // The page of one Service (`./detail.ts`), drawn by the generic detail page.
   detail: {
     page: 'service',
     identity: ['namespace', 'name'],
@@ -131,7 +122,5 @@ export const serviceDefinition: KindDefinition<ServiceRow> = {
     hostDelete: true,
     // Forward port forwards a port the Service serves to one of the pods its selector finds, through the host's port forwarding: the page's own command (`../../forward/service`).
     useSessions: serviceSessions(() => serviceDefinition),
-    placeExtensions: servicePlacement,
-    tabPoints: [serviceTabs.id],
   },
 };

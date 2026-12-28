@@ -98,6 +98,9 @@ func (w *work) openNew() error {
 		} else {
 			w.other, err = besidesOf(s, stored, err)
 		}
+		if apierrors.IsForbidden(err) {
+			return unlisted{err, "This login may not list " + s.resource() + " in " + w.key.Namespace + "."}
+		}
 		if err != nil {
 			return err
 		}

@@ -1,10 +1,9 @@
-import { ingressTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { ingressPlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, namesCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
 
+import { useIngressCertificates } from './certificates';
 import { ingressOverview } from './detail';
 import { ingressRecord, ingressRow, ingressRows, ingressSearchText, type IngressRow } from './row';
 
@@ -40,7 +39,6 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
         id: 'class',
         label: 'Class',
         visual: { icon: 'globe', tone: 'blue' },
-        description: 'Match the class named in the Ingress spec.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/ingressClassName'],
@@ -88,8 +86,7 @@ export const ingressDefinition: KindDefinition<IngressRow> = {
     page: 'ingress',
     identity: ['namespace', 'name'],
     overview: ingressOverview,
+    useSections: useIngressCertificates,
     hostDelete: true,
-    placeExtensions: ingressPlacement,
-    tabPoints: [ingressTabs.id],
   },
 };

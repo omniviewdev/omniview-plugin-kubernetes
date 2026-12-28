@@ -42,7 +42,6 @@ export const ingressClassDefinition: KindDefinition<IngressClassRow> = {
         id: 'controller',
         label: 'Controller',
         visual: { icon: 'globe', tone: 'blue' },
-        description: 'Match the controller name declared by the IngressClass.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/controller'],

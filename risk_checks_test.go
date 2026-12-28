@@ -63,13 +63,9 @@ func TestCertificateChecksSayNothingOfTheSecret(t *testing.T) {
 	judge := func(id string, secret *unstructured.Unstructured) []eval.Evaluation {
 		derived := resource.Derive[*unstructured.Unstructured](native.For(pluginid.ResourceProvider, "cluster"), secret)
 		require.NotNil(t, derived)
-		for _, pack := range packsOfManifest(t) {
-			library, issues := eval.Compile(pluginid.ID, pack)
-			require.Empty(t, issues)
-			compiled, ok := library.Check(pluginid.ID + "/" + id)
-			if !ok {
-				continue
-			}
+		library, issues := eval.Compile(pluginid.ID, packsOfManifest(t)...)
+		require.Empty(t, issues)
+		if compiled, ok := library.Check(pluginid.ID + "/" + id); ok {
 			program, problems := compiled.Program(eval.Env{})
 			require.Empty(t, problems)
 			evaluator := eval.NewEvaluator(shown{})

@@ -43,8 +43,8 @@ const none: Losses = { count: 0, items: [] }, silent: UpgradeChange = { partial:
 const goes = ({ deleted }: UpgradeChange) => deleted.count, unclear = ({ unknown }: UpgradeChange) => unknown.items.filter(({ asks }) => !asks), asked = ({ unknown }: UpgradeChange) => unknown.items.filter(({ asks }) => asks), stays = ({ left }: UpgradeChange) => left.count;
 const Open = ({ items, why }: { readonly items: readonly Loss[]; readonly why: string }) => <>{items.slice(0, SHOWN).map(loss => <span key={lossOf(loss)} className={styles.chips}><Text>{lossOf(loss)}</Text><Unknown word why={why} /></span>)}<More count={items.length} /></>;
 const Deleted = ({ change, change: { partial, deleted, own } }: { readonly change: UpgradeChange }) => <Cells>{partial && <Unknown word why={notCompared} />}<Lost losses={deleted} role="error" />
-  <Open items={unclear(change)} why="Nobody can say whether data goes with it" /><Named own={own} count={goes} role="error" what="deleted" />
-  {own?.change.partial && <span className={styles.chips}><Text>{`Named ${own.name}`}</Text><Unknown word why={notCompared} /></span>}{own && unclear(own.change).length > unclear(change).length && <span className={styles.chips}><Text>{`Named ${own.name}: ${unclear(own.change).length}`}</Text><Unknown word why="Nobody can say whether data goes with them" /></span>}</Cells>;
+  <Open items={unclear(change)} why="May delete data" /><Named own={own} count={goes} role="error" what="deleted" />
+  {own?.change.partial && <span className={styles.chips}><Text>{`Named ${own.name}`}</Text><Unknown word why={notCompared} /></span>}{own && unclear(own.change).length > unclear(change).length && <span className={styles.chips}><Text>{`Named ${own.name}: ${unclear(own.change).length}`}</Text><Unknown word why="May delete data" /></span>}</Cells>;
 /** At what an upgrade fails, because Kubernetes lets nobody change it. */
 const Fixed = ({ change: { fixed: { count, items: all }, notInstalled, notUpdated } }: { readonly change: UpgradeChange }) => {
   const free = all.filter(({ parts }) => parts.includes('owner')), items = all.filter(({ parts }) => !parts.includes('owner')), crds = free.filter(({ kind }) => kind === CRD), others = free.filter(({ kind }) => kind !== CRD);
@@ -87,7 +87,7 @@ function rowsOf(columns: readonly Column[]): { readonly rows: readonly Row[]; re
   add('Deleted', change => change.partial || goes(change) + unclear(change).length + (change.own ? goes(change.own.change) + unclear(change.own.change).length + Number(change.own.change.partial) : 0) > 0, change => <Deleted change={change} />);
   add('Left behind', ({ left, own }) => left.count + (own ? stays(own.change) : 0) > 0, change => <Cells><Lost losses={change.left} role="attention" /><Named own={change.own} count={stays} role="attention" what="left behind" /></Cells>);
   // What only the cluster decides is no word that something goes.
-  add('Not known', change => asked(change).length > 0, change => <Cells><Open items={asked(change)} why="The templates decide by what the cluster has" /></Cells>);
+  add('Not known', change => asked(change).length > 0, change => <Cells><Open items={asked(change)} why="Cluster decides" /></Cells>);
   const drawn: Readonly<Record<Fact, (outline: Outline, at: number) => ReactNode>> = {
     Data: ({ data }) => <Data data={data} />, Requests: ({ requests }) => <Requests requests={requests} />,
     Reach: (outline, at) => <><Reaches outline={outline} />{changes[at] && <Rights rights={changes[at].rights} before={rendered[at - 1]} />}</>,

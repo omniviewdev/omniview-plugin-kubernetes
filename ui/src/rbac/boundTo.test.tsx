@@ -239,7 +239,7 @@ describe('the bindings of a role, read through the graph', () => {
     expect(result.current.read).toMatchObject({ kind: 'failed', failure: 'failed', value: { bindings: [{ name: 'a' }] } });
   });
 
-  it('says the last answer could not be refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
+  it('says the last answer not refreshed when the host rejects the refresh, though the binding says nothing new', async () => {
     held(answer([node(RB, 'a', -1, 'team', whole(['User//ada']))]), {});
     refresh.mockRejectedValueOnce(new Error('transport'));
     const { result } = renderHook(() => useBoundTo('kubernetes', role));

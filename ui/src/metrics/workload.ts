@@ -291,13 +291,14 @@ function foreign(count: SignalResult | undefined, has: number | undefined, chang
 /** The Pods of the workload that the cluster lists, the finished among them, and the newest making or ending that can be seen of them. */
 export type Listed = { readonly has: number; readonly changed: number | undefined };
 
-/** When the Pods of the workload last changed, as far as this page knows: what it saw change, else the newest it can see of what is there, else when it opened. */
+/** When the Pods of the workload last changed, as far as this page knows: when it saw the number change, or first saw it, and never before the newest making or ending it can see. A Pod that was deleted is gone from the list, so what is there cannot say when it went: what the source counted before the page opened tells nothing. */
 function useChangedAt(of: string, listed: Listed | undefined): number {
+  'use no memo'; // The compiler would keep the first answer of `clockNow()`, which takes no argument, for every later change: the clock is read when a change is seen.
   const has = listed?.has;
   const [held, setHeld] = useState<{ readonly of: string; readonly has: number; readonly at: number }>();
   let now = held?.of === of ? held : undefined;
   if (has !== undefined && now?.has !== has) {
-    now = { of, has, at: now === undefined ? listed?.changed ?? clockNow() : clockNow() };
+    now = { of, has, at: clockNow() };
     setHeld(now);
   }
 
@@ -308,7 +309,7 @@ function useChangedAt(of: string, listed: Listed | undefined): number {
 const overfull = (pods: readonly HostRecord[]): readonly DetailSection[] =>
   RESOURCES.map((resource) => ({
     ...historyChart(resource, [], together(pods, 'requests', resource.id), together(pods, 'limits', resource.id), ''),
-    title: `${resource.label}: more Pods than this cluster has, another cluster may be in it`,
+    title: `${resource.label}: maybe mixed clusters`,
   }));
 
 const subjectOf = (pluginID: string, record: HostRecord): SignalSubjectRequest => ({ pluginId: pluginID, route: record.route, reference: record.record.reference });

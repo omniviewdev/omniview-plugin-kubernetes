@@ -18,14 +18,14 @@ import { choicesOf, namesOf } from './words';
 const unsaid = <Text tone="muted">–</Text>;
 /** What one of the two has. */
 function Side({ of: { sign, field, before, after }, side }: { readonly of: Difference; readonly side: 'from' | 'to' }) {
-  if (sign === 'unknown') return (side === 'from' ? before : after) ? <Text>Here</Text> : <Unknown word why="Nobody can say whether it is here" />;
+  if (sign === 'unknown') return (side === 'from' ? before : after) ? <Text>Here</Text> : <Unknown word why="Presence unknown" />;
   if (sign !== 'changed') return (side === 'from' ? before : after) ? <Text>Only here</Text> : unsaid;
   if (!field) return null;
   return <FieldSide field={field} side={side} />;
 }
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' || !field ? 'Only here' : fieldWidth(field, side);
 const columnsOf = (from: string, to: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Difference>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Nobody can say whether the other one has it" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
+  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
   { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
   { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
@@ -78,7 +78,7 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
         {both && reading && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}
       </div>
       {moved && <div className={styles.object}><Text tone="muted">Namespace</Text><Value value={moved.from} /><Text tone="muted">→</Text><Value value={moved.to} /><Text tone="muted">{`· ${moved.count.toLocaleString('en-US')} objects`}</Text></div>}
-      {problems.length > 0 && <><div className={styles.line}><Unknown word why="It needs two whole results" /></div><div className={styles.problems}><Problems problems={problems} own="" of={sideOf} label="Open" retry={refresh} show={problem => { const sides = sidesOf(problem); return sides.length === 1 ? () => { one(sides[0]); } : undefined; }} /></div></>}
+      {problems.length > 0 && <><div className={styles.line}><Unknown word why="Needs both results" /></div><div className={styles.problems}><Problems problems={problems} own="" of={sideOf} label="Open" retry={refresh} show={problem => { const sides = sidesOf(problem); return sides.length === 1 ? () => { one(sides[0]); } : undefined; }} /></div></>}
       {params.cluster ? !cluster ? <EmptyState icon="server" title="Cluster not listed" /> : !from || !connections ? <EmptyState icon="git-compare" title={params.path ? absentWord(whole) : 'Choose an overlay'} />
         : <LiveComparison key={JSON.stringify([from, cluster.key, cluster.labels['kubeconfig.cluster'], cluster.labels['kubeconfig.user']])} plugin={plugin} folder={folder} path={from} title={nameOf(from)} connection={cluster} connect={connections.connect} home={params.home} setHome={home => { inCluster(from, cluster.key, home); }} turn={turn} refresh={refresh} />
         : !both ? <EmptyState icon="git-compare" title={[params.path, params.to].some(path => path && !items.some(item => item.path === path)) ? absentWord(whole) : 'Choose two overlays'} /> : held && !value ? <EmptyState icon="square" title="Stopped" action={{ label: 'Retry', icon: 'refresh', onSelect: refresh }} />

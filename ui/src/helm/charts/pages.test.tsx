@@ -477,7 +477,7 @@ it('asks for the cluster of an install, connects one there, and says why one did
   await press('Connect');
   const row = document.querySelector('ul[aria-label="Connected"] a')!;
   expect(row.textContent).toContain('other');
-  expect(row.textContent).toContain('Install here');
+  expect(row.closest('li')!.textContent).toContain('Install here');
   fireEvent.click(row);
   await settle();
   // The review stands in a tab of its own: a dialog that stayed in this one would hold the whole window.
@@ -711,7 +711,7 @@ describe('what changes from one version to another', () => {
   it('does not call the same what nobody knows', async () => {
     const unknown = { ...quiet, data: { places: ['unknown'] }, strange: ['Application'] };
     await open(outline(unknown), outline({ ...unknown, change: change({ same: without('Data', 'Reach') }) }));
-    expect(row('Data')).toEqual(Array(2).fill('Nobody can say where this app keeps dataUnknown'));
+    expect(row('Data')).toEqual(Array(2).fill('Data place unknownUnknown'));
     expect(row('Reach')).toHaveLength(2);
     expect(said()).toContain('Same: App, Kubernetes, Objects, Requests, Images');
     cleanup();
@@ -742,6 +742,13 @@ describe('what changes from one version to another', () => {
     expect(row('App')).toEqual(['3', '4']);
     expect(row('Data')).toBeUndefined();
     cleanup();
+    // The host hands on the sentence of a read, and no field.
+    for (const sentence of ['Login needed', 'Login not sent: other address']) {
+      await open(Object.assign(refusal('UNAVAILABLE'), { message: sentence, detail: sentence }), outline());
+      expect(said()).toContain(sentence);
+      expect(said()).not.toContain('Source not responding');
+      cleanup();
+    }
     await open(refusal('UNAVAILABLE'), outline());
     expect(said()).toContain('Source not responding');
     expect(row('Objects')).toEqual(['', '5']);

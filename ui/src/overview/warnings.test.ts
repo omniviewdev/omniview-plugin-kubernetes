@@ -81,7 +81,7 @@ describe('the recent warnings of the Overview', () => {
     expect(say({ phase: 'error', error: { type: 't', title: 't', status: 403, detail: 'x', code: 'FORBIDDEN' } })).toMatchObject({ note: 'You do not have permission to read the events of this cluster.', retry: undefined });
     const refresh = vi.fn();
     const failed = say({ phase: 'error', error: { type: 't', title: 't', status: 500, detail: 'x', code: 'UNAVAILABLE' }, refresh });
-    expect(failed.note).toBe('Warnings could not be read.');
+    expect(failed.note).toBe('Warnings not read');
     expect(failed.retry).toBe(refresh);
     expect(say({ incomplete: true }).note).toBe('Not all events were read.');
     expect(say({ incomplete: true, events: [event('Pod', 'shop', 'a')] }).note).toBe('Not all events were read.');

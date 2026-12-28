@@ -26,7 +26,6 @@ const filters = resourceFilters(cronJobRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match whether the CronJob is active or suspended.',
     kind: 'choice',
     options: [
       { value: 'active', label: 'Active', visual: { role: 'healthy' } },
@@ -45,7 +44,6 @@ const filters = resourceFilters(cronJobRecord, [
     id: 'schedule',
     label: 'Schedule',
     visual: { icon: 'calendar-clock', tone: 'blue' },
-    description: 'Match the exact cron expression.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/spec/schedule'],
@@ -54,7 +52,6 @@ const filters = resourceFilters(cronJobRecord, [
   {
     id: 'concurrency-policy',
     label: 'Concurrency policy',
-    description: 'Match the policy for overlapping Job runs.',
     kind: 'choice',
     options: [
       { value: 'Allow', label: 'Allow' },
@@ -67,12 +64,7 @@ const filters = resourceFilters(cronJobRecord, [
       return policy === 'Allow' || policy === 'Forbid' || policy === 'Replace' ? policy : undefined;
     },
   },
-], {
-  legacy: {
-    active: { field: 'state', value: 'active' },
-    suspended: { field: 'state', value: 'suspended' },
-  },
-});
+]);
 
 export const cronJobDefinition: KindDefinition<CronJobRow> = {
   identity,

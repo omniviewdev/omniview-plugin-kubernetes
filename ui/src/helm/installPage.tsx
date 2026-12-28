@@ -23,14 +23,15 @@ import { useValueHelp } from './valueHelp';
 import { ChartStep } from './views/chart';
 import { Defaults, Readme, ReadmeButton, type ChartFile } from './views/charts';
 import { CopiedValues } from './views/copying';
-import { chartNamed, lacking, nameFault, nameIn, namespaceFault, placeOf, proposedName, type Choice } from './views/choice';
-import type { Params, ReleaseName } from './views/facts';
+import { chartNamed, lacking, nameFault, nameIn, namespaceFault, placeOf, proposedName } from './views/choice';
+import type { Params } from './views/facts';
 import { InstallReview, Names } from './views/install';
 import { isActive, stopOf, type Options } from './views/operations';
 import { ChangeHeader, PlanNotices } from './views/planned';
 import { ValuesStep } from './views/values';
 import styles from './views/views.module.css';
 import { goesOn, namingLogin, sourceOf, useWizard, versionIn, waysBack } from './wizard';
+import { useTyped } from './typed';
 
 const valuesOf = (body: unknown) => fileTextOf(body, 'values.yaml');
 /** How long a name rests before a plan is made for it. */
@@ -43,18 +44,19 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const { id, label, home, reach, missing } = useCarried(context), clock = useNow();
   const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
   // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
-  const [picked, pick] = useState<Partial<Choice>>({}), choice = draft ? withPicked(draft.choice, picked) : choiceIn(params, picked);
+  const typed = useTyped('install', draft), { picked, pick } = typed, started = draft ?? typed.run, choice = started ? withPicked(started.choice, picked) : choiceIn(params, picked);
   const sources = useSources(plugin, choice.source === 'hub' ? undefined : id, choice), { target } = sources;
 
   // The one namespace that is chosen for the connection, else the one of its context, as with Helm.
   const scope = useNamespaceScope(selection), only = scope ? namespacesOf(scope) : [];
-  const [typed, rename] = useState<Partial<ReleaseName>>(again ? { name: again } : {});
   // Where a copy goes is a choice of its own, so the person names the namespace.
   const [from] = useState(() => copyIn(params)), copyOf = from && copyTitle(from.name);
-  const release = { name: typed.name ?? from?.name ?? proposedName(choice), namespace: typed.namespace ?? params.namespace ?? (from ? '' : only.length === 1 ? only[0] : home ?? 'default') };
+  // What the page proposes, which a person types over.
+  const proposed = { name: again ?? from?.name ?? proposedName(choice), namespace: params.namespace ?? (from ? '' : only.length === 1 ? only[0] : home ?? 'default') };
+  const release = { name: typed.name ?? proposed.name, namespace: typed.namespace ?? proposed.namespace };
   const wrong = nameFault(release.name) ?? namespaceFault(release.namespace), lacks = lacking(choice) ?? (sources.changed ? 'Source changed' : sources.removed ? 'Choose a repository' : undefined);
   const [named] = useState(() => lacking(choice) === undefined && mayAsk(choice));
-  const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, guard, line, unkept, question } = useWizard({ noun: 'install', icon: 'plus', params, setParams, choice, lacks, holds: wrong, draft, given: named, known: knownIn(choice, sources) });
+  const { step: wanted, open: goTo, chosen, waits, text, write, checked, blocked, discard, check, line, unkept } = useWizard({ noun: 'install', params, setParams, choice, lacks, holds: wrong, draft, typed, given: named, known: knownIn(choice, sources) });
 
   // Each value that is left out waits for a decision, and there is no plan and no review before that.
   const source = useSource(context.connections, from), copying = useCopying(plugin, from, id, chosen, checked, text, draft?.copy, source?.away === true), lacksValues = copying?.holds, step = wanted === 'review' && copying && !copying.input && !copying.reading ? 'values' : wanted;
@@ -76,7 +78,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   useEffect(() => { if (over && isOld?.()) lendAgain?.(); }, [over]); // eslint-disable-line react-hooks/exhaustive-deps
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
-  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, input, timeout: limitIn(params), noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
+  const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, taken: typed.forget, input, timeout: limitIn(params), noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
 
   // A page of a connection asks the plugin by way of it. The package of a chart that a person opened is held, so this fetches nothing, and a page that comes back asks for none.
   const charts = useCharts(plugin, { id, pending: id === undefined }), hub = choice.source === 'hub' ? `hub:${choice.repository}` : '', allowed = useAllowed(hub, choice.chart);
@@ -94,11 +96,12 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const ofHub = useAnswer(plugin, charts, 'helm.charts.file', useMemo(() => step === 'values' && chosen?.source === 'hub' ? { source: `hub:${chosen.repository}`, name: chosen.chart, version: chosen.version, ...(chosen.digest ? { digest: chosen.digest } : {}), path: 'values.yaml' } : undefined, [step, chosen]), valuesOf).answer;
   const beside: ChartFile | undefined = ofHub ? ofHub.state === 'ready' ? { state: 'ready', text: ofHub.value } : ofHub.state === 'failed' ? { state: 'failed', reason: ofHub.refused.message } : ofHub : defaults;
 
-  const guarded = guard(standing.sent?.state === 'over' && standing.sent.outcome.status === 'ok'), change = (next: Params) => { setParams(written({ ...params, ...next })); };
+  const title = copyOf ?? (release.name ? `Install ${release.name}` : 'Install chart');
+  const change = (next: Params) => { setParams(written({ ...params, ...next })); };
   const choose = (next: Partial<Options>) => { change(optionParams({ ...options, ...next })); }, facts = { release, connection, visual };
   const act = {
-    ...own, start: () => { if (chosen && plan) keepDraft(where, about, { plan: plan.id, choice: chosen, text: checked, copy: copying?.draft }); own.start(); }, copy, setParams: change, openReleases: guarded(() => { openPage?.(listTarget(id)); }), openRun: guarded(own.openRun),
-    openTaken: guarded(() => { openPage?.({ page: RELEASE_PAGE, params: about }); }), recoverTaken: guarded(() => { openPage?.({ page: RECOVERY_PAGE, params: about }); }),
+    ...own, start: () => { if (chosen && plan) keepDraft(where, about, { plan: plan.id, choice: chosen, text: checked, copy: copying?.draft }); own.start(); }, copy, setParams: change, openReleases: () => { openPage?.(listTarget(id)); }, 
+    openTaken: () => { openPage?.({ page: RELEASE_PAGE, params: about }); }, recoverTaken: () => { openPage?.({ page: RECOVERY_PAGE, params: about }); },
   };
   const { fix, instead, toValues } = waysBack(planning, sources, open), planned = newTextOf(plan, params);
   if (missing && (step === 'chart' || waits) && sources.repositories.state !== 'ready') return missing;
@@ -107,16 +110,15 @@ export function Install({ context, objectVisual }: ReleaseProps) {
     <InstallReview title={copyOf} qualifier={words} facts={facts} options={options} standing={standing} steps={line} instead={instead} fix={fix} toValues={toValues} copied={copying && source && <CopiedValues {...copying} reviewed source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />} asked={planned?.asked ?? (params.sheet === 'manifest' && plan ? { missing: 'Not in this plan' } : undefined)} texts={{ after: planned?.after }} act={{
       ...act, change: choose, openText: (object, hook) => { change({ sheet: 'manifest', object, hook: hook ? '1' : undefined }); },
     }} />
-    {question}
   </>;
-  const stop = step === 'values' ? stopOf(standing) : undefined, current = checked === text && settled, title = copyOf ?? (release.name ? `Install ${release.name}` : 'Install chart');
+  const stop = step === 'values' ? stopOf(standing) : undefined, current = checked === text && settled;
   const readable = choice.source === 'repository' && target !== undefined;
   return <>
     <ViewFrame label={`${title}: ${step}`} resetKey={step} header={<><ChangeHeader title={title} crumb={copyOf ? 'Copy' : 'Install'} icon={copyOf ? 'copy' : 'plus'} qualifier={words} facts={facts} act={act}
       state={step === 'values' && lacksValues && !copying.reading ? { role: 'attention', label: lacksValues } : step === 'values' && !wrong && making ? { role: 'progress', label: 'Checking', motion: 'auto' } : stop && plan && current && stop.face?.role === 'attention' ? stop.face : { role: 'stopped', label: 'Draft' }}
       lines={[...(chosen && step === 'values' ? [{ text: `${chosen.source === 'oci' ? proposedName(chosen) : chosen.chart} ${version ?? ''}`.trim() }, ...(place ? [{ text: place, icon: 'database' as const }] : [])] : []), ...(step === 'chart' && copyOf && ran ? [{ text: `Chart was ${ran}` }] : [])]}
       primary={step === 'chart' ? { id: 'next', label: 'Values', icon: 'arrow-right', disabledReason: lacks, onSelect: () => { open('values'); } } : { id: 'next', label: 'Review', icon: 'arrow-right', disabledReason: blocked ?? lacksValues, onSelect: () => { open('review'); } }}
-      secondary={step === 'values' && text ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
+      secondary={step === 'values' && (text || typed.some) ? [{ id: 'discard', label: 'Discard', icon: 'rotate-ccw', onSelect: discard }] : undefined} />{line}</>}>
       <div className={styles.change}><Stack gap={16}>{unkept}{step === 'chart'
         ? <div className={readable && reading ? styles.beside : undefined}>
           <ChartStep now={clock} choice={choice} look={look} place={place} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
@@ -124,12 +126,11 @@ export function Install({ context, objectVisual }: ReleaseProps) {
         </div>
         : <>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
-          <Names release={release} change={next => { rename(last => ({ ...last, ...next })); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
+          <Names release={release} change={next => { typed.rename(next, proposed); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} run={run} openRun={act.openRun} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
           {copying && source && <CopiedValues {...copying} source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />}
           <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help}
             beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />
         </>}</Stack></div>
     </ViewFrame>
-    {question}
   </>;
 }

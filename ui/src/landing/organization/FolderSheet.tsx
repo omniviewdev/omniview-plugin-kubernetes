@@ -1,3 +1,4 @@
+import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { Button, ConfirmDialog, Disclosure, Field, FormActions, IconButton, ListRows, Notice, SegmentedControl, Select, Sheet, Stack, SwatchPicker, Text, TextInput, ValuePicker, type SegmentedOption, type SelectOption, type ValuePickerOption } from '@omniviewdev/kit';
 import { useState } from 'react';
 
@@ -73,6 +74,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
     ...(ruled.add.length + ruled.remove.length === 0 ? {} : { rules: ruled }),
   };
   const dirty = Object.keys(patch).length > 0;
+  useUnsaved('Edit folder', dirty && !busy);
   // Where what is stored turned unreadable while the sheet is open the draft stays, and nothing can be changed or saved.
   const reason = folders.sentence === undefined ? undefined : LOCKED;
   const blocked = reason ?? (cleaned(name) === '' ? 'Enter a name.' : rules.some((item) => ruleOf(item, true)?.value === '') ? 'Give every rule a value.' : dirty ? undefined : 'No changes');

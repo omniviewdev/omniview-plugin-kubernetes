@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -37,8 +38,9 @@ const (
 )
 
 var (
-	errHelper   = errors.New("the credential helper failed")
-	errRegistry = resource.NewError("UNAVAILABLE", "Helm's logins for registries cannot be read.")
+	errHelper    = errors.New("the credential helper failed")
+	errUntouched = errors.New("the credential helper failed and changed nothing")
+	errRegistry  = resource.NewError("UNAVAILABLE", "Helm's logins for registries cannot be read.")
 )
 
 // loginFile is what Omniview understands of a file of logins, which Helm has in the format of Docker.
@@ -255,7 +257,11 @@ func viaHelper(ctx context.Context, name string, call func(context.Context, cred
 		if ctx.Err() != nil {
 			return resource.NewError("TIMEOUT", "The credential helper did not answer in time.")
 		}
-		return resource.NewError("UNAVAILABLE", "The credential helper refused. Open your keychain and try again.")
+		refused := resource.NewError("UNAVAILABLE", "The credential helper refused. Open your keychain and try again.")
+		if errors.Is(err, errUntouched) {
+			return resource.WriteRefused(refused)
+		}
+		return refused
 	}
 	return nil
 }
@@ -309,6 +315,46 @@ func dropOwnLogin(ctx context.Context, host string, mark ownLogin) (gone bool, _
 	return gone && err == nil, err
 }
 
+// listed are the names that a helper has for a server. The helper is not asked for the password: that
+// of macOS then asks the person, when another program stored it.
+func listed(ctx context.Context, helper, server string) ([]string, error) {
+	said, err := exec.CommandContext(ctx, "docker-credential-"+helper, "list").Output() //nolint:gosec // viaHelper looked at the name.
+	if text := bytes.TrimSpace(said); err != nil && len(text) != 0 {
+		return nil, errors.New(string(text))
+	} else if err != nil {
+		return nil, err
+	}
+	var users map[string]string
+	if json.Unmarshal(said, &users) != nil {
+		return nil, errHelper
+	}
+	var out []string
+	for name, user := range users {
+		if hostOf(name) == hostOf(server) {
+			out = append(out, name+" "+user)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// changing has a helper write. One that fails can have written, or deleted what was there: that of macOS deletes first. It
+// has not when it lists the same as before, or refuses to list with the same words, as a locked one does.
+func changing(ctx context.Context, helper, server string, write func() error) error {
+	before, unread := listed(ctx, helper, server)
+	writeoutcome.Elsewhere()
+	err := write()
+	if err == nil {
+		return nil
+	}
+	after, still := listed(ctx, helper, server)
+	var mute *exec.ExitError
+	if slices.Equal(before, after) && !errors.As(unread, &mute) && (unread == nil && still == nil || unread != nil && still != nil && unread.Error() == still.Error()) {
+		return errUntouched
+	}
+	return err
+}
+
 // storeLogin puts the login of a registry where Helm does.
 func storeLogin(ctx context.Context, host, username, password, helper string) error {
 	server := serverOf(host)
@@ -320,8 +366,9 @@ func storeLogin(ctx context.Context, host, username, password, helper string) er
 		return changeLogins(ctx, func(_, auths map[string]json.RawMessage) { auths[server] = held })
 	}
 	err := viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
-		writeoutcome.Elsewhere() // A helper that fails can have done it.
-		return store.Put(ctx, server, auth.Credential{Username: username, Password: password})
+		return changing(ctx, helper, server, func() error {
+			return store.Put(ctx, server, auth.Credential{Username: username, Password: password})
+		})
 	})
 	if err != nil {
 		return err
@@ -350,12 +397,17 @@ func dropLogin(ctx context.Context, host string) error {
 	}
 	if helper := file.helper(server); helper != "" {
 		return viaHelper(ctx, helper, func(ctx context.Context, store credentials.Store) error {
-			// Many helpers fail for a login that they do not have.
-			if held, err := store.Get(ctx, server); err != nil || held == auth.EmptyCredential {
-				return err
+			err := changing(ctx, helper, server, func() error { return store.Delete(ctx, server) })
+			if err == nil {
+				return nil
 			}
-			writeoutcome.Elsewhere()
-			return store.Delete(ctx, server)
+			// Many helpers fail for a login that they do not have. A list can leave one out, so only then it is read.
+			if all, unread := listed(ctx, helper, server); unread == nil && len(all) == 0 {
+				if held, unread := store.Get(ctx, server); unread == nil && held == auth.EmptyCredential {
+					return nil
+				}
+			}
+			return err
 		})
 	}
 	if !file.has(server) {

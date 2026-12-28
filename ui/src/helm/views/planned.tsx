@@ -5,9 +5,9 @@ import { useBegun } from '../press';
 import { nameOf, type ChangeFacts, type ReleaseAct } from './facts';
 import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, titleIn, unsentWhy, type Check, type Room, type RoomOf, type Standing, type Warning } from './operations';
 import { CopyRequest } from './parts';
-import { isRunning } from './standing';
+import { busyWord, isRunning } from './standing';
 import styles from './views.module.css';
-import { accessRequest, age, plural, runningWord } from './words';
+import { accessRequest, age, plural } from './words';
 
 // What the reviews of a rollback, an upgrade and a recovery have in common: a plan with checks, one way to start it, and the reasons why it cannot start now.
 
@@ -53,7 +53,7 @@ export function PlanNotices({ noun, facts, act, standing, instead, told = [], lo
   const retry = (label: string) => <Button size="compact" icon="refresh" disabledReason={making ? 'Planning' : away} onClick={again}>{label}</Button>, openRun = <Button size="compact" onClick={act.openRun}>Open run</Button>;
   const [first, ...others] = plan ? blockers(plan.checks) : [], needs = [...new Set([first, ...others].flatMap(check => check?.needs ?? []))];
   const expired = plan && Date.parse(now) >= Date.parse(plan.expires);
-  const used = isUsed(sent) || sent?.state === 'asked', said = first && (first.id === LOSS && loss && !first.anew ? { title: loss } : first.id === 'pending' && facts.head && isRunning(facts) ? { title: runningWord(facts.head.status) } : blockLine(first, needs, about?.(first.id)));
+  const used = isUsed(sent) || sent?.state === 'asked', said = first && (first.id === LOSS && loss && !first.anew ? { title: loss } : first.id === 'pending' && facts.head && isRunning(facts) ? { title: busyWord({ ...facts, head: facts.head })! } : blockLine(first, needs, about?.(first.id)));
   return <>
     {over?.status === 'unsent' && <Notice tone="warning" live="alert" title={`Not started: ${unsentWhy(over.reason)}`} />}
     {over?.status === 'ok' && <Notice tone="info" live="status" title={`${capital(noun)} started`} actions={openRun} />}

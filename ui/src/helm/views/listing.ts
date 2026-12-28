@@ -18,7 +18,7 @@ export const GOING = 'Running';
 const beganAt = ({ status, updated }: ReleaseRow) => status === 'Uninstalling' ? undefined : updated;
 /** The rows, each with whether its operation has stopped. Without one that has they are the same list. */
 export function markStuck(rows: readonly ReleaseRow[], now: string): readonly ReleaseRow[] {
-  const stuck = (row: ReleaseRow) => isStuck({ status: row.status, health: row.health, traces: [beganAt(row)] }, now);
+  const stuck = (row: ReleaseRow) => (row.over === true && isPending(row.status)) || isStuck({ status: row.status, health: row.health, traces: [beganAt(row)] }, now);
   return rows.some(stuck) ? rows.map(row => stuck(row) ? { ...row, stuck: true } : row) : rows;
 }
 /** The next moment at which a running operation counts as stopped, unless something is heard of it. */

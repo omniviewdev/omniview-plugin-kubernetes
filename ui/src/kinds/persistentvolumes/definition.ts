@@ -1,6 +1,4 @@
-import { persistentVolumeTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { persistentVolumePlacement } from '../../extensions/details';
 import { column, typeOf, type KindDefinition } from '../definition';
 import { ageCell, quantityCell, statusCell, textCell } from '../display';
 import { resourceFilters } from '../resourceFilters';
@@ -27,7 +25,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the displayed volume state.',
       kind: 'choice',
       options: [
         { value: 'available', label: 'Available', visual: { role: 'healthy' } },
@@ -55,21 +52,12 @@ const filters = resourceFilters(
       id: 'storageClass',
       label: 'Storage class',
       visual: { icon: 'archive', tone: 'blue' },
-      description: 'Match the exact storage class name of the volume.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/spec/storageClassName'],
       read: ({ storageClass }) => storageClass,
     },
   ],
-  {
-    legacy: {
-      available: { field: 'state', value: 'available' },
-      bound: { field: 'state', value: 'bound' },
-      released: { field: 'state', value: 'released' },
-      failed: { field: 'state', value: 'failed' },
-    },
-  },
 );
 
 export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
@@ -144,7 +132,5 @@ export const persistentVolumeDefinition: KindDefinition<PersistentVolumeRow> = {
     hostDelete: true,
     // A volume is used through the claim it is bound to: the card lists what mounts that claim.
     usedBy: { of: persistentVolumeClaimOf },
-    placeExtensions: persistentVolumePlacement,
-    tabPoints: [persistentVolumeTabs.id],
   },
 };

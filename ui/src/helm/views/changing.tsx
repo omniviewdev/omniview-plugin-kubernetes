@@ -151,7 +151,7 @@ export function Changes({ plan, noun, connection, loss, fresh, openText, openObj
     { id: 'open', header: 'Text', hideHeader: true, fit: 'fixed', width: 40, cell: ({ object, field, more, rights }) => object && leaves(field) && field === object.fields.find(leaves) && openObject?.(object.id) ? <IconButton icon="arrow-right" size="row" label={`Open ${titleOf(object.ref)}`} onClick={openObject(object.id)} /> : object && !field && !more && !rights && readable.has(object.id)
       && <span className={styles.reveal}><IconButton icon="file-diff" size="row" label={`${object.text === undefined ? 'Stored' : 'Planned'} text of ${titleOf(object.ref)}`} onClick={() => { openText(object.id); }} /></span> },
   ], [rows, from, result, step, operation, reach, connection, loss, fresh, readable, openText, openObject, fold]);
-  if (operation === 'uninstall' ? !objects.length && blockers(plan.checks).length > 0 : !isCompared(plan)) return <SectionCard title="Changes" actions={<Unknown word why="A check failed before the comparison" />} />;
+  if (operation === 'uninstall' ? !objects.length && blockers(plan.checks).length > 0 : !isCompared(plan)) return <SectionCard title="Changes" actions={<Unknown word why="A check failed" />} />;
   const count = (action: PlannedAction) => objects.filter(item => item.action === action).length;
   const history = plan.operation === 'uninstall' ? `${plan.options.keepHistory ? 'Keeps' : 'Deletes'} ${plural(plan.revisions, 'revision')}` : undefined;
   return <SectionCard title="Changes" meta={history} actions={<>

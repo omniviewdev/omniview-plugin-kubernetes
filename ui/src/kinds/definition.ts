@@ -1,11 +1,9 @@
 import type { KindStatus } from './status';
 import type { Cell, IconName, KindTileTone, LinkTarget, MenuItem, PageOperation, MeterReference } from '@omniviewdev/kit';
-import type { ListFilterCatalog, MenuOutlet, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { ListFilterCatalog, ConnectionSettingsV1, DetailSection, DetailTab, DetailView, PanelHostV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { typeVisualKey, type FindingsHostV1, type HostRecord, type ResolvedResourceTarget, type ResourceReference } from '@omniviewdev/runtime/ui/v2';
 import type { ComponentType, ReactNode } from 'react';
 
-import type { ObjectPlacement } from '../extensions/details';
-import type { LocatedObject } from '../extensions/object';
 import type { PageGraph } from '../history/pageGraph';
 import type { Resource } from '../metrics/words';
 import type { TemplateSubject } from '../podspec/subject';
@@ -87,7 +85,7 @@ export type RowModel<TRow> = {
   readonly rows: (records: readonly HostRecord[]) => readonly TRow[];
   /** Everything a person can read in the row, in lower case, built the first time a search asks for it. */
   readonly searchText: (row: TRow) => string;
-  /** The record a row was made from, for a kind that adds to a row's menu or opens a row's own page (`rowModel`'s `keepRecord`). Absent for a model built by hand, and answers nothing for a row it did not make. */
+  /** The record a row was made from, for a kind that needs it for what a row's menu does (`rowModel`'s `keepRecord`). Absent for a model built by hand, and answers nothing for a row it did not make. */
   readonly record?: (row: TRow) => HostRecord | undefined;
 };
 
@@ -142,13 +140,6 @@ export type KindDefinition<TRow extends KindRow> = {
       /** Trailing characters of the name a cell keeps whole when it cuts the name. */
       readonly tail: (row: TRow) => number;
     };
-    /** The extension point of a row's context menu and the facts it publishes for that row (the contract's `rowOutlet`): the page registers ONE menu for the table, the host calls this when a row's menu opens, with the row already in memory, and nothing is read or made before. */
-    readonly rowOutlet?: (row: TRow) => MenuOutlet | undefined;
-    /**
-     * What the rows' facts need of the connection the list is read in, for a kind that has a `rowOutlet`: a hook the page calls on every render, with the plugin it is installed as, the connection it reads and whether that connection is
-     * connected. It publishes what it learns to wherever `rowOutlet` reads it (a row's menu is made outside React, from the row alone). The same hook for the life of the page.
-     */
-    readonly useRowFacts?: (list: { readonly plugin: string; readonly connection: string | undefined; readonly ready: boolean }) => void;
   };
   /** The page of ONE object of the kind, when the plugin has one: the name in the list links to it, and so does every object that refers to one of the kind. A kind with none has rows that do not navigate. */
   readonly detail?: KindDetail;
@@ -269,19 +260,6 @@ export type KindDetail = {
   readonly usedBy?: true | KindUsedBy;
   /** The owning kind's session controls, called with the same hook for the life of the page. */
   readonly useSessions?: (input: KindSessionInput) => KindSessions;
-  /**
-   * Optional owner outlets on the detail page, built only after verifying the current namespaced object: its place on the object (the scope key), the strip of its tabs and the menu of its header. `capabilities` is what the object's cluster serves when that is
-   * known (`extensions/capabilities.ts`: undefined is not known, and the facts leave it out).
-   */
-  readonly placeExtensions?: (
-    object: LocatedObject,
-    capabilities: readonly string[] | undefined,
-  ) => ObjectPlacement | undefined;
-  /**
-   * The local IDs of the owner's detail-tab points that the page places (`DetailView.tabOutlet`), stated ahead of its data (the contract's `DetailPageDefinition.tabPoints`). A kind that states them also gives its rows the target a row's menu opens a
-   * tab of (`rowDetail`): the page and the list say it from this one place. The page must name the object's uid as its `extensionScopeKey`, which is the key of that target.
-   */
-  readonly tabPoints?: readonly string[];
 };
 
 /**

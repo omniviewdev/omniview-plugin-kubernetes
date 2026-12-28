@@ -103,7 +103,7 @@ describe('the fixture covers the states the list has to show', () => {
     expect(rows.filter((row) => row.active === 1)).toHaveLength(1);
   });
 
-  it('counts the legacy State choices over decoded rows', () => {
+  it('counts the State choices over decoded rows', () => {
     const state = cronJobDefinition.list.filters.fields.find(({ id }) => id === 'state');
     if (state?.kind !== 'choice') throw new Error('Expected CronJob State filter');
     const counts = Object.fromEntries(state.options.map(({ value }) => [value, rows.filter((row) => state.read(row) === value).length]));

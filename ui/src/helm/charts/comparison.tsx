@@ -48,7 +48,7 @@ const rowsFor = (now: string, where: Where, again: (pick: Picked) => void): read
   from('App', read, ({ contents }) => contents?.app, 'Not stated'),
   { label: 'Published', ready: ({ versions, version }) => versions?.items.some(item => item.version === version) === true, text: publishedOf, draw: column => { const at = publishedOf(column); return at ? <Age at={at} now={now} /> : <Text tone="muted">Not stated</Text>; } },
   { label: 'Installed', loud: true, ready: ({ versions }) => versions !== undefined, text: ({ installed }) => installed && !installed.unsure ? installed.releases.map(({ namespace, name, version }) => `${namespace}/${name} ${version}`).join(' ') : undefined, draw: ({ installed: { releases, unsure } = { releases: [], unsure: true }, versions }) => {
-    const why = versions?.installs === 'known' ? 'Nobody can say whether a release is of this chart' : 'Releases not read';
+    const why = versions?.installs === 'known' ? 'Chart match unknown' : 'Releases not read';
     return <Cells>{releases.length > 0 && <Status role="healthy">{releases.slice(0, 2).map(({ name }) => name).join(', ')}</Status>}{releases.length > 2 && <Text tone="muted">{`+${releases.length - 2}`}</Text>}{unsure ? <Unknown word why={why} /> : !releases.length && <Text tone="muted">No</Text>}</Cells>;
   } },
   { label: 'Objects', ready: made, loud: ({ outline }) => outline?.looks === true, text: ({ outline }) => outline?.state === 'ready' ? `${outline.objects} ${definitionsIn(outline)}` : undefined, draw: ({ outline, pick }) => outline && (outline.state === 'ready'

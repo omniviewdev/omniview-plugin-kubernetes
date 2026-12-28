@@ -41,7 +41,6 @@ export const runtimeClassDefinition: KindDefinition<RuntimeClassRow> = {
         id: 'handler',
         label: 'Handler',
         visual: { icon: 'cpu', tone: 'blue' },
-        description: 'Match the handler the runtime runs the class with.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/handler'],

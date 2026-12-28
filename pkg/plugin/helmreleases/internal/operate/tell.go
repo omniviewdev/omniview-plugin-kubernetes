@@ -16,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 )
 
 // told is what may be said of an error. The text of a server, a webhook and a template can hold a value, so nothing
@@ -39,6 +40,9 @@ var (
 	cannotChange = []string{"field is immutable", "are forbidden", "may not change once set", "is immutable", "cannot be changed"}
 )
 
+// noLogin says that a request failed before it was sent, or was refused, because there is no login for it.
+func noLogin(err error) bool { return cluster.LoginRefused(err) || cluster.LoggingIn(err) }
+
 func explain(err error, what string) told {
 	var status apierrors.APIStatus
 	var text string
@@ -47,6 +51,8 @@ func explain(err error, what string) told {
 		return told{text: "The cluster does not serve this kind."}
 	case errors.As(err, &status):
 		text = status.Status().Message // Around it, the error can be one that was made safe to print.
+	case noLogin(err):
+		return told{text: "The login ended.", away: true, untried: true}
 	case errors.Is(err, context.DeadlineExceeded):
 		return told{text: "The cluster did not answer in time.", away: true, untried: true}
 	case unreached(err):

@@ -509,7 +509,7 @@ describe('how a container is secured', () => {
 
   it('says the value a check was judged on in its words, and that a value is the one the Pod sets for all its containers', () => {
     renderTab(pod({ securityContext: { allowPrivilegeEscalation: false } }, { phase: 'Running' }, { securityContext: { runAsNonRoot: true } }));
-    expect(checks('Restricted').getByText('Non-root').closest('li')).toHaveTextContent('Non-root, passed, true, Set on the Pod');
+    expect(checks('Restricted').getByText('Non-root').closest('li')).toHaveTextContent('Non-root, passed, true, From Pod');
     expect(checks('Restricted').getByText('Escalation').closest('li')).toHaveTextContent('Escalation, passed, false');
   });
 

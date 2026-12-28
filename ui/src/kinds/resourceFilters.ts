@@ -11,7 +11,7 @@ type DeclaredScalarField<TRow> = {
   readonly paths: readonly string[];
   readonly read: (row: TRow, body: Json) => string | undefined | null;
 };
-type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned' | 'legacy'> & {
+type FilterOptions = Pick<ListFilterCatalog<unknown>, 'primary' | 'pinned'> & {
   readonly hiddenAnnotationKeys?: readonly string[];
   /** Offer the top-level `data` keys as a presence-only keyed field (ConfigMap). Values are never read. */
   readonly dataKeys?: { readonly label: string; readonly description: string; readonly aliases?: readonly string[] };
@@ -208,7 +208,7 @@ export function resourceFilters<TRow>(
   fields: readonly DeclaredScalarField<TRow>[],
   options: FilterOptions = {},
 ): ListFilterCatalog<TRow> {
-  const { legacy, hiddenAnnotationKeys, dataKeys } = options;
+  const { hiddenAnnotationKeys, dataKeys } = options;
   const primary = options.primary ?? fields[0]?.id ?? 'labels';
   const catalog = fields.map<ListFilterField<TRow>>((field) => scalarField(recordOf, field));
   if (dataKeys !== undefined) {
@@ -219,19 +219,16 @@ export function resourceFilters<TRow>(
       label: 'Labels',
       aliases: ['Label', 'Tags', 'Selector'],
       visual: { icon: 'bookmark', tone: 'teal' },
-      description: 'Match label keys or their exact values.',
     }),
     tagField(recordOf, 'annotations', {
       label: 'Annotations',
       aliases: ['Annotation', 'Notes'],
       visual: { icon: 'scroll-text', tone: 'orange' },
-      description: 'Match whether an annotation key is present or missing.',
     }, hiddenAnnotationKeys?.length ? new Set(hiddenAnnotationKeys) : undefined),
   );
   return {
     fields: catalog,
     primary,
     pinned: options.pinned ?? (fields[0]?.id === STATUS_FIELD ? [STATUS_FIELD] : []),
-    ...(legacy === undefined ? {} : { legacy }),
   };
 }

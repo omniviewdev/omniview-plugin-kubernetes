@@ -36,7 +36,7 @@ function valuesOf(values: ChangeSet['values'], but: readonly string[] = []): Rea
 function objectsOf(objects: NonNullable<ChangeSet['objects']>): ReactNode {
   const value = valueOf(objects);
   if (!value) return <Unknown word why={objects.state === 'unknown' ? objects.reason : undefined} />;
-  return <span className={styles.mark}><Marks added={value.added} changed={value.differs} removed={value.removed} />{value.unidentified && <Unknown why="Documents without a kind or a name were not compared" />}</span>;
+  return <span className={styles.mark}><Marks added={value.added} changed={value.differs} removed={value.removed} />{value.unidentified && <Unknown why="Some not compared" />}</span>;
 }
 const isMoved = (objects: ChangeSet['objects']) => { const value = objects && valueOf(objects); return !!objects && (!value || value.unidentified || value.added + value.removed + value.differs > 0); };
 

@@ -1,11 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
+import { chartIn, reviewIn } from '../fleet/links';
 import { referenceFault } from '../views/choice';
 
 import { catalogOf, chartTarget, choiceIn, contentsOf, helmArguments, installTarget, newestIn, sourceLabel, versionsOf, publicArguments } from './model';
 import { above, treeOf } from './tree';
 
 const digest = `sha256:${'a'.repeat(64)}`;
+
+describe('a source that is itself a chart', () => {
+  const own = { source: 'oci:host.test:5000/charts/web', name: 'web', version: '1.0.0', digest }, address = 'oci://host.test:5000/charts/web';
+  const answer = { state: 'ready', installs: 'unknown', versions: [], releases: [], source: own.source, chart: 'web' };
+  it('has its own address in every link and command, and no name behind it', () => {
+    expect(installTarget(own).params.reference).toBe(`${address}/web`);
+    versionsOf(answer);
+    expect(installTarget(own).params.reference).toBe(address);
+    expect(helmArguments(own)).toBe(`${address} --version 1.0.0`);
+    // Another window that opens the link of an upgrade has read nothing of the source.
+    const link = reviewIn('kubernetes', 'work', { namespace: 'shop', name: 'front' }, own), scope = Object.fromEntries(link.resource.reference.address.scope.map(({ dimension, value }) => [dimension, value]));
+    expect(chartIn(scope)).toMatchObject({ source: 'oci', reference: address, tag: '1.0.0' });
+    // What lies below it is another chart.
+    expect(installTarget({ ...own, name: 'other' }).params.reference).toBe(`${address}/other`);
+    versionsOf({ ...answer, chart: '' });
+    expect(installTarget(own).params.reference).toBe(`${address}/web`);
+  });
+  it('is known from the list of sources too', () => {
+    expect(catalogOf({ snapshot: 's', installs: 'unknown', charts: [], sources: [{ id: own.source, state: 'notListed', chart: 'web' }] })?.sources[0].chart).toBe('web');
+    expect(installTarget(own).params.reference).toBe(address);
+  });
+});
 
 describe('the identity of a chart', () => {
   it('leads to an install with the chart chosen, from a repository and from a registry', () => {

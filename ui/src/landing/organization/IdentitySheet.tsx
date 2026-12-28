@@ -1,3 +1,4 @@
+import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { Button, Chip, ConfirmDialog, Field, FormActions, Notice, RovingGroup, Select, Sheet, Stack, SwatchPicker, TextInput, type SelectOption } from '@omniviewdev/kit';
 import type { ConnectionVerbResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useState, type KeyboardEvent } from 'react';
@@ -70,6 +71,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
   });
   const renaming = rename !== undefined && named !== current ? rename : undefined;
   const dirty = typed !== '' || renaming !== undefined || Object.keys(patchOf(tags)).length > 0;
+  useUnsaved(sheetTitle(rename !== undefined), dirty && !busy);
 
   const edited = (): void => {
     setProblem(undefined);

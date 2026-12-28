@@ -11,7 +11,7 @@ import { useNow, useRun, type Reach } from './source';
 import { copy, listTarget, useRelease, written } from './useRelease';
 import type { AskedText } from './views/compared';
 import { known, type Asked, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
-import { isActive, isOver, movedBetween, NOTE_LIMIT, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
+import { heardOf, isActive, isOver, movedBetween, NOTE_LIMIT, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
 import { MissingRelease } from './views/release';
 import { rev } from './views/words';
 
@@ -26,21 +26,22 @@ export function useChange(props: ReleaseProps, counting = false, looks = true) {
 export function useChangeOf({ context, objectVisual }: ReleaseProps, counting = false, looks = true) {
   const { plugin, route: { params }, openPage, setParams } = context;
   const { namespace = '', name = '' } = params;
-  const read = useRelease(context, objectVisual, counting, looks), { id, facts, snapshot, needs, refresh, readAgain, reach } = read;
+  const read = useRelease(context, objectVisual, counting, looks), { id, facts: stored, snapshot, needs, refresh, readAgain, reach } = read;
   const followed = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach);
-  const release = useMemo(() => ({ namespace, name }), [namespace, name]);
+  const release = useMemo(() => ({ namespace, name }), [namespace, name]), { run } = followed, facts = useMemo(() => stored && heardOf(stored, run), [stored, run]);
   const act = {
     copy, openReleases: () => { openPage?.(listTarget(id)); }, openRelease: () => { openPage?.({ page: RELEASE_PAGE, params: release }); },
     openRun: (plan?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...release, plan }) }); }, review: (to: number) => { openPage?.({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
     upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },
     // What storage says of an operation of another client is no reason yet: it can be at work.
-    recover: (facts?.pending?.stuck || (followed.run?.source === 'live' && followed.run.recoverable)) && !isActive(followed.run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
+    recover: (facts?.pending ? facts.pending.stuck : run?.source === 'live' && run.recoverable) && !isActive(run) ? () => { openPage?.({ page: RECOVERY_PAGE, params: release }); } : undefined,
     setParams: (next: Params) => { setParams(written({ ...params, ...next })); },
+    signIn: isLoginGone(snapshot) ? refresh : undefined,
     readAgain: () => { refresh?.(); readAgain(); followed.refresh(); },
   };
-  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} signIn={isLoginGone(snapshot)} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(followed.run, act.openRun)} />
+  const missing = !namespace || !name || snapshot.state.kind !== 'loading' ? <MissingRelease release={namespace ? release : { namespace, name: '' }} state={missingOf(snapshot, needs)} openReleases={act.openReleases} retry={refresh} signIn={isLoginGone(snapshot)} search={() => { openPage?.(releasesNamed(name)); }} uninstall={takenBy(run, act.openRun)} />
     : <LoadingBody label="Release" columns={2} />;
-  return { ...read, ...followed, plugin, params, release, act, missing };
+  return { ...read, ...followed, facts, plugin, params, release, act, missing };
 }
 
 /** The uninstall that explains why there is no release. */
@@ -120,6 +121,8 @@ export function useFresh({ plan, making, refused, renew }: Pick<Planning<ChangeP
 type Reviewing<T> = {
   readonly plugin: string; readonly planning: Planning<T>; readonly subject: Subject | undefined; readonly facts: ReleaseFacts | undefined; readonly run: Run | undefined; readonly reach: Reach; readonly clock: string;
   readonly openRun: (plan?: string) => void;
+  /** A run of this plan was started: what was typed for it is in it. */
+  readonly taken?: (() => void) | undefined;
   /** What the plan is asked with. */
   readonly input: object | undefined;
   /** How long each wait may take. It goes with the start, so another limit makes no other plan. */
@@ -132,7 +135,7 @@ type Reviewing<T> = {
   readonly follows?: ((run: LiveRun) => boolean) | undefined;
 };
 /** A plan as it stands on its page: what was sent, what changed since, and what a person accepted. The person who approved it goes with it to its run, once. */
-export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, input, timeout, noted, about, follows }: Reviewing<T>) {
+export function useReview<T extends ChangePlan>({ plugin, planning, subject, facts, run, reach, clock, openRun, taken, input, timeout, noted, about, follows }: Reviewing<T>) {
   const note = useNote(noted ?? ''), limit = useLimit(timeout);
   const { plan, execute } = planning, sent = useSent(plan?.id);
   const news = useNews(planning.making ? undefined : plan, about, input, movedBetween);
@@ -145,9 +148,9 @@ export function useReview<T extends ChangePlan>({ plugin, planning, subject, fac
   // A yes that no check of this plan has any more is for something else.
   const given = plan?.options.accept?.filter(yes => plan.checks.some(({ accept }) => accept === yes)) ?? [];
   const own = run?.source === 'live' && run.plan === plan?.id ? run : undefined, mine = own !== undefined && sent !== undefined && (follows?.(own) ?? true), went = useRef(false);
-  const open = useRef(openRun);
-  useEffect(() => { open.current = openRun; });
-  useEffect(() => { if (mine && !went.current) { went.current = true; open.current(plan?.id); } }, [mine, plan?.id]);
+  const open = useRef(openRun), took = useRef(taken);
+  useEffect(() => { open.current = openRun; took.current = taken; });
+  useEffect(() => { if (mine && !went.current) { went.current = true; took.current?.(); open.current(plan?.id); } }, [mine, plan?.id]);
   // The host takes a plan before the check at its start. When that check refuses it, only the run says so, and a page that stays says it in the place of the start.
   const refused = own?.state === 'refused' && follows?.(own) === false ? own : undefined;
   const told: Sent | undefined = refused && sent && !(sent.state === 'over' && sent.outcome.status === 'error')

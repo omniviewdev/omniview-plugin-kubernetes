@@ -338,7 +338,7 @@ func TestAResultThatIsNotStoredIsNoSuccess(t *testing.T) {
 		plan := l.plans(installOptions(), "")
 		l.deny = func(verb, resource, _ string) bool { return verb == "update" && resource == "secrets" }
 		run := l.does(plan)
-		expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(1)}, []any{unknown, "recordUnknown", "pending-install"})
+		expect(t, []any{run["state"], outcomeOf(run)["code"], l.status(1)}, []any{failed, "recordDenied", "pending-install"})
 	})
 }
 

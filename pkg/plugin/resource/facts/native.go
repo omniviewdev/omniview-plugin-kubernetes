@@ -173,6 +173,7 @@ func Fields(group, resourceName string) []resource.FactField {
 		fields = append(fields, noMemoryLimitField)
 	}
 	fields = append(fields, statusKinds[key].fields...)
+	fields = append(fields, placementKinds[key].fields...)
 	if !hasWord(key) && builtin(group) {
 		// The word of one that is being deleted (leaving.go).
 		fields = append(fields, wordFields...)
@@ -221,6 +222,7 @@ type Native struct {
 	// summaries remembers the certificate summaries of a TLS Secret's data (a Secret kind's only): one cache for each connection, as the Native is. Nil for any other kind.
 	summaries *summaryCache
 	status    statusFunc // nil for a kind that declares no status facts
+	placement statusFunc // nil for a kind that declares no placement facts
 	// word says that the kind's report gives a state word, and leaves that Deleting is put over it, or alone, once the object is being deleted.
 	word, leaves bool
 	// problems derives what the checks read of a fault of the kind; nil for a kind they do not judge.
@@ -237,7 +239,7 @@ func NewNative(group, resourceName, kind string, kinds *Kinds) *Native {
 	native := &Native{
 		group: resource.StringFact(group), kind: resource.StringFact(kind),
 		fields: Fields(group, resourceName), template: template, workload: workload,
-		secret: key == secrets, exposed: nodeKinds[key], revisions: key == deployments, status: statusKinds[key].derive, problems: problemKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
+		secret: key == secrets, exposed: nodeKinds[key], revisions: key == deployments, status: statusKinds[key].derive, placement: placementKinds[key].derive, problems: problemKinds[key].derive, links: linkKinds[key].derive, kinds: kinds,
 		readiness: readyKinds[group] != nil, ready: readyKinds[group][resourceName],
 		word: hasWord(key), leaves: !ownDeletion[key] && builtin(group),
 	}
@@ -327,8 +329,14 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	if n.workload {
 		size-- // Image belongs to each part, not the object.
 		if n.template == nil {
-			// The facts of a problem are of the few Pods that have one.
-			size -= len(problemFields)
+			// The facts of a problem are of the few Pods that have one, and so is a default container that is named. A Pod that is not scheduled says no node.
+			size -= len(problemFields) + 1
+			spec, _ := object.Object["spec"].(map[string]any)
+			for _, field := range [...]string{"nodeName", "serviceAccountName"} {
+				if spec[field] == nil {
+					size--
+				}
+			}
 			// Before the kubelet reports a Pod's start time, don't reserve
 			// a larger map for that time, readiness and restarts.
 			if status, _ := object.Object["status"].(map[string]any); status["startTime"] == nil {
@@ -388,6 +396,9 @@ func (x *Extractor) Extract(object *unstructured.Unstructured, derived *resource
 	}
 	if n.status != nil {
 		n.status(object.Object, facts)
+	}
+	if n.placement != nil {
+		n.placement(object.Object, facts)
 	}
 	if n.leaves {
 		leaving(metadata, facts)

@@ -43,7 +43,6 @@ export const endpointSliceDefinition: KindDefinition<EndpointSliceRow> = {
         id: 'address-type',
         label: 'Address type',
         visual: { icon: 'split', tone: 'blue' },
-        description: 'Match the address type declared by the EndpointSlice.',
         kind: 'choice',
         options: [
           { value: 'IPv4', label: 'IPv4' },

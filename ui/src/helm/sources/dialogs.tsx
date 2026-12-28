@@ -1,3 +1,4 @@
+import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { Button, Checkbox, Chip, Disclosure, Field, FormActions, ListRows, Notice, SecretInput, SectionCard, Sheet, Stack, Status, Text, TextInput, type FormAction } from '@omniviewdev/kit';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 
@@ -76,11 +77,13 @@ const LoginFields = ({ user, setUser, typed, fault, store, plain }: LoginProps) 
 const Result = ({ found }: { readonly found: Found }) => {
   const shown = found.cause ? causeFace(found.cause) : face('healthy', 'Found');
   return <SectionCard title={kindWord(found.kind)} level={3} pad><Stack gap={8}>
-    <Stack direction="row" gap={12} align="center"><Status {...statusProps(shown)}>{shown.label}</Status>{found.charts !== undefined && <Text>{plural(found.charts, 'chart')}</Text>}</Stack>
+    <Stack direction="row" gap={12} align="center"><Status {...statusProps(shown)}>{shown.label}</Status>{found.charts !== undefined && <Text>{[plural(found.charts, 'chart'), found.charts === 1 && found.chart].filter(Boolean).join(': ')}</Text>}</Stack>
     <span className={styles.code}>{found.clear}</span>
     {found.at && <span className={styles.code}>{found.at}</span>}
     <div className={styles.group}>
+      {found.version && <Chip size="small">All versions</Chip>}
       {found.open && <Chip size="small">No login needed</Chip>}
+      {found.unsure && <Chip size="small" icon="key-round">May need a login</Chip>}
       {found.plainHttp && <Chip size="small" tone="warning" icon="shield-alert">No encryption</Chip>}
       {found.imitates && <Chip size="small" tone="warning" icon="copy">{`Not the known ${found.imitates}`}</Chip>}
     </div>
@@ -116,7 +119,7 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     find(next); blame(wrong);
     if (next) keep(next);
     if (next && wantsLogin(next.cause)) { setAsked(true); if (next.cause === 'refused') blame({ text: causeWord('refused'), field: 'password' }); }
-    if (next?.cause === '') typed.forget();
+    if (next?.cause === '') { typed.forget(); setAsked(next.unsure); }
   }
   async function store() {
     if (busy || !found) return;
@@ -127,6 +130,8 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     if (turn.current === of) blame(wrong);
   }
   const exists = found?.exists, good = found?.cause === '', named = draft.name.trim() ? undefined : 'Enter a name';
+  // Nothing is lost with the address of a source that is there already.
+  useUnsaved('Add source', !exists && !busy && (address.trim() !== '' || user !== '' || typed.has));
   const again: FormAction = { label: 'Check', icon: 'search', busy: busy || asks, disabledReason: address.trim() ? undefined : 'Enter an address', onSelect: () => { void check(); } };
   const primary: FormAction = exists ? { label: 'Open source', onSelect: () => { open(exists); } } : good ? { label: 'Add source', icon: 'plus', busy, disabledReason: named, onSelect: () => { void store(); } } : again;
   return <Sheet data-ov-form="address" title="Add source" icon="plus" onClose={close} footer={<FormActions cancel={{ label: 'Cancel', onSelect: close }} primary={primary}
@@ -134,7 +139,7 @@ export function AddSource({ suggestions, close, open, look, add }: AddProps) {
     <Stack gap={16}>
       <Field label="Address" layout="stacked" message={said(fault, 'address') ?? (exists ? { kind: 'warning', text: 'Already added' } : undefined)}>
         <TextInput width="fill" mono placeholder="https:// or oci://" value={address} onValueChange={lead} onCommit={() => { void check(); }} /></Field>
-      {(asked || user !== '') && !exists && !good && <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={place?.store ?? ''} plain={place?.storePlain ?? false} />}
+      {(asked || user !== '') && !exists && (!good || found.unsure) && <LoginFields user={user} setUser={next => { setUser(next); changed(); }} typed={{ ...typed, type: value => { typed.type(value); changed(); } }} fault={fault} store={place?.store ?? ''} plain={place?.storePlain ?? false} />}
       {line}
       {found && <Result found={found} />}
       {found && !exists && <Field label="Name" layout="stacked" message={said(fault, 'name')}><TextInput width="fill" maxLength={63} value={draft.name} onValueChange={next => { setName(next); blame(undefined); }} /></Field>}
@@ -149,6 +154,7 @@ type EditProps = { readonly source: Source; readonly close: () => void; readonly
 export function EditSource({ source, close, save }: EditProps) {
   const [name, setName] = useState(source.name), [address, setAddress] = useState(seen(source)), [options, setOptions] = useState<Options>({}), [fault, blame] = useState<Fault>(), [busy, setBusy] = useState(false);
   const next = { ...(name === source.name ? {} : { name }), ...(address === seen(source) ? {} : { address }), ...options };
+  useUnsaved(`Edit ${source.name}`, !busy && Object.keys(next).length > 0);
   async function store() {
     if (busy || !Object.keys(next).length) return;
     setBusy(true);
@@ -170,6 +176,7 @@ type SignProps = { readonly source: Source; readonly close: () => void; /** Trie
 export function SignIn({ source, close, sign }: SignProps) {
   const [user, setUser] = useState(''), typed = useTyped(), [fault, blame] = useState<Fault>(), { ask, stop, asks, line } = useAsking();
   const { login } = source, lacks = user ? typed.has ? undefined : 'Enter a password' : 'Enter a user name', changed = () => { stop(); blame(undefined); };
+  useUnsaved(`Log in to ${source.name}`, !asks && (user !== '' || typed.has));
   async function send() {
     if (lacks) return;
     blame(undefined);

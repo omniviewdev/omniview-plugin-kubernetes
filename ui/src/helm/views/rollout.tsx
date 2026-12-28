@@ -81,7 +81,7 @@ function itemFace(item: RolloutItem, run: LiveRun, over: boolean): Face {
     // A Job that has a try left still runs, whatever became of the one before.
     const tries = triesIn(run.rollout, id);
     if (step?.state === 'active') return tries ? face('attention', tries) : { role: 'progress', label: 'Running', motion: 'auto' };
-    return step?.state === 'passed' ? face('healthy', 'Succeeded') : step?.state === 'failed' ? face('error', 'Failed') : face('stopped', 'Unknown');
+    return step?.state === 'passed' ? face('healthy', 'Succeeded') : step?.result === 'stopped' ? face('stopped', 'Not followed') : step?.state === 'failed' ? face('error', 'Failed') : face('stopped', 'Unknown');
   }
   return face(current.failing ? 'error' : current.ready >= current.desired ? 'healthy' : over ? 'attention' : 'progress', `${current.ready}/${current.desired}`);
 }

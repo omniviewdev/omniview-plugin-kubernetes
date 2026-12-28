@@ -1,6 +1,6 @@
 import type * as kit from '@omniviewdev/kit';
 import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
-import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import type { CustomPageContextV1, StopRunResultV1, StopRunTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, type DataState, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 import { cleanup, fireEvent, render, renderHook } from '@testing-library/react';
@@ -15,7 +15,9 @@ import runs from './answers/runs.json';
 import * as upgrades from './answers/upgrade';
 import real from './answers/upgrades.json';
 import { pressChart } from './charts/pressed';
+import { dropDraft, keepDraft } from './drafts';
 import { helmPages } from './contribution';
+import { send } from './operate';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
 import { act, endLast } from './testing';
@@ -33,13 +35,26 @@ const visuals: kit.VisualSource = {
   get: key => logos.get(key.startsWith('res:') ? (fake.rows[DETAIL] as readonly unknown[] | undefined)?.length ? 'res:' : '' : key),
   subscribe: (_, listener) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; },
 };
-const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
+const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', pressed: 0, cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** How the host stops a run for a page. One that is older does not. */ stopRun: undefined as ((target: StopRunTargetV1) => Promise<StopRunResultV1>) | undefined, /** The forms that the page says hold typed text. */ unsaved: new Set<string>(), /** What the host keeps of drafts, by form and place, and the place: the page and address that was gone to, which the page's own `setParams` does not leave. */ drafts: new Map<string, unknown>(), place: '', /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
-  const { useMemo, useSyncExternalStore } = await import('react');
+  const { useMemo, useState, useSyncExternalStore } = await import('react');
   const follow = (listener: () => void) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; };
   return {
     ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
     callAction: vi.fn(), runAction: vi.fn(),
+    // A host that keeps drafts: by the form's title and the place, while one differs from what the form opens with, also while the form is not drawn.
+    useDraft: <T,>(title: string, initial: T) => {
+      const [opening] = useState(initial);
+      const [, draw] = useState(0);
+      const key = `${title} ${fake.place}`;
+      const read = () => (fake.drafts.has(key) ? (fake.drafts.get(key) as T) : opening);
+      const keep = (next: T) => {
+        if (JSON.stringify(next) === JSON.stringify(opening)) fake.drafts.delete(key); else fake.drafts.set(key, next);
+        if (fake.drafts.has(key)) fake.unsaved.add(title); else fake.unsaved.delete(title);
+        draw(count => count + 1);
+      };
+      return [read(), (next: T | ((previous: T) => T)) => { keep(typeof next === 'function' ? (next as (previous: T) => T)(read()) : next); }, () => { keep(opening); }] as const;
+    },
     useWatchedVisual: (key?: string) => { if (key && looked.at(-1) !== key) looked.push(key); },
     useResolvedResourceTarget: ({ enabled, type, scope }: { readonly enabled?: boolean; readonly type: string; readonly scope?: unknown }) => {
       const key = JSON.stringify(scope);
@@ -56,7 +71,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => {
     },
     useConnectionReadiness() {
       useSyncExternalStore(follow, () => fake.version);
-      return { phase: fake.connection, connect: async () => undefined, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined };
+      return { phase: fake.connection, connect: async () => undefined, retryByPress: async () => { fake.pressed += 1; }, connection: { name: 'work', data: { namespace: 'shop' } }, retry: async () => undefined };
     },
   };
 });
@@ -87,15 +102,20 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   own = page !== 'helm-release' && page !== 'helm-releases';
   const opened: { readonly page: string; readonly params?: Readonly<Record<string, string>> | undefined }[] = [];
   let params: Readonly<Record<string, string>> = { ...answers.release, ...more };
+  const goneTo = () => {
+    const { step: _, sheet: __, object: ___, hook: ____, ...address } = params;
+    fake.place = `${page} ${JSON.stringify(address)}`;
+  };
+  goneTo();
   const { Body } = pages[page];
-  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
+  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.
   drawn.rerender(view());
   await settle();
   /** What Back and Forward do: the same page with other parameters. */
-  const rerun = async (next: Record<string, string>) => { params = { ...params, ...next }; drawn.rerender(view()); await settle(); };
+  const rerun = async (next: Record<string, string>) => { params = { ...params, ...next }; goneTo(); drawn.rerender(view()); await settle(); };
   return { opened, params: () => params, rerun, unmount: drawn.unmount };
 }
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
@@ -206,7 +226,8 @@ beforeEach(async () => {
   call.mockReset(); start.mockReset(); logos.clear(); looked.length = 0;
   // The page keeps for a while what a person declined in a cluster, so each test has one of its own.
   fake.cluster += 1;
-  Object.assign(fake, { old: false, pod: undefined, gone: undefined, asked: [], affected: undefined, rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
+  fake.unsaved.clear(); fake.drafts.clear();
+  Object.assign(fake, { old: false, stopRun: undefined, pod: undefined, gone: undefined, asked: [], affected: undefined, rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
 });
 /** The texts that stand on the page and are longer than a line, or are whole sentences. What a tip or a hidden description says is not on the page. */
 const prose = () => [...document.querySelectorAll('body *')].filter(item => item.childElementCount === 0 && !item.closest('[hidden], textarea, style, script')).map(item => item.textContent.trim()).filter(text => text.length > 80 || /\w\.$/.test(text));
@@ -481,6 +502,37 @@ describe('an operation of another client', () => {
     cleanup();
     await open(upgrading('2026-12-23T19:09:30Z'), undefined, { tab: 'history' });
     expect(isOff('Review r8…')).toBe(true);
+  });
+
+  it('has stopped at once where the run of Omniview ended and left no result', async () => {
+    await open(upgrading('2026-12-23T19:09:30Z'));
+    expect(said()).toContain('Upgrading to r9');
+    const run = upgrades.run('failed', { result: 9, ended: '2026-12-23T19:10:09Z', record: { revision: 9, status: 'pending-upgrade', settled: false }, recovery: { possible: true },
+      outcome: { code: 'recordDenied', text: 'This login may not update secrets in shop: the result was not stored.', applied: 2, notApplied: 0, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
+    await tell(RUN, run);
+    expect(said()).toContain('r9 has no result');
+    expect(said()).not.toMatch(/Upgrading|Upgrade running/);
+    expect(buttons('Review recovery…')).toHaveLength(1);
+    // A newer revision is not of that run.
+    const next = answers.detail([10, 'pending-upgrade'], [9, 'failed'], [8, 'deployed']), updated = '2026-12-23T19:10:00Z';
+    await tell(DETAIL, { ...next, updated, history: next.history.map((row, index) => index ? row : { ...row, updated }) });
+    expect(said()).not.toContain('has no result');
+    // Nor is an uninstall of another client, which marks the very same one.
+    await tell(DETAIL, { ...answers.detail([9, 'uninstalling'], [8, 'deployed']), deleted: updated });
+    expect(said()).toContain('No result yet');
+    expect(said()).not.toContain('has no result');
+    expect(buttons('Review recovery…')).toHaveLength(0);
+  });
+
+  it('is not said to run where only its record speaks for it', async () => {
+    fake.rows[RUN] = [record('helm:runs', answers.stored('pending-upgrade', { record: { revision: 9, status: 'pending-upgrade' } }))];
+    fake.rows[DETAIL] = [record('helm:releases', upgrading('2026-12-23T19:09:30Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started: '2026-12-23T19:09:40Z' }] }))];
+    await show('helm-release');
+    expect(said()).toContain('Pending upgrade');
+    expect(said()).toContain('No result yet');
+    expect(said()).not.toMatch(/Upgrading|Running/);
+    expect(document.body.innerHTML).not.toContain('Upgrade running');
+    expect(buttons('Review recovery…')).toHaveLength(0);
   });
 
   it.each([
@@ -1607,6 +1659,110 @@ describe('the run', () => {
     expect(document.querySelector('[aria-label="Evidence"] [aria-checked="true"]')!.textContent).toMatch(/^Events/);
   });
 
+  it.each([['create', 0], ['change', 1]])('leads to an object that could not be applied only when it was there, planned as %s', async (planned, open_) => {
+    const step = { id: 'apply:apps/Deployment//checkout', phase: 'apply', kind: 'object', object: 'apps/Deployment//checkout', name: 'Deployment/checkout', planned, state: 'failed', result: 'failed', text: 'This login may not create deployments.apps in shop.', started: '2026-12-23T19:10:01Z', ended: '2026-12-23T19:10:02Z' };
+    await open(upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [step], record: { revision: 8, status: 'failed', settled: true }, outcome: { code: 'denied', text: 'This login may not create deployments.apps in shop: Deployment/checkout.', applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } }));
+    expect(buttons('Open Deployment')).toHaveLength(open_);
+  });
+
+  // The page has the sign-in of every page of a release, and none of its own: one press begins one login.
+  it.each([['the connection', undefined], ['the cluster', { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } }]])('has the way to sign in while %s wants a login, and one press begins one', async (_, refused) => {
+    await open(upgrades.run('running'), pending);
+    expect(buttons('Sign in')).toHaveLength(0);
+    fake.pressed = 0;
+    if (refused) { fake.state[DETAIL] = refused; fake.state[RUN] = refused; } else fake.connection = 'unauthorized';
+    await act(async () => { deliver(); });
+    expect(buttons('Sign in')).toHaveLength(1);
+    await press('Sign in');
+    await settle();
+    expect(fake.pressed).toBe(1);
+    fake.connection = 'connected';
+    delete fake.state[DETAIL]; delete fake.state[RUN];
+  });
+
+  it('keeps the word for how a run ended at the top when the cluster goes away after it, and for one that goes on says none', async () => {
+    const state = () => drawnIn(document.querySelector('header'));
+    await open(runs.stoppedInHook, pending);
+    expect(state()).toContain('Stopped');
+    await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+    expect(state()).toContain('Stopped');
+    expect(state()).not.toContain('Unknown');
+    expect(status()).toContain('Stopped in Omniview');
+    expect(status()).toContain('May still run: Job web-hook');
+    cleanup();
+    fake.state[RUN] = undefined;
+    await open(runs.applying, pending);
+    await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+    expect(state()).toContain('Unknown');
+  });
+
+  describe('while the login is gone', () => {
+    const refused = { phase: 'denied', error: { code: 'UNAUTHORIZED', message: 'x' } };
+    async function signedOut(run: string) {
+      await open(upgrades.run('running', { run, plan: `PLAN-${run}` }), pending);
+      fake.rows[RUN] = []; fake.state[DETAIL] = refused; fake.state[RUN] = refused;
+      await act(async () => { deliver(); });
+      expect(buttons('Sign in')).toHaveLength(1);
+    }
+    afterEach(() => { delete fake.state[DETAIL]; delete fake.state[RUN]; });
+
+    it('has the host stop the run that was started here, by its record in Activity', async () => {
+      const stopRun = fake.stopRun = vi.fn(async (_: StopRunTargetV1) => 'reached' as const), release = record('helm:releases', answers.detail([6, 'deployed']));
+      start.mockResolvedValueOnce({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' });
+      send('kubernetes', release, 'PLAN-RUN-MINE', { action: 'helm.release.upgrade', input: jsonToValue({}) });
+      await signedOut('RUN-MINE');
+      await press('Stop upgrade…');
+      expect(stopRun.mock.calls).toEqual([[{ reference: release.record.reference, activityId: 'activity-1' }]]);
+      expect(status()).toContain('Stop sent');
+    });
+
+    // The one that was seen can be over, and the host would find a newer one by the release.
+    // The runtime answers a login that is refused before anything is sent as `denied`, in the word of a no.
+    it.each([[true, { status: 'error', code: 'UNAUTHORIZED', message: 'x' }], [false, { status: 'error', code: 'UNAUTHORIZED', message: 'x' }], [true, { status: 'denied' }]] as const)('names a run that was only seen by its own id, and not by its release, where the host stops runs: %s, and the answer is %o', async (hosts, refusal) => {
+      const stopRun = vi.fn(async (_: StopRunTargetV1) => 'reached' as const);
+      if (hosts) fake.stopRun = stopRun;
+      await signedOut(`RUN-SEEN-${hosts}-${refusal.status}`);
+      const answer = question();
+      await stops('Stop upgrade…');
+      await answer(refusal);
+      expect(stopRun).not.toHaveBeenCalled();
+      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: `RUN-SEEN-${hosts}-${refusal.status}` } }]);
+      expect(status()).toContain('Stop it in Activity');
+      expect(status()).not.toContain('not approved');
+      expect(isOff('Stop upgrade…')).toBe(false);
+    });
+  });
+
+  it('offers no way back into a namespace that is being deleted', async () => {
+    const end = (code: string, text: string) => upgrades.run('failed', { ended: '2026-12-23T19:10:09Z', steps: [], record: { revision: 8, status: 'failed', settled: true, previous: { revision: 6, status: 'deployed' } }, outcome: { code, text, applied: 0, notApplied: 1, unknown: 0, stillRunning: [], notReady: [], rolledBack: 'no', rollbackReason: '', lostData: [] } });
+    await open(end('hookFailed', 'The hook Job/hook failed.'));
+    expect(buttons('Review rollback to r6…')).toHaveLength(1);
+    await tell(RUN, end('namespaceGoes', 'The namespace is being deleted. The hook Job/hook failed.'));
+    expect(status()).toContain('The namespace is being deleted');
+    expect(buttons('Review rollback to r6…')).toHaveLength(0);
+    expect(buttons('Plan again…')).toHaveLength(0);
+  });
+
+  it('tells apart what is left and what nobody could look for', async () => {
+    const left = (more: { readonly code?: string; readonly applied?: number; readonly notApplied?: number; readonly left?: readonly string[]; readonly unread?: readonly string[] }) => ({ metadata: answers.release, source: 'live', run: 'RUN-ONE', plan: 'PLAN', operation: 'uninstall', state: 'stopped', phase: 'result', text: '', from: 8, result: 8, options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' }, started: '2026-12-23T19:10:00Z', ended: '2026-12-23T19:10:09Z', steps: [], waiting: null, stop: { possible: false }, record: null, rollout: null,
+      outcome: { code: 'takenOver', text: 'Another client changed the release, so Omniview stopped.', applied: 0, notApplied: 2, unknown: 0, stillRunning: [], notReady: [], lostData: [], left: [], unread: [], ...more } });
+    await open(left({}));
+    expect(said()).not.toMatch(/left in cluster|Left in cluster|not read/i);
+    await tell(RUN, left({ left: ['ConfigMap/a'], unread: ['Secret/token'] }));
+    expect(said()).toContain('1 left in cluster');
+    expect(said()).toContain('1 not read');
+    expect(said()).toMatch(/ConfigMap a.*Secret token.*Not read/);
+    expect(status()).toContain('Nothing deleted');
+    await tell(RUN, left({ applied: 1 }));
+    expect(status()).not.toContain('Nothing deleted');
+    // After an error inside Omniview nobody knows what went out.
+    await tell(RUN, left({ code: 'internal' }));
+    expect(status()).not.toContain('Nothing deleted');
+    // Only records were to go, and one of them may have.
+    await tell(RUN, left({ code: 'historyLeft', notApplied: 0 }));
+    expect(status()).not.toContain('Nothing deleted');
+  });
+
   it('has a place for the rollback after a failure from the start, and goes there by no step', async () => {
     const parts = () => [...document.querySelectorAll('[aria-label="Part of the run"] [role="radio"]')].map(item => `${item.getAttribute('aria-checked') === 'true' ? '*' : ''}${item.textContent.replace(/:.*|Only after a failure/, '')}`);
     await open(upgrades.run('running', { options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'rollback' } }), pending);
@@ -1622,6 +1778,96 @@ describe('the run', () => {
     expect(status()).toContain('Stop requested');
     expect(document.querySelectorAll('[aria-label="Run status"] [data-ov-tone="error"], [aria-label="Run status"] [role="img"]')).toHaveLength(0);
     expect(status()).toMatch(/0\/4$/);
+  });
+
+  describe('in a host that stops a run whatever its connection is in', () => {
+    const release = expect.objectContaining({ address: expect.objectContaining({ type: 'helm:releases', id: runs.applying.metadata.name }) });
+    /** Presses Stop once and answers for the host, which asks the person itself. */
+    async function host(answers: StopRunResultV1, run: object = {}) {
+      const { promise, resolve } = Promise.withResolvers<StopRunResultV1>(), stopRun = fake.stopRun = vi.fn(async (_: StopRunTargetV1) => promise);
+      await open({ ...runs.applying, ...run } as Told, pending);
+      await press('Stop rollback…');
+      const before = status(), waits = buttons('Stop rollback…')[0]!.getAttribute('aria-busy') === 'true';
+      await act(async () => { resolve(answers); });
+      return { stopRun, before, waits };
+    }
+
+    it('leaves the question to the host, and says no more of the stop than the host knows', async () => {
+      const lines: readonly (readonly [string, string, boolean])[] = [['reached', 'Stop sent', true], ['asked', 'Stop asked', false], ['several', 'Stop it in Activity', false], ['failed', 'Stop unconfirmed', false], ['unfollowed', 'Stop unconfirmed', false], ['a later word', 'Stop unconfirmed', false]];
+      for (const [index, [word, line, off]] of lines.entries()) {
+        const { stopRun, before, waits } = await host(word as StopRunResultV1, { run: `RUN-HOST-${index}` });
+        expect(stopRun.mock.calls).toEqual([[{ reference: release }]]);
+        // Nobody has said yes yet, or a plugin that hangs keeps the answer back.
+        expect(before).not.toMatch(/Stopp|Stop (sent|asked|unconfirmed)/);
+        expect(waits).toBe(true);
+        expect(document.querySelector('dialog')).toBeNull();
+        expect(status()).toContain(line);
+        expect(status()).not.toMatch(/Stopped|Stopping/);
+        expect(isOff('Stop rollback…')).toBe(off);
+        expect(buttons('Stop rollback…')[0]!.getAttribute('aria-busy')).not.toBe('true');
+        cleanup();
+        fake.cluster += 1;
+      }
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    it('says nothing after a no, and can be asked again', async () => {
+      const { stopRun } = await host('cancelled', { run: 'RUN-NO' });
+      expect(status()).not.toMatch(/Stop (sent|asked|unconfirmed)/);
+      await press('Stop rollback…');
+      expect(stopRun).toHaveBeenCalledTimes(2);
+      expect(start).not.toHaveBeenCalled();
+    });
+
+    // Its record in Activity ends too when the host loses the run, which goes on then.
+    it.each(['none', 'ended'] as const)('goes its own way, with its own question, for a run that is on although the host says %s', async word => {
+      await host(word, { run: `RUN-${word}` });
+      expect(start).not.toHaveBeenCalled();
+      expect(document.querySelector('dialog')).not.toBeNull();
+      expect(status()).not.toMatch(/ended/i);
+      question();
+      await press('Stop');
+      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: `RUN-${word}` } }]);
+    });
+
+    it('names no run by its release while the cluster is away: the one on screen can be over', async () => {
+      const stopRun = fake.stopRun = vi.fn(async () => 'reached' as const);
+      await open({ ...runs.applying, run: 'RUN-STALE' } as Told, pending);
+      await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+      question();
+      await stops('Stop rollback…');
+      expect(stopRun).not.toHaveBeenCalled();
+      expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-STALE' } }]);
+    });
+
+    it('stops while the cluster is away', async () => {
+      const stopRun = fake.stopRun = vi.fn(async () => 'asked' as const);
+      start.mockResolvedValueOnce({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' });
+      send('kubernetes', record('helm:releases', { metadata: runs.applying.metadata }), runs.applying.plan, { action: 'helm.release.rollback', input: jsonToValue({}) });
+      await open({ ...runs.applying, run: 'RUN-AWAY' } as Told, pending);
+      await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+      expect(status()).toContain('Was at');
+      await press('Stop rollback…');
+      expect(stopRun).toHaveBeenCalledTimes(1);
+      expect(status()).toContain('Stop asked');
+      const stopping = { ...runs.applying, run: 'RUN-AWAY', state: 'stopping', text: runs.stopping.text, stop: runs.stopping.stop } as Told;
+      expect(runs.stopping.stop.possible).toBe(false);
+      await tell(RUN, stopping, { phase: 'unavailable' } as Partial<DataState>);
+      expect(status()).toMatch(/Was at.*Stop requested/);
+      expect(isOff('Stop rollback…')).toBe(true);
+      await tell(RUN, stopping);
+      expect(status()).toContain('Stop requested');
+      expect(status()).not.toContain('Stop asked');
+    });
+  });
+
+  it('leads to Activity where its own stop did not get through to a cluster that is away', async () => {
+    await open({ ...runs.applying, run: 'RUN-OLD-HOST' } as Told, pending);
+    await tell(RUN, undefined, { phase: 'unavailable' } as Partial<DataState>);
+    const answer = question();
+    await stops('Stop rollback…');
+    await answer({ status: 'error', code: 'UNAVAILABLE', message: 'The connection is not ready' });
+    expect(status()).toContain('Stop it in Activity');
   });
 
   it('says when a stop was declined, could not be asked for or came too late, and offers none while the result is written', async () => {
@@ -1848,7 +2094,8 @@ describe('the run', () => {
     expect(document.querySelector('header')?.textContent).toContain('Unknown');
     expect(said()).toContain('Was running');
     expect(status()).toContain('Was at Readiness');
-    expect(buttons('Stop rollback…')).toHaveLength(0);
+    // The plugin has the run all the same.
+    expect(buttons('Stop rollback…')).toHaveLength(1);
     await tell(RUN, runs.stoppedInWait);
     expect(said()).not.toContain('Was running');
     expect(status()).toContain('4/4');
@@ -1982,7 +2229,7 @@ describe('the run', () => {
 
   it('says when another run took the place of the one that the page was opened for', async () => {
     await open(runs.waiting, pending, { plan: 'PLAN-GONE' });
-    expect(said()).toContain('A newer run is shown');
+    expect(said()).toContain('Newer run shown');
   });
 
   it('understands no state that it does not know, and no end without an outcome', () => {
@@ -2223,6 +2470,32 @@ describe('an upgrade and an install', () => {
       expect(planned()).toHaveLength(3);
     });
 
+    it('asks the plan of a held draft with the chart of the release, which is read only after the page is drawn', async () => {
+      serve(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await pick('Repository');
+      await choose('Repository', 'northstar');
+      // The chart is the release's own, so only its version is chosen.
+      fireEvent.click([...document.querySelectorAll('button')].find(item => item.textContent.startsWith('2.10.0'))!);
+      await settle();
+      await press('Values');
+      await type('color: green');
+      // A new load of the plugin: the host's draft is all that is left, and the address says the step.
+      cleanup();
+      call.mockClear();
+      serve(fresh(upgrades.plan()));
+      const facts = fake.rows[DETAIL];
+      fake.rows[DETAIL] = undefined;
+      fake.state[DETAIL] = { phase: 'loading' };
+      await show('helm-upgrade', { step: 'values' });
+      fake.rows[DETAIL] = facts;
+      delete fake.state[DETAIL];
+      await act(async () => { deliver(); await vi.advanceTimersByTimeAsync(20); });
+      expect(editor().value).toBe('color: green');
+      expect(planned().at(-1)).toMatchObject({ source: 'repository', repository: 'northstar', chart: 'checkout', version: '2.10.0', values: 'color: green' });
+      expect(planned().every(({ chart }) => chart === 'checkout')).toBe(true);
+    });
+
     it('plans no upgrade with a source whose name another address took, until a person chooses again', async () => {
       serve(fresh(upgrades.plan()));
       const link = { source: 'repo:northstar', chart: 'checkout', version: '2.10.0' }, mark = upgrades.repository('northstar').mark;
@@ -2283,6 +2556,17 @@ describe('an upgrade and an install', () => {
       await field('Version', '2.10.0');
       await press('Values');
       expect(said()).toContain('No plan: Registry login refused');
+    });
+
+    it('says that a login is needed where none was sent', async () => {
+      serve(rejection('UNAVAILABLE', 'Login needed', { '/login': 'Login needed' }));
+      await show('helm-upgrade');
+      await pick('Registry');
+      await field('Reference', 'oci://registry.example.com/charts/checkout');
+      await field('Version', '2.10.0');
+      await press('Values');
+      expect(said()).toContain('No plan: Login needed');
+      expect(said()).not.toContain('refused');
     });
 
     it('leads back to the chart when the version is not in the index', async () => {
@@ -2440,20 +2724,13 @@ describe('an upgrade and an install', () => {
         { severity: 'warning', message: 'Empty · no value', startLineNumber: 3, startColumn: 1 }]);
     });
 
-    it('asks before it leaves with text that was not sent, and goes without a question when there is none', async () => {
+    it('leaves with text that was not sent and asks nothing: the host keeps it', async () => {
       const { opened } = await open(fresh(upgrades.plan()));
-      await press('Helm releases');
-      expect(opened).toHaveLength(1);
       await type(TYPED);
       await press('Helm releases');
       expect(opened).toHaveLength(1);
-      expect(said()).toContain('Your values are not saved');
-      await press('Cancel');
-      expect(editor().value).toBe(TYPED);
-      await press('Helm releases');
-      fireEvent.click([...document.querySelectorAll('dialog button')].find(item => item.textContent === 'Discard')!);
-      await settle();
-      expect(opened).toHaveLength(2);
+      expect(dialogTitle()).toBeUndefined();
+      expect([...fake.unsaved]).toEqual(['Upgrade']);
     });
 
     it('begins again when a tab comes back at a later step', async () => {
@@ -2903,6 +3180,114 @@ describe('an upgrade and an install', () => {
       return page;
     }
 
+    it('keeps what is typed as a draft of the values and of the name, until the values are emptied', async () => {
+      await values(fresh(installs.plan()));
+      expect([...fake.unsaved]).toEqual([]);
+      await type('tag: one');
+      expect([...fake.unsaved]).toEqual(['Install']);
+      await type('');
+      expect([...fake.unsaved]).toEqual([]);
+      await field('Name', 'shop');
+      expect([...fake.unsaved]).toEqual(['Install']);
+      // The name that the page proposes is not typed.
+      await field('Name', 'checkout');
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('is the same install when the page is opened again, until it is discarded', async () => {
+      await values(fresh(installs.plan()));
+      await type('tag: one');
+      await field('Name', 'shop');
+      cleanup();
+      // Opened with no chart, as "Install chart" opens it: the chart and the name are those that the values were typed for.
+      serve(fresh(installs.plan()));
+      await show('helm-install');
+      await rest();
+      expect(editor().value).toBe('tag: one');
+      expect(said()).toContain('Install shop');
+      await press('Discard');
+      expect(editor().value).toBe('');
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('keeps of a planned-again run what was chosen over it: another version of its chart is asked for without the run\'s digest', async () => {
+      const digest = `sha256:${'a'.repeat(64)}`, address = { again: 'checkout', namespace: 'shop' };
+      const asked = () => call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'helm.release.install.plan').map(({ input }) => valueToJSON(input!) as Record<string, unknown>).at(-1);
+      const open = async () => { serve(fresh(installs.plan())); await show('helm-install', address); await rest(); };
+      // What `Plan again` of a failed install leads back to: the run's chart, with the digest that its chart page gave.
+      keepDraft('work', { namespace: 'shop', name: 'checkout' }, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', reference: '', tag: '', digest } });
+      await open();
+      await press('Values');
+      await rest();
+      expect(asked()).toMatchObject({ version: '2.10.0', digest });
+      await type('tag: two');
+      await goTo('Chart');
+      await row('Versions of checkout', '2.9.0');
+      cleanup();
+      // The page is drawn again, as after another tab: the version that was chosen is the one it has, and the run's digest is none of it.
+      await open();
+      await press('Values');
+      await rest();
+      expect(editor().value).toBe('tag: two');
+      expect(asked()).toMatchObject({ version: '2.9.0' });
+      expect(asked()).not.toHaveProperty('digest');
+    });
+
+    it('keeps a planned-again run\'s chart when the values are emptied after a new load of the plugin', async () => {
+      const address = { again: 'checkout', namespace: 'shop' }, release = { namespace: 'shop', name: 'checkout' };
+      const open = async () => { serve(fresh(installs.plan())); await show('helm-install', address); await rest(); };
+      keepDraft('work', release, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', reference: '', tag: '', digest: '' } });
+      await open();
+      await press('Values');
+      await rest();
+      await type('tag: two');
+      // A new load of the plugin has the host's draft and none of its own memory.
+      dropDraft('work', release);
+      cleanup();
+      // With the run gone from the plugin's memory the page opens at the values.
+      await open();
+      await type('');
+      await goTo('Chart');
+      expect(document.querySelector('ul[aria-label="Versions of checkout"]')).not.toBeNull();
+    });
+
+    it('opens a planned-again run at its chart where what was chosen over it is not whole', async () => {
+      const address = { again: 'checkout', namespace: 'shop', step: 'values' };
+      keepDraft('work', { namespace: 'shop', name: 'checkout' }, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '', reference: '', tag: '', digest: '' } });
+      serve(fresh(installs.plan()));
+      await show('helm-install', address);
+      await rest();
+      expect(document.querySelector('textarea[aria-label="Your values"]')).toBeNull();
+    });
+
+    it('keeps the values until a run has taken them: a refused start leaves them', async () => {
+      const plan = fresh(installs.plan());
+      await values(plan);
+      await type('tag: one');
+      await press('Review');
+      const answer = question();
+      await press('Install');
+      await answer({ status: 'denied' });
+      expect([...fake.unsaved]).toEqual(['Install']);
+      const again = question();
+      await press('Install');
+      await again({ status: 'ok' } as ActionOutcome);
+      await tell(RUN, answers.run('running', { plan: plan.plan }));
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('keeps the values of an upgrade as a draft', async () => {
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
+      answerPlans(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await press('Values');
+      expect([...fake.unsaved]).toEqual([]);
+      await type('tag: one');
+      expect([...fake.unsaved]).toEqual(['Upgrade']);
+      await type('');
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
     it('is started by no Enter in a field of any step', async () => {
       const at = await show('helm-install');
       expect(await enterEverywhere()).toBeGreaterThan(0);
@@ -3046,7 +3431,7 @@ describe('an upgrade and an install', () => {
 
     it.each([
       [installed.planNameTaken, 'Taken, r1 deployed', 'Open release', 'helm-release'], [installed.planHistoryKept, 'Taken, r3 uninstalled', 'Open release', 'helm-release'],
-      [{ ...installed.planNameTaken, taken: { storage: 'secret', revision: 1, status: 'pending-install' } }, 'Taken, r1 pending install', 'Review recovery…', 'helm-recovery'],
+      [{ ...installed.planNameTaken, taken: { storage: 'secret', revision: 1, status: 'pending-install' } }, 'Taken, r1 pending install', 'Open release', 'helm-release'],
     ])('says that the name is taken and by what, and leads there', async (plan, word, way, page) => {
       const { opened } = await openReal(plan);
       expect(said()).toContain(word);
@@ -3056,6 +3441,25 @@ describe('an upgrade and an install', () => {
       await press('Review');
       expect(said()).toContain(`Release name · ${word}`);
       expect(isOff('Install')).toBe(true);
+    });
+
+    it('says of a name whose install runs that it runs, and leads there and to no recovery until it left its record open', async () => {
+      const plan = { ...installed.planNameTaken, taken: { storage: 'secret', revision: 1, status: 'pending-install' } }, run = { ...installed.waiting, metadata: plan.release } as unknown as Told;
+      const { opened } = await openReal(plan);
+      await tell(RUN, run);
+      for (const word of ['Install running', 'Another run in progress']) {
+        if (word !== 'Install running') await press('Review');
+        expect(said()).toContain(word);
+        expect(said()).not.toContain('Taken');
+        expect(buttons('Review recovery…')).toHaveLength(0);
+        await press('Open run');
+        expect(opened.at(-1)).toEqual({ page: 'helm-run', params: plan.release });
+      }
+      expect(isOff('Install')).toBe(true);
+      await tell(RUN, { ...installed.hookFailed, metadata: plan.release, recovery: { possible: true } } as unknown as Told);
+      expect(said()).toContain('Taken, r1 pending install');
+      await press('Review recovery…');
+      expect(opened.at(-1)).toEqual({ page: 'helm-recovery', params: plan.release });
     });
 
     it('makes a missing namespace a choice, in the values and in the review', async () => {
@@ -3165,6 +3569,21 @@ describe('an upgrade and an install', () => {
       expect(opened).toEqual([{ page: 'helm-run', params: { ...answers.release, plan: plan.plan } }]);
     });
 
+    it('names the run by its record in Activity for a stop: it was started on no release', async () => {
+      const plan = fresh(installs.plan()) as ReturnType<typeof installs.plan>;
+      await review(plan);
+      const answer = question(), stopRun = fake.stopRun = vi.fn(async () => 'reached' as const);
+      await press('Install');
+      await answer({ status: 'ok', value: jsonToValue(null), activityId: 'activity-1' } as ActionOutcome);
+      const target = (start.mock.calls[0]![0].request as { readonly typeTarget?: unknown }).typeTarget;
+      cleanup();
+      fake.rows[RUN] = [record('helm:runs', { ...installed.waiting, metadata: answers.release, plan: plan.plan } as Told)];
+      await show('helm-run', { plan: plan.plan });
+      await press('Stop install…');
+      expect(target).toBeDefined();
+      expect(stopRun.mock.calls).toEqual([[{ typeTarget: target, activityId: 'activity-1' }]]);
+    });
+
     it('takes another time limit for the start, and makes no other plan for it', async () => {
       const page = await review(fresh(installs.plan()) as ReturnType<typeof installs.plan>);
       await limitTo('7');
@@ -3182,12 +3601,12 @@ describe('an upgrade and an install', () => {
       expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, ...LIMIT, note: 'Fix the rounding' }]);
     });
 
-    it('asks before it leaves typed values, and writes none of them anywhere', async () => {
+    it('leaves typed values to the host, and writes none of them anywhere', async () => {
       const { opened, params } = await values(fresh(installs.plan()));
       await type(TYPED);
       await press('Helm releases');
-      expect(opened).toHaveLength(0);
-      expect(said()).toContain('Your values are not saved');
+      expect(opened).toHaveLength(1);
+      expect(dialogTitle()).toBeUndefined();
       expect(JSON.stringify(params())).not.toContain('s3cret');
     });
 
@@ -3878,7 +4297,7 @@ it('says which connection is gone on the list of releases, and reads none', asyn
   fake.gone = 'work is not in the kubeconfig any more. Choose another connection.';
   await show('helm-releases');
   expect(said()).toContain(fake.gone);
-  expect(said()).not.toContain('Connection removed');
+  expect(said()).not.toContain('Connection not found');
   fake.gone = undefined;
 });
 

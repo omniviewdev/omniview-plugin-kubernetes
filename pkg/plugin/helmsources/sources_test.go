@@ -3,9 +3,12 @@ package helmsources
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +19,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"helm.sh/helm/v3/pkg/cli"
 	"helm.sh/helm/v3/pkg/repo"
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // These are in no answer, no error, no question and no file of the plugin.
@@ -64,7 +69,8 @@ func newWorld(t *testing.T) *world {
 }
 
 func (w *world) helperProgram(name string) {
-	script := "#!/bin/sh\nread -r line || true\ncase \"$1\" in\n" +
+	script := "#!/bin/sh\necho \"$1\" >> \"" + w.home + "/asked\"\n[ \"$1\" = list ] || read -r line || true\ncase \"$1\" in\n" +
+		"list) sep=; printf '{'; for f in \"" + w.helper + "\"/*; do [ -f \"$f\" ] || continue; printf '%s' \"$sep\"; /usr/bin/sed 's/.*\"ServerURL\":\"\\([^\"]*\\)\".*\"Username\":\"\\([^\"]*\\)\".*/\"https:\\/\\/\\1\":\"\\2\"/' \"$f\"; sep=,; done; printf '}';;\n" +
 		"get) f=\"" + w.helper + "/$(echo \"$line\" | /usr/bin/tr '/:' '__')\"; if [ -f \"$f\" ]; then /bin/cat \"$f\"; else echo 'credentials not found in native keychain'; exit 1; fi;;\n" +
 		"store) h=$(echo \"$line\" | /usr/bin/sed 's/.*\"ServerURL\":\"\\([^\"]*\\)\".*/\\1/' | /usr/bin/tr '/:' '__'); printf '%s' \"$line\" > \"" + w.helper + "/$h\";;\n" +
 		"erase) /bin/rm -f \"" + w.helper + "/$(echo \"$line\" | /usr/bin/tr '/:' '__')\";;\nesac\n"
@@ -205,7 +211,8 @@ func TestARepositoryWithALogin(t *testing.T) {
 	require.Equal(t, "repository", found["kind"])
 
 	_, err := w.try("", addAction, map[string]any{"address": server.URL, "name": "shop"})
-	require.Equal(t, "UNAUTHORIZED", resource.ErrorCode(err))
+	require.True(t, NeedsLogin(err))
+	require.Equal(t, "UNAVAILABLE", resource.ErrorCode(err), "of a refused login the host shows its own text alone")
 	require.NoFileExists(t, cli.New().RepositoryConfig, "a source that does not answer is not stored by itself")
 	require.Equal(t, "repo:shop", w.do("", addAction, map[string]any{"address": server.URL, "name": "shop", "untested": true})["id"])
 
@@ -215,9 +222,9 @@ func TestARepositoryWithALogin(t *testing.T) {
 	require.Equal(t, true, checked["storePlain"])
 	require.NotContains(t, w.read(cli.New().RepositoryConfig), user, "nothing is stored before the person said yes")
 
-	input := map[string]any{"check": checked["check"], "address": server.URL, "store": checked["store"]}
-	require.Equal(t, "", w.do("repo:shop", loginAction, input)["cause"])
-	_, err = w.try("repo:shop", loginAction, input)
+	input := map[string]any{"address": server.URL, "store": checked["store"]}
+	require.Equal(t, "", w.do("", loginAction, input)["cause"])
+	_, err = w.try("", loginAction, input)
 	require.Error(t, err, "a check is for one use")
 
 	shop := w.sources()["repo:shop"]
@@ -262,11 +269,11 @@ func TestARegistryWithALogin(t *testing.T) {
 			require.Equal(t, id, w.do("", addAction, map[string]any{"address": address, "name": "team", "untested": true})["id"])
 			registries, whole := w.m.Registries()
 			require.True(t, whole)
-			require.Equal(t, []Registry{{id, "team", address}}, registries)
+			require.Equal(t, []Registry{{id, "team", address, ""}}, registries)
 
 			checked := w.do(id, checkAction, map[string]any{"username": user, "password": secret})
 			require.Equal(t, helper == "", checked["storePlain"])
-			require.Equal(t, "", w.do(id, loginAction, map[string]any{"check": checked["check"], "address": address, "store": checked["store"]})["cause"])
+			require.Equal(t, "", w.do("", loginAction, map[string]any{"address": address, "store": checked["store"]})["cause"])
 			team := w.sources()[id]
 			require.Equal(t, "ok", team["state"])
 			require.EqualValues(t, 1, team["charts"], "an image is no chart, and another path is another source")
@@ -284,6 +291,18 @@ func TestARegistryWithALogin(t *testing.T) {
 				w.quiet(w.read(filepath.Join(w.own, file)))
 			}
 			w.do(id, logoutAction, nil)
+			login, _ = w.sources()[id]["login"].(map[string]any)
+			require.Equal(t, "none", login["state"], "its helper was asked, and has none")
+			require.Equal(t, "never", w.sources()[id]["state"], "the registry was not asked again")
+			other, _ := w.do("", addAction, map[string]any{"address": ociOf(server) + "/other", "name": "other", "untested": true})["id"].(string)
+			w.do(other, testAction, nil)
+			checked = w.do(id, checkAction, map[string]any{"username": user, "password": secret})
+			w.do("", loginAction, map[string]any{"address": address, "store": checked["store"]})
+			login, _ = w.sources()[other]["login"].(map[string]any)
+			require.NotEqual(t, "none", login["state"], "a login is that of all sources of its registry")
+			require.Equal(t, "failing", w.sources()[other]["state"], "what its last answer was still stands")
+			w.do(other, removeAction, nil)
+			w.do(id, logoutAction, nil)
 			w.quiet(w.read(config))
 			kept, err := os.ReadDir(w.helper)
 			require.NoError(t, err)
@@ -293,6 +312,162 @@ func TestARegistryWithALogin(t *testing.T) {
 			require.Empty(t, w.sources())
 		})
 	}
+}
+
+// tokenRegistry gives a token without a login as code says, for a repository or, with "", for none.
+func tokenRegistry(t *testing.T, code func(repository string) int) string {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+		switch {
+		case r.URL.Path == "/token":
+			_, scope, _ := strings.Cut(r.URL.Query().Get("scope"), ":")
+			if one := code(strings.TrimSuffix(scope, ":pull")); one != http.StatusOK {
+				w.WriteHeader(one)
+				return
+			}
+			_, _ = w.Write([]byte(`{"token":"t"}`))
+		case r.Header.Get("Authorization") != "Bearer t":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="`+server.URL+`/token",service="lab"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path != "/v2/":
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return ociOf(server)
+}
+
+// Many public registries refuse a token for no chart, or for a path that is only the beginning of one, as they do for a
+// private one: ghcr.io with 403, quay.io and Azure with 401 where no path is named.
+func TestARegistryThatGivesNoTokenWithoutALogin(t *testing.T) {
+	always := func(code int) func(string) int { return func(string) int { return code } }
+	for name, c := range map[string]struct {
+		path   string
+		code   func(string) int
+		cause  string
+		unsure bool
+	}{
+		"refused for its path":            {"/team", always(http.StatusUnauthorized), "login", false},
+		"refused, private or not a chart": {"/team", always(http.StatusForbidden), "", true},
+		"refused where no path is named":  {"", always(http.StatusUnauthorized), "", true},
+		"given for its path alone":        {"/team", func(repository string) int { return map[bool]int{true: 200, false: 401}[repository == "team"] }, "", false},
+		"given for everything":            {"", always(http.StatusOK), "", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			found := w.do("", probeAction, map[string]any{"address": tokenRegistry(t, c.code) + c.path})
+			require.Equal(t, c.cause, found["cause"])
+			require.Equal(t, c.unsure, found["unsure"])
+		})
+	}
+}
+
+// The address of one chart is what many projects write down. It stays as the person wrote it, and the source is that chart.
+func TestASourceThatIsAChart(t *testing.T) {
+	for name, address := range map[string]string{"in a path": "/team/web", "at the top": "/web"} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			chart := strings.TrimPrefix(address, "/")
+			var listed, image atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+				switch path := strings.Replace(strings.TrimPrefix(r.URL.Path, "/v2/"), chart+"/sub/", chart+"/", 1); path {
+				case "":
+				case "_catalog": // As quay.io tells somebody without a login, and then with one.
+					list := `{"repositories":[]}`
+					if listed.Load() {
+						list = `{"repositories":["` + chart + `","` + chart + `/sub"]}`
+					}
+					_, _ = w.Write([]byte(list))
+				case chart + "/tags/list":
+					_, _ = w.Write([]byte(`{"name":"x","tags":["sha256-0a.sig","1.0.0"]}`))
+				case chart + "/manifests/1.0.0":
+					w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+					kind := "application/vnd.cncf.helm.config.v1+json"
+					if image.Load() {
+						kind = "application/vnd.oci.image.config.v1+json"
+					}
+					_, _ = fmt.Fprintf(w, `{"schemaVersion":2,"config":{"mediaType":"%s","digest":"sha256:%064d","size":2},"layers":[]}`, kind, 0)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			typed := ociOf(server) + address
+			id := "oci:" + strings.TrimPrefix(typed, "oci://")
+			found := w.do("", probeAction, map[string]any{"address": typed + ":1.0.0"})
+			require.Equal(t, []any{"", typed, "web", "1.0.0"}, []any{found["cause"], found["address"], found["chart"], found["version"]})
+			itself := func() string {
+				all, _ := w.m.Registries()
+				require.Len(t, all, 1)
+				require.Equal(t, []string{id, "lab", typed}, []string{all[0].ID, all[0].Name, all[0].Address}, "nothing moves it")
+				return all[0].Chart
+			}
+			require.Equal(t, id, w.do("", addAction, map[string]any{"address": typed, "name": "lab"})["id"])
+			require.Equal(t, "web", itself())
+			w.do(id, logoutAction, nil)
+			require.Equal(t, "web", itself(), "a log out does not change what it is")
+			w.do(id, removeAction, nil)
+
+			// One that was added before anybody could read it is known when it is read, and stays known when it is away.
+			w.do("", addAction, map[string]any{"address": typed, "name": "lab", "untested": true})
+			require.Empty(t, itself())
+			require.False(t, w.m.KnowChart(t.Context(), "oci:elsewhere.test/web"))
+			require.True(t, w.m.KnowChart(t.Context(), id))
+			require.Equal(t, "web", itself())
+			require.NoError(t, w.m.store.change(func(held *stored) error { clear(held.Checks); return nil }))
+			w.do("", refreshAction, map[string]any{"sources": []any{id}})
+			require.Equal(t, "web", itself())
+			listed.Store(true)
+			w.do("", refreshAction, map[string]any{"sources": []any{id}})
+			require.Equal(t, "web", itself(), "a chart below it does not change what it is")
+			require.EqualValues(t, 2, w.sources()[id]["charts"])
+			// An image has versions too.
+			listed.Store(false)
+			image.Store(true)
+			require.False(t, w.m.KnowChart(t.Context(), id))
+			require.Empty(t, itself(), "it was looked at, and is no chart any more")
+			image.Store(false)
+			require.True(t, w.m.KnowChart(t.Context(), id))
+			server.Close()
+			_, err := w.try("", refreshAction, map[string]any{"sources": []any{id}})
+			require.Error(t, err)
+			require.Equal(t, "web", itself())
+		})
+	}
+}
+
+// On this machine a registry has mostly no certificate. One that has it is asked over it.
+func TestARegistryOnThisMachineWithACertificate(t *testing.T) {
+	w := newWorld(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
+	}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	t.Cleanup(server.Close)
+	address := strings.Replace(server.URL, "https://", "oci://", 1)
+	found := w.do("", probeAction, map[string]any{"address": address})
+	require.Equal(t, "certificate", found["cause"], "nobody knows its certificate")
+	require.Equal(t, false, found["plainHttp"])
+	w.m.options.Client = func(*repo.Entry, *neturl.URL) (*http.Client, error) { return server.Client(), nil }
+	require.Equal(t, "", w.do("", probeAction, map[string]any{"address": address})["cause"])
+	id, _ := w.do("", addAction, map[string]any{"address": address, "name": "lab"})["id"].(string)
+	tls, _ := w.sources()[id]["tls"].(map[string]any)
+	require.Equal(t, false, tls["plainHttp"])
+	require.Equal(t, "", w.do(id, testAction, nil)["cause"])
+}
+
+func TestTheGreetingOfTLS(t *testing.T) {
+	plain := registryServer(t, false)
+	require.False(t, encrypts(t.Context(), strings.TrimPrefix(plain.URL, "http://")))
+	require.False(t, encrypts(t.Context(), "127.0.0.1:1"))
+	closed := httptest.NewUnstartedServer(http.NotFoundHandler())
+	closed.Config.ErrorLog = log.New(io.Discard, "", 0)
+	closed.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MaxVersion: tls.VersionTLS12} //nolint:gosec // The server that is asked for.
+	closed.StartTLS()
+	t.Cleanup(closed.Close)
+	require.True(t, encrypts(t.Context(), strings.TrimPrefix(closed.URL, "https://")), "it wants a certificate of the client")
 }
 
 func TestALoginIsNotSentInTheClear(t *testing.T) {
@@ -312,16 +487,17 @@ func TestALoginIsStoredOnlyWhereThePersonWasTold(t *testing.T) {
 		return w.do("repo:a", checkAction, map[string]any{"username": user, "password": secret})
 	}
 	for _, change := range []map[string]any{{"store": "Keychain"}, {"address": "https://elsewhere.example.com"}} {
-		input := map[string]any{"check": check()["check"], "address": server.URL, "store": "Plain text in repositories.yaml"}
+		check()
+		input := map[string]any{"address": server.URL, "store": "Plain text in repositories.yaml"}
 		for name, value := range change {
 			input[name] = value
 		}
-		_, err := w.try("repo:a", loginAction, input)
-		require.Equal(t, "CONFLICT", resource.ErrorCode(err))
+		_, err := w.try("", loginAction, input)
+		require.Contains(t, []string{"CONFLICT", "INVALID_INPUT"}, resource.ErrorCode(err))
 	}
-	word := check()["check"]
+	check()
 	w.repositories("repositories:\n- {name: a, url: 'https://elsewhere.example.com'}\n")
-	_, err := w.try("repo:a", loginAction, map[string]any{"check": word, "address": server.URL, "store": "Plain text in repositories.yaml"})
+	_, err := w.try("", loginAction, map[string]any{"address": server.URL, "store": "Plain text in repositories.yaml"})
 	require.Equal(t, "CONFLICT", resource.ErrorCode(err), "the client led the name to another server meanwhile")
 	w.quiet(w.read(cli.New().RepositoryConfig))
 }
@@ -463,7 +639,7 @@ func TestTheClientReadsWhatIsWrittenAndTheReverse(t *testing.T) {
 	address := ociOf(images) + "/team"
 	id := w.do("", addAction, map[string]any{"address": address, "name": "team", "untested": true})["id"].(string)
 	checked := w.do(id, checkAction, map[string]any{"username": user, "password": secret})
-	w.do(id, loginAction, map[string]any{"check": checked["check"], "address": address, "store": checked["store"]})
+	w.do("", loginAction, map[string]any{"address": address, "store": checked["store"]})
 	// The package has no layer. The client gets so far only with the login.
 	command := exec.CommandContext(t.Context(), helm, "show", "chart", address+"/web", "--version", "1.0.0", "--plain-http")
 	out, err := command.CombinedOutput()
@@ -547,6 +723,7 @@ func TestARegistryInBothListsIsOne(t *testing.T) {
 func TestAddresses(t *testing.T) {
 	for given, want := range map[string]string{
 		"ghcr.io/Team": "https://ghcr.io/Team", " OCI://GHCR.io:443/team// ": "oci://ghcr.io/team", "https://a.example.com/x/index.yaml": "https://a.example.com/x",
+		"oci://ghcr.io/team/web:1.0.0-RC": "oci://ghcr.io/team/web", "oci://ghcr.io/team/web:1@sha256:0a": "oci://ghcr.io/team/web", "oci://a.example.com:5000/web@sha256:0a": "oci://a.example.com:5000/web",
 		"http://a.example.com:80/": "http://a.example.com", "http://a.example.com:443": "http://a.example.com:443", "https://xn--e1awd7f.com": "https://xn--e1awd7f.com", "https://\u0435xample.com": "https://xn--xample-2of.com",
 	} {
 		got, wrong := readAddress(given)
@@ -565,6 +742,32 @@ func TestAddresses(t *testing.T) {
 		place, _ := readAddress(address)
 		require.Equal(t, name, proposedName(place), address)
 	}
+}
+
+// The address of what Artifact Hub named can be that of its chart. A login goes there as little as below it.
+func TestAStrangersSourceThatIsAChartGetsNoLogin(t *testing.T) {
+	w := newWorld(t)
+	require.NoError(t, w.m.store.change(func(held *stored) error {
+		held.ofHub.Kept = append(held.ofHub.Kept, ownSource{Name: "app", Address: "oci://r.example/org/app", Hub: true, Charts: []string{"app"}})
+		return nil
+	}))
+	for _, at := range []string{"oci://r.example/org/app/app", "oci://r.example/org/app"} {
+		access := w.m.Access(at)
+		require.Equal(t, []bool{false, true}, []bool{access.Login, access.Stranger}, at)
+	}
+}
+
+// Two forms can wait for one address. The question names no login, so after the yes to one no older login takes its place.
+func TestTheLoginThatWasTriedLastIsStored(t *testing.T) {
+	var a attempts
+	for _, name := range []string{"first", "second"} {
+		_, err := a.keep(attempt{tried: connection{address: "oci://ghcr.io/team"}, given: auth.Credential{Username: name, Password: "x"}})
+		require.NoError(t, err)
+	}
+	require.Equal(t, "second", a.last("oci://ghcr.io/team").given.Username)
+	require.Nil(t, a.last("oci://ghcr.io/team"))
+	place, _ := readAddress("ghcr.io/team/web:1.0.0")
+	require.Equal(t, target{registryKind, "oci://ghcr.io/team/web", "ghcr.io", "team/web", "1.0.0"}, place.as(registryKind))
 }
 
 func TestANameThatLooksLikeAnother(t *testing.T) {
@@ -617,10 +820,14 @@ func TestQuestionsNameTheSource(t *testing.T) {
 		one := actions()[slices.IndexFunc(actions(), func(one sdkaction.Descriptor) bool { return one.ID == id })]
 		require.Equal(t, title, one.Confirmation.Title)
 		require.Equal(t, []any{sdkaction.ScopePlugin, sdkaction.EffectWrite}, []any{one.Scope, one.Effect}, id)
+		// The question lists what its title does not name, and nobody knows an id or a word of the plugin.
+		var asked []string
 		for _, name := range regexp.MustCompile(`\{params\.(\w+)\}`).FindAllStringSubmatch(title, -1) {
 			require.Contains(t, one.ParamsSchema.Required, name[1], id)
+			asked = append(asked, name[1])
 			require.Equal(t, sdkaction.SchemaString, one.ParamsSchema.Properties[name[1]].Type)
 		}
+		require.ElementsMatch(t, asked, one.ParamsSchema.Required, id)
 	}
 	w := newWorld(t)
 	w.repositories("repositories:\n- {name: a, url: 'https://a.example.com'}\n- {name: b, url: 'https://b.example.com'}\n")

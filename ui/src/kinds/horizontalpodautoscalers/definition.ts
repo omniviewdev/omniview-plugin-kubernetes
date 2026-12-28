@@ -29,7 +29,6 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     label: 'Status',
     aliases: ['State'],
     visual: { icon: 'activity', tone: 'purple' },
-    description: 'Match the scaling state reported by the controller.',
     kind: 'choice',
     options: [
       { value: 'scaling-active', label: 'Scaling active', visual: { role: 'healthy' } },
@@ -52,7 +51,6 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     id: 'target-kind',
     label: 'Target kind',
     visual: { icon: 'target', tone: 'blue' },
-    description: 'Match the exact Kubernetes kind this autoscaler targets.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/spec/scaleTargetRef/kind'],
@@ -62,7 +60,6 @@ const filters = resourceFilters(horizontalPodAutoscalerRecord, [
     id: 'current-replicas',
     label: 'Current replicas',
     visual: { icon: 'scaling', tone: 'blue' },
-    description: 'Match the exact current replica count reported by the controller.',
     kind: 'string',
     suggest: 'observed',
     paths: ['/status/currentReplicas'],

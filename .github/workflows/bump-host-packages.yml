@@ -1,0 +1,119 @@
+name: Bump the host packages
+
+# feature/ui-next pins the kit, the runtime and the Vite compiler to one exact published version. The app shares its own kit and runtime with the
+# plugin, so an old pin does not hold a fix back, but it hides a break: the plugin's checks stay green against an API that the host has removed.
+# Once a day this takes the newest published version and keeps ONE pull request with it, whose checks are the answer.
+#
+# This file is on `main` because GitHub runs a schedule from the default branch only.
+on:
+  schedule:
+    - cron: '17 10 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: bump-host-packages
+
+permissions:
+  actions: write
+  contents: write
+  pull-requests: write
+
+env:
+  BASE: feature/ui-next
+  BRANCH: ci/host-packages
+  DIST_TAG: feature-ui-next
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE }}
+          fetch-depth: 0
+
+      - uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+        with:
+          version: 12.14.0
+          node-version-file: "false"
+          install: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "26.13.0"
+
+      - name: Take the newest published version
+        id: bump
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ui
+          version="$(npm view "@omniviewdev/kit@$DIST_TAG" version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::npm gave no version for $DIST_TAG: '$version'"; exit 1; }
+          # The host publishes the three one after another: a version that is not whole yet is taken by the next run.
+          for name in runtime vite-plugin; do
+            if [[ "$(npm view "@omniviewdev/$name@$version" version 2>/dev/null || true)" != "$version" ]]; then
+              echo "::notice::@omniviewdev/$name $version is not published yet."
+              exit 0
+            fi
+          done
+          if [[ "$(jq -r '.dependencies["@omniviewdev/kit"]' package.json)" == "$version" ]]; then
+            echo "::notice::$BASE already takes $version."
+            exit 0
+          fi
+          if git rev-parse --verify --quiet "origin/$BRANCH" >/dev/null; then
+            # A person who fixes the plugin for a new kit does it on this branch: their commits are never overwritten.
+            people="$(git log --format=%ae "origin/$BASE..origin/$BRANCH" | grep -v 'github-actions\[bot\]' || true)"
+            if [[ -n "$people" ]]; then
+              echo "::warning::$BRANCH has commits of a person; merge or delete it to go on."
+              exit 0
+            fi
+            if [[ "$(git show "origin/$BRANCH:ui/package.json" | jq -r '.dependencies["@omniviewdev/kit"]')" == "$version" ]]; then
+              echo "::notice::$BRANCH already takes $version."
+              exit 0
+            fi
+          fi
+          for file in package.json fixtures/*/ui/package.json; do
+            VERSION="$version" node --input-type=module - "$file" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const file = process.argv[2];
+          const manifest = JSON.parse(readFileSync(file, 'utf8'));
+          for (const group of [manifest.dependencies, manifest.devDependencies]) {
+            for (const name of ['@omniviewdev/kit', '@omniviewdev/runtime', '@omniviewdev/vite-plugin']) {
+              if (group?.[name]) group[name] = process.env.VERSION;
+            }
+          }
+          writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+          JS
+          done
+          pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Keep the pull request
+        if: steps.bump.outputs.version != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.bump.outputs.version }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git add ui
+          title="build(ui): take the host packages of $VERSION"
+          git commit -m "$title"
+          git push --force origin "$BRANCH"
+          printf '%s\n' \
+            "Moves \`@omniviewdev/kit\`, \`runtime\` and \`vite-plugin\` to \`$VERSION\`, the newest version of the host's feature channel." '' \
+            "Red checks mean that the plugin uses something the host changed: the installed app has that change already. Fix it on this branch; the job does not overwrite the commits of a person." '' \
+            "Kept by \`.github/workflows/bump-host-packages.yml\` on \`main\`." > "$RUNNER_TEMP/body.md"
+          number="$(gh pr list --head "$BRANCH" --base "$BASE" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$BRANCH" --base "$BASE" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          # What the job's own token pushes starts no `pull_request` run, so the checks are started by hand; they report on the same commit.
+          gh workflow run pr.yml --ref "$BRANCH"

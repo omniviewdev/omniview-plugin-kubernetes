@@ -1,3 +1,4 @@
+import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { ConfirmDialog, Field, FormActions, Notice, Sheet, Stack, TextInput } from '@omniviewdev/kit';
 import { useState } from 'react';
 
@@ -19,7 +20,9 @@ export function ViewDialog({ views, ask, onLeave, onClose }: { readonly views: V
   const [text, setText] = useState(ask.kind === 'rename' ? ask.view.name : '');
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const empty = (ask.kind === 'save' || ask.kind === 'rename') && text.trim() === '';
+  const named = ask.kind === 'save' || ask.kind === 'rename';
+  const empty = named && text.trim() === '';
+  useUnsaved(WORDS[ask.kind].title, named && !busy && !empty && text !== (ask.kind === 'rename' ? ask.view.name : ''));
   const submit = async (): Promise<void> => {
     if (busy || empty) {
       return;

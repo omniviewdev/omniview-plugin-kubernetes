@@ -10,7 +10,7 @@ import { resourceFilters } from '../resourceFilters';
 import { daemonSetRule, problemFilter } from '../verdicts';
 import { logsRowMenu } from '../rowActions';
 import { LOGS_ROW_ACTIONS } from '../rowItems';
-import { workloadStateFilter, workloadStateLegacy } from '../workload';
+import { workloadStateFilter } from '../workload';
 
 import { daemonSetOverview, daemonSetPodCounts } from './detail';
 import { daemonSetRecord, daemonSetRow, daemonSetRows, daemonSetSearchText, type DaemonSetRow } from './row';
@@ -61,7 +61,6 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
         label: 'Rollout strategy',
         aliases: ['Strategy', 'Update strategy'],
         visual: { icon: 'repeat', tone: 'blue' },
-        description: 'Match how the DaemonSet replaces its Pods.',
         kind: 'choice',
         options: [
           { value: 'RollingUpdate', label: 'Rolling update' },
@@ -71,7 +70,7 @@ export const daemonSetDefinition: KindDefinition<DaemonSetRow> = {
         read: (_, body) => text(member(member(body.spec, 'updateStrategy'), 'type')),
       },
       problemFilter<DaemonSetRow>(daemonSetRule, ['/status/desiredNumberScheduled', '/status/numberReady', '/status/numberAvailable', '/status/updatedNumberScheduled']),
-    ], { legacy: workloadStateLegacy }),
+    ]),
   },
   fields: [
     {

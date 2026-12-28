@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -446,7 +447,8 @@ func (x *execution) takeAway(settled bool) (how, why string) {
 	x.mu.Lock()
 	lost := 0
 	for _, s := range x.steps {
-		if s.result == unknown {
+		// A hook whose object was deleted was answered: only what it did is unknown.
+		if s.result == unknown && (s.kind != "hook" || x.failure.code != "hookGone") {
 			lost++
 		}
 	}
@@ -574,10 +576,74 @@ func (x *execution) deletes(going []built) (how, why string) {
 
 // recounts looks at what was deleted before the run ended, and can be gone by now.
 func (x *execution) recounts() {
+	if x.plan.op == uninstalls {
+		x.countsLeft()
+		return
+	}
 	for _, made := range slices.Clone(x.built) {
-		asked := x.plan.op == uninstalls || x.who[placeOf(made.Info)].uid == ""
+		asked := x.who[placeOf(made.Info)].uid == ""
 		if asked && made.uid != "" && x.isGone(made.Info, made.uid) {
 			x.loses(made.Info)
+		}
+	}
+}
+
+// countsLeft reads each object that an uninstall was about once more: it ends early when another client takes the release,
+// and that one can have deleted them.
+func (x *execution) countsLeft() {
+	var of []built
+	for _, info := range x.toDelete {
+		if slices.ContainsFunc(x.left, func(it made_) bool { return it.id == placeOf(info) }) {
+			made := built{Info: info, uid: x.who[placeOf(info)].uid}
+			// Once its deletion was asked for, the plan expects nothing at its place.
+			if at := slices.IndexFunc(x.built, func(it built) bool { return placeOf(it.Info) == placeOf(info) }); at >= 0 {
+				made = x.built[at]
+			}
+			of = append(of, made)
+		}
+	}
+	x.looksFor(of)
+}
+
+// countsHooks names what the hooks left when another client took the release: that one knows nothing of them.
+func (x *execution) countsHooks() {
+	last := make(map[string]built, len(x.hooksMade)) // A later hook can take the place of one.
+	for _, made := range x.hooksMade {
+		last[placeOf(made.Info)] = made
+	}
+	var of []built
+	for _, place := range slices.Sorted(maps.Keys(last)) {
+		of = append(of, last[place])
+		x.change(func() { x.left = append(x.left, made_{place, objectName(last[place].Info)}) })
+	}
+	x.looksFor(of)
+}
+
+// looksFor leaves only what is there among what is told as left. What cannot be read is told apart.
+func (x *execution) looksFor(of []built) {
+	const there, away, unsure = 1, 2, 0
+	found := make([]int, len(of))
+	ctx, cancel := context.WithTimeout(x.reads.ends, readFor)
+	defer cancel()
+	_ = each(ctx, len(of), func(i int) { // What was not asked stays unsure.
+		again, err := x.reads.info(of[i].Info)
+		if err != nil {
+			return
+		}
+		live, err := read(again)
+		if apierrors.IsNotFound(err) || err == nil && identityOf(live).uid != of[i].uid {
+			found[i] = away
+		} else if err == nil {
+			found[i] = there
+		}
+	})
+	for i, made := range of {
+		if found[i] == there {
+			continue
+		}
+		x.loses(made.Info)
+		if found[i] == unsure {
+			x.change(func() { x.unread = append(x.unread, objectName(made.Info)) })
 		}
 	}
 }

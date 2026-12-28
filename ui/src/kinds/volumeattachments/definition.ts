@@ -38,7 +38,6 @@ export const volumeAttachmentDefinition: KindDefinition<VolumeAttachmentRow> = {
         id: 'node',
         label: 'Node',
         visual: { icon: 'server', tone: 'blue' },
-        description: 'Match the exact name of the Node the volume is attached to.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/nodeName'],

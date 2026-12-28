@@ -1,15 +1,3 @@
-import {
-  ingressOverview,
-  ingressTabs,
-  nodeOverview,
-  nodeTabs,
-  persistentVolumeOverview,
-  persistentVolumeTabs,
-  serviceAccountOverview,
-  serviceAccountTabs,
-  serviceOverview,
-  serviceTabs,
-} from '@omniviewdev/kubernetes-extension-points';
 import type { ContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { cleanup, renderHook } from '@testing-library/react';
@@ -25,11 +13,11 @@ import { hostRecord } from '../testing';
 import { useKindDetailPage, type DetailedKind } from './useKindDetailPage';
 import * as read from './useKindObject';
 
-// The pages that place the tabs and the cards of the points that only say which object they are about: mounted as the registry mounts them.
+// What other plugins add to a page is at the host's points, which the host places from the record the page gives: the plugin places no point of its own on an object. Mounted as the registry mounts them.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
   const { useFakeBinding } = await import('../../history/fakeBinding');
-  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), useBinding: useFakeBinding };
+  return { ...actual, useConnections: vi.fn(), useConnectionMetadata: vi.fn(), useBinding: useFakeBinding, useResourceTypes: () => ({ resourceTypes: { data: [] } }) };
 });
 vi.mock('./useKindObject', () => ({ useKindObject: vi.fn() }));
 
@@ -46,24 +34,25 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-describe('the pages that place a point for contributors', () => {
+describe('what a page gives the host for what other plugins add', () => {
   it.each([
-    ['Ingress', ingressDefinition, ingressTabs, ingressOverview, 'shop', [ingressTabs.id]],
-    ['ServiceAccount', serviceAccountDefinition, serviceAccountTabs, serviceAccountOverview, 'shop', [serviceAccountTabs.id]],
-    ['Node', nodeDefinition, nodeTabs, nodeOverview, undefined, [nodeTabs.id]],
-    ['PersistentVolume', persistentVolumeDefinition, persistentVolumeTabs, persistentVolumeOverview, undefined, [persistentVolumeTabs.id]],
-    ['Service', serviceDefinition, serviceTabs, serviceOverview, 'shop', [serviceTabs.id]],
-  ] as const)('a %s page places its tabs and its card on the object, and says the tabs ahead of its data', (kind, definition, tabs, card, namespace, stated) => {
+    ['Ingress', ingressDefinition, 'shop'],
+    ['ServiceAccount', serviceAccountDefinition, 'shop'],
+    ['Node', nodeDefinition, undefined],
+    ['PersistentVolume', persistentVolumeDefinition, undefined],
+    ['Service', serviceDefinition, 'shop'],
+  ] as const)('the %s page gives its record and places no point of its own', (kind, definition, namespace) => {
     const name = 'web';
     const metadata = { name, uid: 'uid-1', ...(namespace === undefined ? {} : { namespace }) };
     const record = hostRecord({ apiVersion: 'v1', kind, metadata }, undefined, definition.type);
     record.route.connection = CONNECTION;
     record.record.reference.incarnation = 'uid-1';
     if (namespace === undefined) record.record.reference.address.scope = [];
+    const displayedRecord = () => record;
     vi.mocked(read.useKindObject).mockReturnValue({
       state: { kind: 'loaded' }, failure: undefined, record, currentRecord: record, deleted: false, unfollowed: false, live: true, refreshing: false,
       connect: vi.fn(), retry: vi.fn(), refresh: vi.fn(), deleteTarget: () => undefined, deleteGeneration: undefined,
-      readableRecord: undefined, readableTarget: undefined,
+      readableRecord: undefined, readableTarget: undefined, displayedRecord,
     } as never);
     const context = {
       plugin: 'kubernetes',
@@ -73,10 +62,10 @@ describe('the pages that place a point for contributors', () => {
     const { result } = renderHook(() => useKindDetailPage(definition as unknown as DetailedKind, context, () => undefined));
 
     const view = result.current.source.view;
-    expect(view?.extensionScopeKey).toBe('uid-1');
-    expect(view?.tabOutlet?.point).toBe(tabs.id);
-    const overview = view?.tabs.overview;
-    expect(overview?.kind === 'overview' ? overview.outlets?.map((one) => one.point) : undefined).toEqual([card.id]);
-    expect(definition.detail?.tabPoints).toEqual(stated);
+    expect(view).toBeDefined();
+    expect(result.current.record).toBe(displayedRecord);
+    for (const member of ['tabOutlet', 'headerMenuOutlet']) expect(view, member).not.toHaveProperty(member);
+    expect(view?.tabs.overview).not.toHaveProperty('outlets');
+    expect(definition.detail).not.toHaveProperty('tabPoints');
   });
 });

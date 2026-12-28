@@ -48,7 +48,7 @@ export function ChangeList({ change: { added, removed, changed, unknown, order, 
     {changed.map(object => line(`~${objectKey(object)}`, <Sign of="changed" />, object, <>
       {object.renamed && <Chip size="small" tone="muted">New name</Chip>}{object.was && titleOf(object.was) !== titleOf(object) && <Text tone="muted">{`Was ${titleOf(object.was)}`}</Text>}
       {object.fields.length > 0 && <ul className={styles.fields}>{object.fields.map((field, at) => <Field key={`${field.path} ${at}`} field={field} />)}</ul>}{object.more > 0 && <Text tone="muted">{`+${object.more} fields`}</Text>}</>))}
-    {unknown.map(object => line(`?${object.after} ${objectKey(object)}`, <Unknown why="Nobody can say what became of it" />, object, <Text tone="muted">{object.after ? 'After' : 'Before'}</Text>))}
+    {unknown.map(object => line(`?${object.after} ${objectKey(object)}`, <Unknown why="Fate unknown" />, object, <Text tone="muted">{object.after ? 'After' : 'Before'}</Text>))}
     {order && <li><Text tone="muted">Other order</Text></li>}{more > 0 && <li><Text tone="muted">{`+${more} objects`}</Text></li>}
   </ul>;
 }

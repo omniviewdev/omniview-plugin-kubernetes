@@ -491,6 +491,26 @@ describe('the menu of a connection', () => {
   });
 });
 
+describe('a start that a person takes back', () => {
+  it('offers Cancel in the place of Connect while the connection starts, where the host can take a start back', () => {
+    const { connections } = mount(Home, ready(connection('north', 'connecting', { word: 'Logging in' }), connection('south', 'disconnected')));
+    const labels = (name: string) => {
+      const shown = openMenu(name).map((entry) => entry.textContent);
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      return shown;
+    };
+    expect(labels('north')).toContain('Connect');
+    expect(labels('north')).not.toContain('Cancel');
+
+    const cancel = vi.fn(() => Promise.resolve());
+    Object.assign(connections, { cancel });
+    expect(labels('south')).not.toContain('Cancel');
+    expect(labels('north')).not.toContain('Connect');
+    fireEvent.click(item('north', 'Cancel'));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('north');
+  });
+});
+
 describe('what other plugins add to the menu of a connection', () => {
   const OBSERVED = '2026-11-25T11:56:00Z';
   const said = (value: string) => ({ state: 'current' as const, value, observedAt: OBSERVED });
@@ -1440,7 +1460,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     await settle();
     await choose('alpha', 'Edit tags…');
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't edit the tags of alpha.");
+    expect(screen.getByRole('alert')).toHaveTextContent('alpha: tags unchanged');
     expect(screen.getByRole('alert')).toHaveTextContent(SENTENCES.unread);
     expect(screen.queryByRole('dialog')).toBeNull();
 
@@ -2757,10 +2777,10 @@ describe('the import from the previous version', () => {
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
     mount(Home, three(), {}, { extensions: { menu } });
     await settle();
-    expect(screen.getByText('Import from the previous version')).toBeInTheDocument();
-    expect(overflow()).toEqual(['Create folder…', 'Import from the previous version…']);
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
-    fireEvent.click(within(dialog('Import from the previous version')).getByRole('button', { name: 'Import' }));
+    expect(screen.getByText('Import previous version')).toBeInTheDocument();
+    expect(overflow()).toEqual(['Create folder…', 'Import previous version…']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import previous version…' }));
+    fireEvent.click(within(dialog('Import previous version')).getByRole('button', { name: 'Import' }));
     await settle();
     expect([names(), review(), old.writes()]).toEqual([['bravo', 'charlie', 'alpha'], null, 0]);
     openMenu('alpha');
@@ -2773,11 +2793,11 @@ describe('the import from the previous version', () => {
     world.listed = [own('alpha-aa', 'alpha', 'prod-alpha')];
     mount(Home, three());
     await settle();
-    expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Import from the previous version…', 'Reset import record…']]);
+    expect([review(), overflow()]).toEqual([null, ['Create folder…', 'Import previous version…', 'Reset import record…']]);
     // The header's item opens a sheet that says the store's sentence of the document that cannot be read; no import is offered over it.
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Import from the previous version…' }));
-    expect(dialog('Import from the previous version')).toHaveTextContent(RECORD_UNREADABLE.newer);
-    fireEvent.click(within(dialog('Import from the previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Import previous version…' }));
+    expect(dialog('Import previous version')).toHaveTextContent(RECORD_UNREADABLE.newer);
+    fireEvent.click(within(dialog('Import previous version')).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement);
     overflow();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Reset import record…' }));
     expect(dialog('Reset import record')).toHaveTextContent('Removes the import record on this computer.');

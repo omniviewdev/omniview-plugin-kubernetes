@@ -35,7 +35,6 @@ export const csiStorageCapacityDefinition: KindDefinition<CSIStorageCapacityRow>
         id: 'storageClass',
         label: 'Storage class',
         visual: { icon: 'archive', tone: 'blue' },
-        description: 'Match the exact storage class the capacity is of.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/storageClassName'],

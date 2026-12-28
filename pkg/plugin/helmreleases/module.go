@@ -253,9 +253,17 @@ func openRelease(ctx context.Context, c *Client, format, namespace, name string,
 // unfollowed is the health in an answer that holds no watch.
 var unfollowed = map[string]any{"state": "unknown", "reason": "This read does not follow the workloads.", "unobserved": []any{}}
 
+// leftOpen says that a run of this plugin ended without a result in the newest record.
+func (c *Client) leftOpen(row releases.Row) bool {
+	return c.operations != nil && c.operations.LeftOpen(releases.Key{Namespace: row.Namespace, Name: row.Name}, row.Revision, row.Status, row.Updated)
+}
+
 // row answers a release in a format of a list.
 func (c *Client) row(row releases.Row, format string, health map[string]any, from origin) (resource.Record, error) {
 	object := row.Object()
+	if c.leftOpen(row) {
+		object["over"] = true // Nothing of Omniview works on it any more. The record alone still says so.
+	}
 	switch format {
 	case indexFormat.ID:
 		return c.record(row, object, indexFormat, from)

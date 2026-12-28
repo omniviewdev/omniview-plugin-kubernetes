@@ -2,6 +2,8 @@ package facts
 
 import (
 	"encoding/json"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -27,6 +29,29 @@ func TestStatusRoles(t *testing.T) {
 			pod := podWithStatus(map[string]any{"reason": word}, "")
 			got := derive(t, "", "pods", "Pod", object(t, pod)).Facts
 			checkStatus(t, word, got, word, role)
+		}
+	}
+}
+
+// The words of the roles are in ui/src/history/words.ts, and a role without one is shown as it is named here.
+func TestTheHistoryHasAWordForEveryRole(t *testing.T) {
+	source, err := os.ReadFile("../../../../ui/src/history/words.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := regexp.MustCompile(`(?m)^const ROLES.* = \{(.*)\};$`).FindSubmatch(source)
+	if found == nil {
+		t.Fatal("words.ts has no ROLES on one line")
+	}
+	roles := map[string]bool{*leftRole.String: true, *stuckRole.String: true}
+	for _, known := range statusWords {
+		if known.role != nil {
+			roles[*known.role] = true
+		}
+	}
+	for role := range roles {
+		if !strings.Contains(string(found[1]), " "+role+": '") {
+			t.Errorf("no word for the role %q", role)
 		}
 	}
 }

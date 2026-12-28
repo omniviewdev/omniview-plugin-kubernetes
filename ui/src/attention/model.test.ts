@@ -88,7 +88,7 @@ describe('the count, and nothing wrong', () => {
 
   it('never says there are no findings over a muted one, also one that is in no namespace while namespaces are chosen', () => {
     expect(lines(attentionOf(of({ findings: checked({ muted: 2 }) })))).toEqual([['2 muted findings', 'Snoozed or suppressed']]);
-    expect(lines(attentionOf(of({ cluster: checked({ muted: 1 }) })))).toEqual([['Muted findings in this cluster', 'Snoozed or suppressed']]);
+    expect(lines(attentionOf(of({ cluster: checked({ muted: 1 }) })))).toEqual([['Muted findings', 'Snoozed or suppressed']]);
     expect(lines(attentionOf(of({ findings: checked() })))).toEqual([['No findings', '']]);
   });
 
@@ -108,7 +108,7 @@ describe('the count, and nothing wrong', () => {
 
     expect(lines(attentionOf(of({ findings: none, cluster: checked({ mutedTargets: [node, elsewhere] }) })))).toEqual([['2 muted findings', 'Snoozed or suppressed']]);
     expect(lines(attentionOf(of({ findings: none, cluster: checked({ mutedTargets: [elsewhere] }) })))).toEqual([['No findings', '']]);
-    expect(lines(attentionOf(of({ findings: none, cluster: checked({ muted: 5, mutedTargets: [elsewhere] }) })))).toEqual([['Muted findings in this cluster', 'Snoozed or suppressed']]);
+    expect(lines(attentionOf(of({ findings: none, cluster: checked({ muted: 5, mutedTargets: [elsewhere] }) })))).toEqual([['Muted findings', 'Snoozed or suppressed']]);
   });
 
   it('keeps what fails as an error and no finding speaks of, before the warnings, also where not all findings are listed', () => {

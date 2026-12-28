@@ -159,6 +159,9 @@ func (g *gate) send(req *http.Request) (*http.Response, error) {
 	defer context.AfterFunc(g.ends, cancel)()
 	response, err := g.base.RoundTrip(req.WithContext(ctx))
 	if err != nil {
+		if write && noLogin(err) { // Without a login nothing is sent.
+			g.note(func(a *attempt) { a.lost = false })
+		}
 		return nil, err
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponse+1))

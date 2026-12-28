@@ -38,7 +38,6 @@ export const leaseDefinition: KindDefinition<LeaseRow> = {
         id: 'holder',
         label: 'Holder',
         visual: { icon: 'hourglass', tone: 'blue' },
-        description: 'Match the exact identity that holds the Lease.',
         kind: 'string',
         suggest: 'observed',
         paths: ['/spec/holderIdentity'],

@@ -1,8 +1,4 @@
-import { podTabs } from '@omniviewdev/kubernetes-extension-points';
 
-import { useRowCapabilities } from '../../extensions/capabilities';
-import { podMenu } from '../../extensions/pod';
-import { rowMenu } from '../../extensions/row';
 import { podReferences } from '../../metrics/bounds';
 import { column, typeOf, type KindDefinition, type KindDetail } from '../definition';
 import { ageCell, countCell, none, ratioCell, refCell, statusCell, textCell } from '../display';
@@ -19,10 +15,10 @@ import { podRecord, podRow, podRows, podSearchText, type PodRow } from './row';
 const identity = { group: '', version: 'v1', resource: 'pods' } as const;
 
 const stateOptions = [
-  { value: 'running', label: 'Running', visual: { role: 'running' }, description: 'Pods with Running status.' },
-  { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true }, description: 'Pods waiting to start or in transition.' },
-  { value: 'failed', label: 'Failed', visual: { role: 'error' }, description: 'Pods whose status reports a failure.' },
-  { value: 'completed', label: 'Completed', visual: { role: 'healthy' }, description: 'Pods with Completed or Succeeded status.' },
+  { value: 'running', label: 'Running', visual: { role: 'running' } },
+  { value: 'pending', label: 'Pending', visual: { role: 'progress', queued: true } },
+  { value: 'failed', label: 'Failed', visual: { role: 'error' } },
+  { value: 'completed', label: 'Completed', visual: { role: 'healthy' } },
 ] as const;
 
 // The JSON pointers needed to compute the displayed State. `*` matches a list index.
@@ -57,7 +53,6 @@ const filters = resourceFilters(
       label: 'Status',
       aliases: ['State', 'Phase'],
       visual: { icon: 'activity', tone: 'purple' },
-      description: 'Match the status shown for the Pod, including waiting and failure reasons.',
       kind: 'choice',
       options: stateOptions,
       paths: statePaths,
@@ -74,7 +69,6 @@ const filters = resourceFilters(
       label: 'Node',
       aliases: ['Host', 'Scheduled on'],
       visual: { icon: 'server', tone: 'blue' },
-      description: 'Match the exact name of the node the Pod is scheduled to.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/spec/nodeName'],
@@ -85,7 +79,6 @@ const filters = resourceFilters(
       label: 'Controlled by',
       aliases: ['Owner', 'ReplicaSet', 'Job', 'DaemonSet', 'StatefulSet'],
       visual: { icon: 'layers', tone: 'orange' },
-      description: 'Match the controller that owns the Pod, written as Kind/name.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/metadata/ownerReferences'],
@@ -96,7 +89,6 @@ const filters = resourceFilters(
       label: 'QoS class',
       aliases: ['QoS', 'Quality of service'],
       visual: { icon: 'gauge', tone: 'teal' },
-      description: 'Match the quality-of-service class Kubernetes assigned to the Pod.',
       kind: 'choice',
       options: [
         { value: 'Guaranteed', label: 'Guaranteed' },
@@ -111,7 +103,6 @@ const filters = resourceFilters(
       label: 'Pod IP',
       aliases: ['IP', 'Address'],
       visual: { icon: 'network', tone: 'blue' },
-      description: 'Match the exact IP address of the Pod.',
       kind: 'string',
       suggest: 'observed',
       paths: ['/status/podIP', '/status/podIPs'],
@@ -119,17 +110,11 @@ const filters = resourceFilters(
     },
     problemFilter<PodRow>(podRule, statePaths),
     // The word the Pods by state of the overview counts a Pod under.
-    { id: 'reason', label: 'Status reason', aliases: ['Reason'], visual: { icon: 'activity', tone: 'purple' }, description: 'Match the exact status word of the Pod.', kind: 'string', suggest: 'observed', paths: statePaths, read: ({ status }) => status?.word ?? 'Unknown' },
+    { id: 'reason', label: 'Status reason', aliases: ['Reason'], visual: { icon: 'activity', tone: 'purple' }, kind: 'string', suggest: 'observed', paths: statePaths, read: ({ status }) => status?.word ?? 'Unknown' },
   ],
   {
     primary: 'state',
     pinned: ['state', 'node'],
-    legacy: {
-      running: { field: 'state', value: 'running' },
-      pending: { field: 'state', value: 'pending' },
-      failed: { field: 'state', value: 'failed' },
-      completed: { field: 'state', value: 'completed' },
-    },
   },
 );
 
@@ -197,9 +182,6 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     rowActions: POD_ROW_ACTIONS,
     identity: { tail: (row) => row.nameTail },
     filters,
-    // The menu of a Pod's row: the `pod-actions` point and the facts of the row's own Pod, made when the row's menu opens from the record the row came from (`rowMenu`: the Pod is located the way its page locates it, so a row and the page say the same of the same Pod).
-    rowOutlet: (row) => rowMenu(podRecord(row), row, podDefinition, podMenu),
-    useRowFacts: useRowCapabilities,
   },
   fields: [
     {
@@ -267,7 +249,6 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
       display: ({ qos }) => textCell(qos, 'The Pod reports no QoS class.'),
     },
   ],
-  // The Pod's page (`ui/src/pod/`), which is the plugin's own and not the generic one: it has no overview here. A row with no namespace has no identity to open. The page places the tabs of `pod-tabs` and says so ahead of its data, which
-  // is also what lets a row's menu open one of them (`../list.tsx`, `rowDetail`).
-  detail: { page: 'pod', identity: ['namespace', 'name'], tabPoints: [podTabs.id] },
+  // The Pod's page (`ui/src/pod/`), which is the plugin's own and not the generic one: it has no overview here. A row with no namespace has no identity to open.
+  detail: { page: 'pod', identity: ['namespace', 'name'] },
 };

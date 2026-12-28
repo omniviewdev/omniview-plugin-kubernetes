@@ -1,7 +1,8 @@
 import type { ChartLook } from '../look';
 import type { PageHeaderState, StatusRole } from '@omniviewdev/kit';
+import type { StopRunResultV1, StopRunTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
-import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseName, type Revision, type Shown } from './facts';
+import { idOf, type ObjectId, type ObjectRef, type Params, type ReleaseFacts, type ReleaseName, type Revision, type Shown } from './facts';
 import { titleOf } from './objects';
 import { clock, face, isPending, plural, rev, type Face, type HelmStatus } from './words';
 
@@ -242,6 +243,8 @@ export type Outcome = {
   readonly uninstalled?: Undone | undefined; readonly uninstallReason?: string | undefined;
   /** The names of what an install made, or of what an uninstall was to delete, and what is still there. */
   readonly left: readonly string[];
+  /** What nobody could look for at the end, so it may be left. */
+  readonly unread: readonly string[];
 };
 export type Undone = 'no' | 'succeeded' | 'failed' | 'stopped' | 'refused' | 'unknown';
 /** A Pod as a run saw it last. */
@@ -301,7 +304,7 @@ const unsent = { forbidden: 'not allowed', ending: 'Omniview or the connection w
 export type Unsent = keyof typeof unsent;
 export const unsentWhy = (reason: Unsent) => unsent[reason];
 /** What a person was asked and how that ended. The outcome says only that the call ended: the run record says what happened. */
-export type Sent = { readonly state: 'asked' } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok' | 'cancelled' } | { readonly status: 'denied'; /** For how many seconds the host asks nobody about the same. */ readonly wait: number } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
+export type Sent = { readonly state: 'asked'; /** The host has its own question open. */ readonly byHost?: true | undefined } | { readonly state: 'over'; readonly at: string; readonly outcome: { readonly status: 'ok'; /** What a stop of it names, where the host keeps a record of it. */ readonly run?: StopRunTargetV1 | undefined } | { readonly status: 'cancelled' } | { /** What the host knows of a stop that it asked the person about. */ readonly status: 'stop'; readonly stands: StopRunResultV1 } | { readonly status: 'denied'; /** For how many seconds the host asks nobody about the same. */ readonly wait: number } | { readonly status: 'unsent'; readonly reason: Unsent } | ({ readonly status: 'error' } & Refusal) };
 /** After a no the host answers the same request as declined for this long, and asks nobody. Another plan is another request. */
 export const DECLINED_FOR = 30;
 /** How many seconds are left of that. The clock of a page can be a moment behind the answer. */
@@ -545,6 +548,20 @@ export function movedBetween(old: ChangePlan, now: ChangePlan): readonly string[
     ...now.checks.filter(check => !check.live && (other.includes(check) || (check.id !== LOSS && states.get(check.id) !== check.state && (check.accept === undefined || yeses.get(check.id) !== check.accept)))).map(({ id, title }) => id === LOSS ? 'loss of data' : title.toLowerCase()),
   ].filter(text => typeof text === 'string');
   return said.length ? said : ['a hidden value'];
+}
+
+// ---- What a run says of its release ----
+
+/** An operation without a result, with what its run says of it: it goes on, it is over, or no run is known. The record alone would say that it runs. */
+export function heardOf<T extends Pick<ReleaseFacts, 'head' | 'pending'>>(facts: T, run: Run | undefined): T {
+  const { pending, head } = facts;
+  if (!pending || !run) return facts;
+  const alone = { ...facts, pending: { ...pending, alone: true } };
+  if (run.source === 'storage') return run.state === 'unknown' ? alone : facts;
+  if (!isOver(run)) return { ...facts, pending: { ...pending, stuck: false, run: { label: 'Omniview', seen: true } } };
+  // An uninstall of another client works on the same revision, with a status of its own.
+  const last = run.rollback ?? run, own = last.operation === 'uninstall' ? 'Uninstalling' : `Pending ${last.operation}`;
+  return last.result !== head.number || own !== head.status ? alone : run.recoverable ? { ...facts, pending: { ...pending, stuck: true } } : facts;
 }
 
 // ---- The steps of a run ----

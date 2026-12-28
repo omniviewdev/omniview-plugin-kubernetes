@@ -200,11 +200,11 @@ func fetchOver(ctx context.Context, client *http.Client, entry *repo.Entry, home
 		}
 		if !sourceList.Carries(entry, asked) {
 			sourceList.HoldBack(entry, asked)
-			return host.Package{}, resource.NewError("UNAUTHORIZED", "Login not sent: other address. Allow it in Chart sources.")
+			return host.Package{}, helmsources.NoLogin("Login not sent: other address")
 		}
 	}
 	if err != nil || code != http.StatusOK {
-		return host.Package{}, fetchFailure(ctx, err, code)
+		return host.Package{}, fetchFailure(ctx, err, code, username != "" && password != "")
 	}
 	out := host.Package{Data: data, Address: publicURL(target.String()), Signature: "notChecked"}
 	signature := *target
@@ -446,8 +446,8 @@ func clientThat(entry *repo.Entry, configured *neturl.URL, carries func(*neturl.
 	}}, nil
 }
 
-// fetchFailure says why a source gave no package, in words of its own.
-func fetchFailure(ctx context.Context, err error, code int) error {
+// fetchFailure says why a source gave no package, in words of its own. sent: a login went along.
+func fetchFailure(ctx context.Context, err error, code int, sent bool) error {
 	switch {
 	case errors.Is(err, errPrivate):
 		return resource.NewError("UNSUPPORTED", "This repository is on a public address and leads to a private one, so nothing was fetched.")
@@ -459,6 +459,8 @@ func fetchFailure(ctx context.Context, err error, code int) error {
 		return ctx.Err()
 	case errors.Is(err, context.DeadlineExceeded), ctx.Err() != nil:
 		return resource.NewError("TIMEOUT", "The source of the chart did not answer in time.")
+	case (code == http.StatusUnauthorized || code == http.StatusForbidden) && !sent:
+		return helmsources.LoginNeeded()
 	case code == http.StatusUnauthorized, code == http.StatusForbidden:
 		return resource.NewError("UNAUTHORIZED", "The source of the chart refuses the login. Log in with the Helm client, or change the repository.")
 	case code == http.StatusNotFound:
@@ -474,9 +476,14 @@ type boundedTransport struct {
 	ctx      context.Context
 	code     atomic.Int64
 	tooLarge atomic.Bool
+	// login says that a login went with a request: as it is, or to the server of the tokens in a body.
+	login atomic.Bool
 }
 
 func (t *boundedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodPost || strings.HasPrefix(request.Header.Get("Authorization"), "Basic ") {
+		t.login.Store(true)
+	}
 	ctx, cancel := context.WithCancel(request.Context())
 	stop := context.AfterFunc(t.ctx, cancel)
 	release := func() { stop(); cancel() }
@@ -545,7 +552,7 @@ func fetchFromRegistry(ctx context.Context, file *repo.File, entry *repo.Entry, 
 		if way.bounded.tooLarge.Load() {
 			err = errPackageTooLarge
 		}
-		return host.Package{}, fetchFailure(ctx, err, int(way.bounded.code.Load()))
+		return host.Package{}, fetchFailure(ctx, err, int(way.bounded.code.Load()), way.bounded.login.Load())
 	}
 	out := host.Package{Data: found.Chart.Data, Origin: origin, Address: publicURL(target.String()) + ":" + version, Digest: found.Chart.Digest, ManifestDigest: found.Manifest.Digest}
 	// Without a provenance file there can still be a signature of Cosign or Notation beside the chart. Nobody looks for one.

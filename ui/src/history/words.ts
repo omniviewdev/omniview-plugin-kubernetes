@@ -3,6 +3,8 @@
 // gap's hatching, the strip's readout); what is here is what the plugin adds: the headline of a version, a fact's name, the name and the explanation of a mark. No tab draws a zero, a dash or "None" for what was not read or not recorded:
 // unknown, partial, cut and failed each have a mark, and the sentence is one hover away.
 
+import { momentText } from './format';
+
 /** The tabs the page offers besides its definition's (`DetailView.extraTabs`). */
 export const TABS = {
   history: { id: 'history', label: 'History', icon: 'history' },
@@ -10,9 +12,12 @@ export const TABS = {
 } as const;
 
 // ---- The facts the plugin's backend follows, in its own words ----
+// Two facts of one object never share a word: the comparison is keyed by it.
 
 const FACT_WORDS: Readonly<Record<string, string>> = {
-  phase: 'Status',
+  status: 'Status',
+  statusRole: 'Health',
+  phase: 'Phase',
   restarts: 'Restarts',
   desiredReplicas: 'Replicas',
   readyReplicas: 'Ready',
@@ -21,16 +26,39 @@ const FACT_WORDS: Readonly<Record<string, string>> = {
   images: 'All images',
   imageReferences: 'Image versions',
   image: 'Image name',
+  podReady: 'Pod ready',
+  chart: 'Chart',
+  chartVersion: 'Chart version',
+  subjects: 'Subjects',
+  subjectCount: 'Subject count',
+  subjectsCut: 'Subjects cut',
+  createdAt: 'Created',
+  startedAt: 'Started',
+  dataChangedAt: 'Data changed',
 };
 
+/** The facts that are a time, in Unix milliseconds. */
+const TIMES: ReadonlySet<string> = new Set(['createdAt', 'startedAt', 'dataChangedAt']);
+
+/** The role of a state, which the backend names for the color it is drawn in: each that it gives (`TestTheHistoryHasAWordForEveryRole`). */
+const ROLES: Readonly<Record<string, string>> = { healthy: 'Healthy', running: 'Running', progress: 'In progress', attention: 'Needs attention', error: 'Error', stopped: 'Stopped' };
+
 /** The order facts are listed in: what a person looks for first. A fact the plugin adds later is listed after these, by name. */
-export const FACT_ORDER: readonly string[] = ['phase', 'restarts', 'desiredReplicas', 'readyReplicas', 'ready', 'primaryImage', 'images', 'imageReferences', 'image'];
+export const FACT_ORDER: readonly string[] = ['status', 'statusRole', 'phase', 'restarts', 'desiredReplicas', 'readyReplicas', 'ready', 'primaryImage', 'images', 'imageReferences', 'image', 'createdAt', 'startedAt'];
 
 /** A fact's name as the plugin's tables say it; a fact it has no word for keeps its name. */
 export const factWord = (name: string): string => FACT_WORDS[name] ?? name;
 
-/** A fact's value as text: a flag is Yes or No, a list is its items, a number or a text is itself. */
-export function factValue(value: unknown): string {
+/** A fact's value as text: a time is a date, a role its word, a flag Yes or No, a list its items, and a number or a text is itself. */
+export function factValue(name: string, value: unknown, timeZone?: string): string {
+  if (TIMES.has(name) && typeof value === 'number') {
+    return momentText(String(value * 1000), timeZone);
+  }
+
+  if (name === 'statusRole' && typeof value === 'string') {
+    return ROLES[value] ?? value;
+  }
+
   if (typeof value === 'boolean') {
     return value ? 'Yes' : 'No';
   }
@@ -40,7 +68,7 @@ export function factValue(value: unknown): string {
   }
 
   if (Array.isArray(value)) {
-    return value.map(factValue).join(', ');
+    return value.map((item) => factValue(name, item, timeZone)).join(', ');
   }
 
   return JSON.stringify(value) ?? '';

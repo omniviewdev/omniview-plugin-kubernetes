@@ -22,6 +22,7 @@ const (
 	APIServiceUnavailable = "apiserviceUnavailable"
 	ServiceNoAddress      = "serviceNoAddress"
 	QuotaFull             = "quotaFull"
+	StoredOld             = "storedOld"
 	BudgetBlocks          = "budgetBlocks"
 	AutoscalerAtLimit     = "autoscalerAtLimit"
 )
@@ -40,12 +41,18 @@ var problemKinds = map[groupResource]problemKind{
 	{"apps", "deployments"}: {[]resource.FactField{
 		problemField(Rollout, "While the Deployment cannot make its Pods or its rollout is past its deadline: cannotCreate and stuck (true or false), since when the Pods are refused and the cluster's words of why."),
 	}, deploymentProblems},
+	{"apps", "statefulsets"}: {[]resource.FactField{
+		problemField(ShortOfPods, "While the StatefulSet has fewer Pods than it wants: how many it wants and has."),
+	}, statefulSetPods},
+	{"apps", "daemonsets"}: {[]resource.FactField{
+		problemField(ShortOfPods, "While fewer nodes run a Pod of the DaemonSet than it wants: how many it wants and has."),
+	}, daemonSetPods},
 	{"rbac.authorization.k8s.io", "clusterrolebindings"}: {[]resource.FactField{
 		problemField(OpenToAnybody, "While the binding gives its role to anybody: who it names for that, and the role."),
 		problemField(AdminAccount, "While the binding makes a program outside kube-system a cluster administrator: the first ServiceAccount or group of them."),
 	}, bindingExposure},
 	{"batch", "jobs"}: {[]resource.FactField{
-		problemField(Outcome, "While a Job that no CronJob made has given up: reason and since when."),
+		problemField(Outcome, "While a Job that no CronJob made has given up: reason, since when, and byHand for a run that a person started."),
 	}, jobProblems},
 	{"batch", "cronjobs"}: {[]resource.FactField{
 		problemField(LastRun, "While a run of a CronJob is over and nothing has succeeded since it was due: when the first run after its last success was due."),
@@ -64,6 +71,9 @@ var problemKinds = map[groupResource]problemKind{
 	{"", "resourcequotas"}: {[]resource.FactField{
 		problemField(QuotaFull, "While some resource of the quota is used up: the first of them by name. Empty where a quantity cannot be read."),
 	}, quotaProblems},
+	{"apiextensions.k8s.io", "customresourcedefinitions"}: {[]resource.FactField{
+		problemField(StoredOld, "While the definition lists a version as stored that it no longer writes: those versions, and the one it writes."),
+	}, definitionProblems},
 	{"policy", "poddisruptionbudgets"}: {[]resource.FactField{
 		problemField(BudgetBlocks, "While the budget lets no Pod be moved, though every Pod it covers is healthy: the rule it sets, or that the cluster cannot work it out, and since when."),
 	}, budgetProblems},
@@ -259,6 +269,34 @@ func quotaProblems(object, _ map[string]any, facts map[string]resource.FactValue
 	}
 	if full != "" || unreadable {
 		putProblem(facts, QuotaFull, map[string]string{"resource": full})
+	}
+}
+
+// definitionProblems puts the versions of a custom kind that some of its objects may still be stored in, though new ones are written in another. A list that is
+// not there, or a definition that writes none, cannot be read.
+func definitionProblems(object, _ map[string]any, facts map[string]resource.FactValue) {
+	status, _ := object["status"].(map[string]any)
+	stored, _ := status["storedVersions"].([]any)
+	spec, _ := object["spec"].(map[string]any)
+	versions, _ := spec["versions"].([]any)
+	current := ""
+	for _, value := range versions {
+		if version, _ := value.(map[string]any); version["storage"] == true {
+			current = text(version, "name")
+		}
+	}
+	if current == "" || len(stored) == 0 {
+		putProblem(facts, StoredOld, map[string]string{})
+		return
+	}
+	var old []string
+	for _, value := range stored {
+		if name, _ := value.(string); name != "" && name != current {
+			old = append(old, name)
+		}
+	}
+	if len(old) > 0 {
+		putProblem(facts, StoredOld, map[string]string{"versions": strings.Join(old, ", "), "current": current})
 	}
 }
 

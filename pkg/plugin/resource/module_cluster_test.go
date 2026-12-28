@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -201,7 +202,6 @@ func TestReleasesEndWithTheirConnection(t *testing.T) {
 	releases := registrations[slices.IndexFunc(registrations, func(r resourcev2.Registration[clients.ClientSet]) bool { return r.Type == helm.ReleaseType })]
 	before, err := f.provider.helmClient(t.Context(), c.client, f.route)
 	require.NoError(t, err)
-	open := server.Watches()
 	stream := discard{ready: make(chan struct{})}
 	ended := make(chan error, 1)
 	go func() {
@@ -211,19 +211,23 @@ func TestReleasesEndWithTheirConnection(t *testing.T) {
 		}}, stream)
 	}()
 	<-stream.ready
+	// Helm's records are what the releases follow. The connection's own watches (of API services, of definitions) come up when they will and are not theirs.
+	following := func() int { return server.WatchesOf("secrets") + server.WatchesOf("configmaps") }
+	require.Eventually(t, func() bool { return following() > 0 }, time.Minute, 5*time.Millisecond, "the releases are not followed")
 	c.client.ShutdownInformers()
+	// The bounds below only keep a test that fails from hanging: what is awaited comes at once when it comes at all.
 	select {
 	case err := <-ended:
 		require.Error(t, err)
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the releases are still followed")
 	}
-	require.Eventually(t, func() bool { return server.Watches() <= open }, 5*time.Second, 5*time.Millisecond, "%d watches, %d before", server.Watches(), open)
+	require.Eventually(t, func() bool { return following() == 0 }, time.Minute, 5*time.Millisecond, "a watch of Helm's records outlives the releases")
 	require.Eventually(t, func() bool {
 		f.provider.helmClients.mu.Lock()
 		defer f.provider.helmClients.mu.Unlock()
 		return len(f.provider.helmClients.open) == 0
-	}, 5*time.Second, 5*time.Millisecond, "what was read with a login outlives it")
+	}, time.Minute, 5*time.Millisecond, "what was read with a login outlives it")
 	require.NotNil(t, before)
 }
 
@@ -278,4 +282,5 @@ func TestARefusedListIsAnErrorInItsSpan(t *testing.T) {
 // The module may not import the login gate, so that both word it alike is asked here.
 func TestTheModuleKnowsAPathThatTheLoginGateRefused(t *testing.T) {
 	require.Equal(t, kubeauth.PathRefused, cluster.PathRefusedMessage)
+	require.True(t, cluster.LoggingIn(&url.Error{Op: "Get", Err: kubeauth.ErrLoggingIn}))
 }

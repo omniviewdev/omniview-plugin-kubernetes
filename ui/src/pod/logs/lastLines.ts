@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Problem } from '../../kinds/detail/problemSection';
 import { readable } from '../../podspec/command';
 import { podDetail } from '../data/object';
-import type { PodProblems } from '../overview/problems';
+import { saidIn, type PodProblems } from '../overview/problems';
 
 import { FRAME, stateOf } from './excerpt';
 import { openPodExcerpt } from './target';
@@ -57,7 +57,12 @@ export function useCrashWords(plugin: string, pods: readonly WrongPod[]): readon
   return pods.map((pod) => {
     const subject = subjectOf(pod);
     const line = subject === undefined ? undefined : lines.get(subject.key);
-    return line === undefined ? pod.found.problems : pod.found.problems.map((problem) => (problem.key === subject!.container ? { ...problem, detail: line } : problem));
+    if (line === undefined) {
+      return pod.found.problems;
+    }
+
+    const detail = saidIn(line);
+    return pod.found.problems.map((problem) => (problem.key === subject!.container ? { ...problem, detail, ...(detail === line ? {} : { note: line }) } : problem));
   });
 }
 

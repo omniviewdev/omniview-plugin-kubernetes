@@ -18,7 +18,8 @@ import { SourceList } from './list';
 const VISUAL = typeVisualKey(PROVIDER, 'helm:repositories');
 type Open = { readonly form: 'add' } | { readonly form: 'edit' | 'login'; readonly row: Source };
 /** A question names a source as a person knows it. */
-const named = ({ id, name }: Source) => ({ source: id, name });
+// The host's question lists what an action gets. A person knows a source by its name, so its id goes along only where two have it.
+const naming = (all: readonly Source[] | undefined, { id, name }: Source) => ({ name, ...(all?.some(other => other.name === name && other.id !== id) ? { source: id } : {}) });
 const KEPT = 'Login kept', NOT_STORED = 'Login not stored';
 
 /** Where charts come from on this machine: the repositories of the Helm client, and registries. */
@@ -41,11 +42,11 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
   /** Something was done with one source. What went wrong stands above the list. */
   const settle = (wrong: string | undefined, next?: Params) => { tell(wrong); if (next) move(next); void read(); };
   async function act(row: Source, action: string, input: Readonly<Record<string, string>> = {}) {
-    const { fault: wrong, value } = await change(plugin, action, { ...named(row), ...input }, done);
+    const { fault: wrong, value } = await change(plugin, action, { ...naming(rows, row), ...input }, done);
     if (wrong || value) settle(wrong?.text);
   }
   async function remove(row: Source) {
-    const { fault: wrong, value } = await change(plugin, 'helm.source.remove', named(row), keptIn);
+    const { fault: wrong, value } = await change(plugin, 'helm.source.remove', naming(rows, row), keptIn);
     if (wrong) settle(wrong.text);
     else if (value) settle(value.kept ? KEPT : undefined, { source: undefined });
   }
@@ -55,9 +56,9 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
     settle(wrong?.text);
     setTesting(last => new Set([...last].filter(id => id !== row.id)));
   }
-  /** Has the host ask whether the login that was tried is stored. Only the word that stands for it goes along. */
-  async function keep(source: string, check: string, address: string, store: string, signal?: AbortSignal): Promise<string | undefined> {
-    const { fault: wrong, value } = signal?.aborted ? {} : await change(plugin, 'helm.source.login', { source, check, address, store }, causeIn, signal);
+  /** Has the host ask whether the login that was tried is stored. The plugin holds it by its address. */
+  async function keep(check: string, address: string, store: string, signal?: AbortSignal): Promise<string | undefined> {
+    const { fault: wrong, value } = signal?.aborted ? {} : await change(plugin, 'helm.source.login', { address, store }, causeIn, signal);
     if (value) return value.cause ? causeWord(value.cause) : undefined;
     void ask(plugin, 'helm.source.login.forget', { check }, done);
     return wrong?.text ?? NOT_STORED;
@@ -86,7 +87,7 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
         const { value: source, fault: wrong } = await change(plugin, 'helm.source.add', { address: found.address, ...(found.place ? { place: found.place } : {}), name: name.trim(), ...options, ...(found.cause || found.check ? { untested: true } : {}) }, idIn);
         if (!source) return wrong ?? { text: 'Source not added' };
         // The source is there from here on, whatever comes of its login.
-        const left = found.check ? await keep(source, found.check, found.address, found.store) : undefined;
+        const left = found.check ? await keep(found.check, found.address, found.store) : undefined;
         close();
         settle(left, { source });
         // Nobody asked it with what is stored now.
@@ -108,7 +109,7 @@ export function Sources({ context }: { readonly context: CustomPageContextV1 }) 
     {form?.form === 'login' && <SignIn source={form.row} close={close} sign={async (username, password, signal) => {
       const { value: tried, fault: wrong } = await ask(plugin, 'helm.source.login.check', { source: form.row.id, username, password }, triedIn, signal);
       if (!tried?.check) return wrong ?? { text: causeText(tried?.cause ?? '', tried?.at), ...(tried?.cause === 'refused' ? { field: 'password' } : {}) };
-      const left = await keep(form.row.id, tried.check, tried.address, tried.store, signal);
+      const left = await keep(tried.check, tried.address, tried.store, signal);
       if (left) return { text: left };
       close();
       settle(undefined);
