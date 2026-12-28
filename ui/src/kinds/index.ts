@@ -1,7 +1,7 @@
 import type { IconName, LinkTarget, PageLinkTarget } from '@omniviewdev/kit';
 import type { PageV1, PaletteResourceAddressV1, PaletteV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as host from '@omniviewdev/runtime/ui/v2';
-import { addressKey, resourceVisualKey, typeVisualKey, useResourceTypes, type ResourceType } from '@omniviewdev/runtime/ui/v2';
+import { addressKey, resourceVisualKey, typeVisualKey, useConnections, useResourceTypes, type ResourceType } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { RELEASE_TYPE, releaseTarget, reviewTarget, type ObjectGlyph } from '../helm';
@@ -256,7 +256,7 @@ function objectsOf(types: readonly ResourceType[]) {
     const type = served.get(key);
     if (type) return typeVisualKey(PROVIDER, type.type);
     // No one type says: the store is asked what such a thing would look like, which the packs' defaults for a whole group answer.
-    return describes() ? host.describedVisualKey(PROVIDER, `k8s:${group}/${pluralOf(kind)}`, { kind }) : undefined;
+    return describes() ? host.describedVisualKey(PROVIDER, `k8s:${group}/${pluralOf(kind)}`, {}) : undefined;
   };
 
   return {
@@ -307,15 +307,29 @@ export function objectsIn(types: readonly ResourceType[] = NO_TYPES) {
   return objects;
 }
 
-/** The last catalog read of each connection, which stands while the connection reconnects and reads it again. */
-const lastRead = new Map<string, readonly ResourceType[]>();
+/** The last catalog read of a connection, which stands while the connection reconnects and reads it again. The oldest first. */
+const lastRead = new Map<string, { readonly plugin: string; readonly connection: string; readonly types: readonly ResourceType[] }>();
+const LAST_READ_LIMIT = 8;
 
 /** `objectsIn` of the catalog of `connection`, which the sidebar reads too. */
 export function useObjects(plugin: string, connection: string | undefined) {
   const route = useMemo(() => ({ connection: connection ?? '' }), [connection]);
   const read = useResourceTypes({ pluginID: plugin, route, enabled: connection !== undefined }).resourceTypes.data;
+  const known = useConnections({ plugin }).connections.data;
+  // A connection that is gone takes its catalog with it: its id can come back as another cluster's.
+  if (known) {
+    for (const [key, held] of lastRead) {
+      if (held.plugin === plugin && !known.some(({ id }) => id === held.connection)) lastRead.delete(key);
+    }
+  }
   if (connection === undefined) return objectsIn();
+
   const key = `${plugin}/${connection}`;
-  if (read) lastRead.set(key, read);
-  return objectsIn(read ?? lastRead.get(key));
+  if (read && lastRead.get(key)?.types !== read) {
+    lastRead.delete(key);
+    lastRead.set(key, { plugin, connection, types: read });
+    const [oldest] = lastRead.keys();
+    if (lastRead.size > LAST_READ_LIMIT && oldest !== undefined) lastRead.delete(oldest);
+  }
+  return objectsIn(read ?? lastRead.get(key)?.types);
 }

@@ -208,6 +208,28 @@ func TestOneDenseHookTakesNoGroupFromTheNext(t *testing.T) {
 	}
 }
 
+func TestDenseHooksShareATotal(t *testing.T) {
+	dense := "a: [" + strings.Repeat(",", 1<<20+1) + "]"
+	for _, c := range []struct {
+		dense int
+		want  string
+	}{{3, "batch/v1"}, {4, ""}} {
+		var hooks []any
+		for i := range c.dense {
+			hooks = append(hooks, map[string]any{"name": fmt.Sprint("dense", i), "kind": "Job", "manifest": dense})
+		}
+		hooks = append(hooks, map[string]any{"name": "next", "kind": "Job", "manifest": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: next}\n"})
+		reader := serve(t, stored(t, 1, map[string]any{"hooks": hooks}))
+		got, err := reader.Describe(t.Context(), "payments", "checkout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Hooks) != c.dense+1 || got.Hooks[c.dense].APIVersion != c.want {
+			t.Fatalf("after %d dense hooks: %+v", c.dense, got.Hooks)
+		}
+	}
+}
+
 func TestDescribeBoundsOneRecord(t *testing.T) {
 	var many strings.Builder
 	for i := range manifests.MaxObjects + 3 {
