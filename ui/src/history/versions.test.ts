@@ -55,9 +55,9 @@ describe('the rows of the list', () => {
 
     expect(restart).toMatchObject({ title: HISTORY.titles.restarted, change: 'updated' });
     expect(restart).toMatchObject({ chips: expect.arrayContaining([{ text: 'Restarts 0 \u2192 1', tone: 'changed' }, { text: '+ tier=frontend', tone: 'added' }]) as unknown });
-    expect(running).toMatchObject({ title: 'Running', chips: expect.arrayContaining([{ text: 'Status Pending \u2192 Running', tone: 'changed' }, { text: '+ app=web', tone: 'added' }]) as unknown });
+    expect(running).toMatchObject({ title: 'Running', chips: expect.arrayContaining([{ text: 'Phase Pending \u2192 Running', tone: 'changed' }, { text: '+ app=web', tone: 'added' }]) as unknown });
     // The oldest version of a history that is all loaded is the first thing it saw, never "created": the object may be older than the history.
-    expect(first).toMatchObject({ title: 'Pending', change: 'first-seen', chips: [{ text: 'Status Pending', tone: 'info' }, { text: 'Restarts 0', tone: 'info' }] });
+    expect(first).toMatchObject({ title: 'Pending', change: 'first-seen', chips: [{ text: 'Phase Pending', tone: 'info' }, { text: 'Restarts 0', tone: 'info' }] });
   });
 
   it('names a scale, a change of ready replicas, an image and the labels when that is all that changed', () => {
@@ -112,7 +112,7 @@ describe('the rows of the list', () => {
 
     const { rows, chosen } = rowsOf(input({ versions: [fresh, old] }));
 
-    expect(rows[0]).toMatchObject({ change: 'created', title: HISTORY.titles.recreated, chips: [{ text: 'Status Pending', tone: 'info' }] });
+    expect(rows[0]).toMatchObject({ change: 'created', title: HISTORY.titles.recreated, chips: [{ text: 'Phase Pending', tone: 'info' }] });
     expect(rows.map((row) => row.kind)).not.toContain('removed');
     expect(chosen.get(rows[0]?.id ?? '')?.entry).toMatchObject({ recreated: true, previous: undefined });
   });
@@ -174,7 +174,7 @@ describe('what a version recorded', () => {
     const version = versionOf({ from: T1, labels: { b: '2', a: '1' }, withheldLabels: ['token'], attributes: { restarts: 3, phase: 'Running', ready: true, mystery: 'x' } });
 
     expect(factRows(version)).toEqual([
-      { label: 'Status', value: 'Running', lastKnown: false },
+      { label: 'Phase', value: 'Running', lastKnown: false },
       { label: 'Restarts', value: '3', lastKnown: true },
       { label: 'Ready', value: 'Yes', lastKnown: false },
       { label: 'mystery', value: 'x', lastKnown: false },
@@ -184,6 +184,57 @@ describe('what a version recorded', () => {
 
   it('has no facts for a version that recorded none', () => {
     expect(factRows(versionOf({ from: T1 }))).toEqual([]);
+  });
+});
+
+describe('a state, its role and the times of an object', () => {
+  const CREATED = Date.parse('2026-11-30T08:30:48Z');
+  const before = versionOf({ from: T1, to: T3, endReason: 'changed', attributes: { status: 'Available', statusRole: 'healthy', createdAt: CREATED, ready: true, desiredReplicas: 2 } });
+  const after = versionOf({ from: T3, attributes: { status: 'Progressing', statusRole: 'progress', createdAt: CREATED, ready: false, desiredReplicas: 3, startedAt: CREATED } });
+  const created = momentText(String(CREATED * 1000));
+
+  it('are words and a date on a row and in what was recorded', () => {
+    const [newest, first] = rowsOf(input({ versions: [after, before] })).rows;
+
+    expect(newest).toMatchObject({ chips: [
+      { text: 'Status Available \u2192 Progressing', tone: 'changed' },
+      { text: 'Health Healthy \u2192 In progress', tone: 'changed' },
+      { text: 'Replicas 2 \u2192 3', tone: 'changed' },
+      { text: 'Ready Yes \u2192 No', tone: 'changed' },
+      { text: `+ Started ${created}`, tone: 'added' },
+    ] });
+    expect(first).toMatchObject({ chips: expect.arrayContaining([{ text: `Created ${created}`, tone: 'info' }]) as unknown });
+    expect(factRows(before)).toEqual([
+      { label: 'Status', value: 'Available', lastKnown: false },
+      { label: 'Health', value: 'Healthy', lastKnown: false },
+      { label: 'Replicas', value: '2', lastKnown: false },
+      { label: 'Ready', value: 'Yes', lastKnown: false },
+      { label: 'Created', value: created, lastKnown: false },
+    ]);
+  });
+
+  it('are the same in the comparison, with a date in the zone that is asked for', () => {
+    const comparison = comparisonOf(entriesOf([after, before])[0]!, false, true, 'Asia/Tokyo');
+    if (comparison.kind !== 'diff') {
+      throw new Error('expected a comparison');
+    }
+
+    const [facts] = comparison.groups;
+    const tokyo = momentText(String(CREATED * 1000), 'Asia/Tokyo');
+    expect(facts?.rows).toMatchObject([
+      { key: 'Status', before: { value: 'Available' }, after: { value: 'Progressing' } },
+      { key: 'Health', before: { value: 'Healthy' }, after: { value: 'In progress' } },
+      { key: 'Replicas', before: { value: 2 }, after: { value: 3 } },
+      { key: 'Ready', before: { value: 'Yes' }, after: { value: 'No' } },
+      { key: 'Started', status: 'added', after: { value: tokyo } },
+    ]);
+    expect(facts?.unchanged.items).toMatchObject([{ key: 'Created', value: { value: tokyo } }]);
+  });
+
+  it('keeps a state and a phase apart, and a role that it has no word for', () => {
+    const version = versionOf({ from: T1, attributes: { status: 'CrashLoopBackOff', phase: 'Running', statusRole: 'new', createdAt: 'soon' } });
+
+    expect(factRows(version).map(({ label, value }) => [label, value])).toEqual([['Status', 'CrashLoopBackOff'], ['Health', 'new'], ['Phase', 'Running'], ['Created', 'soon']]);
   });
 });
 

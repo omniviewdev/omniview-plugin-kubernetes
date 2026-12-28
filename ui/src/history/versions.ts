@@ -142,7 +142,7 @@ function chipsOf({ version, previous, recreated }: Entry, sensitive: boolean): r
     // The first thing the history saw of the object: what it was like, as facts.
     for (const name of factNames(now)) {
       if (name !== 'images' && name !== 'image') {
-        chips.push({ text: `${factWord(name)} ${factValue(now[name])}`, tone: 'info' });
+        chips.push({ text: `${factWord(name)} ${factValue(name, now[name])}`, tone: 'info' });
       }
     }
 
@@ -158,11 +158,11 @@ function chipsOf({ version, previous, recreated }: Entry, sensitive: boolean): r
     }
 
     if (before === undefined) {
-      chips.push({ text: `+ ${factWord(name)} ${factValue(after)}`, tone: 'added' });
+      chips.push({ text: `+ ${factWord(name)} ${factValue(name, after)}`, tone: 'added' });
     } else if (after === undefined) {
       chips.push({ text: `\u2212 ${factWord(name)}`, tone: 'removed' });
     } else {
-      chips.push({ text: `${factWord(name)} ${factValue(before)} \u2192 ${factValue(after)}`, tone: toneOfFact(name, after) });
+      chips.push({ text: `${factWord(name)} ${factValue(name, before)} \u2192 ${factValue(name, after)}`, tone: toneOfFact(name, after) });
     }
   }
 
@@ -327,7 +327,7 @@ export type FactRow = { readonly label: string; readonly value: string; /** The 
 /** The facts a version recorded, in the plugin's words. */
 export const factRows = (version: GraphVersion): readonly FactRow[] => {
   const facts = factsOf(version);
-  return factNames(facts).map((name) => ({ label: factWord(name), value: factValue(facts[name]), lastKnown: Object.hasOwn(LAST_KNOWN, name) }));
+  return factNames(facts).map((name) => ({ label: factWord(name), value: factValue(name, facts[name]), lastKnown: Object.hasOwn(LAST_KNOWN, name) }));
 };
 
 export type LabelRow = { readonly key: string; /** `undefined`: the history holds the key and not the value. */ readonly value: string | undefined };
@@ -358,14 +358,15 @@ const isDiffValue = (value: unknown): value is DiffValue => {
   return typeof value === 'object' && Object.values(value).every(isDiffValue);
 };
 
-/** The facts of a version as the kit compares them: by the plugin's word for each. */
-function factRecord(version: GraphVersion): DiffRecord {
+/** The facts of a version as the kit compares them: by the plugin's word for each, with its value as the facts of the version say it. A list is compared item by item, and a number stays one: the kit draws the text of a number in quotes. */
+function factRecord(version: GraphVersion, timeZone: string | undefined): DiffRecord {
   const facts = factsOf(version);
   const record: Record<string, DiffValue> = {};
   for (const name of factNames(facts)) {
     const value = facts[name];
     if (isDiffValue(value)) {
-      record[factWord(name)] = value;
+      const said = factValue(name, value, timeZone);
+      record[factWord(name)] = typeof value === 'object' || said === String(value) ? value : said;
     }
   }
 
@@ -416,7 +417,7 @@ export function comparisonOf({ version, previous, recreated, oldest }: Entry, se
   }
 
   const note = version.fromGap === '' ? undefined : HISTORY.diff.unknownWhen(momentText(version.fromGap, timeZone), momentText(version.from, timeZone));
-  const facts = diffRecords(factRecord(previous), factRecord(version));
+  const facts = diffRecords(factRecord(previous, timeZone), factRecord(version, timeZone));
   const groups: readonly DiffGroup[] = [{ id: 'facts', title: HISTORY.diff.facts, ...facts }, labelGroup(previous, version)].map((group) => (note === undefined ? group : { ...group, rows: group.rows.map((row): DiffRow => ({ ...row, note })) }));
   return {
     kind: 'diff',
