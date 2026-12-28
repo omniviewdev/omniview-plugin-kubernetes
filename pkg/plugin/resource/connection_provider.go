@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -498,14 +497,15 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		mu    sync.Mutex
 		paths []string
 		files map[string]struct{}
-		dirs  map[string]struct{}
+		// dirs are the watched folders, each with what stood there when it was watched.
+		dirs map[string]fs.FileInfo
 		// refused are the folders that could not be watched, which is warned of once.
 		refused map[string]struct{}
 	}
 	ws := &watchSet{
 		paths:   kubeconfigs,
 		files:   make(map[string]struct{}),
-		dirs:    make(map[string]struct{}),
+		dirs:    make(map[string]fs.FileInfo),
 		refused: make(map[string]struct{}),
 	}
 
@@ -526,6 +526,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 		dir := filepath.Dir(expandedPath)
 		if _, ok := ws.dirs[dir]; !ok {
+			// Read ahead of the watch: a folder that is replaced in between is then taken for another at the next look.
+			there, _ := os.Stat(dir)
 			if err := w.Add(dir); err != nil {
 				// A folder that is not there yet is looked for (look), and is no fault to warn of.
 				if _, warned := ws.refused[dir]; !warned && !errors.Is(err, fs.ErrNotExist) {
@@ -534,7 +536,7 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 				}
 				return
 			}
-			ws.dirs[dir] = struct{}{}
+			ws.dirs[dir] = there
 			delete(ws.refused, dir)
 		}
 
@@ -559,13 +561,32 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 	}
 
-	// look watches what is to be watched and is not: a folder that was not there, or one that was removed or renamed, which
-	// ends its watch. It says whether a folder is watched that was not, and may hold a file by now.
+	// look watches what is to be watched and is not: a folder that was not there, or one that was removed, renamed or
+	// replaced. It says whether what the files say may have changed unseen: a watched folder is gone or another, or one is
+	// watched that was not.
 	look := func() bool {
 		held := w.WatchList()
 		ws.mu.Lock()
-		maps.DeleteFunc(ws.dirs, func(dir string, _ struct{}) bool { return !slices.Contains(held, dir) })
-		maps.DeleteFunc(ws.files, func(file string, _ struct{}) bool { return !slices.Contains(held, file) })
+		replaced := false
+		for dir, watched := range ws.dirs {
+			// The list alone does not say: on macOS it keeps the name of a link, whatever the link leads to by now. Nor does
+			// the folder alone: one that is made again may get the file number of the removed one, whose watch has ended.
+			now, err := os.Stat(dir)
+			replaced = replaced || err != nil || !os.SameFile(watched, now) || !slices.Contains(held, dir)
+		}
+		if replaced {
+			// A watch stays on what stood there, and fsnotify keeps what it had open of it under the same names: a new
+			// watcher has neither.
+			if fresh, err := fsnotify.NewWatcher(); err != nil {
+				connectionLogger().Warnw(ctx, "kubeconfig watcher error", diag.ClassifyError(err, false).LogFields()...)
+				replaced = false
+			} else {
+				_ = w.Close()
+				w = fresh
+				clear(ws.dirs)
+				clear(ws.files)
+			}
+		}
 		before := len(ws.dirs)
 		ws.mu.Unlock()
 		unwatched := func(path string) bool {
@@ -585,7 +606,7 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 		ws.mu.Lock()
 		defer ws.mu.Unlock()
-		return len(ws.dirs) > before
+		return replaced || len(ws.dirs) > before
 	}
 
 	// followSetting makes the watched set the configured set: new paths are watched, paths no longer configured are not.

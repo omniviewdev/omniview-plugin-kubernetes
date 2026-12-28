@@ -27,29 +27,68 @@ func TestTheWatchListsAKubeconfigThatAppears(t *testing.T) {
 		}
 	}
 	other := func(home string) string { return filepath.Join(home, "work", "config") }
+	real := func(home string) string { return filepath.Join(home, "real", "config") }
+	remove := func(of ...string) func(*testing.T, string) {
+		return func(t *testing.T, home string) {
+			require.NoError(t, os.RemoveAll(filepath.Join(home, filepath.Join(of...))))
+		}
+	}
+	rename := func(t *testing.T, home string) {
+		require.NoError(t, os.Rename(filepath.Join(home, ".kube"), filepath.Join(home, ".kube.old")))
+	}
+	link := func(to string) func(*testing.T, string) {
+		return func(t *testing.T, home string) {
+			require.NoError(t, os.RemoveAll(filepath.Join(home, ".kube")))
+			require.NoError(t, os.Symlink(filepath.Join(home, to), filepath.Join(home, ".kube")))
+		}
+	}
+	linked := func(t *testing.T, home string) {
+		write(real, "before")(t, home)
+		link("real")(t, home)
+	}
+	// What is written in place after a folder was replaced is read only where the folder that is there now is watched.
+	edited := step{write(config, "edited"), []string{"edited"}}
 	for name, tc := range map[string]struct {
 		before func(t *testing.T, home string)
 		paths  []func(string) string
-		steps  []step
+		// aws is where the AWS config file is, where there is one.
+		aws   string
+		steps []step
 	}{
 		"the first one, with its folder": {
 			steps: []step{{write(config, "kind-first"), []string{"kind-first"}}},
 		},
 		"the folder goes and another is made": {
 			before: write(config, "before"),
-			steps: []step{
-				{func(t *testing.T, home string) { require.NoError(t, os.RemoveAll(filepath.Join(home, ".kube"))) }, nil},
-				{write(config, "after"), []string{"after"}},
-			},
+			steps:  []step{{remove(".kube"), nil}, {write(config, "after"), []string{"after"}}, edited},
 		},
 		"the folder is renamed away and another is made": {
 			before: write(config, "before"),
-			steps: []step{
-				{func(t *testing.T, home string) {
-					require.NoError(t, os.Rename(filepath.Join(home, ".kube"), filepath.Join(home, ".kube.old")))
-				}, nil},
-				{write(config, "after"), []string{"after"}},
+			steps:  []step{{rename, nil}, {write(config, "after"), []string{"after"}}, edited},
+		},
+		// The folder above holds the AWS file, so what its watch says of the folder is not of a kubeconfig or a profile.
+		"the folder is renamed away beside the AWS file": {
+			before: write(config, "before"),
+			aws:    "aws-config",
+			steps:  []step{{rename, nil}},
+		},
+		"the folder is a link whose target goes and is made again": {
+			before: linked,
+			steps:  []step{{remove("real"), nil}, {write(real, "after"), []string{"after"}}, edited},
+		},
+		"the folder is a link that is pointed elsewhere": {
+			before: func(t *testing.T, home string) {
+				write(other, "other")(t, home)
+				linked(t, home)
 			},
+			steps: []step{{link("work"), []string{"other"}}, edited},
+		},
+		"the folder is a link that a folder replaces": {
+			before: linked,
+			steps: []step{{func(t *testing.T, home string) {
+				remove(".kube")(t, home)
+				write(config, "after")(t, home)
+			}, []string{"after"}}, edited},
 		},
 		"the file goes and comes back": {
 			before: write(config, "before"),
@@ -73,7 +112,11 @@ func TestTheWatchListsAKubeconfigThatAppears(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
-			t.Setenv("AWS_CONFIG_FILE", os.DevNull)
+			aws := os.DevNull
+			if tc.aws != "" {
+				aws = filepath.Join(home, tc.aws)
+			}
+			t.Setenv("AWS_CONFIG_FILE", aws)
 			t.Setenv("AWS_SHARED_CREDENTIALS_FILE", os.DevNull)
 			if tc.before != nil {
 				tc.before(t, home)
