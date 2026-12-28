@@ -1,7 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "extends": [
-    "./node_modules/@omniviewdev/vite-plugin/oxlint.json"
+    "./node_modules/@omniviewdev/vite-plugin/oxlint.json",
+    "./node_modules/@omniviewdev/vite-plugin/oxlint-strict.json"
   ],
   "plugins": [
     "typescript",
@@ -82,16 +83,25 @@
     "prefer-spread": "error",
     "preserve-caught-error": "error",
     "require-yield": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-empty-object-type": "error",
     "typescript/no-explicit-any": "warn",
+    "typescript/no-floating-promises": "error",
     "typescript/no-implied-eval": "error",
+    "typescript/no-misused-promises": "error",
     "typescript/no-redundant-type-constituents": "error",
+    "typescript/no-this-alias": "error",
     "typescript/no-unsafe-argument": "error",
     "typescript/no-unsafe-assignment": "error",
     "typescript/no-unsafe-call": "error",
     "typescript/no-unsafe-member-access": "error",
     "typescript/no-unsafe-return": "error",
     "typescript/no-unsafe-unary-minus": "error",
+    "typescript/only-throw-error": "error",
     "typescript/require-await": "error",
+    "typescript/restrict-plus-operands": "error",
+    "typescript/restrict-template-expressions": "error",
+    "typescript/triple-slash-reference": "error",
     "typescript/unbound-method": "error",
     "use-isnan": "error",
     "valid-typeof": "error",
@@ -169,6 +179,8 @@
       }
     ],
     "import/no-duplicates": "warn",
+    // From the published config, not followed yet: 13 findings in production files, 2 in tests.
+    "conventions/naming-convention": "off",
     // From the published config, not followed yet: 1515 findings in production files, 372 in tests.
     "curly": "off",
     // From the published config, not followed yet: 1 findings in production files, 110 in tests.
@@ -179,16 +191,29 @@
     "no-redeclare": "warn",
     // From the published config, not followed yet: 13 findings in production files, 1 in tests.
     "no-void": "off",
+    // From the published config, not followed yet: 5 findings in production files, 0 in tests.
+    "react/exhaustive-deps": "warn",
     // From the published config, not followed yet: 144 findings in production files, 112 in tests.
     "typescript/array-type": "off",
     // From the published config, not followed yet: 2 findings in production files, 0 in tests.
     "typescript/consistent-indexed-object-style": "warn",
     // From the published config, not followed yet: 3 findings in production files, 100 in tests.
-    "typescript/consistent-type-assertions": "warn",
+    "typescript/consistent-type-assertions": [
+      "warn",
+      {
+        "assertionStyle": "as",
+        "objectLiteralTypeAssertions": "allow-as-parameter"
+      }
+    ],
     // From the published config, not followed yet: 32 findings in production files, 0 in tests.
     "typescript/consistent-type-definitions": "off",
     // From the published config, not followed yet: 1 findings in production files, 46 in tests.
-    "typescript/consistent-type-imports": "warn",
+    "typescript/consistent-type-imports": [
+      "warn",
+      {
+        "fixStyle": "inline-type-imports"
+      }
+    ],
     // From the published config, not followed yet: 20 findings in production files, 152 in tests.
     "typescript/no-confusing-void-expression": "off",
     // From the published config, not followed yet: 6 findings in production files, 7 in tests.
@@ -201,9 +226,13 @@
     "typescript/no-unnecessary-type-arguments": "warn",
     // From the published config, not followed yet: 1 findings in production files, 41 in tests.
     "typescript/non-nullable-type-assertion-style": "warn",
-    "typescript/only-throw-error": "error",
     // From the published config, not followed yet: 1 findings in production files, 1 in tests.
-    "typescript/parameter-properties": "warn",
+    "typescript/parameter-properties": [
+      "warn",
+      {
+        "prefer": "parameter-property"
+      }
+    ],
     // From the published config, not followed yet: 5 findings in production files, 1 in tests.
     "typescript/prefer-includes": "warn",
     // From the published config, not followed yet: 131 findings in production files, 1 in tests.
@@ -215,10 +244,36 @@
     // From the published config, not followed yet: 57 findings in production files, 145 in tests.
     "typescript/promise-function-async": "off",
     // From the published config, not followed yet: 30 findings in production files, 1 in tests.
-    "typescript/switch-exhaustiveness-check": "off",
-    "typescript/triple-slash-reference": "error"
+    "typescript/switch-exhaustiveness-check": "off"
   },
   "overrides": [
+    {
+      "files": [
+        "**/*.test.*",
+        "**/*.spec.*",
+        "**/*.stories.*",
+        "**/test-setup.*",
+        "**/__tests__/**"
+      ],
+      "rules": {
+        "react/rules-of-hooks": "error",
+        // From the published config, not followed yet: 5 findings in production files, 0 in tests.
+        "react/exhaustive-deps": "warn",
+        "react/static-components": "error",
+        "react/use-memo": "error",
+        "react/void-use-memo": "error",
+        "react/preserve-manual-memoization": "error",
+        "react/incompatible-library": "warn",
+        "react/immutability": "error",
+        "react/globals": "error",
+        "react/refs": "error",
+        "react/set-state-in-effect": "error",
+        "react/error-boundaries": "error",
+        "react/purity": "error",
+        "react/set-state-in-render": "error",
+        "react/unsupported-syntax": "warn"
+      }
+    },
     {
       "files": [
         "src/**/*.test.{ts,tsx}",
@@ -247,7 +302,18 @@
         "typescript/require-await": "off",
         "typescript/restrict-plus-operands": "off",
         "typescript/restrict-template-expressions": "off",
-        "typescript/unbound-method": "off",
+        "typescript/unbound-method": "off"
+      }
+    },
+    {
+      "files": [
+        "src/**/*.test.{ts,tsx}",
+        "src/**/testing.{ts,tsx}",
+        "src/test-setup.ts"
+      ],
+      "rules": {
+        // From the published config, not followed yet: 0 findings in production files, 1 in tests.
+        "conventions/member-ordering": "off",
         // From the published config, not followed yet: 1 findings in production files, 110 in tests.
         "no-empty-function": "off",
         // From the published config, not followed yet: 3 findings in production files, 100 in tests.

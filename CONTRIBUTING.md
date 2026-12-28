@@ -1116,9 +1116,9 @@ Node versions that also expose process-global Web Storage.
 ### Frontend lint contract
 
 Run `pnpm lint` from `ui/`; `pnpm lint:fix` applies the safe fixes. Oxlint is the only linter. `ui/.oxlintrc.json`
-extends the config that `@omniviewdev/vite-plugin` publishes, which holds the host's type-aware TypeScript, React hook,
-React Compiler and plugin view rules, and adds this plugin's own recommended, accessibility and React rules. A rule the
-published config brought in that this code does not follow yet is off or a warning there.
+extends both configs that `@omniviewdev/vite-plugin` publishes (`oxlint.json`: the type-aware, React and plugin view
+rules that find bugs; `oxlint-strict.json`: the host's house style) and adds this plugin's own recommended,
+accessibility and React rules. A published rule that this code does not follow yet is off or a warning there.
 
 The view guards flag native `<select>` elements and background-fetch checks that hide readable content. Test them, and
 the render-callback allowance of the nested-component rule, with `pnpm test:scripts`.
