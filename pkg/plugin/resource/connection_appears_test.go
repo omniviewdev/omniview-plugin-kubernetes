@@ -48,6 +48,15 @@ func TestTheWatchListsAKubeconfigThatAppears(t *testing.T) {
 	}
 	// What is written in place after a folder was replaced is read only where the folder that is there now is watched.
 	edited := step{write(config, "edited"), []string{"edited"}}
+	// pointed makes the kubeconfig a link, as `ln -sfn` does.
+	pointed := func(t *testing.T, home, to string) {
+		require.NoError(t, os.MkdirAll(filepath.Dir(config(home)), 0o700))
+		require.NoError(t, os.RemoveAll(config(home)))
+		require.NoError(t, os.Symlink(to, config(home)))
+	}
+	named := func(name string) func(string) string {
+		return func(home string) string { return filepath.Join(home, ".kube", name) }
+	}
 	for name, tc := range map[string]struct {
 		before func(t *testing.T, home string)
 		paths  []func(string) string
@@ -89,6 +98,34 @@ func TestTheWatchListsAKubeconfigThatAppears(t *testing.T) {
 				remove(".kube")(t, home)
 				write(config, "after")(t, home)
 			}, []string{"after"}}, edited},
+		},
+		"the file is a link that is switched": {
+			before: func(t *testing.T, home string) {
+				write(named("prod"), "prod")(t, home)
+				write(named("dev"), "dev")(t, home)
+				pointed(t, home, "prod")
+			},
+			steps: []step{{func(t *testing.T, home string) { pointed(t, home, "dev") }, []string{"dev"}}, edited},
+		},
+		"the file is a link that a file replaces": {
+			before: func(t *testing.T, home string) {
+				write(other, "linked")(t, home)
+				pointed(t, home, other(home))
+			},
+			steps: []step{{func(t *testing.T, home string) {
+				remove(".kube", "config")(t, home)
+				write(config, "after")(t, home)
+			}, []string{"after"}}, edited},
+		},
+		// On Linux a folder has one watch, under one of the names that lead to it. Looks that took the other name for unwatched would
+		// follow each other faster than a list is made.
+		"two paths of the setting reach one folder": {
+			before: func(t *testing.T, home string) {
+				write(real, "one")(t, home)
+				link("real")(t, home)
+			},
+			paths: []func(string) string{config, real},
+			steps: []step{edited},
 		},
 		"the file goes and comes back": {
 			before: write(config, "before"),
