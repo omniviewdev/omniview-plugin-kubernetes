@@ -266,6 +266,9 @@ const NOT_KEPT = 'Steps are not kept after a restart';
 
 function headerState({ run, lost, reading, denied }: RunFacts, seen: LiveRun | undefined, how: Face | undefined): PageHeaderState {
   if (denied) return { role: 'attention', label: 'No access' };
+  // How a run ended stays true when nobody can follow it any more.
+  const last = run ?? seen, ended = last?.source === 'live' && isOver(last) ? last : undefined;
+  if (lost && ended) { const { role, label } = runFace(ended); return { role, label }; }
   if (lost) return { role: 'attention', label: 'Unknown' };
   if (run?.source === 'live') { const face = runFace(run); return face.role === 'progress' ? { role: 'progress', label: face.label, motion: 'auto' } : { role: face.role, label: face.label }; }
   if (how) return { role: how.role, label: how.label };
