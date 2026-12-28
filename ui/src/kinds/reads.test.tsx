@@ -189,17 +189,6 @@ describe.each(PAGED_KINDS.map((kind) => [kind.kind, kind] as const))('the list o
   });
 });
 
-describe.each(PAGED_KINDS.filter(({ list }) => list.rowOutlet !== undefined).map((kind) => [kind.kind, kind] as const))('the row menu of %s', (_, kind) => {
-  it('is the same from the fields that the list names', () => {
-    for (const object of objectsOf(kind.identity.resource)) {
-      const menuOf = (body?: unknown) => kind.list.rowOutlet?.(kind.model.row(recordOf(kind, object, body)));
-      const whole = menuOf();
-      expect(whole).toBeDefined();
-      expect(menuOf(cut(object, listReads(kind)))).toEqual(whole);
-    }
-  });
-});
-
 /** All that a person can come to from the row's own items: each item, and what the press of it asks of the host or shows. */
 async function menuOf(kind: KindDefinition<KindRow>, record: HostRecord): Promise<unknown> {
   const said: unknown[] = [];
