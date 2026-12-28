@@ -129,7 +129,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
           <Field label="Name" layout="stacked" required disabledReason={reason}>
             <TextInput
               // The first field of a dialog takes the focus when it opens, as the kit says of `autoFocus`.
-              // eslint-disable-next-line jsx-a11y-x/no-autofocus
+              // oxlint-disable-next-line jsx-a11y/no-autofocus
               autoFocus
               value={name}
               maxLength={FOLDER_LIMITS.name}
@@ -160,7 +160,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
                 const rule = ruleOf(item, true);
                 const label = `Rule ${String(at + 1)}`;
                 return (
-                  // eslint-disable-next-line @eslint-react/no-array-index-key -- a rule has no id and its row keeps no state of its own: its place is its key
+                  // oxlint-disable-next-line react/no-array-index-key -- a rule has no id and its row keeps no state of its own: its place is its key
                   <Stack key={at} direction="row" gap={8} align="center">
                     {rule === undefined ? (
                       <Text tone="muted">Unavailable</Text>

@@ -161,7 +161,7 @@ export function Layers({ label, lanes, strands, lines, card, nameOf, selected, c
   };
   const alive = ({ id, from, to }: LayerLine) => chosen ? id === chosen : !strong || (strong.has(from) && strong.has(to));
   // The buttons inside take the keys. The group only moves the focus from one to the next.
-  // eslint-disable-next-line jsx-a11y-x/no-noninteractive-element-interactions
+  // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
   return <div className={styles.scroll} data-layers=""><div ref={root} className={styles.map} role="group" aria-label={label} onKeyDown={move} style={{ '--lanes': lanes.length } as CSSProperties}>
     <div className={styles.heads}>{lanes.map(lane => <div key={lane.id}>{lane.label}</div>)}</div>
     <svg className={styles.lines}>
