@@ -246,10 +246,21 @@ it('browses a category page by page, in the orders that Artifact Hub has, and ke
   expect(toHub()).toHaveLength(2);
 });
 
+it('sends nothing for a letter typed on the closed Category picker, and offers the question to be pressed', async () => {
+  answer({ 'helm.charts.search': () => catalog([own('web')]), 'helm.charts.hub': () => ready([theirs('postgres')]) });
+  await show('helm-charts');
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Category' }), { key: 'm' });
+  await settle();
+  expect(screen.getByRole('combobox', { name: 'Category' }).textContent).toBe('Monitoring');
+  expect(toHub()).toEqual([]);
+  await press('Browse Artifact Hub');
+  expect(toHub()).toHaveLength(1);
+});
+
 it('browses all of Artifact Hub from the Category picker, leaves what narrows to the sources of this computer behind, and comes back with All categories', async () => {
   answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': () => ready([theirs('any')]) });
   const page = await show('helm-charts', { show: 'installed', source: 'repo:lab' });
-  await category('Browse Artifact Hub');
+  await category('All of Artifact Hub');
   expect(page.params()).toEqual({ cat: 'all' });
   expect(titles('Artifact Hub')).toEqual(['any']);
   await category('All categories');

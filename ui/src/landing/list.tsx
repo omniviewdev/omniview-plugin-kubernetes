@@ -256,6 +256,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         onPinnedChange={setPinned}
         onRemoveField={(key) => { const filter = filters.find(({ id }) => id === key); if (filter !== undefined) { choose(filter, []); } }}
         onClear={clear}
+        onClearFields={() => { setParams(paramsOf(filters.reduce((next, filter) => ({ ...next, ...filter.with([]) }), place))); }}
         renderEditor={(key) => {
           const filter = filters.find(({ id }) => id === key);
           if (filter === undefined) {

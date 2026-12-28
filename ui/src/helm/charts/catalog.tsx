@@ -99,10 +99,10 @@ const described = ({ state, matched, fetched }: CatalogSource, now: string) => s
 
 /** The value of the Category choice on the catalog of all sources, which is no category of Artifact Hub. */
 const NONE = 'none';
-const categoryOptions = [{ value: NONE, label: 'All categories' }, { value: EVERYTHING, label: 'Browse Artifact Hub' }, ...shelves.map(({ id, label }) => ({ value: id, label }))];
+const categoryOptions = [{ value: NONE, label: 'All categories' }, { value: EVERYTHING, label: 'All of Artifact Hub' }, ...shelves.map(({ id, label }) => ({ value: id, label }))];
 
 export function CatalogView({ catalog: { charts: own, page, searching, refused, again }, hub, shelf: asked, view, show, sort, text, source, now, compared, compared: { where }, picks, toggle, compare, change, showMore, open, openSources, openReleases }: ViewProps) {
-  const root = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
+  const root = useRef<HTMLDivElement>(null), categories = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
   const term = text.trim(), matcher = useMemo(() => { const made = createMatcher(term); return term && !('error' in made) ? made : undefined; }, [term]);
   const columns = useMemo(() => columnsOf(matcher, now, where, { picks, toggle }), [matcher, now, where, picks, toggle]);
   // What the numbers and the empty texts may say: of the charts, and of what is installed.
@@ -123,7 +123,9 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const charts = useMemo(() => others.length ? [...mine, ...others] : mine, [mine, others]), known = page?.known ?? [];
   const send = () => { if (!term) return; hub.send({ query: term.slice(0, 100) }); change({ hub: term, cat: undefined }); };
   // A category is a part of Artifact Hub, so what narrows to the sources of this computer goes with the choice.
-  const browse = (id: string) => { const next = shelfIn(id); if (next) { hub.send(next.question); change({ cat: id, q: undefined, hub: undefined, sort: undefined, show: undefined, source: source === HUB ? source : undefined }); } };
+  const browse = (id: string, ask = true) => { const next = shelfIn(id); if (next) { if (ask) hub.send(next.question); change({ cat: id, q: undefined, hub: undefined, sort: undefined, show: undefined, source: source === HUB ? source : undefined }); } };
+  // A letter on the closed picker chooses at once, and a key typed on the way is no request to send a question: only a choice from the open list sends one.
+  const chooseCategory = (id: string) => { if (id === NONE) clear(); else browse(id, categories.current?.querySelector('[aria-expanded="true"]') !== null); };
   const retry = () => { if (shelf) hub.send(shelf.question); else send(); }, unsent = listed && !shelf && term !== '' && (hub.state === 'none' || hub.state === 'unsent');
   // Words can be the name of a private chart. So Enter sends them only where every source answered to them, none has a match, and the entry stands there as the chosen one.
   const chooses = unsent && !searching && !refused && !faults.length && !coming.length && sources.every(({ state, matched: here }) => state === 'ready' && here === 0);
@@ -165,7 +167,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         options={[{ value: 'all', label: 'All sources', description: page && amount(sources.reduce((sum, { matched: found }) => sum + found, 0)) }, ...sources.map(item => ({ value: item.id, label: item.label, description: described(item, now) })), ...(page?.hub ? [{ value: HUB, label: HUB_NAME }] : []), ...(source && page && !chosen && !(source === HUB && page.hub) ? [{ value: source, label: sourceLabel(source), description: 'Not configured' }] : [])]} /></div>
       <div className={styles.pick}><RichSelect label="Show" value={show} onValueChange={next => { change({ show: next === 'all' ? undefined : next }); }}
         options={Object.entries(shows).map(([value, label]) => ({ value, label, disabledReason: value === 'installed' || value === 'updates' ? unheld : undefined }))} /></div>
-      {page?.hub === true && <div className={styles.pick}><RichSelect label="Category" value={shelf?.id ?? NONE} onValueChange={id => { if (id === NONE) clear(); else browse(id); }} options={categoryOptions} /></div>}
+      {page?.hub === true && <div ref={categories} className={styles.pick}><RichSelect label="Category" value={shelf?.id ?? NONE} onValueChange={chooseCategory} options={categoryOptions} /></div>}
       {!where.here && compared.choices.length > 0 && <div className={styles.pick}><RichSelect label="Installed in" value={compared.id ?? ''} onValueChange={cluster => { change({ cluster: cluster || undefined }); }}
         options={[...(compared.id === undefined ? [{ value: '', label: 'Choose cluster' }] : []), ...compared.choices.map(({ id, name }) => ({ value: id, label: name }))]} /></div>}
     </WorkspaceToolbar>

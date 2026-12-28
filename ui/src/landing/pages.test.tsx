@@ -903,6 +903,14 @@ describe('the filters in force on the page of all the connections', () => {
     expect(footer()?.textContent).toContain('foo: searched as text');
   });
 
+  it('empties the fields by the Clear all of the panel and keeps the search', async () => {
+    const { setParams } = mount(ConnectionsList, four(), { search: 'alp', state: 'connected' });
+    await settle();
+    filterOf('state');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(setParams).toHaveBeenLastCalledWith({ search: 'alp' });
+  });
+
   it('has Clear filters, which takes the saved view, the folder, the search and the values of every filter off in one step of the history, and then there is no row', async () => {
     filed();
     const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', environment: 'staging', presentation: 'cards', sort: 'status:descending', view: 'v1' });
