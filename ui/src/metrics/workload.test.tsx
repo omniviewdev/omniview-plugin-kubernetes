@@ -334,6 +334,24 @@ describe('CPU and memory on the page of a workload', () => {
     vi.useRealTimers();
   });
 
+  // A deleted Pod is gone from the list, so the newest start or end the page can see says nothing of when it went: the source's last moments may still count it.
+  it('says nothing of another cluster on a page opened after a scale-down, before the source has counted 90 s of it', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(NOW);
+    for (const signal of WHOLE) {
+      hour('web', signal, series([[t(-50), 1], [t(10), 1]]));
+    }
+    counted([-60_000, 8], [0, 8]);
+    host.pods = many(2);
+    const { result, rerender } = page();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.setSystemTime(NOW + 180_000);
+    counted([0, 8], [100_000, 2], [160_000, 2]);
+    rerender();
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.useRealTimers();
+  });
+
   it('tells it where the source keeps counting more, in the place of the charts and at their height', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(NOW);
@@ -345,7 +363,11 @@ describe('CPU and memory on the page of a workload', () => {
     const { result, rerender } = page();
     const found = () => result.current.sections.filter((each) => each.kind === 'chart');
 
-    // The Pods on screen were made long ago: told as the page opens.
+    // Told once the source has counted more for two moments that are 90 s past the opening.
+    expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
+    vi.setSystemTime(NOW + 180_000);
+    counted([100_000, 8], [160_000, 8]);
+    rerender();
     expect(found().map(({ id, title }) => [id, title])).toEqual([
       ['history-cpu', 'CPU: maybe mixed clusters'],
       ['history-memory', 'Memory: maybe mixed clusters'],
@@ -357,8 +379,8 @@ describe('CPU and memory on the page of a workload', () => {
     host.pods = many(3);
     rerender();
     expect(titled(result.current.sections)).toEqual(['CPU, last hour', 'Memory, last hour']);
-    vi.setSystemTime(NOW + 180_000);
-    counted([100_000, 8], [160_000, 8]);
+    vi.setSystemTime(NOW + 360_000);
+    counted([280_000, 8], [340_000, 8]);
     rerender();
     expect(titled(result.current.sections).every((title) => MORE.test(title))).toBe(true);
     vi.useRealTimers();
