@@ -1,11 +1,5 @@
 import { podFacts } from '@omniviewdev/kubernetes-extension-points';
-import {
-  defineMenuOffer,
-  defineOffer,
-  definePlugin,
-  defineViewOffer,
-  hostPoints,
-} from '@omniviewdev/runtime/ui/extensions/v2';
+import { defineOffer, definePlugin, hostPoints } from '@omniviewdev/runtime/ui/extensions/v2';
 
 // A TEST-ONLY contributor about Pods, the way another plugin (Argo's, say) writes one: its offers are at the host's points of a resource (a tab, a menu item and a card of every page and row) and name the Kubernetes plugin's set of facts of a
 // Pod (`podFacts`, from the owner's published package), which puts them on Pods alone and says what more they may request and test. It is built with the host's packager, never from the owner's pages. It exists to be built, decoded and bound by the
@@ -31,41 +25,38 @@ const everyFact = [
 ] as const;
 
 // A TAB on every Pod that asks for EVERY fact, and one only on a Pod that has a container called `web`: a condition on a LIST fact is `includes`.
-const facts = defineViewOffer(hostPoints.resourceTab, {
+const facts = defineOffer(hostPoints.resourceTab, {
   label: 'Fixture facts',
   facts: podFacts,
   requests: everyFact,
 });
-const web = defineViewOffer(hostPoints.resourceTab, {
+const web = defineOffer(hostPoints.resourceTab, {
   label: 'Web container',
   facts: podFacts,
   requests: ['name', 'containers'],
-  when: [{ field: 'containers', includes: 'web' }],
+  when: { facts: { containers: { includes: 'web' } } },
 });
 
 // MENU items, one of each kind of action. `info` tells a result as a notice; `openView` opens the tab above, on the page of the Pod, from a row or from the page's header; `command` runs code, after the host's own question. A condition on a
 // SCALAR fact is `equals`.
-const describe = defineMenuOffer(hostPoints.resourceItem, {
+const describe = defineOffer(hostPoints.resourceItem, {
   label: 'Describe Pod',
   facts: podFacts,
   requests: ['name', 'scope', 'phase', 'node'],
   action: { kind: 'info' },
 });
-const openFacts = defineMenuOffer(hostPoints.resourceItem, {
+const openFacts = defineOffer(hostPoints.resourceItem, {
   label: 'Open fixture facts',
   facts: podFacts,
   requests: ['phase'],
-  when: [{ field: 'phase', equals: 'Running' }],
-  action: { kind: 'openView', point: hostPoints.resourceTab, offer: 'facts' },
+  when: { facts: { phase: 'Running' } },
+  opens: 'facts',
 });
-const record = defineMenuOffer(hostPoints.resourceItem, {
+const record = defineOffer(hostPoints.resourceItem, {
   label: 'Record Pod…',
   facts: podFacts,
   requests: ['name', 'scope', 'phase', 'containers'],
-  when: [
-    { field: 'phase', equals: 'Running' },
-    { field: 'containers', includes: 'web' },
-  ],
+  when: { facts: { phase: 'Running', containers: { includes: 'web' } } },
   action: {
     kind: 'command',
     confirm: {
@@ -82,7 +73,7 @@ const card = defineOffer(hostPoints.resourceSection, {
   label: 'Fixture card',
   facts: podFacts,
   requests: ['name', 'phase', 'status'],
-  when: [{ field: 'phase', equals: 'Running' }],
+  when: { facts: { phase: 'Running' } },
 });
 const everything = defineOffer(hostPoints.resourceSection, {
   label: 'Fixture card facts',
