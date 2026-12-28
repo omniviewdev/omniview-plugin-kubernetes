@@ -871,7 +871,7 @@ describe('the filters in force on the page of all the connections', () => {
     ));
     await settle();
     const type = (text: string) => { fireEvent.change(search(), { target: { value: text } }); };
-    expect(search()).toHaveAttribute('placeholder', 'Search, or platform:eks -tag:prod');
+    expect(search()).toHaveAttribute('placeholder', 'Search, or platform:eks');
 
     type('platform:eks  -region:us-east-1 fixture');
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Platform: eks', 'Remove Not region: us-east-1']);

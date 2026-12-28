@@ -250,7 +250,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         open={filtering}
         onOpen={() => { setFiltering(true); }}
         onClose={() => { setFiltering(false); }}
-        search={<SearchField label="Search connections" placeholder="Search, or platform:eks -tag:prod" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />}
+        search={<SearchField label="Search connections" placeholder="Search, or platform:eks" value={draft} onValueChange={(next) => { setDraft(next); setParams(paramsOf({ ...place, query: next })); }} />}
         fields={filters.map(({ id, label, chosen, options }) => ({ id, label, ...(chosen.length === 0 ? {} : { readSelection: () => ({ rules: [{ op: 'anyOf' as const, values: chosen.map((value) => ({ label: options.find((option) => option.value === value)?.label ?? value })) }] }) }) }))}
         pinned={pinned}
         onPinnedChange={setPinned}
