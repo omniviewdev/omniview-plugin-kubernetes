@@ -167,7 +167,7 @@ func TestAWSProfilesMadeLaterAreRead(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	provider := &kubeConnectionProvider{logger: zap.S(), profileLook: 20 * time.Millisecond}
+	provider := &kubeConnectionProvider{logger: zap.S(), look: 20 * time.Millisecond}
 	updates, err := provider.WatchConnections(connectionTestSession(ctx, kubeconfig))
 	require.NoError(t, err)
 	said := func() string {
