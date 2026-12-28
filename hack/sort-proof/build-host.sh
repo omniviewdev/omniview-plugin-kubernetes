@@ -13,7 +13,9 @@ export GOWORK=off GOTOOLCHAIN=local
 
 CI= pnpm install --frozen-lockfile >/dev/null
 task packages >/dev/null
-git checkout -- packages/omniviewdev-vite-plugin/shims
+if git ls-files --error-unmatch packages/omniviewdev-vite-plugin/shims >/dev/null 2>&1; then
+  git checkout -- packages/omniviewdev-vite-plugin/shims
+fi
 OMNIVIEW_UI=next PRODUCTION=true pnpm run build >/dev/null
 HOST_MODFILE="$(task --silent host:prepare)"
 CGO_ENABLED=0 go build -tags production,server -trimpath -buildvcs=false -ldflags="-w -s" -modfile="$HOST_MODFILE" -o bin/Omniview-server .
