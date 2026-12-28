@@ -15,6 +15,7 @@ import runs from './answers/runs.json';
 import * as upgrades from './answers/upgrade';
 import real from './answers/upgrades.json';
 import { pressChart } from './charts/pressed';
+import { dropDraft, keepDraft } from './drafts';
 import { helmPages } from './contribution';
 import { send } from './operate';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
@@ -34,13 +35,26 @@ const visuals: kit.VisualSource = {
   get: key => logos.get(key.startsWith('res:') ? (fake.rows[DETAIL] as readonly unknown[] | undefined)?.length ? 'res:' : '' : key),
   subscribe: (_, listener) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; },
 };
-const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', pressed: 0, cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** How the host stops a run for a page. One that is older does not. */ stopRun: undefined as ((target: StopRunTargetV1) => Promise<StopRunResultV1>) | undefined, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
+const fake = vi.hoisted(() => ({ rows: {} as Record<string, unknown>, state: {} as Record<string, unknown>, connection: 'connected', pressed: 0, cluster: 0, version: 1, unreached: undefined as Error | undefined, /** The host is from before its editor could write only what is chosen. */ old: false, /** What the open Pod of a run says of itself. */ pod: undefined as 'there' | 'gone' | undefined, /** The route names a connection that the list does not hold. */ gone: undefined as string | undefined, /** How the host stops a run for a page. One that is older does not. */ stopRun: undefined as ((target: StopRunTargetV1) => Promise<StopRunResultV1>) | undefined, /** The forms that the page says hold typed text. */ unsaved: new Set<string>(), /** What the host keeps of drafts, by form and place, and the place: the page and address that was gone to, which the page's own `setParams` does not leave. */ drafts: new Map<string, unknown>(), place: '', /** What a page asked of the reach of its plan, and the answer. */ asked: [] as unknown[], affected: undefined as unknown, listeners: new Set<() => void>() }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => {
-  const { useMemo, useSyncExternalStore } = await import('react');
+  const { useMemo, useState, useSyncExternalStore } = await import('react');
   const follow = (listener: () => void) => { fake.listeners.add(listener); return () => { fake.listeners.delete(listener); }; };
   return {
     ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(),
     callAction: vi.fn(), runAction: vi.fn(),
+    // A host that keeps drafts: by the form's title and the place, while one differs from what the form opens with, also while the form is not drawn.
+    useDraft: <T,>(title: string, initial: T) => {
+      const [opening] = useState(initial);
+      const [, draw] = useState(0);
+      const key = `${title} ${fake.place}`;
+      const read = () => (fake.drafts.has(key) ? (fake.drafts.get(key) as T) : opening);
+      const keep = (next: T) => {
+        if (JSON.stringify(next) === JSON.stringify(opening)) fake.drafts.delete(key); else fake.drafts.set(key, next);
+        if (fake.drafts.has(key)) fake.unsaved.add(title); else fake.unsaved.delete(title);
+        draw(count => count + 1);
+      };
+      return [read(), (next: T | ((previous: T) => T)) => { keep(typeof next === 'function' ? (next as (previous: T) => T)(read()) : next); }, () => { keep(opening); }] as const;
+    },
     useWatchedVisual: (key?: string) => { if (key && looked.at(-1) !== key) looked.push(key); },
     useResolvedResourceTarget: ({ enabled, type, scope }: { readonly enabled?: boolean; readonly type: string; readonly scope?: unknown }) => {
       const key = JSON.stringify(scope);
@@ -88,6 +102,11 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   own = page !== 'helm-release' && page !== 'helm-releases';
   const opened: { readonly page: string; readonly params?: Readonly<Record<string, string>> | undefined }[] = [];
   let params: Readonly<Record<string, string>> = { ...answers.release, ...more };
+  const goneTo = () => {
+    const { step: _, sheet: __, object: ___, hook: ____, ...address } = params;
+    fake.place = `${page} ${JSON.stringify(address)}`;
+  };
+  goneTo();
   const { Body } = pages[page];
   const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
@@ -96,7 +115,7 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   drawn.rerender(view());
   await settle();
   /** What Back and Forward do: the same page with other parameters. */
-  const rerun = async (next: Record<string, string>) => { params = { ...params, ...next }; drawn.rerender(view()); await settle(); };
+  const rerun = async (next: Record<string, string>) => { params = { ...params, ...next }; goneTo(); drawn.rerender(view()); await settle(); };
   return { opened, params: () => params, rerun, unmount: drawn.unmount };
 }
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
@@ -207,6 +226,7 @@ beforeEach(async () => {
   call.mockReset(); start.mockReset(); logos.clear(); looked.length = 0;
   // The page keeps for a while what a person declined in a cluster, so each test has one of its own.
   fake.cluster += 1;
+  fake.unsaved.clear(); fake.drafts.clear();
   Object.assign(fake, { old: false, stopRun: undefined, pod: undefined, gone: undefined, asked: [], affected: undefined, rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
 });
 /** The texts that stand on the page and are longer than a line, or are whole sentences. What a tip or a hidden description says is not on the page. */
@@ -2434,6 +2454,32 @@ describe('an upgrade and an install', () => {
       expect(planned()).toHaveLength(3);
     });
 
+    it('asks the plan of a held draft with the chart of the release, which is read only after the page is drawn', async () => {
+      serve(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await pick('Repository');
+      await choose('Repository', 'northstar');
+      // The chart is the release's own, so only its version is chosen.
+      fireEvent.click([...document.querySelectorAll('button')].find(item => item.textContent.startsWith('2.10.0'))!);
+      await settle();
+      await press('Values');
+      await type('color: green');
+      // A new load of the plugin: the host's draft is all that is left, and the address says the step.
+      cleanup();
+      call.mockClear();
+      serve(fresh(upgrades.plan()));
+      const facts = fake.rows[DETAIL];
+      fake.rows[DETAIL] = undefined;
+      fake.state[DETAIL] = { phase: 'loading' };
+      await show('helm-upgrade', { step: 'values' });
+      fake.rows[DETAIL] = facts;
+      delete fake.state[DETAIL];
+      await act(async () => { deliver(); await vi.advanceTimersByTimeAsync(20); });
+      expect(editor().value).toBe('color: green');
+      expect(planned().at(-1)).toMatchObject({ source: 'repository', repository: 'northstar', chart: 'checkout', version: '2.10.0', values: 'color: green' });
+      expect(planned().every(({ chart }) => chart === 'checkout')).toBe(true);
+    });
+
     it('plans no upgrade with a source whose name another address took, until a person chooses again', async () => {
       serve(fresh(upgrades.plan()));
       const link = { source: 'repo:northstar', chart: 'checkout', version: '2.10.0' }, mark = upgrades.repository('northstar').mark;
@@ -2662,20 +2708,13 @@ describe('an upgrade and an install', () => {
         { severity: 'warning', message: 'Empty · no value', startLineNumber: 3, startColumn: 1 }]);
     });
 
-    it('asks before it leaves with text that was not sent, and goes without a question when there is none', async () => {
+    it('leaves with text that was not sent and asks nothing: the host keeps it', async () => {
       const { opened } = await open(fresh(upgrades.plan()));
-      await press('Helm releases');
-      expect(opened).toHaveLength(1);
       await type(TYPED);
       await press('Helm releases');
       expect(opened).toHaveLength(1);
-      expect(said()).toContain('Your values are not saved');
-      await press('Cancel');
-      expect(editor().value).toBe(TYPED);
-      await press('Helm releases');
-      fireEvent.click([...document.querySelectorAll('dialog button')].find(item => item.textContent === 'Discard')!);
-      await settle();
-      expect(opened).toHaveLength(2);
+      expect(dialogTitle()).toBeUndefined();
+      expect([...fake.unsaved]).toEqual(['Upgrade']);
     });
 
     it('begins again when a tab comes back at a later step', async () => {
@@ -3125,6 +3164,114 @@ describe('an upgrade and an install', () => {
       return page;
     }
 
+    it('keeps what is typed as a draft of the values and of the name, until the values are emptied', async () => {
+      await values(fresh(installs.plan()));
+      expect([...fake.unsaved]).toEqual([]);
+      await type('tag: one');
+      expect([...fake.unsaved]).toEqual(['Install']);
+      await type('');
+      expect([...fake.unsaved]).toEqual([]);
+      await field('Name', 'shop');
+      expect([...fake.unsaved]).toEqual(['Install']);
+      // The name that the page proposes is not typed.
+      await field('Name', 'checkout');
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('is the same install when the page is opened again, until it is discarded', async () => {
+      await values(fresh(installs.plan()));
+      await type('tag: one');
+      await field('Name', 'shop');
+      cleanup();
+      // Opened with no chart, as "Install chart" opens it: the chart and the name are those that the values were typed for.
+      serve(fresh(installs.plan()));
+      await show('helm-install');
+      await rest();
+      expect(editor().value).toBe('tag: one');
+      expect(said()).toContain('Install shop');
+      await press('Discard');
+      expect(editor().value).toBe('');
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('keeps of a planned-again run what was chosen over it: another version of its chart is asked for without the run\'s digest', async () => {
+      const digest = `sha256:${'a'.repeat(64)}`, address = { again: 'checkout', namespace: 'shop' };
+      const asked = () => call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'helm.release.install.plan').map(({ input }) => valueToJSON(input!) as Record<string, unknown>).at(-1);
+      const open = async () => { serve(fresh(installs.plan())); await show('helm-install', address); await rest(); };
+      // What `Plan again` of a failed install leads back to: the run's chart, with the digest that its chart page gave.
+      keepDraft('work', { namespace: 'shop', name: 'checkout' }, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', reference: '', tag: '', digest } });
+      await open();
+      await press('Values');
+      await rest();
+      expect(asked()).toMatchObject({ version: '2.10.0', digest });
+      await type('tag: two');
+      await goTo('Chart');
+      await row('Versions of checkout', '2.9.0');
+      cleanup();
+      // The page is drawn again, as after another tab: the version that was chosen is the one it has, and the run's digest is none of it.
+      await open();
+      await press('Values');
+      await rest();
+      expect(editor().value).toBe('tag: two');
+      expect(asked()).toMatchObject({ version: '2.9.0' });
+      expect(asked()).not.toHaveProperty('digest');
+    });
+
+    it('keeps a planned-again run\'s chart when the values are emptied after a new load of the plugin', async () => {
+      const address = { again: 'checkout', namespace: 'shop' }, release = { namespace: 'shop', name: 'checkout' };
+      const open = async () => { serve(fresh(installs.plan())); await show('helm-install', address); await rest(); };
+      keepDraft('work', release, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '2.10.0', reference: '', tag: '', digest: '' } });
+      await open();
+      await press('Values');
+      await rest();
+      await type('tag: two');
+      // A new load of the plugin has the host's draft and none of its own memory.
+      dropDraft('work', release);
+      cleanup();
+      // With the run gone from the plugin's memory the page opens at the values.
+      await open();
+      await type('');
+      await goTo('Chart');
+      expect(document.querySelector('ul[aria-label="Versions of checkout"]')).not.toBeNull();
+    });
+
+    it('opens a planned-again run at its chart where what was chosen over it is not whole', async () => {
+      const address = { again: 'checkout', namespace: 'shop', step: 'values' };
+      keepDraft('work', { namespace: 'shop', name: 'checkout' }, { plan: 'PLAN-OLD', text: 'tag: one', choice: { source: 'repository', repository: 'northstar', mark: 'mark-of-northstar', chart: 'checkout', version: '', reference: '', tag: '', digest: '' } });
+      serve(fresh(installs.plan()));
+      await show('helm-install', address);
+      await rest();
+      expect(document.querySelector('textarea[aria-label="Your values"]')).toBeNull();
+    });
+
+    it('keeps the values until a run has taken them: a refused start leaves them', async () => {
+      const plan = fresh(installs.plan());
+      await values(plan);
+      await type('tag: one');
+      await press('Review');
+      const answer = question();
+      await press('Install');
+      await answer({ status: 'denied' });
+      expect([...fake.unsaved]).toEqual(['Install']);
+      const again = question();
+      await press('Install');
+      await again({ status: 'ok' } as ActionOutcome);
+      await tell(RUN, answers.run('running', { plan: plan.plan }));
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
+    it('keeps the values of an upgrade as a draft', async () => {
+      fake.rows[DETAIL] = [record('helm:releases', answers.detail([7, 'deployed'], [6, 'superseded']))];
+      answerPlans(fresh(upgrades.plan()));
+      await show('helm-upgrade');
+      await press('Values');
+      expect([...fake.unsaved]).toEqual([]);
+      await type('tag: one');
+      expect([...fake.unsaved]).toEqual(['Upgrade']);
+      await type('');
+      expect([...fake.unsaved]).toEqual([]);
+    });
+
     it('is started by no Enter in a field of any step', async () => {
       const at = await show('helm-install');
       expect(await enterEverywhere()).toBeGreaterThan(0);
@@ -3419,12 +3566,12 @@ describe('an upgrade and an install', () => {
       expect(sentTo(start).map(({ input }) => input)).toEqual([{ ...plan.execute.input, ...LIMIT, note: 'Fix the rounding' }]);
     });
 
-    it('asks before it leaves typed values, and writes none of them anywhere', async () => {
+    it('leaves typed values to the host, and writes none of them anywhere', async () => {
       const { opened, params } = await values(fresh(installs.plan()));
       await type(TYPED);
       await press('Helm releases');
-      expect(opened).toHaveLength(0);
-      expect(said()).toContain('Your values are not saved');
+      expect(opened).toHaveLength(1);
+      expect(dialogTitle()).toBeUndefined();
       expect(JSON.stringify(params())).not.toContain('s3cret');
     });
 

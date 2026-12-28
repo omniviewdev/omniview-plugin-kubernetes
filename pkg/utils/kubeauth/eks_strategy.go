@@ -46,7 +46,7 @@ func (e *EKSAuthStrategy) BuildRestConfig(
 	if current := rawCfg.Contexts[kubeContext]; current != nil {
 		authInfo = rawCfg.AuthInfos[current.AuthInfo]
 	}
-	if !signsEKS(authInfo) {
+	if !SignsEKS(authInfo) {
 		// the kubeconfig changed after this strategy was chosen: the context no longer has a block the plugin signs for.
 		// use the default authenticator, which runs whatever it has.
 		e.useDefault = true

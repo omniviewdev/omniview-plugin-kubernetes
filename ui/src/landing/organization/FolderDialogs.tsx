@@ -1,3 +1,4 @@
+import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { ConfirmDialog, Field, FormActions, Notice, Sheet, Stack, TextInput } from '@omniviewdev/kit';
 import { useState } from 'react';
 
@@ -19,6 +20,7 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
   const [failure, setFailure] = useState<string>();
   const [busy, setBusy] = useState(false);
   const empty = target === undefined && text.trim() === '';
+  useUnsaved('Create folder', target === undefined && !busy && !empty);
   const submit = async (): Promise<void> => {
     if (busy || empty) {
       return;
