@@ -95,7 +95,7 @@ func TestOnlyNamedTypesAreLent(t *testing.T) {
 }
 
 // The lists name fields inside the items of a list, which needs host 0.37.1: an older one leaves the whole list out, and says nothing. So no release is offered to an older one.
-func TestNoReleaseIsOfferedToAHostOlderThan0370(t *testing.T) {
+func TestNoReleaseIsOfferedToAHostOlderThan0371(t *testing.T) {
 	workflow, err := os.ReadFile(".github/workflows/release.yml")
 	require.NoError(t, err)
 	lowest := regexp.MustCompile(`(?m)^\s*min-ide-version: "([^"]+)"`).FindSubmatch(workflow)
