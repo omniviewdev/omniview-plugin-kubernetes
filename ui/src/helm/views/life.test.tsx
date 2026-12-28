@@ -1,38 +1,62 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { LinkProvider } from '@omniviewdev/kit';
+import { act as settle, cleanup, fireEvent, render as draw, screen, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { known, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
 import { LifeCard } from './life';
 import type { Life } from './living';
 
+const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
+const wrapper = ({ children }: { readonly children: ReactNode }) => <LinkProvider handler={{ ...links, resources: links }}>{children}</LinkProvider>;
+const render = (view: ReactNode) => draw(view, { wrapper });
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const at = (time: string) => `2026-12-26T${time}Z`, ms = (time: string) => Date.parse(at(time));
 const checkout = { id: 'apps/Deployment//checkout', relation: 'manifest', ref: { group: 'apps', version: 'v1', kind: 'Deployment', name: 'checkout' }, live: known({ state: { label: '', role: 'error' }, replicas: { ready: 1, desired: 3 } }) } as unknown as Member;
-const facts = { now: at('14:40:00'), connection: { label: 'work' }, release: { namespace: 'shop', name: 'checkout' }, head: { number: 7 }, members: [checkout], revisions: { items: [{ number: 7, status: 'Deployed', at: at('14:31:00'), chart: 'checkout', version: '2.8.1' }], missing: [], omitted: 0 }, record: { firstDeployed: at('09:00:00') } } as unknown as ReleaseFacts;
+const facts = { now: at('14:40:00'), connection: { label: 'work' }, neighbours: [], release: { namespace: 'shop', name: 'checkout' }, head: { number: 7 }, members: [checkout], revisions: { items: [{ number: 7, status: 'Deployed', at: at('14:31:00'), chart: 'checkout', version: '2.8.1' }], missing: [], omitted: 0 }, record: { firstDeployed: at('09:00:00') } } as unknown as ReleaseFacts;
 const write = { id: '/ConfigMap//conf', ref: { group: '', version: 'v1', kind: 'ConfigMap', name: 'conf' }, by: 'kubectl-patch', at: at('14:26:00'), fields: ['data.TIMEOUT'], more: 0 };
 const life = (over: Partial<Life> = {}): Life => ({ again: vi.fn(), outside: known({ writes: [write], more: 0, unread: 0, needs: [] }),
   recorded: new Map([[checkout.id, { state: 'ready', since: ms('13:00:00'), proven: true, gaps: [], stretches: [{ from: ms('13:00:00'), to: ms('14:33:00'), ready: 3, desired: 3 }, { from: ms('14:33:00'), to: Infinity, ready: 1, desired: 3 }] }]]), ...over });
-const act = () => ({ setParams: vi.fn(), compareLive: vi.fn(), copy: vi.fn() }) as unknown as ReleaseAct;
+const act = () => ({ setParams: vi.fn(), compareLive: vi.fn(), copy: vi.fn(), link: { tab: (tab: string, params: object) => ({ page: 'helm-release', params: { tab, ...params } }), object: ({ ref }: Member) => ({ page: ref.kind, params: { name: ref.name } }) } }) as unknown as ReleaseAct;
 const rows = () => within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => row.textContent);
 
-it('shows what came before the Pods went missing without a press, and leads to the comparison at the object', () => {
+it('lists all that happened with who, what and where, and leads to the comparison at the object', () => {
   const does = act(); render(<LifeCard life={life()} facts={facts} act={does} />);
-  expect(screen.getByRole('button', { pressed: true, name: /^1 of 3 ready/ })).toBeTruthy();
-  expect(rows()).toEqual([expect.stringContaining('1 of 3 ready'), expect.stringContaining('r7'), expect.stringContaining('kubectl-patchConfigMap confdata.TIMEOUT')]);
-  fireEvent.click(screen.getByRole('button', { name: /Compare/ }));
+  expect(rows()).toEqual([expect.stringMatching(/ClusterDeploymentcheckout1 of 3 ready Before 3 of 3 ready$/), expect.stringMatching(/HelmReleasecheckoutr7 Deployed$/), expect.stringMatching(/kubectl-patchConfigMapconf/)]);
+  expect(document.querySelector('[aria-current="true"]')?.textContent).toContain('1 of 3 ready');
+  expect(screen.getAllByRole('link', { name: 'checkout' })[0].getAttribute('href')).toContain('Deployment');
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with r7' }));
   expect(does.compareLive).toHaveBeenCalledWith('/ConfigMap//conf');
   fireEvent.click(screen.getByRole('button', { name: 'Show r7' }));
   expect(does.setParams).toHaveBeenCalledWith({ to: 'r7', from: undefined });
 });
 
-it('shows what came before another time when a person chooses it, and forgets it in a range that does not have it', () => {
+it('chooses the event of a mark, and leaves the list as it is', () => {
   render(<LifeCard life={life()} facts={facts} act={act()} />);
+  const before = rows();
   fireEvent.click(screen.getByRole('button', { name: /^kubectl-patch · / }));
-  expect(rows()).toHaveLength(1);
-  // What is not in the list is said, and one press away.
-  fireEvent.click(screen.getByRole('button', { name: 'Show all · 3' }));
-  expect(rows()).toHaveLength(3);
+  expect(rows()).toEqual(before);
+  expect(document.querySelector('[aria-current="true"]')?.textContent).toContain('kubectl-patch');
+});
+
+it('waits with the list until every answer is in, and not for one that stays away', () => {
+  vi.useFakeTimers();
+  const asked = life({ outside: { state: 'reading' }, recorded: 'reading' }), page = <LifeCard life={asked} facts={facts} act={act()} />, { rerender } = render(page);
+  const waits = () => document.querySelector('[role="status"][aria-label="Loading Events"]') !== null;
+  expect(waits()).toBe(true);
+  rerender(<LifeCard life={{ ...asked, outside: life().outside }} facts={facts} act={act()} />);
+  expect(waits()).toBe(true);
+  rerender(<LifeCard life={life()} facts={facts} act={act()} />);
+  expect([waits(), rows().length]).toEqual([false, 3]);
+  // What is asked again later takes nothing away.
+  rerender(<LifeCard life={asked} facts={facts} act={act()} />);
+  expect([waits(), rows().length]).toEqual([false, 1]);
+  cleanup();
+  render(page);
+  settle(() => { vi.advanceTimersByTime(4000); });
+  expect([waits(), rows().length]).toEqual([false, 1]);
+  vi.useRealTimers();
 });
 
 it('says why a part is missing, and never that nothing changed', () => {
@@ -41,14 +65,14 @@ it('says why a part is missing, and never that nothing changed', () => {
   expect(document.body.textContent).not.toMatch(/nothing|no change/i);
   rerender(<LifeCard life={life({ outside: known({ writes: [], more: 0, missing: 1, stored: new Map(), unread: 2, needs: ['get secrets in shop'] }) })} facts={facts} act={act()} />);
   expect(document.body.textContent).toContain('2 not read');
-  expect(document.body.textContent).toContain('No trace since r7 · 1 missing');
+  expect(document.body.textContent).toContain('1 missing');
 });
 
 it('says when it looked for changes from outside, and reads that again beside the comparison', () => {
   render(<LifeCard life={life({ outside: known({ writes: [], more: 0, missing: 0, stored: new Map(), unread: 0, needs: [], read: at('14:39:12') }) })} facts={facts} act={act()} />);
   const time = new Date(at('14:39:12')).toLocaleTimeString('en-GB');
-  expect(document.body.textContent).toContain(`No trace since r7 · read ${time}`);
-  expect(document.body.textContent).toContain(`No trace · ${time}`);
+  expect(document.body.textContent).toContain(time);
+  expect(document.body.textContent).toContain('No trace');
 });
 
 it('shows the Pods of a workload that nobody sees now as they were', () => {

@@ -73,7 +73,7 @@ export function useLife(plugin: string, graph: PageGraph | undefined, subject: S
   const { answer: outside, again: ask } = useAskedAgain(useMemo(() => shown && record && revision && storage ? outsideOf(plugin, record, revision, storage) : undefined, [plugin, shown, record, revision, storage]),
     'read access to the objects of the release', useCallback((body: unknown, read?: string) => revision ? outsideIn(body, revision, read) : undefined, [revision]));
 
-  const recording = useRecording(shown ? graph : undefined), kept = recording.kind === 'ready' && recording.info.available;
+  const recording = useRecording(shown ? graph : undefined), kept = recording.kind === 'ready' && recording.info.available, asking = graph !== undefined && recording.kind === 'reading';
   const address = record?.record.reference.address, home = facts && homeOf(facts.release);
   const asked = useMemo(() => facts && address && home !== undefined ? workloadsOf(facts).slice(0, MOST).map(({ id, ref }): readonly [ObjectId, ResourceReference] => [id,
     { address: { provider: address.provider, authority: address.authority, type: `k8s:apps/${plurals[ref.kind]!}`, scope: [{ dimension: 'namespace', value: ref.namespace ?? home }], id: ref.name } }]) : [], [facts, address, home]);
@@ -102,5 +102,5 @@ export function useLife(plugin: string, graph: PageGraph | undefined, subject: S
     return () => { clearTimeout(timer); controller.abort(); };
   }, [graph, kept, shown, key, attempt, began]);
   const again = useCallback(() => { ask(); retry(count => count + 1); }, [ask]);
-  return useMemo(() => shown ? { outside, recorded: kept ? recorded : undefined, again } : undefined, [shown, outside, kept, recorded, again]);
+  return useMemo(() => shown ? { outside, recorded: kept ? recorded : asking ? 'reading' as const : undefined, again } : undefined, [shown, outside, kept, asking, recorded, again]);
 }
