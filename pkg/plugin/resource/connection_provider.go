@@ -496,15 +496,15 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 	type watchSet struct {
 		mu    sync.Mutex
 		paths []string
-		files map[string]struct{}
-		// dirs are the watched folders, each with what stood there when it was watched.
-		dirs map[string]fs.FileInfo
+		// files and dirs are what is watched, each with what stood there when it was: nil for a file that was not there.
+		files map[string]fs.FileInfo
+		dirs  map[string]fs.FileInfo
 		// refused are the folders that could not be watched, which is warned of once.
 		refused map[string]struct{}
 	}
 	ws := &watchSet{
 		paths:   kubeconfigs,
-		files:   make(map[string]struct{}),
+		files:   make(map[string]fs.FileInfo),
 		dirs:    make(map[string]fs.FileInfo),
 		refused: make(map[string]struct{}),
 	}
@@ -540,12 +540,21 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			delete(ws.refused, dir)
 		}
 
-		if _, ok := ws.files[expandedPath]; !ok {
-			if err := w.Add(expandedPath); err != nil {
+		if ws.files[expandedPath] == nil {
+			there, err := os.Stat(expandedPath)
+			if err == nil {
+				err = w.Add(expandedPath)
+			}
+			switch {
+			case err == nil:
+				ws.files[expandedPath] = there
+			case errors.Is(err, fs.ErrNotExist):
+				// It may come where the folder watch does not see it, as the target of a link does: it is looked for.
+				ws.files[expandedPath] = nil
+			default:
 				// the directory watch still reports changes to this file.
+				delete(ws.files, expandedPath)
 				connectionLogger().Debugw(ctx, "kubeconfig watch add failed", append([]any{"target", "file", "cause", kubeconfigLoadCause(err)}, diag.ClassifyError(err, false).LogFields()...)...)
-			} else {
-				ws.files[expandedPath] = struct{}{}
 			}
 		}
 	}
@@ -561,18 +570,17 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		}
 	}
 
-	// look watches what is to be watched and is not: a folder that was not there, or one that was removed, renamed or
-	// replaced. It says whether what the files say may have changed unseen: a watched folder is gone or another, or one is
-	// watched that was not.
+	// look watches what is to be watched and is not: a folder that was not there, or what was removed, renamed or replaced,
+	// a folder or a file. It says whether what the files say may have changed unseen: something watched is gone or another,
+	// or a folder is watched that was not.
 	look := func() bool {
 		held := w.WatchList()
 		ws.mu.Lock()
 		replaced := false
-		for dir, watched := range ws.dirs {
-			// The list alone does not say: on macOS it keeps the name of a link, whatever the link leads to by now. Nor does
-			// the folder alone: one that is made again may get the file number of the removed one, whose watch has ended.
-			now, err := os.Stat(dir)
-			replaced = replaced || err != nil || !os.SameFile(watched, now) || !slices.Contains(held, dir)
+		for _, set := range []map[string]fs.FileInfo{ws.dirs, ws.files} {
+			for path, watched := range set {
+				replaced = replaced || !stillWatched(path, watched, held)
+			}
 		}
 		if replaced {
 			// A watch stays on what stood there, and fsnotify keeps what it had open of it under the same names: a new
@@ -749,6 +757,25 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 	}()
 
 	return out, nil
+}
+
+// stillWatched says that what was watched at path stands there still, under a watch of the list held. A nil watched is of
+// a file that was not there, and holds while it is not.
+func stillWatched(path string, watched fs.FileInfo, held []string) bool {
+	now, err := os.Stat(path)
+	if watched == nil {
+		return err != nil
+	}
+	// Neither the list nor the file says it alone: on macOS the list keeps the name of a link, whatever the link leads to
+	// by now, and a file that is made again may get the number of the removed one, whose watch has ended.
+	if err != nil || !os.SameFile(watched, now) {
+		return false
+	}
+	// The list may have it under another name only: on Linux what two names lead to has one watch.
+	return slices.Contains(held, path) || slices.ContainsFunc(held, func(name string) bool {
+		other, err := os.Stat(name)
+		return err == nil && os.SameFile(now, other)
+	})
 }
 
 // RefreshClient re-reads the kubeconfig and replaces all client components in-place.
