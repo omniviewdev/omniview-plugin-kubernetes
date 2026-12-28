@@ -20,12 +20,12 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 
 import { useColumnLayout } from '../columnLayout';
 import { ColumnsCommand } from '../ColumnsCommand';
-import views from '../helm/views/views.module.css';
 
 import { allColumns, connectionCard } from './collection';
 import { CONNECTIONS_PAGE, FAILED_WORDS } from './entry';
 import { facetOptions, groupsOf, statedForMost } from './facets';
 import { settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
+import styles from './landing.module.css';
 import { narrowed, rowsOf, SCOPES, scopeCounts, type ConnectionRow, type Scope } from './model';
 import { ENVIRONMENTS } from './organization/environments';
 import { DeleteFolderDialog, FolderDialog } from './organization/FolderDialogs';
@@ -297,16 +297,16 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
       : { groups: groups.map(({ id, title, rows: members }) => ({ id, title, meta: countText(members.length), items: members })), getKey: rowKey, renderCard };
 
   return (
-    <div className={views.page}>
-      <div className={views.docked}>
-        <div className={views.list}>
+    <div className={styles.page}>
+      <div className={styles.docked}>
+        <div className={styles.list}>
           {presentation === 'table' ? (
             <DataView<ConnectionRow> {...frame} table={{ rows: shown, getRowKey: rowKey, columns: choice.waiting ? UNREAD : columns, layout: choice.layout, onLayoutChange: choice.onLayoutChange, lines: 2, sort, onSortChange: (next) => { setParams(paramsOf({ ...place, sort: next })); }, rowMenu: menu }} />
           ) : (
             <DataView<ConnectionRow> {...frame} cards={cards} />
           )}
         </div>
-        <aside ref={setDock} aria-label="Filters" className={views.panel} hidden={!filtering} />
+        <aside ref={setDock} aria-label="Filters" className={styles.dock} hidden={!filtering} />
       </div>
       {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
