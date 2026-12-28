@@ -1,16 +1,13 @@
 name: Release Plugin
 
-# Publishes to the marketplace in the OMNIVIEW_API_URL repository variable as
-# the `omniview` publisher. The tag is the version: push v1.2.3 and 1.2.3 is
-# what gets published; the version committed in plugin.yaml and ui/package.json
-# must match it. hack/package.sh packs the plugin with `ov plugin pack`
-# (tools/ov), which stamps the packaged plugin.yaml.
+# Publishes to the marketplace at MARKETPLACE_URL as the `omniview` publisher.
+# The tag is the version: push v1.2.3 and 1.2.3 is what gets published; the
+# version committed in plugin.yaml and ui/package.json must match it.
+# hack/package.sh packs the plugin with `ov plugin pack` (tools/ov), which stamps
+# the packaged plugin.yaml.
 #
-# The build runs on a GitHub-hosted runner. Publishing runs on the self-hosted
-# `omniview` runners, which sit in the marketplace's cluster and reach its API
-# directly: the public marketplace hostname is behind Cloudflare bot protection
-# that blocks GitHub-hosted runners. The archives are still uploaded to the
-# public storage hostname the API signs upload links for.
+# Every job runs on a GitHub-hosted runner and reaches the marketplace at its
+# public address. This repository is public: it must not use self-hosted runners.
 
 on:
   push:
@@ -33,6 +30,7 @@ permissions:
   contents: write
 
 env:
+  MARKETPLACE_URL: https://mkt.omniview.dev
   PLATFORMS: darwin_arm64 darwin_amd64 linux_amd64 linux_arm64 windows_amd64 windows_arm64
 
 jobs:
@@ -147,7 +145,7 @@ jobs:
   publish:
     needs: [build, archive-smoke]
     if: ${{ !inputs.dry-run }}
-    runs-on: [omniview]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -164,38 +162,13 @@ jobs:
           path: release-notes
 
       - name: Check marketplace
-        env:
-          OMNIVIEW_API_URL: ${{ vars.OMNIVIEW_API_URL }}
-        run: |
-          # Releases must use this repository's explicitly configured marketplace.
-          if [ -z "$OMNIVIEW_API_URL" ]; then
-            echo "::error::Repository variable OMNIVIEW_API_URL is not set"
-            exit 1
-          fi
-          curl -fsS --retry 3 --max-time 15 "${OMNIVIEW_API_URL%/}/v1/health" > /dev/null
-
-      # Cluster DNS drops the odd lookup and the publish action does not retry
-      # an upload, so resolve the storage host once, with retries, and pin it.
-      - name: Pin storage host
-        env:
-          STORAGE_HOST: ${{ vars.OMNIVIEW_STORAGE_HOST }}
-        run: |
-          [ -n "$STORAGE_HOST" ] || exit 0
-          for attempt in 1 2 3 4 5; do
-            ip=$(getent ahostsv4 "$STORAGE_HOST" | awk 'NR==1 {print $1}')
-            if [ -n "$ip" ]; then
-              echo "$ip $STORAGE_HOST" | sudo tee -a /etc/hosts
-              exit 0
-            fi
-            echo "lookup of $STORAGE_HOST failed (attempt $attempt), retrying"; sleep 5
-          done
-          exit 1
+        run: curl -fsS --retry 3 --max-time 15 "$MARKETPLACE_URL/v1/health" > /dev/null
 
       - name: Publish to marketplace
         uses: omniviewdev/publish-plugin-action@main
         with:
           api-key: ${{ secrets.OMNIVIEW_API_KEY }}
-          api-url: ${{ vars.OMNIVIEW_API_URL }}
+          api-url: ${{ env.MARKETPLACE_URL }}
           publisher-slug: omniview
           plugin-id: kubernetes
           version: ${{ needs.build.outputs.version }}
