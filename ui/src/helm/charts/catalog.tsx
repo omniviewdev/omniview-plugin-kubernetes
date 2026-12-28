@@ -99,7 +99,7 @@ const described = ({ state, matched, fetched }: CatalogSource, now: string) => s
 
 /** The value of the Category choice on the catalog of all sources, which is no category of Artifact Hub. */
 const NONE = 'none';
-const categoryOptions = [{ value: NONE, label: 'All categories' }, { value: EVERYTHING, label: 'All of Artifact Hub' }, ...shelves.map(({ id, label }) => ({ value: id, label }))];
+const categoryOptions = [{ value: NONE, label: 'All categories' }, { value: EVERYTHING, label: 'All Artifact Hub' }, ...shelves.map(({ id, label }) => ({ value: id, label }))];
 
 export function CatalogView({ catalog: { charts: own, page, searching, refused, again }, hub, shelf: asked, view, show, sort, text, source, now, compared, compared: { where }, picks, toggle, compare, change, showMore, open, openSources, openReleases }: ViewProps) {
   const root = useRef<HTMLDivElement>(null), categories = useRef<HTMLDivElement>(null), sources = page?.sources ?? [], chosen = sources.find(({ id }) => id === source), faults = sources.filter(({ state }) => isFault(state)), coming = sources.filter(({ state }) => state === 'reading');
