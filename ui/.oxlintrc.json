@@ -1,20 +1,25 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "extends": [
+    "./node_modules/@omniviewdev/vite-plugin/oxlint.json"
+  ],
   "plugins": [
-    "typescript"
+    "typescript",
+    "react",
+    "jsx-a11y",
+    "import"
   ],
   "categories": {
     "correctness": "off"
-  },
-  "options": {
-    "typeAware": true,
-    "respectEslintDisableDirectives": false,
-    "reportUnusedDisableDirectives": "error"
   },
   "env": {
     "browser": true,
     "builtin": true
   },
+  "ignorePatterns": [
+    "dist/**",
+    "src/**/*.js"
+  ],
   "rules": {
     "eqeqeq": [
       "error",
@@ -24,11 +29,9 @@
       }
     ],
     "for-direction": "error",
-    "no-array-constructor": "error",
     "no-async-promise-executor": "error",
     "no-case-declarations": "error",
     "no-compare-neg-zero": "error",
-    "no-cond-assign": "error",
     "no-console": [
       "warn",
       {
@@ -38,13 +41,9 @@
         ]
       }
     ],
-    "no-constant-binary-expression": "error",
-    "no-constant-condition": "error",
     "no-control-regex": "error",
-    "no-debugger": "error",
     "no-delete-var": "error",
     "no-dupe-else-if": "error",
-    "no-duplicate-case": "error",
     "no-empty": "error",
     "no-empty-character-class": "error",
     "no-empty-pattern": "error",
@@ -55,7 +54,6 @@
     "no-global-assign": "error",
     "no-invalid-regexp": "error",
     "no-irregular-whitespace": "error",
-    "no-loss-of-precision": "error",
     "no-misleading-character-class": "error",
     "no-nonoctal-decimal-escape": "error",
     "no-prototype-builtins": "error",
@@ -64,9 +62,7 @@
     "no-shadow-restricted-names": "error",
     "no-sparse-arrays": "error",
     "no-unassigned-vars": "error",
-    "no-unsafe-finally": "error",
     "no-unsafe-optional-chaining": "error",
-    "no-unused-expressions": "error",
     "no-unused-labels": "error",
     "no-unused-private-class-members": "error",
     "no-unused-vars": [
@@ -86,48 +82,141 @@
     "prefer-spread": "error",
     "preserve-caught-error": "error",
     "require-yield": "error",
-    "typescript/await-thenable": "error",
-    "typescript/ban-ts-comment": "error",
-    "typescript/no-array-delete": "error",
-    "typescript/no-base-to-string": "error",
-    "typescript/no-duplicate-enum-values": "error",
-    "typescript/no-duplicate-type-constituents": "error",
-    "typescript/no-empty-object-type": "error",
     "typescript/no-explicit-any": "warn",
-    "typescript/no-extra-non-null-assertion": "error",
-    "typescript/no-floating-promises": "error",
-    "typescript/no-for-in-array": "error",
     "typescript/no-implied-eval": "error",
-    "typescript/no-misused-new": "error",
-    "typescript/no-misused-promises": "error",
-    "typescript/no-namespace": "error",
-    "typescript/no-non-null-asserted-optional-chain": "error",
     "typescript/no-redundant-type-constituents": "error",
-    "typescript/no-require-imports": "error",
-    "typescript/no-this-alias": "error",
-    "typescript/no-unnecessary-type-assertion": "error",
-    "typescript/no-unnecessary-type-constraint": "error",
     "typescript/no-unsafe-argument": "error",
     "typescript/no-unsafe-assignment": "error",
     "typescript/no-unsafe-call": "error",
-    "typescript/no-unsafe-declaration-merging": "error",
-    "typescript/no-unsafe-enum-comparison": "error",
-    "typescript/no-unsafe-function-type": "error",
     "typescript/no-unsafe-member-access": "error",
     "typescript/no-unsafe-return": "error",
     "typescript/no-unsafe-unary-minus": "error",
-    "typescript/no-wrapper-object-types": "error",
-    "typescript/only-throw-error": "error",
-    "typescript/prefer-as-const": "error",
-    "typescript/prefer-namespace-keyword": "error",
-    "typescript/prefer-promise-reject-errors": "error",
     "typescript/require-await": "error",
-    "typescript/restrict-plus-operands": "error",
-    "typescript/restrict-template-expressions": "error",
-    "typescript/triple-slash-reference": "error",
     "typescript/unbound-method": "error",
     "use-isnan": "error",
-    "valid-typeof": "error"
+    "valid-typeof": "error",
+    "jsx-a11y/alt-text": "error",
+    "jsx-a11y/anchor-has-content": "error",
+    "jsx-a11y/anchor-is-valid": "error",
+    "jsx-a11y/aria-activedescendant-has-tabindex": "error",
+    "jsx-a11y/aria-props": "error",
+    "jsx-a11y/aria-proptypes": "error",
+    "jsx-a11y/aria-unsupported-elements": "error",
+    "jsx-a11y/autocomplete-valid": "error",
+    "jsx-a11y/click-events-have-key-events": "error",
+    "jsx-a11y/heading-has-content": "error",
+    "jsx-a11y/html-has-lang": "error",
+    "jsx-a11y/iframe-has-title": "error",
+    "jsx-a11y/img-redundant-alt": "error",
+    "jsx-a11y/interactive-supports-focus": "error",
+    "jsx-a11y/label-has-associated-control": "error",
+    "jsx-a11y/media-has-caption": "error",
+    "jsx-a11y/mouse-events-have-key-events": "error",
+    "jsx-a11y/no-access-key": "error",
+    "jsx-a11y/no-autofocus": "error",
+    "jsx-a11y/no-distracting-elements": "error",
+    "jsx-a11y/no-interactive-element-to-noninteractive-role": "error",
+    "jsx-a11y/no-noninteractive-element-interactions": "error",
+    "jsx-a11y/no-noninteractive-element-to-interactive-role": "error",
+    "jsx-a11y/no-noninteractive-tabindex": "error",
+    "jsx-a11y/no-redundant-roles": "error",
+    "jsx-a11y/no-static-element-interactions": "error",
+    "jsx-a11y/role-has-required-aria-props": "error",
+    "jsx-a11y/role-supports-aria-props": "error",
+    "jsx-a11y/scope": "error",
+    "jsx-a11y/tabindex-no-positive": "error",
+    "jsx-a11y/aria-role": [
+      "error",
+      {
+        "ignoreNonDOM": true
+      }
+    ],
+    "react/jsx-key": "error",
+    "react/jsx-no-comment-textnodes": "error",
+    "react/jsx-no-target-blank": "error",
+    "react/no-children-prop": "error",
+    "react/no-danger-with-children": "error",
+    "react/no-direct-mutation-state": "error",
+    "react/no-find-dom-node": "error",
+    "react/no-render-return-value": "error",
+    "react/no-unknown-property": "error",
+    "react/no-unescaped-entities": "error",
+    "react/no-unsafe": [
+      "error",
+      {
+        "checkAliases": true
+      }
+    ],
+    "react/no-unstable-nested-components": [
+      "warn",
+      {
+        "allowAsProps": true
+      }
+    ],
+    "react/jsx-no-constructed-context-values": "warn",
+    "react/jsx-no-useless-fragment": [
+      "warn",
+      {
+        "allowExpressions": true
+      }
+    ],
+    "react/no-array-index-key": "warn",
+    "react/self-closing-comp": "warn",
+    "react/only-export-components": [
+      "warn",
+      {
+        "allowConstantExport": true
+      }
+    ],
+    "import/no-duplicates": "warn",
+    // From the published config, not followed yet: 1515 findings in production files, 372 in tests.
+    "curly": "off",
+    // From the published config, not followed yet: 1 findings in production files, 110 in tests.
+    "no-empty-function": "warn",
+    // From the published config, not followed yet: 4 findings in production files, 1 in tests.
+    "no-loop-func": "warn",
+    // From the published config, not followed yet: 1 findings in production files, 0 in tests.
+    "no-redeclare": "warn",
+    // From the published config, not followed yet: 13 findings in production files, 1 in tests.
+    "no-void": "off",
+    // From the published config, not followed yet: 144 findings in production files, 112 in tests.
+    "typescript/array-type": "off",
+    // From the published config, not followed yet: 2 findings in production files, 0 in tests.
+    "typescript/consistent-indexed-object-style": "warn",
+    // From the published config, not followed yet: 3 findings in production files, 100 in tests.
+    "typescript/consistent-type-assertions": "warn",
+    // From the published config, not followed yet: 32 findings in production files, 0 in tests.
+    "typescript/consistent-type-definitions": "off",
+    // From the published config, not followed yet: 1 findings in production files, 46 in tests.
+    "typescript/consistent-type-imports": "warn",
+    // From the published config, not followed yet: 20 findings in production files, 152 in tests.
+    "typescript/no-confusing-void-expression": "off",
+    // From the published config, not followed yet: 6 findings in production files, 7 in tests.
+    "typescript/no-dynamic-delete": "warn",
+    // From the published config, not followed yet: 29 findings in production files, 198 in tests.
+    "typescript/no-restricted-types": "off",
+    // From the published config, not followed yet: 15 findings in production files, 0 in tests.
+    "typescript/no-unnecessary-boolean-literal-compare": "off",
+    // From the published config, not followed yet: 3 findings in production files, 0 in tests.
+    "typescript/no-unnecessary-type-arguments": "warn",
+    // From the published config, not followed yet: 1 findings in production files, 41 in tests.
+    "typescript/non-nullable-type-assertion-style": "warn",
+    "typescript/only-throw-error": "error",
+    // From the published config, not followed yet: 1 findings in production files, 1 in tests.
+    "typescript/parameter-properties": "warn",
+    // From the published config, not followed yet: 5 findings in production files, 1 in tests.
+    "typescript/prefer-includes": "warn",
+    // From the published config, not followed yet: 131 findings in production files, 1 in tests.
+    "typescript/prefer-nullish-coalescing": "off",
+    // From the published config, not followed yet: 10 findings in production files, 1 in tests.
+    "typescript/prefer-optional-chain": "off",
+    // From the published config, not followed yet: 5 findings in production files, 0 in tests.
+    "typescript/prefer-string-starts-ends-with": "warn",
+    // From the published config, not followed yet: 57 findings in production files, 145 in tests.
+    "typescript/promise-function-async": "off",
+    // From the published config, not followed yet: 30 findings in production files, 1 in tests.
+    "typescript/switch-exhaustiveness-check": "off",
+    "typescript/triple-slash-reference": "error"
   },
   "overrides": [
     {
@@ -158,7 +247,17 @@
         "typescript/require-await": "off",
         "typescript/restrict-plus-operands": "off",
         "typescript/restrict-template-expressions": "off",
-        "typescript/unbound-method": "off"
+        "typescript/unbound-method": "off",
+        // From the published config, not followed yet: 1 findings in production files, 110 in tests.
+        "no-empty-function": "off",
+        // From the published config, not followed yet: 3 findings in production files, 100 in tests.
+        "typescript/consistent-type-assertions": "off",
+        // From the published config, not followed yet: 1 findings in production files, 46 in tests.
+        "typescript/consistent-type-imports": "off",
+        // From the published config, not followed yet: 0 findings in production files, 2 in tests.
+        "typescript/no-extraneous-class": "off",
+        // From the published config, not followed yet: 1 findings in production files, 41 in tests.
+        "typescript/non-nullable-type-assertion-style": "off"
       }
     }
   ]

@@ -181,7 +181,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
                 <TextInput
                   key={refusals}
                   // The first field of a dialog takes the focus when it opens, as the kit says of `autoFocus`, and takes it back each time the host refuses the name (a new key makes a new field, which takes it).
-                  // eslint-disable-next-line jsx-a11y-x/no-autofocus
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus
                   autoFocus
                   value={named}
                   placeholder={rename.source ?? rename.was}
@@ -217,6 +217,7 @@ export function IdentitySheet({ target, identities, onClose }: IdentitySheetProp
               <div role="presentation" onKeyDown={onKeyDown}>
                 <TextInput
                   // The first field of a dialog takes the focus when it opens, as the kit says of `autoFocus`: the display name where there is one, else this.
+                  // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first field of a dialog, as said above
                   autoFocus={rename === undefined}
                   value={typed}
                   placeholder="Add a tag"

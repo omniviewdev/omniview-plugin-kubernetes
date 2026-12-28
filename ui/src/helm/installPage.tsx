@@ -75,7 +75,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const planning = unreached ? { ...made, making: false, refused: unreached } : copying?.reading ? { ...made, making: true } : copying && !taken ? { ...made, making: false } : made, { plan, refused, making } = planning;
   // A ticket is good for ten minutes, and a plan is made again after that. Then the first release is asked for another one, once.
   const isOld = copying?.isOld, lendAgain = copying?.again, over = refused?.code === 'CONFLICT';
-  useEffect(() => { if (over && isOld?.()) lendAgain?.(); }, [over]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (over && isOld?.()) lendAgain?.(); }, [over]); // oxlint-disable-line react/exhaustive-deps
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
   const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, taken: typed.forget, input, timeout: limitIn(params), noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });

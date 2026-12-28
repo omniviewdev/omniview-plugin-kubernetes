@@ -105,7 +105,7 @@ export function DebugSheet({ namespace, pod, target, targets, access, noRoot, bl
       <Stack gap={12}>
         <Field label="Image" message={message} lane>
           {/* No start on Enter: the run adds what cannot be removed, so only its button sends it. */}
-          {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
+          {/* oxlint-disable-next-line jsx-a11y/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
           <TextInput value={image} onValueChange={setImage} mono autoFocus />
         </Field>
         <Field label="Target container" info="The new container runs beside it, shares the Pod’s network and sees its processes.">

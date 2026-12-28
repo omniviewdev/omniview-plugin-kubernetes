@@ -1115,40 +1115,16 @@ Node versions that also expose process-global Web Storage.
 
 ### Frontend lint contract
 
-Run `pnpm lint` from `ui/` to check both rule sets in parallel. Oxlint runs
-JavaScript and TypeScript checks, including type-aware checks on production
-sources. ESLint runs the React, import, accessibility and view rules with a
-content cache. `pnpm lint:fix` runs both fixers in sequence.
-React checks map explicitly to `@eslint-react`; import and accessibility checks
-use `import-x` and `jsx-a11y-x`. Current React Hooks/compiler diagnostics cover
-compiled sources without enabling a broader React preset.
+Run `pnpm lint` from `ui/`; `pnpm lint:fix` applies the safe fixes. Oxlint is the only linter. `ui/.oxlintrc.json`
+extends the config that `@omniviewdev/vite-plugin` publishes, which holds the host's type-aware TypeScript, React hook,
+React Compiler and plugin view rules, and adds this plugin's own recommended, accessibility and React rules. A rule the
+published config brought in that this code does not follow yet is off or a warning there.
 
-React Compiler owns value and component memoization. The obsolete react-perf
-allocation heuristic is not retained; it would recommend manual memoization and
-legacy `sx` workarounds in compiler-optimized code. Correctness and compiler lints
-remain enabled. The local nested-component adapter preserves `allowAsProps: true`
-for table render callbacks; the JSX text check retains unescaped-entity diagnostics.
-TypeScript handles duplicate/undefined JSX props, string refs, removed `isMounted`,
-and invalid class render return types. Existing prop-types/display-name allowances
-remain unchanged.
+The view guards flag native `<select>` elements and background-fetch checks that hide readable content. Test them, and
+the render-callback allowance of the nested-component rule, with `pnpm test:scripts`.
 
-Run local ESLint adapter and shared-guard integration tests from the plugin root:
-
-```sh
-node --test ui/scripts/eslint/*.test.mjs
-```
-
-For live feedback on an edited plugin view, run `pnpm lint:views src/rbac/Permissions.tsx` from `ui/`.
-The full ESLint config and the view-only config both use `@omniviewdev/vite-plugin/eslint`.
-Both check `src/**/*.{ts,tsx}` except `*.test.ts` / `*.test.tsx` files.
-The guards flag native `<select>` elements and background-fetch checks that hide readable content.
-The fast command does not load a TypeScript project, run tests, or start a browser.
-Use `node scripts/bench-view-guards.mjs` from `ui/` to compare the same files with the rules off and on.
-
-For another plugin, add `viewGuards({ files, ignores })` to its ESLint flat config.
-Set `files` and `ignores` to that plugin's view scope. The returned config does not
-choose a parser; use the plugin's existing parser or supply a syntax-only parser
-in a separate fast config. The `plugin-view/*` rule IDs are the same in both configs.
+Silence a rule with `oxlint-disable-next-line`, name it and say why. The React Compiler does not read these comments: a
+component or hook that must not be compiled says `'use no memo'`.
 
 ### Isolated workspace development
 

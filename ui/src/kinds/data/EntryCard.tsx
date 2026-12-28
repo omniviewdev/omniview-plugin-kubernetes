@@ -229,6 +229,7 @@ export function EntryCard({ row, standing, problems, editing, busy, locked, savi
                 placeholder="Name"
                 maxLength={253}
                 invalid={reasons.length > 0 && reasons.some((reason) => reason.kind === 'empty' || reason.kind === 'invalid' || reason.kind === 'duplicate')}
+                // oxlint-disable-next-line jsx-a11y/no-autofocus -- a row that was just added takes the focus, to be named
                 autoFocus={item.origin === undefined && item.key === ''}
                 disabledReason={locked}
                 onValueChange={(next) => { ops.rename(id, next); }}

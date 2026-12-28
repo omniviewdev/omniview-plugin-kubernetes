@@ -30,6 +30,8 @@ function askedOf(plugin: string, record: Pick<HostRecord, 'route' | 'record'> | 
 }
 /** The last one, once it is the same for a while. The first Pods are not waited for, nor those of another cluster or release. */
 function useQuiet(next: Asked): Asked {
+  // The compiler passed this over while the hook-dependency suppression below was one it reads; it still must.
+  'use no memo';
   const [settled, settle] = useState(next);
   const first = settled.key !== next.key && (settled.subjects.size === 0 || settled.place !== next.place);
   if (first) settle(next);
@@ -39,7 +41,7 @@ function useQuiet(next: Asked): Asked {
     if (!waits) return undefined;
     const timer = setTimeout(() => { settle(next); }, QUIET_MS);
     return () => { clearTimeout(timer); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` says all of `next`.
+    // oxlint-disable-next-line react/exhaustive-deps -- `key` says all of `next`.
   }, [waits, key]);
   return first ? next : settled;
 }
