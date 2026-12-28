@@ -130,8 +130,8 @@ describe('a release', () => {
     const listed = [...document.querySelectorAll('[aria-label="Pods"] tbody tr')].map(row => row.textContent);
     expect(listed).toHaveLength(1);
     expect(listed[0]).toContain('checkout-1');
-    expect(page).toContain('web-test-x1 · Not run');
-    expect(page).toContain('load · No record');
+    expect(page).toContain('0 of 2 hooks ran');
+    expect(page).toContain('1 not runtest');
     expect(topology({ ...facts, path: known([]) }, 'path')).not.toContain('web-test-x1');
   });
 
@@ -288,7 +288,7 @@ describe('a release', () => {
 
   it('names a problem in the topology that the banner names, and what gave no answer', () => {
     const facts = (answer: { readonly detail: Record<string, unknown>; readonly live: unknown }) => factsOf(rowOf(answer.detail, { key: 'a' })!, answer.detail, { connection, now, reading: { state: 'live', at: now }, live: known(answer.live) });
-    expect(topology(facts(checkoutAnswer), 'ownership')).toContain('3 resources, 1 problem');
+    expect(topology(facts(checkoutAnswer), 'ownership')).toContain('Problems 1');
     const page = topology(facts(mixedAnswer), 'ownership');
     for (const word of ['Missing', 'No access', 'Kind not served', 'No answer', 'Other release']) expect(page).toContain(word);
   });
@@ -354,7 +354,7 @@ const answering = ({ detail, live, compare, manifests }: Recorded) => (binding: 
   return found ? { state: { phase: 'ready' }, data: jsonToValue(found as never) as never } : { state: { phase: 'not-found' } };
 };
 const namespacesIn = (binding: unknown) => { const [scope] = (binding as ReleaseBinding).scope; return scope.match === 'oneOf' ? scope.values : 'any'; };
-const answers = (by: (namespaces: readonly string[] | 'any') => Answer) => { host.answer = binding => by(namespacesIn(binding)); };
+const answers = (by: (namespaces: readonly string[] | 'any') => Answer) => { host.answer = binding => isRead(binding) ? { state: { phase: 'loading' } } : by(namespacesIn(binding)); };
 
 describe('the list', () => {
   const rows = [stored('shop', 'storefront'), stored('shop', 'checkout', failed)];
@@ -742,7 +742,7 @@ describe('the page of a release', () => {
     expect(release).toMatchObject({ definition: { identity: { name: 'name', facets: ['namespace'] }, list: { page: 'helm-releases' } } });
     host.answer = binding => ({ state: { phase: 'ready' }, data: [stored('shop', (binding as ReleaseBinding).scope[1].match === 'oneOf' ? (binding as { scope: readonly { values: readonly string[] }[] }).scope[1]!.values[0]! : '')] });
     pageOf(release, { ...at, tab: 'topology' });
-    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes('Service'))!.click(); });
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treegrid"] tbody tr')].find(item => item.textContent?.includes('Service'))!.focus(); });
     pageOf(release, address);
     const selected = () => document.querySelector('[aria-label="Selected resource"]')!.textContent;
     expect(selected()).toContain('Service');
@@ -770,7 +770,7 @@ describe('the page of a release', () => {
     expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
     told({ uid: 'another' });
     expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
-    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes(`Deployment ${web.name}`))!.click(); });
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treegrid"] tbody tr')].find(item => item.textContent?.startsWith(`Deployment${web.name}`))!.focus(); });
     expect(panel()).not.toContain('Deleted');
   });
 
@@ -870,11 +870,12 @@ describe('the page of a release', () => {
     expect(pageOf(release, { namespace: 'shop', name: 'pull-broken' })).toContain('Release pull-broken not foundLast seen r1 Deployed');
   });
 
-  it('compares two revisions only on the history, shows what moved and covers what is masked', () => {
+  it('names on the overview the places that the newest revision changed, and compares any two on the history', () => {
     host.answer = answering(checkoutAnswer);
     const of = { namespace: 'shop', name: 'checkout' };
-    pageOf(release, of);
-    expect(host.asked.some(isRead)).toBe(false);
+    expect(pageOf(release, of)).toContain('spec.template.spec.containers[web].image');
+    expect(host.asked.filter(isRead).map(item => (item as { action: string }).action)).toEqual(expect.arrayContaining(['helm.release.compare']));
+    expect(host.asked.filter(isRead).some(item => (item as { action: string }).action !== 'helm.release.compare')).toBe(false);
     const page = pageOf(release, { ...of, tab: 'history' });
     expect(page).toContain('containers[web].imageregistry.k8s.io/pause:3.10registry.invalid/missing:1');
     expect(page).toContain('Valueimage');
@@ -996,7 +997,7 @@ describe('the text of one object', () => {
   it('stays the text of its revision when a newer one comes', () => {
     host.answer = answering(storefrontAnswer);
     pageOf(release, sheet({ object: '/ConfigMap//storefront-cfg', at: 'r4' }));
-    const asked = host.asked.filter(isRead).map(item => (valueToJSON((item as ReadBinding).params!) as { revision: number }).revision);
+    const asked = host.asked.filter(isRead).filter(item => (item as ReadBinding).action === 'helm.release.manifest').map(item => (valueToJSON((item as ReadBinding).params!) as { revision: number }).revision);
     expect(new Set(asked)).toEqual(new Set([4]));
   });
 });
@@ -1390,7 +1391,7 @@ describe('a release whose cluster is lost', () => {
     const old: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'error', label: 'Error' } } }, facts = factsFrom(storefront);
     const page = topology({ ...facts, pods: known(noPods), members: [...facts.members, { ...pod, live: old }] }, 'placement');
     expect(page).toContain('Was Error');
-    expect(page).toContain('1 problem when last seen');
+    expect(page).toContain('Problems 1');
   });
   it('shows the Pods behind an address and the claims as they were', () => {
     const ways = [{ id: '1', address: 'web:80', to: 'ClusterIP', state: { role: 'healthy' as const, label: '2/2' } }], items = [{ ref: { group: '', kind: 'PersistentVolumeClaim', name: 'data' }, state: { role: 'healthy' as const, label: 'Bound' } }];

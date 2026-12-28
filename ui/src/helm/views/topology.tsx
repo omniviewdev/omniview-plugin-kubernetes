@@ -1,21 +1,22 @@
-import { Button, DataTable, EmptyState, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, ToolbarToggle, Tree, tip, type DataTableColumn, type IconName, type TimeBand, type TimeInstant, type TreeNode } from '@omniviewdev/kit';
+import { Button, DataTable, EmptyState, InspectorPanel, MiddleEllipsis, Notice, SegmentedControl, Text, TimeAxis, tip, type DataTableColumn, type IconName, type TimeBand, type TimeInstant } from '@omniviewdev/kit';
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 
 import { hasState } from './contents';
-import { coverageLine, homeOf, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
+import { coverageLine, isUnanswered, match, nameOf, valueOf, whyNot, type Edge, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Unanswered } from './facts';
 import { edgeId, type Looked } from './looked';
+import { Hooks } from './hooks';
 import { lostFace, MemberInspector, NeighbourInspector, ReleaseInspector } from './inspector';
-import { glyphOf, isFailing, isIssue, isPast, isPod, isWorkload, stateOf, rolloutOf, titleOf, podStatus, podTail, stateWidth, runsPod, releaseAmongOthers } from './objects';
-import { Age, CopyRequest, NoContents, PodName, Unknown, Word } from './parts';
-import { headFace } from './standing';
+import { isFailing, isWorkload, titleOf, podStatus, podTail, stateWidth, runsPod } from './objects';
+import { Age, CopyRequest, PodName, Unknown, Word } from './parts';
+import { isGroup, OutlineTools, Ownership, ProblemsToggle, RELEASE, useOutline } from './ownership';
 import { isFold, LISTED_FROM, pathLine, pathOf, rootOf } from './path';
 import { Connections, FoldInspector, PathGraph, PathList } from './pathMap';
 import styles from './views.module.css';
-import { amount, accessRequest, attemptWord, plural, rev, type Face } from './words';
+import { amount, accessRequest, plural } from './words';
 
-type Lens = 'ownership' | 'path' | 'placement';
+type Lens = 'ownership' | 'path' | 'placement' | 'hooks';
 const lenses: readonly { readonly value: Lens; readonly label: string; readonly icon: IconName }[] = [
-  { value: 'ownership', label: 'Ownership', icon: 'folder-tree' }, { value: 'path', label: 'Path', icon: 'route' }, { value: 'placement', label: 'Placement', icon: 'map-pin' },
+  { value: 'ownership', label: 'Ownership', icon: 'folder-tree' }, { value: 'path', label: 'Path', icon: 'route' }, { value: 'placement', label: 'Placement', icon: 'map-pin' }, { value: 'hooks', label: 'Hooks', icon: 'workflow' },
 ];
 
 /** One more question about the release that its owner can answer, such as how a run of it goes. It stands with the others and shares their place and their clock. */
@@ -43,72 +44,6 @@ type TopologyProps = ReleaseViewProps & {
   readonly opened: Readonly<Record<string, boolean>>; readonly onOpened: (opened: Readonly<Record<string, boolean>>) => void;
 };
 
-// ---- Ownership ----
-
-type Owned = Omit<TreeNode, 'children'> & { readonly face?: Face | undefined; readonly children?: readonly Owned[] };
-const RELEASE = 'release', HOOKS = 'hooks';
-/** From this many objects of one kind with nothing under them and nothing wrong, the kind stands for them. */
-const FOLD_AT = 8;
-const childrenOf = (members: readonly Member[]) => {
-  const owned = new Map<string, Member[]>();
-  for (const member of members) if (member.relation === 'controller') owned.set(member.owner, [...owned.get(member.owner) ?? [], member]);
-  return owned;
-};
-const wrong = (member: Member) => stateOf(member).role === 'error';
-function ownership(facts: ReleaseFacts, problems: boolean): readonly Owned[] {
-  const { connection, release, visual, head, deployed, members } = facts;
-  const owned = childrenOf(members);
-  const failing = (member: Member): boolean => isFailing(member) || (owned.get(member.id) ?? []).some(failing);
-  const place = (member: Member): Owned => {
-    const below = (owned.get(member.id) ?? []).filter(item => !problems || failing(item)).sort((a, b) => Number(wrong(b)) - Number(wrong(a)) || (templateOf(b) - templateOf(a)));
-    const problem = valueOf(member.live)?.problem, state = stateOf(member);
-    const detail = [member.relation === 'controller' && member.template && rev(member.template), member.ref.namespace && member.ref.namespace !== homeOf(release) && `in ${member.ref.namespace}`,
-      rolloutOf(member), isPod(member.ref) && (problem?.brief ?? problem?.title.split(': ')[0])].filter(Boolean).join(' · ');
-    // Nobody asked for the state of this object. Its absence says so once, below the tree, and not on every row.
-    const shown = member.live.state === 'unknown' && !member.live.word && member.relation !== 'hook' ? undefined : state;
-    return { id: member.id, label: titleOf(member.ref), face: shown, detail: detail || undefined, visual: glyphOf(connection, member.ref), spoken: shown?.label, ...(below.length ? { children: below.map(place) } : {}) };
-  };
-  const roots = members.filter(item => item.relation === 'manifest' && (!problems || failing(item)));
-  const rank = (member: Member) => owned.has(member.id) || isWorkload(member.ref) ? 0 : isIssue(member) ? 1 : 2;
-  const alone = new Map<string, Member[]>();
-  for (const root of roots) if (!owned.has(root.id) && !failing(root)) alone.set(root.ref.kind, [...alone.get(root.ref.kind) ?? [], root]);
-  const folds = new Set([...alone].filter(([, list]) => list.length >= FOLD_AT).map(([kind]) => kind));
-  const jobs = members.filter(item => item.relation === 'hook' && (!problems || failing(item)));
-  const orphans = members.filter(item => item.relation === 'controller' && !members.some(above => above.id === item.owner) && (!problems || failing(item)));
-  const tree: Owned[] = [
-    ...[...roots].filter(root => !(folds.has(root.ref.kind) && alone.get(root.ref.kind)!.includes(root))).sort((a, b) => rank(a) - rank(b)).map(place), ...orphans.map(place),
-    ...[...folds].sort((a, b) => Number(isWorkload(alone.get(b)![0].ref)) - Number(isWorkload(alone.get(a)![0].ref)) || a.localeCompare(b)).map((kind): Owned => ({ id: `kind:${kind}`, label: kind, count: alone.get(kind)!.length, visual: glyphOf(connection, alone.get(kind)![0].ref), children: alone.get(kind)!.map(place) })),
-    ...(jobs.length ? [{ id: HOOKS, label: 'Hooks', detail: rev(head.number), visual: { fallback: 'workflow' }, children: jobs.map((job): Owned => ({ ...place(job),
-      detail: job.relation === 'hook' ? [job.hook.events, job.live.state === 'absent' && job.hook.status !== 'Not run' && 'removed'].filter(Boolean).join(' · ') : undefined })) } satisfies Owned] : []),
-  ];
-  if (!tree.length) return [];
-  const status = deployed === undefined || deployed === head ? rev(head.number) : `${rev(deployed.number)} deployed · ${rev(head.number)} ${attemptWord(head.status)}`;
-  const own = headFace(facts);
-  return [{ id: RELEASE, label: `Release ${release.name}`, face: own, spoken: own.label, detail: status, visual: releaseAmongOthers(connection, visual), emphasis: 'strong', children: tree }];
-}
-const templateOf = (member: Member) => member.relation === 'controller' ? member.template ?? 0 : 0;
-const branches = (rows: readonly Owned[]): Owned[] => rows.flatMap(row => row.children ? [row, ...branches(row.children)] : []);
-/** Everything is open except a group that stands for many, unless it holds what is selected, and a ready set of Pods beside one that is not. */
-function opensItself(row: Owned, siblings: ReadonlyMap<string, number>, selected: string | undefined) {
-  if (row.id.startsWith('kind:')) return !!row.children?.some(child => child.id === selected);
-  return (siblings.get(row.id) ?? 1) === 1 || !!row.children?.some(child => child.face?.role !== 'healthy');
-}
-const trailing = ({ face: shown }: Owned): ReactNode => shown && <span className={styles.state}><Word face={shown} /></span>;
-
-type Lensed = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly problems: boolean; readonly selected: string | undefined; readonly select: (id: string | undefined) => void };
-function Ownership({ facts, act, problems, selected, select, opened, onOpened }: Lensed & Pick<TopologyProps, 'opened' | 'onOpened'>) {
-  const { members, release } = facts;
-  const nodes = useMemo(() => ownership(facts, problems), [facts, problems]);
-  const open = useMemo(() => {
-    const siblings = new Map([...childrenOf(members).values()].flatMap(list => list.map(item => [item.id, list.length] as const)));
-    return new Set(branches(nodes).filter(row => problems || (opened[row.id] ?? opensItself(row, siblings, selected))).map(row => row.id));
-  }, [nodes, opened, problems, members, selected]);
-  if (!members.length) return <NoContents title="Ownership" facts={facts} />;
-  if (!nodes.length) return <EmptyState icon="circle-check" title="No problems" hint={coverageLine(facts) || undefined} />;
-  return <Tree<Owned> label={`Ownership of ${release.name}`} nodes={nodes} open={open} selected={selected} onSelect={select} trailing={trailing}
-    onOpenChange={next => { onOpened({ ...opened, ...Object.fromEntries(branches(nodes).filter(row => next.has(row.id) !== open.has(row.id)).map(row => [row.id, next.has(row.id)])) }); }}
-    onActivate={id => { openIf(members.find(item => item.id === id), act); }} />;
-}
 const openIf = (member: Member | Neighbour | undefined, act: ReleaseAct) => { if (member && act.link.object?.(member)) act.openObject?.(member); };
 
 // ---- Placement ----
@@ -128,7 +63,8 @@ function nodeWords(nodes: readonly string[]) {
   const domains = new Set(nodes.filter(Boolean).map(node => node.slice(node.indexOf('.') + 1 || node.length)));
   return (node: string) => domains.size === 1 && node.includes('.') ? node.slice(0, node.indexOf('.')) : node;
 }
-function Placement({ facts, act, problems, selected, select }: Lensed) {
+type PlacementProps = { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly problems: boolean; readonly selected: string | undefined; readonly select: (id: string) => void };
+function Placement({ facts, act, problems, selected, select }: PlacementProps) {
   const { members, now, pods: looked } = facts;
   const pods = useMemo(() => members.filter(runsPod), [members]);
   const zoned = pods.some(zoneOf);
@@ -173,30 +109,25 @@ function EdgeInspector({ edge, lost, facts: { members, neighbours } }: { readonl
 
 // ---- The view ----
 
-/** What could not be read is not a problem, and it is not the absence of one. */
-const tally = (count: number, one: string, problems: number, unread: number, moving: number, past: boolean) => `${plural(count, one)}, ${problems > 0 ? plural(problems, 'problem') : unread > 0 ? `${unread} unknown` : moving > 0 ? `${moving} in progress` : 'no problems'}${past ? ' when last seen' : ''}`;
-const moving = (members: readonly Member[]) => members.filter(item => item.relation !== 'hook' && valueOf(item.live)?.state.role === 'progress').length;
 /** The first thing to look at: what the health names, then a failed hook, then what runs the Pods. */
 function firstOf({ health, members }: ReleaseFacts): string {
   return valueOf(health)?.failing[0] ?? members.find(item => item.relation === 'hook' && item.hook.status === 'Failed')?.id ?? members.find(item => item.relation === 'manifest' && isWorkload(item.ref))?.id ?? RELEASE;
 }
 
 export function Topology({ facts, act, params, looked, time, extra, opened, onOpened }: TopologyProps) {
-  const { members, neighbours, coverage, health, head } = facts;
+  const { members, neighbours, coverage, health } = facts;
   const edges = valueOf(facts.path);
   const pods = members.filter(runsPod);
-  const wanted = lenses.find(item => item.value === params.lens)?.value;
+  const hooks = members.filter(item => item.relation === 'hook').length;
+  const wanted = lenses.find(item => item.value === params.lens && (item.value !== 'hooks' || hooks > 0))?.value, outline = useOutline(facts, params);
   const onExtra = extra && (params.lens === extra.value || (extra.first && !params.lens)) ? extra : undefined;
   const lens: Lens = wanted ?? 'ownership';
   const problems = params.problems === '1';
   // One address for what is looked at, in every tab: an object, a group of the tree or a connection.
   const { on } = params, select = (id: string | undefined) => { act.setParams({ on: id }); };
-  const failing = members.filter(isFailing);
-  // Of a chain from a Deployment down to its Pod, the Pod is the one problem.
-  const count = failing.filter(item => isPod(item.ref) || item.relation === 'hook' || !failing.some(other => other.relation === 'controller' && isBelow(other, item, members))).length;
   const lost = looked?.lost, seen = lost && looked.object, seenHere = seen && (seen.relation !== 'neighbour' || lens === 'path') ? seen : undefined, seenLine = lost && lens === 'path' ? looked.edge : undefined;
   // Under the name of one that is gone there can be another. Nobody chose that one.
-  const chosen = !lost && on !== undefined && (on === RELEASE || on === HOOKS || on.startsWith('kind:') || (lens === 'path' && isFold(on)) || members.some(item => item.id === on) || (lens === 'path' && neighbours.some(item => item.id === on))) ? on : undefined;
+  const chosen = !lost && on !== undefined && (isGroup(on) || (lens === 'path' && isFold(on)) || members.some(item => item.id === on) || (lens === 'path' && neighbours.some(item => item.id === on))) ? on : undefined;
   const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
   // What the path begins with is chosen once. An answer that comes later moves nothing under a person who reads.
   const [begun, setBegun] = useState<string>(), kept = lens === 'path' && !chosen && begun !== undefined && [...members, ...neighbours].some(item => item.id === begun) ? begun : undefined;
@@ -209,6 +140,7 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
   const focus = broken ?? first, card = broken ?? root;
   if (map && !chosen && !lost && begun !== focus) setBegun(focus);
   const [asList, setAsList] = useState<boolean>(), listed = asList ?? (map !== undefined && map.nodes.size > LISTED_FROM);
+  const hook = lens === 'hooks' && !lost ? members.find(item => item.id === on && item.relation === 'hook') : undefined;
   const member = seenHere ? seenHere.relation === 'neighbour' ? undefined : seenHere : members.find(item => item.id === focus);
   const neighbour = seenHere?.relation === 'neighbour' ? seenHere : neighbours.find(item => item.id === focus);
   const line = seenLine ?? (lens === 'path' ? edges?.find(item => edgeId(item) === on) : undefined);
@@ -222,12 +154,10 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
   return <section className={styles.fill} data-tall="" aria-label="Release topology">
     <div className={styles.lane}>
       <SegmentedControl<string> label="Question" value={onExtra?.value ?? lens} onValueChange={next => { act.setParams({ lens: next }); }}
-        options={[...lenses, ...(extra ? [{ value: extra.value, label: extra.label, icon: extra.icon }] : [])]} />
-      {!onExtra && !stored && (lens === 'ownership' || (lens === 'placement' && pods.length > 0)) && <div className={styles.group}>
-        <ToolbarToggle label="Only problems" icon="list-filter" pressed={problems} onPressedChange={pressed => { act.setParams({ problems: pressed ? '1' : undefined }); }} />
-        <Text>{lens === 'ownership' ? tally(members.length, 'resource', count, members.filter(item => item.relation !== 'hook' && (item.live.state === 'denied' || (item.live.state === 'unknown' && item.live.word !== undefined))).length, moving(members), isPast(members)) : tally(pods.length, 'Pod', pods.filter(isFailing).length, 0, moving(pods), isPast(pods))}</Text>
-      </div>}
-      {stored && <><Text>{plural(members.length, 'resource')}</Text><Unknown word why={isUnanswered(health) ? whyNot(health) : undefined} /></>}
+        options={[...lenses.flatMap(item => item.value !== 'hooks' ? [item] : hooks ? [{ ...item, count: hooks }] : []), ...(extra ? [{ value: extra.value, label: extra.label, icon: extra.icon }] : [])]} />
+      {onExtra ? null : lens === 'ownership' && members.length > 0 ? <OutlineTools facts={facts} act={act} params={params} outline={outline} />
+        : lens === 'placement' && pods.length > 0 ? <ProblemsToggle members={pods} pressed={problems} setParams={act.setParams} /> : null}
+      {stored && <Unknown word why={isUnanswered(health) ? whyNot(health) : undefined} />}
       <div className={styles.push}>
         {time && <SegmentedControl label="Time" value={past ? 'past' : 'live'} onValueChange={value => { time.onChange(value === 'live' ? undefined : time.opensAt); }} options={[{ value: 'live', label: 'Live' }, { value: 'past', label: 'Past' }]} />}
       </div>
@@ -236,23 +166,24 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
     {onExtra ? onExtra.lane : lens === 'path' && edges ? <div className={styles.group}><Text>{pathLine(facts)}</Text>{map && map.broken > 0 && <Word face={{ role: 'error', label: `${amount(map.broken)} broken` }} />}<Gaps facts={facts} />
         {map && map.nodes.size > 0 && <div className={styles.push}><SegmentedControl label="View" value={listed ? 'list' : 'map'} onValueChange={next => { setAsList(next === 'list'); }} options={[{ value: 'map', label: 'Map', icon: 'waypoints' }, { value: 'list', label: 'List', icon: 'list' }]} /></div>}</div>
       : lens === 'placement' && pods.length ? <div className={styles.group}><Text>{placementLine(facts)}</Text>{gap && <Unknown word why={whyNot(gap)} />}</div> : null}
-    <div className={styles.split}>
+    <div className={styles.split} data-alone={(lens === 'hooks' && !onExtra && !hook) || undefined}>
       <div className={styles.view}>
         {onExtra ? onExtra.view
-          : lens === 'ownership' ? <Ownership facts={facts} act={act} problems={problems} selected={marked} select={select} opened={opened} onOpened={onOpened} />
+          : lens === 'ownership' ? <Ownership facts={facts} outline={outline} selected={marked} select={select} open={open} opened={opened} onOpened={onOpened} />
+          : lens === 'hooks' ? <Hooks facts={facts} selected={hook?.id} select={select} />
           : lens === 'placement' ? <Placement facts={facts} act={act} problems={problems} selected={marked} select={select} />
           : edges && map ? !map.nodes.size ? <NoPath /> : listed ? <PathList facts={facts} edges={edges} select={select} open={open} /> : <PathGraph facts={facts} map={map} on={on} card={lost ? undefined : map.nodes.has(card) ? card : undefined} pod={marked} select={select} open={open} />
           : match(facts.path, { known: () => <NoPath />, stale: () => <NoPath />, absent: () => <NoPath />,
             denied: needs => <NotAnswered fact={{ state: 'denied', needs }} what="Path" facts={facts} act={act} />, unknown: reason => <NotAnswered fact={{ state: 'unknown', reason }} what="Path" facts={facts} act={act} /> })}
       </div>
-      <aside className={styles.inspector} aria-label="Selected resource">
+      {(lens !== 'hooks' || onExtra || hook) && <aside className={styles.inspector} aria-label="Selected resource">
         {onExtra ? onExtra.inspector : line ? <EdgeInspector edge={line} lost={seenLine && lost} facts={facts} />
+          : lens === 'hooks' && hook ? <MemberInspector key={hook.id} member={hook} facts={facts} act={act} onClose={() => { select(undefined); }} />
           : member ? <MemberInspector key={member.id} member={member} lost={seenHere && lost} facts={facts} act={act} beside={near} />
           : neighbour ? <NeighbourInspector key={neighbour.id} neighbour={neighbour} lost={seenHere && lost} facts={facts} act={act}>{near}</NeighbourInspector>
           : fold?.fold ? <FoldInspector node={fold} connection={facts.connection} select={select} />
-          : focus === HOOKS ? <InspectorPanel title="Hooks" icon="workflow" meta={rev(head.number)} rows={members.flatMap(item => item.relation === 'hook' ? [{ label: item.ref.name, value: item.hook.status }] : [])} />
           : <ReleaseInspector facts={facts} act={act} />}
-      </aside>
+      </aside>}
     </div>
     {time && past && <TimeAxis label="Time shown" size="compact" zone="utc" range={time.range} now={time.now} bands={time.bands} followLive={false} value={time.past}
       changeAt={time.changeAt} onCommit={(_, at) => { time.onChange(at === 'live' ? undefined : at); }} />}
@@ -262,9 +193,4 @@ export function Topology({ facts, act, params, looked, time, extra, opened, onOp
       {refused && <Button size="compact" variant="ghost" icon="lock" onClick={() => { select(refused); }}>Show</Button>}
     </div>}
   </section>;
-}
-function isBelow(low: Member, high: Member, members: readonly Member[]): boolean {
-  let at: Member | undefined = low;
-  while (at?.relation === 'controller') { const owner: string = at.owner; if (owner === high.id) return true; at = members.find(item => item.id === owner); }
-  return false;
 }
