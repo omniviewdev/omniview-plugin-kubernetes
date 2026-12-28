@@ -1,5 +1,5 @@
 id: kubernetes
-version: 0.22.0
+version: 0.22.1
 min_ide_version: 0.37.0
 name: Kubernetes
 icon: SiKubernetes
