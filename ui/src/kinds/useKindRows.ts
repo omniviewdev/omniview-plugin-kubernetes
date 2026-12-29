@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'reac
 
 import { ALL_NAMESPACES, isNamespaced, narrowPlan, readPlan, scopeKey, scopeOfKey, type NamespaceScope } from '../sidebar/scope';
 
-import type { KindRow, KindSort, KindDefinition } from './definition';
+import { listReads, type KindRow, type KindSort, type KindDefinition } from './definition';
 import { canDelete } from './delete';
 import { liveActionRecord, matchesAcquisition } from './evidence';
 import { createRowSorter } from './sort';
@@ -200,8 +200,10 @@ export type KindSourceOptions = {
  *
  * The binding names the type and the namespaces, and no provider and no authority: the host resolves the target itself. The host tells the reader the head of the list (at most 256 rows, in practice the first stream frame)
  * out of the very snapshot it is reading, and the snapshot replaces it. A reader that finds the snapshot already held (a list that lingers, or is open in another panel) is told the snapshot alone.
+ *
+ * The objects have the fields that the kind's list reads (`KindDefinition.reads`). A reader that needs more of them names the type and no fields, and has whole objects.
  */
-export function useKindSource(kind: { readonly type: string }, { pluginID = PLUGIN_ID, connectionID, scope = ALL_NAMESPACES, narrowedFor, targetOnly = false }: KindSourceOptions) {
+export function useKindSource(kind: Pick<KindDefinition<KindRow>, 'type'> & Partial<Pick<KindDefinition<KindRow>, 'reads'>>, { pluginID = PLUGIN_ID, connectionID, scope = ALL_NAMESPACES, narrowedFor, targetOnly = false }: KindSourceOptions) {
   const reading = connectionID !== undefined;
   const route = useMemo(() => ({ connection: connectionID ?? '' }), [connectionID]);
   const readiness = useConnectionReadiness({ pluginID, connectionID: route.connection, enabled: reading });
@@ -225,7 +227,8 @@ export function useKindSource(kind: { readonly type: string }, { pluginID = PLUG
   const admission = target.data;
   const binding: ResourcesBinding | undefined = !reading || served === undefined || targetOnly ? undefined
     : { source: 'resources', plugin: pluginID, connection: route.connection, type: kind.type, ...(plan.constraint === undefined ? {} : { scope: plan.constraint }) };
-  const collection = useBinding(binding);
+  const { reads } = kind;
+  const collection = useBinding(binding, { displayName: true, ...(reads === undefined ? {} : { fields: listReads({ reads }) }) });
   const selectedScope = namespaced ? plans.narrow.constraint : undefined;
   return { readiness, resourceTypes, served, namespaced, choice, attempt, widened, narrowed, plan, selectedScope, target, admission, binding, collection };
 }

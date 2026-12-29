@@ -39,6 +39,7 @@ export const clusterRoleBindingDefinition: KindDefinition<ClusterRoleBindingRow>
     searchText: clusterRoleBindingSearchText,
     record: clusterRoleBindingRecord,
   },
+  reads: ['/roleRef', '/subjects/*/kind', '/subjects/*/name'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('role', 'Role', 'flex', 72, 'left', 'text'),

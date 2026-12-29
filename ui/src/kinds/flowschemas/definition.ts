@@ -19,6 +19,7 @@ export const flowSchemaDefinition: KindDefinition<FlowSchemaRow> = {
   page: 'flowschemas',
   tile: { icon: 'workflow', tone: 'blue' },
   model: { row: flowSchemaRow, rows: flowSchemaRows, searchText: flowSchemaSearchText, record: flowSchemaRecord },
+  reads: ['/spec/priorityLevelConfiguration/name', '/spec/matchingPrecedence', '/spec/distinguisherMethod/type', '/spec/rules', '/status/conditions/*/type', '/status/conditions/*/status'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('priorityLevel', 'Priority level', 'flex', 120, 'left', 'text'),

@@ -66,12 +66,15 @@ afterEach(() => {
   counted = undefined;
 });
 
+const listRead = () => bindings.mock.calls.findLast(([binding]) => (binding as runtime.Binding | undefined)?.source !== 'counts');
+
 /** What the runtime was asked, hook by hook, in the last render. */
 const asked = () => ({
   readiness: readiness.mock.lastCall?.[0],
   catalog: resourceTypes.mock.lastCall?.[0],
   target: resolvedTarget.mock.lastCall?.[0],
-  binding: bindings.mock.calls.map(([binding]) => binding).findLast((binding) => (binding as runtime.Binding | undefined)?.source !== 'counts'),
+  binding: listRead()?.[0],
+  reads: listRead()?.[1],
 });
 
 describe('the list read ahead', () => {

@@ -133,6 +133,15 @@ export const certificateDefinition: KindDefinition<CertificateRow> = {
   page: identity.resource,
   tile: GENERIC_TILE,
   model,
+  reads: [
+    '/spec/secretName',
+    '/spec/issuerRef/name',
+    '/spec/issuerRef/kind',
+    '/spec/issuerRef/group',
+    '/status/notAfter',
+    '/status/conditions/*/type',
+    '/status/conditions/*/status',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('status', 'Status', 'fixed', 96, 'left', 'text'),
