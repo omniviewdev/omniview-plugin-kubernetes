@@ -158,9 +158,9 @@ function Said({ connection, linkOf, question: { pod, namespace, previous, went }
       </div>
     </div>
     {(log || warned) && <div className={styles.said} data-halves={Number(!!log) + Number(warned)}>
-      {log && <div className={styles.lines}><LogView label={`${pod.name} · ${container ?? ''}`} feed={log} excerpt={12} timestamps="local" wrap /></div>}
+      {log && <div className={styles.podLog}><LogView label={`${pod.name} · ${container ?? ''}`} feed={log} excerpt={12} timestamps="local" wrap /></div>}
       {warned && <ul className={styles.warned} aria-label={`Warnings of ${pod.name}`}>{denied === 'events' && <li><Text tone="muted">Events: no access</Text></li>}
-        {events.map(({ id, at, reason, message, count = 1 }) => <li key={id}><div className={styles.facts}><Status role="attention">{reason}</Status><Text tone="muted"><Clock at={new Date(at).toISOString()} /></Text>{count > 1 && <Text tone="muted">{`×${count}`}</Text>}</div><div className={styles.told} {...tip(message)}>{message}</div></li>)}</ul>}
+        {events.map(({ id, at, reason, message, count = 1 }) => <li key={id}><div className={styles.facts}><Status role="attention">{reason}</Status><Text tone="muted"><Clock at={new Date(at).toISOString()} /></Text>{count > 1 && <Text tone="muted">{`×${count}`}</Text>}</div><div className={styles.warningText} {...tip(message)}>{message}</div></li>)}</ul>}
     </div>}
   </section>;
 }
