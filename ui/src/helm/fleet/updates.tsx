@@ -158,7 +158,6 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
   // A source without an index can have a newer one, and a cluster that did not answer can have a release.
   const grasp = graspOf([graspOfFleet(fleet), silent ? 'partly' : 'known', checking ? 'reading' : 'known']);
   const looked = state === 'ready' && usable.length > 0, oldest = usable.map(source => source.fetched).filter(at => at !== undefined).sort()[0];
-  const found = looked ? grasp : state === 'reading' || checking ? 'reading' : 'unread';
   const link = (conditions: Record<string, string>) => ({ page: UPDATES_PAGE, params: conditions });
   const newer = (['Major', 'Minor', 'Patch'] as const).map(word => ({ word, count: countOf(rows, row => row.verdict === word) })), updates = newer.reduce((sum, item) => sum + item.count, 0);
   const counted = (word: Verdict, label: string) => ({ count: countOf(rows, row => row.verdict === word), label, to: link({ step: word }) });
@@ -169,8 +168,8 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
     <HoldNotice holds={holds} refused={notHeld} />
     <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" lines={{ noun: 'group', plural: 'groups', count: found => arrange(found).filter(line => line.group).length }} searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}
       rows={looked ? rows : none} arrange={arrange} facets={facets} pinned={pinned} text={searched} yields={['namespace', 'age', 'source']} empty={empty} complete={isWhole(fleet) && !checking}
-      grasp={found}
-      status={[found === 'known' || (looked && updates > 0) ? countWord(grasp, updates, 'update') : found === 'reading' ? 'Updates loading…' : 'Updates not known', looked && current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ')}
+      grasp={looked ? grasp : state === 'reading' || checking ? 'reading' : 'unread'}
+      status={looked ? [grasp === 'known' || updates > 0 ? countWord(grasp, updates, 'update') : grasp === 'reading' ? 'Updates loading…' : 'Updates not known', current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ') : ''}
       panel={first ? { label: 'Sources of a chart', close, content: <OffersPanel key={first.key} plugin={plugin} rows={[first, ...others]} now={now} sources={sources} fetched={fetched} choices={choices} close={close} /> }
         : panel === 'reviews' && chosen.length ? { label: 'Reviews', close, content: <ReviewsPanel plugin={plugin} rows={chosen} close={close} /> } : undefined}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, onRowActivate: (line, event) => { if (line.group) toggle(line.key); else pressLink(line, event); }, rowMenu: menu, rowsAreImmutable: true }}
