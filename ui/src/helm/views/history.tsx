@@ -120,7 +120,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
           {!change && !from && shown.change.state !== 'absent' && <Unknown word why={shown.change.state === 'unknown' ? shown.change.reason : undefined} />}
           {change && !rows.length && !deep && <Text tone="muted">No changes</Text>}
         </Stack>}
-        {deep && <PlaceTable connection={connection} linkOf={linkOf} change={change} to={shown.number} act={act} />}
+        {deep && <PlaceTable connection={connection} home={release} linkOf={linkOf} change={change} to={shown.number} act={act} />}
         {!deep && objects.length > 0 && <ChangedObjects label={`Objects that differ in ${rev(shown.number)}`} objects={objects} connection={connection} linkOf={linkOf} />}
       </SectionCard>,
       record: <RevisionCard facts={facts} act={act} shown={shown} />,

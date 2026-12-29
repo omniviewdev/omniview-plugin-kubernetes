@@ -75,11 +75,11 @@ export function LiveCard({ live: { revision, diff: read, making, refused, again,
   const [all, showAll] = useState(false), rows = useMemo(() => diff ? rowsOf(diff, now, all, openerOf) : [], [diff, now, all, openerOf]);
   const dries = rows.some(({ dry }) => dry && dry !== 'tried'), written = rows.some(({ by, whose }) => by || whose);
   const columns = useMemo((): readonly DataTableColumn<Row>[] => [
-    fieldColumn(connection, ({ object }) => linkOf(object)), side('stored', rev(revision), ({ from }) => from), side('live', 'Live', ({ to }) => to),
+    fieldColumn(connection, ({ object }) => linkOf(object), release), side('stored', rev(revision), ({ from }) => from), side('live', 'Live', ({ to }) => to),
     ...(written ? [{ id: 'by', header: 'Changed by', fit: 'flex', text: row => row.by, cell: row => row.by || (row.whose ? <MissingValue name="Not recorded" /> : null) } satisfies DataTableColumn<Row>] : []),
     ...(dries ? [{ id: 'dry', header: 'Dry run', fit: 'flex', text: ({ dry, owner }) => dry && dry !== 'tried' ? `••• ${tried(dry, owner)}` : '', cell: ({ dry, owner, why }) => dry && dry !== 'tried' ? <Stack direction="row" gap={4}><Badge icon="circle-help" label={tried(dry, owner)} detail={why} /><Text tone="muted">{tried(dry, owner)}</Text></Stack> : null } satisfies DataTableColumn<Row>] : []),
     ...(rows.some(({ open }) => open) ? [{ id: 'open', header: 'Open', hideHeader: true, fit: 'fixed', width: 40, cell: ({ open, label }) => open && <IconButton icon="arrow-right" size="row" label={`Open ${label}`} onClick={open} /> } satisfies DataTableColumn<Row>] : []),
-  ], [connection, linkOf, revision, written, dries, rows]);
+  ], [connection, release, linkOf, revision, written, dries, rows]);
   const { differs = 0, missing = 0, taken = 0, unknown = 0, unsure = 0, untried = 0 } = diff?.counts ?? {};
   const said = [differs && `${differs} changed`, missing && `${missing} missing`, taken && `${taken} taken`, unknown && `${unknown} unknown`, unsure && `${unsure} with unknown additions`, untried && `${untried} not tried`].filter(Boolean).join(' · ');
   const needs = [...new Set(diff?.objects.flatMap(object => object.needs ?? []) ?? [])];

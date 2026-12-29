@@ -4,9 +4,10 @@ import type { ReactNode } from 'react';
 
 import { acceptedIn, blockers, brief, LOSS, lossIn, titleIn, undoOf, type ChangePlan, type Check, type Standing } from './operations';
 
-import type { Connection } from './facts';
+import type { Connection, ReleaseName } from './facts';
 import { RefIn } from './refs';
 import { definitionsIn, typedIn } from './typed';
+import styles from './views.module.css';
 
 // What a change needs a yes of its own for. Each yes makes another plan, and holds for that one alone, so the button of a review stays off until the plan on screen has all of them.
 
@@ -40,7 +41,7 @@ function ticksOf(plan: ChangePlan): readonly Tick[] {
 /** Whether a check is one that a tick stands for. */
 export const isTick = ({ accept }: Check) => accept !== undefined;
 /** The ticks of a plan, each with the name of everything that it is about. */
-export function Ticks({ connection, standing: { plan, making, moved, sent }, act, bare = false, field }: { readonly connection: Connection; readonly standing: Standing<ChangePlan>; readonly act: TickAct; /** What is typed for a yes. */ readonly field?: ReactNode; /** Without a card, for a dialog. */ readonly bare?: boolean }) {
+export function Ticks({ connection, home, standing: { plan, making, moved, sent }, act, bare = false, field }: { readonly connection: Connection; readonly home: ReleaseName; readonly standing: Standing<ChangePlan>; readonly act: TickAct; /** What is typed for a yes. */ readonly field?: ReactNode; /** Without a card, for a dialog. */ readonly bare?: boolean }) {
   if (!plan) return null;
   const ticks = ticksOf(plan), [other] = blockers(plan.checks).filter(check => !isTick(check));
   if (!ticks.length && !field) return null;
@@ -48,7 +49,7 @@ export function Ticks({ connection, standing: { plan, making, moved, sent }, act
   const rows = <Stack gap={12}>{ticks.map(({ check, label, names, given }) => <Stack key={check.id} gap={4}>
     {/* A yes for less than what the plan names now is none. */}
     <Checkbox checked={given && !moved} label={label} disabledReason={reason} onCheckedChange={yes => { if (yes) act.lift(check); else act.withdraw(check); }} />
-    {names.length > 0 && <ListRows label={label} rows={names.map(({ object, title, more, ...row }) => ({ ...row, title: object === undefined ? title : <RefIn connection={connection} id={object} />, meta: more }))} />}
+    {names.length > 0 && <div className={styles.bounds}><ListRows label={label} rows={names.map(({ object, title, more, ...row }) => ({ ...row, title: object === undefined ? title : <RefIn connection={connection} id={object} home={home} />, meta: more }))} /></div>}
     {/* Without an object only its sentence says what the yes is about. */}
     {names.length === 0 && <Text tone="muted">{brief(check.text)}</Text>}
   </Stack>)}{field}</Stack>;
