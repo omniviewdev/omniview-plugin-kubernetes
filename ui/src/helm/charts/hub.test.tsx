@@ -246,6 +246,21 @@ it('browses a category page by page, in the orders that Artifact Hub has, and ke
   expect(toHub()).toHaveLength(2);
 });
 
+it('names Artifact Hub as the source of a category, searches within the category, and lets nothing take the category away unasked', async () => {
+  answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': ({ query }) => ready([theirs(typeof query === 'string' ? `found-${query}` : 'any')]) });
+  const page = await show('helm-charts');
+  const picked = (label: string) => screen.getByRole('combobox', { name: label }).textContent;
+  await category('Messaging');
+  expect(picked('Source')).toBe('Artifact Hub');
+  await type('redis');
+  expect([page.params().cat, picked('Category'), toHub().length]).toEqual(['8', 'Messaging', 1]);
+  await send();
+  expect(toHub().at(-1)!.input).toEqual({ category: 8, query: 'redis', sort: 'stars', offset: 0 });
+  expect([page.params().cat, titles('Artifact Hub')]).toEqual(['8', ['found-redis']]);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Show' }));
+  expect(screen.getByRole('option', { name: /^Installed/ }).getAttribute('aria-disabled')).toBe('true');
+});
+
 it('sends nothing for a letter typed on the closed Category picker, and offers the question to be pressed', async () => {
   answer({ 'helm.charts.search': () => catalog([own('web')]), 'helm.charts.hub': () => ready([theirs('postgres')]) });
   await show('helm-charts');
