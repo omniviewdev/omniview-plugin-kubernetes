@@ -20,6 +20,7 @@ function stepOf(name: string, { hooks, mark }: Stages): Step | undefined {
   // What went wrong says how many, and not of how many: the hooks have a view of their own.
   if (count('failed')) return { name, count: count('failed'), word: 'failed', role: 'error' };
   if (count('waited')) return { name, count: count('waited'), word: 'wait ended', role: 'attention' };
+  if (count('not passed')) return { name, count: count('not passed'), word: 'did not pass', role: 'attention' };
   const part = (word: typeof did[number]) => ({ name, count: count(word), ...(count(word) < of ? { of } : {}) });
   if (count('running')) return { ...part('running'), word: 'running', role: 'progress' };
   if (count('passed')) return { ...part('passed'), word: 'passed', role: count('passed') < of ? undefined : 'healthy' };
@@ -28,14 +29,17 @@ function stepOf(name: string, { hooks, mark }: Stages): Step | undefined {
 function stepsOf({ head, coverage }: ReleaseFacts, stages: Stages): readonly Step[] {
   if (!stages.hooks.length) return [];
   const objects = valueOf(head.change)?.objects, moved = objects && valueOf(objects);
-  const sent = stages.objects === 'applied' || head.change.state === 'absent' ? coverage.manifest : moved && moved.added + moved.removed + moved.differs;
-  const step: Step | undefined = sent === undefined || !stages.objects ? undefined : stages.objects === 'not applied' ? { name: 'objects', count: sent, word: 'not applied', role: 'stopped' }
+  // Where nobody knows what was there before, it is all that the revision has.
+  const sent = stages.objects === 'applied' || !moved ? coverage.manifest : moved.added + moved.removed + moved.differs;
+  const step: Step | undefined = !stages.objects ? undefined : stages.objects === 'not applied' ? { name: 'objects', count: sent, word: 'not applied', role: 'stopped' }
     : stages.objects === 'changed' ? { name: 'objects', count: sent, word: 'changed', icon: 'pencil' }
     : { name: stages.objects, count: sent, word: sent === 1 ? 'object' : 'objects', icon: stages.objects === 'applied' ? 'check' : 'circle-help' };
   const at = (name: string | undefined) => name === undefined ? undefined : stepOf(name, stages);
   // Nobody tests what did not come to an end, so only a test that ran is told there.
   const test = stages.finished || stages.hooks.some(hook => !['not run', undefined].includes(stages.mark(hook, 'test'))) ? stepOf('test', stages) : undefined;
-  return [at(stages.before), step, at(stages.after), test].filter(item => item !== undefined);
+  // Without a name of the operation the stages that came stand for themselves.
+  const came = stages.before ? [at(stages.before), step, at(stages.after)] : [step, ...stages.all.filter(stage => stage !== 'test' && stages.hooks.some(hook => !['not run', 'unknown', undefined].includes(stages.mark(hook, stage)))).map(at)];
+  return [...came, test].filter(item => item !== undefined);
 }
 /** `7 of 10 hooks ran`. One that ran at two stages counts once. */
 const ranLine = ({ hooks, ran }: Stages, more: number) => !hooks.length ? undefined : `${amount(ran)} of ${plural(hooks.length + more, 'hook')} ran`;
@@ -51,19 +55,19 @@ const Lines = ({ label, lines }: { readonly label: string; readonly lines: reado
 </ul>;
 
 type Sign = { readonly icon: IconName; readonly says: string };
-const signs = { added: 'plus', removed: 'minus', differs: 'pencil' } as const;
+const signs = { added: 'plus', removed: 'minus', differs: 'pencil', kept: 'pin' } as const;
 /** The sign of an object, and what it says of it. Added and removed are said only where Helm finished. */
 function signOf(change: ChangedObject['change'], { objects, finished }: Stages): Sign {
   switch (objects) {
     case 'applied': return { icon: 'check', says: 'Applied' };
-    case 'changed': return finished ? { icon: signs[change], says: differences[change] } : { icon: 'pencil', says: 'Changed' };
+    case 'changed': return finished || change === 'kept' ? { icon: signs[change], says: differences[change] } : { icon: 'pencil', says: 'Changed' };
     case 'not applied': return { icon: 'circle-minus', says: 'Not applied' };
     default: return { icon: 'circle-help', says: 'Unknown if applied' };
   }
 }
 /** A hook is no object of the release: it stands for its own run. */
 const ran: Record<HookStatus, Sign> = {
-  Succeeded: { icon: 'status-success', says: 'Succeeded' }, Failed: { icon: 'status-error', says: 'Failed' }, 'Wait ended': { icon: 'status-warning', says: 'Wait ended' }, Running: { icon: 'loader-circle', says: 'Running' }, 'Not run': { icon: 'circle-minus', says: 'Not run' }, Unknown: { icon: 'circle-help', says: 'Unknown' },
+  Succeeded: { icon: 'status-success', says: 'Succeeded' }, Failed: { icon: 'status-error', says: 'Failed' }, 'Wait ended': { icon: 'status-warning', says: 'Wait ended' }, 'Did not pass': { icon: 'status-warning', says: 'Did not pass' }, Running: { icon: 'loader-circle', says: 'Running' }, 'Not run': { icon: 'circle-minus', says: 'Not run' }, Unknown: { icon: 'circle-help', says: 'Unknown' },
 };
 /** The place that changed, and how many others did. While nobody has looked into it the line is as high. */
 function Places({ object, revision }: { readonly object: ChangedObject; readonly revision: string }) {
@@ -85,7 +89,7 @@ function useSlow(waits: boolean): boolean {
 const SLOW = 3000;
 
 /** So many objects stand here. The history has them all. */
-const LISTED = 4, HOOKS = 2;
+const LISTED = 4, FEW = 2;
 /** What the newest revision changed: a failed hook first, then the objects, then what else moved and the newer chart. `compared`: the look into both records, which knows the places. */
 export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly compared?: Asked<ChangeSet> | undefined }) {
   const { head, now, newer, deployed, health, connection, release, visual, coverage, record } = facts, { chart, tab } = act.link;
@@ -93,11 +97,11 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
   if (head.unread) return null;
   const number = rev(head.number), hookTo = (id: string) => tab('topology', { lens: 'hooks', on: id });
   const change = valueOf(head.change), asked = compared && compared.state !== 'reading' ? valueOf(compared) : undefined;
-  const places = new Map((asked?.objects && valueOf(asked.objects)?.listed)?.map(item => [item.id, item])), listed = ((change?.objects && valueOf(change.objects)?.listed) ?? []).toSorted((a, b) => stepOfRef(a.ref) - stepOfRef(b.ref) || a.ref.kind.localeCompare(b.ref.kind)), objects = listed.filter(({ hook }) => !hook);
+  const places = new Map((asked?.objects && valueOf(asked.objects)?.listed)?.map(item => [item.id, item])), listed = ((change?.objects && valueOf(change.objects)?.listed) ?? []).toSorted((a, b) => stepOfRef(a.ref) - stepOfRef(b.ref) || a.ref.kind.localeCompare(b.ref.kind)), objects = listed.filter(({ hook, change: how }) => !hook && how !== 'kept'), stay = listed.filter(({ change: how }) => how === 'kept');
   const moved = change?.objects && valueOf(change.objects), left = moved ? moved.added + moved.removed + moved.differs - Math.min(objects.length, LISTED) : 0;
   const troubled = stages.hooks.filter(hook => isHookTrouble(hookStatusIn(facts, hook))), hookOf = ({ ref }: ChangedObject) => stages.hooks.find(hook => idOf(hook.ref) === idOf(ref));
   // One that is told above for what became of it is not told again for what changed in it.
-  const changedHooks = listed.filter(item => item.hook && !troubled.some(hook => hook === hookOf(item))), alike = moved?.hooks, moreHooks = alike ? alike.added + alike.removed + alike.differs - listed.filter(({ hook }) => hook).length + Math.max(0, changedHooks.length - HOOKS) : 0;
+  const changedHooks = listed.filter(item => item.hook && !troubled.some(hook => hook === hookOf(item))), alike = moved?.hooks, moreHooks = alike ? alike.added + alike.removed + alike.differs - listed.filter(({ hook }) => hook).length + Math.max(0, changedHooks.length - FEW) : 0;
   const { objects: became } = stages, done = stages.finished, { icon, says } = done ? { icon: 'pencil' as const, says: 'Changed' } : signOf('differs', stages);
   // It is said once and in the head, where it moves no line.
   const blind = compared && compared.state !== 'reading' && listed.some(({ change: how }) => how === 'differs') ? asked ? asked.objects && isUnanswered(asked.objects) ? whyNot(asked.objects) : undefined : isUnanswered(compared) ? whyNot(compared) : undefined : undefined;
@@ -106,10 +110,11 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
   const lines: Line[] = became === undefined ? [] : [
     ...troubled.map((hook): Line => { const { id, ref, hook: { from, to, reason } } = hook, status = hookStatusIn(facts, hook); return { id: `hook:${id}`, ...ran[status], kind: <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind>,
       name: named(ref.name, hookTo(id)), detail: reason ?? (from && to ? `${status} after ${took(from, to)}` : status) }; }),
-    ...objects.slice(0, LISTED).map((object): Line => ({ id: `${object.change}:${object.id}`, ...signOf(object.change, stages),
-      kind: <Kind visual={glyphOf(connection, object.ref)}>{object.ref.kind}</Kind>, name: named(object.ref.name, object.change === 'removed' ? undefined : linkOf(object.id)), detail: <Places object={places.get(object.id) ?? object} revision={number} /> })),
+    ...[...objects.slice(0, LISTED), ...stay.slice(0, FEW)].map((object): Line => ({ id: `${object.change}:${object.id}`, ...signOf(object.change, stages),
+      kind: <Kind visual={glyphOf(connection, object.ref)}>{object.ref.kind}</Kind>, name: named(object.ref.name, object.change === 'removed' || object.change === 'kept' ? undefined : linkOf(object.id)), detail: <Places object={places.get(object.id) ?? object} revision={number} /> })),
     ...(left > 0 && change ? [{ id: 'more', icon, says, kind: 'Objects', detail: <Link to={tab('history', { from: rev(change.against), to: rev(head.number) })}>{`+${amount(left)}`}</Link> } satisfies Line] : []),
-    ...changedHooks.slice(0, HOOKS).map((item): Line => { const hook = hookOf(item), status = hook ? hookStatusIn(facts, hook) : 'Not run'; return { id: `changed:${item.id}`, ...ran[status],
+    ...((moved?.kept ?? 0) > FEW ? [{ id: 'kept', icon: signs.kept, says: differences.kept, kind: 'Kept', detail: `+${amount(moved!.kept! - Math.min(stay.length, FEW))}` } satisfies Line] : []),
+    ...changedHooks.slice(0, FEW).map((item): Line => { const hook = hookOf(item), status = hook ? hookStatusIn(facts, hook) : 'Not run'; return { id: `changed:${item.id}`, ...ran[status],
       kind: <span className={styles.about}><Kind visual={glyphOf(connection, item.ref)}>{item.ref.kind}</Kind><Text tone="muted">hook</Text></span>, name: named(item.ref.name, hook && hookTo(hook.id)), detail: <Places object={places.get(item.id) ?? item} revision={number} /> }; }),
     ...(moreHooks > 0 ? [{ id: 'hooks', icon: 'workflow', says: 'Hooks', kind: 'Hooks', detail: <Link to={tab('topology', { lens: 'hooks' })}>{`+${amount(moreHooks)}`}</Link> } satisfies Line] : []),
     ...(moved?.unidentified ? [{ id: 'unidentified', icon, says, kind: 'Objects', detail: <Unknown why="Some not compared" word /> } satisfies Line] : []),
@@ -119,15 +124,15 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
     ...(settled && newer && chart ? [{ id: 'newer', icon: 'arrow-up', tone: 'link', says: 'Newer chart', kind: <Kind visual={releaseGlyph(connection, visual)}>Newer chart</Kind>, name: <Link to={chart(newer.version)} label={`Chart ${newer.version}`}><MiddleEllipsis>{newer.name}</MiddleEllipsis></Link>,
       detail: <span className={styles.code}><Text tone="muted">{`${head.version ?? ''} → `}</Text>{newer.version}</span> } satisfies Line] : []),
   ];
-  const against = change?.against, first = !change && head.change.state === 'absent', at = became ? head.at : record.deleted;
+  const against = change?.against, first = became === 'applied', before = facts.revisions.items.find(item => item.number < head.number), at = became ? head.at : record.deleted;
   const title = became === undefined ? head.status : first ? done ? `Installed as ${number}` : `Install of ${number}` : done ? `Changed in ${number}` : `Changes of ${number}`;
   if (became === undefined && !stages.hooks.length) return null;
-  const meta = [at && when(at, now), ranLine(stages, coverage.moreHooks)].filter(Boolean).join(' · ');
+  const meta = [became && against !== undefined && against !== before?.number && `vs ${rev(against)}`, at && when(at, now), ranLine(stages, coverage.moreHooks)].filter(Boolean).join(' · ');
   return <SectionCard title={title} meta={meta || undefined}
     actions={<>{slow && <Status role="progress">Comparing</Status>}{blind && <Unknown word why={blind} />}{against !== undefined && <IconButton size="row" icon="git-compare" label={`Compare ${rev(against)} with ${rev(head.number)}`} onClick={() => { act.openTab('history', { from: rev(against), to: rev(head.number) }); }} />}</>}>
     <Steps facts={facts} stages={stages} />
     {lines.length > 0 && <Lines label={title} lines={lines} />}
-    {became && !change && head.change.state !== 'absent' && <Stack pad={12}><Unknown word why={head.change.state === 'unknown' ? head.change.reason : undefined} /></Stack>}
+    {became && !first && !change && <Stack pad={12}><Unknown word why={head.change.state === 'unknown' ? head.change.reason : undefined} /></Stack>}
     {became && change && !lines.length && <Stack pad={12}><Text tone="muted">No changes</Text></Stack>}
   </SectionCard>;
 }

@@ -194,11 +194,11 @@ export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
 export type Place = { readonly path: string; readonly change: Difference | 'order'; readonly from?: Shown | undefined; readonly to?: Shown | undefined };
 /** An object whose stored manifests differ. `places` is known only of a comparison that looked into it, and `more` counts the ones it does not list. */
-export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly change: Difference; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
+export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; /** `kept`: a chart dropped it and Helm left it in the cluster. */ readonly change: Difference | 'kept'; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
 /** One typed field that moved. Supplied values never come here: nothing says which of them are secret. */
 export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown; /** The objects in which it moved so. */ readonly in?: readonly ObjectId[] | undefined };
 export type ChangeSet = {
-  /** The older revision of the two. */
+  /** The older revision of the two. In a history it is the last one whose objects are proven to have reached the cluster. */
   readonly against: number;
   readonly fields: readonly FieldChange[];
   /** Images and counts that differ too, and that the answer only counts. */
@@ -207,7 +207,7 @@ export type ChangeSet = {
   readonly values: Known<{ readonly settings: number; readonly names: readonly { readonly name: string; readonly settings: number }[]; readonly places?: readonly Place[] | undefined }>;
   /** Objects whose stored manifests differ. `listed` can be shorter than the counts. */
   readonly objects?: Known<{
-    readonly added: number; readonly removed: number; readonly differs: number;
+    readonly added: number; readonly removed: number; readonly differs: number; /** Not counted with the others: nothing became of them. */ readonly kept?: number | undefined;
     /** Some documents name no object, so they were not compared. */
     readonly unidentified: boolean; /** Those of the hooks, which are no objects of the release. */ readonly hooks?: { readonly added: number; readonly removed: number; readonly differs: number } | undefined;
     readonly listed: readonly ChangedObject[];

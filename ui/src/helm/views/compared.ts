@@ -4,10 +4,9 @@ import { rev } from './words';
 /** Whether somebody looked into both records, place by place. */
 export const hasPlaces = ({ values, objects }: ChangeSet) => !!valueOf(values)?.places || !!(objects && valueOf(objects)?.listed.some(({ places }) => places));
 
-/** Every part of both records was compared, and nothing in them differs. A part that is unknown, or that names no object, is no such answer. */
 /** How many hooks differ. */
 export const hooksOf = ({ hooks }: { readonly hooks?: { readonly added: number; readonly removed: number; readonly differs: number } | undefined }) => hooks ? hooks.added + hooks.removed + hooks.differs : 0;
-/** Whether a comparison is whole and found nothing. */
+/** Every part of both records was compared, and nothing in them differs. A part that is unknown, or that names no object, is no such answer. */
 export function isSame({ values, objects, withheld, fields, notes }: ChangeSet) {
   const settings = valueOf(values)?.settings, found = objects && valueOf(objects);
   return !withheld && !notes && fields.length === 0 && settings === 0 && !!found && !found.unidentified && found.added + found.removed + found.differs + hooksOf(found) === 0;
@@ -18,7 +17,8 @@ export function pairOf({ revisions: { items }, head }: ReleaseFacts, params: Par
   const find = (key: string | undefined) => items.find(item => rev(item.number) === key);
   const shown = find(params.to) ?? head, own = valueOf(shown.change);
   const chosen = find(params.from);
-  const from = any && chosen && chosen !== shown ? chosen : items.find(item => item.number === own?.against) ?? (any ? items.find(item => item.number < shown.number) : undefined);
+  // A person compares neighbours. What a revision did is told against what the cluster had.
+  const from = any ? chosen && chosen !== shown ? chosen : items.find(item => item.number < shown.number) : items.find(item => item.number === own?.against);
   return { shown, from };
 }
 

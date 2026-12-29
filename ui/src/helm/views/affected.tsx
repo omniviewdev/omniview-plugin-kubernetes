@@ -71,11 +71,11 @@ type Row = { readonly id: string; readonly name: string; readonly effect?: Effec
 /** The worst effects first, as the answer has them. */
 function EffectList({ connection, effects, unread }: Pick<Answer, 'effects' | 'unread'> & { readonly connection: ChangeFacts['connection'] }) {
   const rows = useMemo((): readonly Row[] => [
-    ...effects.map((effect): Row => ({ id: `${effect.kind}:${effect.object.id}`, name: titleOf(effect.object.ref), effect, by: effect.by.map(titleIn).join(', ') })),
+    ...effects.map((effect): Row => ({ id: `${effect.kind}:${effect.object.id}`, name: titleOf(effect.object.ref), effect, by: effect.by.map(id => id.slice(id.lastIndexOf('/') + 1)).join(' ') })),
     ...unread.map(({ kind, namespace, why }): Row => ({ id: `unread:${kind}/${namespace}`, name: `${kind} in ${namespace}`, why: whyNot(why), by: '' })),
   ], [effects, unread]);
   const columns: readonly DataTableColumn<Row>[] = [
-    { id: 'name', header: 'Object', fit: 'id', text: row => row.name, cell: ({ name, effect }) => effect ? <Ref connection={connection} of={effect.object.ref} /> : name },
+    { id: 'name', header: 'Object', fit: 'id', text: ({ name, effect }) => effect?.object.ref.name ?? name, cell: ({ name, effect }) => effect ? <Ref connection={connection} of={effect.object.ref} /> : name },
     { id: 'effect', header: 'Effect', fit: 'flex', text: ({ effect }) => effect ? wordOf(effect) : 'Unknown', cell: ({ effect, why }) => !effect ? <Unknown word why={why} /> : isLost(effect.kind) ? <Word face={face('error', wordOf(effect))} /> : ['spare', 'unscaled', 'idle', 'old', 'waits'].includes(effect.kind) ? <Word face={face('attention', wordOf(effect))} /> : wordOf(effect) },
     { id: 'by', header: 'Because of', fit: 'flex', text: row => row.by, cell: ({ effect }) => effect && <Refs connection={connection} ids={effect.by} /> },
   ];

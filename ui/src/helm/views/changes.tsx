@@ -36,12 +36,12 @@ function rowsOf({ values, objects }: ChangeSet, both = false): readonly Row[] {
 }
 
 /** What a revision changed, in one line of the history. */
-export function ChangeLine({ change }: { readonly change: Known<ChangeSet> }) {
-  if (change.state === 'absent') return <Text tone="muted">First revision</Text>;
+export function ChangeLine({ change, number }: { readonly change: Known<ChangeSet>; readonly number: number }) {
+  if (change.state === 'absent') return <Text tone="muted">{number === 1 ? 'First revision' : 'Installed'}</Text>;
   const value = valueOf(change);
   if (!value) return <Unknown why={change.state === 'unknown' ? change.reason : undefined} />;
   const parts = changeParts(value);
-  return parts.length ? parts.map(({ id, part }, index) => <Fragment key={id}>{index > 0 && ' · '}{part}</Fragment>) : <Text tone="muted">No changes</Text>;
+  return <>{parts.length ? parts.map(({ id, part }, index) => <Fragment key={id}>{index > 0 && ' · '}{part}</Fragment>) : <Text tone="muted">No changes</Text>}{value.against < number - 1 && <Text tone="muted">{` · vs ${rev(value.against)}`}</Text>}</>;
 }
 
 /** An object that only one of two releases has. A revision after another one adds or removes it. */

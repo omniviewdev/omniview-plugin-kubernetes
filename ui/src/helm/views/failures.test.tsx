@@ -33,28 +33,37 @@ it.each([
   ['upgrade, objects refused', ['2 passedpre-upgrade', '2 objectsunknown', '2 not runpost-upgrade']],
   ['upgrade, its hook after failed', ['2 passedpre-upgrade', '2 changedobjects', '1 failedpost-upgrade']],
   ['upgrade that adds an object, its hook after failed, cleaned up', ['3 objectsunknown', '1 failedpost-upgrade']],
-  ['upgrade, one hook of both stages failed at one of them', ['1 not recordedpre-upgrade', '2 objectsunknown', '1 not recordedpost-upgrade']],
+  ['upgrade, one hook of both stages failed at one of them', ['1 failedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, one hook of both stages failed after the objects', ['1 passedpre-upgrade', '2 changedobjects', '1 failedpost-upgrade']],
   ['upgrade, a hook of both stages failed before another one', ['1 failedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
   ['upgrade, a hook of both stages failed the second time', ['2 passedpre-upgrade', '2 changedobjects', '1 failedpost-upgrade']],
   ['upgrade, the wait for a hook ended', ['1 wait endedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
   ['upgrade, the wait for a hook ended, as Helm 4 says it', ['1 wait endedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
   ['upgrade, a hook failed, as Helm 4 says it', ['1 failedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
-  ['upgrade, a person stopped the client at a hook', ['1 wait endedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, a person stopped the client at a hook', ['1 of 2 passedpre-upgrade', '2 objectsunknown', '1 not runpost-upgrade']],
+  ['upgrade again after its hook before failed', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade after objects were refused', ['1 passedpre-upgrade', '2 objectsunknown']],
+  ['upgrade that drops an object that Helm keeps', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade, described as an install', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade, described as a rollback', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade, described as nothing of Helm', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade, then a test that did not pass', ['1 passedpre-upgrade', '2 changedobjects', '1 did not passtest']],
   ['upgrade, client killed at the last hook before', ['1 not recordedpre-upgrade', '2 objectsunknown']],
   ['upgrade, client killed at the first of two hooks before', ['1 of 2 not recordedpre-upgrade', '2 not appliedobjects']],
   ['upgrade without hooks, objects refused', ['1 not runpre-upgrade', '2 objectsunknown']],
-  ['upgrade, failed and rolled back by itself', ['2 changedobjects', '1 passedpost-rollback']],
+  ['upgrade, failed and rolled back by itself', ['0 changedobjects', '1 passedpost-rollback']],
   ['rollback', ['1 passedpre-rollback', '2 changedobjects', '1 passedpost-rollback']],
   ['rollback, its hook before failed', ['1 not recordedpre-rollback', '2 objectsunknown', '1 not runpost-rollback']],
   ['rollback, objects refused, with runs of a clock that was ahead', ['1 passedpre-rollback', '2 objectsunknown', '1 not recordedpost-rollback']],
   ['rollback without hooks, with runs of a clock that was ahead', ['1 not runpre-rollback', '2 changedobjects', '1 not runpost-rollback']],
+  ['rollback without hooks to a revision that is gone, with runs of a clock that was ahead', ['1 not recordedpre-rollback', '2 changedobjects', '1 not recordedpost-rollback']],
   ['upgrade that failed, called superseded by a rollback that is gone', ['1 failedpre-upgrade', '2 not appliedobjects']],
   ['uninstall, history kept', ['1 passedpre-delete', '1 not runtest']],
   ['uninstall of a second revision, history kept', []],
 ] as const)('says of an operation only what the record of Helm proves: %s', (name, steps) => {
   expect(stepsOf(name)).toEqual(steps);
 });
-it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(28); });
+it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(37); });
 
 it('says of no object that it was changed, or made, where nobody knows', () => {
   const said = () => [...document.querySelectorAll('ul[aria-label] [role="img"]')].map(sign => sign.getAttribute('aria-label')).filter(label => /Changed|Created|Added$|Differs$/.test(label ?? ''));
@@ -93,6 +102,16 @@ it('gives a changed hook its own run as its sign, and tells it once', () => {
   expect(linesOf('upgrade').filter(line => line.includes('migrate'))).toEqual(['Succeeded: Jobhookmigrate']);
   expect(screen.getByRole('link', { name: 'migrate' }).getAttribute('href')).toContain('topology');
 });
+it('counts against what the cluster had, and names it where that is not the revision before', () => {
+  const headOf = (name: keyof typeof failures) => { linesOf(name); return document.querySelector('section, [data-ov-part="card"]')?.textContent ?? document.body.textContent; };
+  expect(headOf('upgrade again after its hook before failed')).toContain('vs r1');
+  expect(headOf('upgrade, failed and rolled back by itself')).toContain('vs r1');
+  expect(headOf('upgrade')).not.toContain('vs r');
+  expect(linesOf('upgrade, failed and rolled back by itself').filter(line => /web|config/.test(line))).toEqual([]);
+});
+it('says of an object that Helm left that it is kept', () => {
+  expect(linesOf('upgrade that drops an object that Helm keeps')).toContain('Kept: ConfigMapheldNot in r2');
+});
 it('says after a failed hook what was sent, and not what is there now', () => {
   expect(linesOf('upgrade, its hook after failed').slice(1, 3)).toEqual(['Changed: Deploymentweb', 'Changed: ConfigMapconfig']);
 });
@@ -127,5 +146,10 @@ it('says how many stages of other operations have no room, and shows them at a p
   show(<Hooks facts={facts} selected={undefined} select={() => undefined} />);
   expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'pre-upgrade', 'post-upgrade', '+2 stages', 'Result', 'Started', 'Took']);
   fireEvent.click(screen.getByRole('button', { name: '+2 stages' }));
-  expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'pre-install', 'post-install', 'pre-upgrade', 'post-upgrade', 'Result', 'Started', 'Took']);
+  expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'Result', '+2 stages', 'pre-install', 'post-install', 'pre-upgrade', 'post-upgrade', 'Started', 'Took']);
+  const button = screen.getByRole('button', { name: '+2 stages' });
+  expect(document.activeElement).toBe(button);
+  fireEvent.click(button);
+  expect(heads()).toHaveLength(9);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '+2 stages' }));
 });

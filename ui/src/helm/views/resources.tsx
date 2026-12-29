@@ -32,7 +32,7 @@ export function Resources({ facts, act, params, looked }: ReleaseViewProps & { r
     ...(state ? [] : [{ id: 'version', header: 'API version', fit: 'flex', text: item => apiVersionOf(item.ref), cell: item => apiVersionOf(item.ref) } satisfies DataTableColumn<Member>]),
     // The evidence beside it says the same, and the issue needs the room.
     { id: 'relation', header: 'Relation', fit: 'fixed', width: 150, defaultHidden: true, sortKey: item => relations[item.relation], cell: item => relations[item.relation] },
-    { id: 'source', header: 'Evidence', fit: 'fixed', width: 172, sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => <span className={styles.cut} data-ov-clip="">{evidenceOf(item, facts)}</span> },
+    { id: 'source', header: 'Evidence', fit: 'fixed', width: 172, sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip="">{evidenceOf(item, facts)}</span> },
     { id: 'inspect', header: 'Inspect', fit: 'fixed', width: 40, hideHeader: true,
       cell: item => <IconButton size="row" label={`Inspect ${titleOf(item.ref)}`} icon="panel-right-open" onClick={() => { act.setParams({ on: item.id }); }} /> },
   ], [act, facts, members, placed, state]);

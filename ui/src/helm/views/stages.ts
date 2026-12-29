@@ -8,8 +8,8 @@ const PLACES = ['install', 'upgrade', 'rollback', 'delete'] as const;
 const TEST = 'test';
 const ORDER = [...PLACES.flatMap(work => [`pre-${work}`, `post-${work}`]), TEST];
 
-/** `unknown`: the record allows more than one answer. `waited`: Helm stopped waiting for it. */
-export type Mark = 'passed' | 'failed' | 'waited' | 'running' | 'not run' | 'unknown';
+/** `unknown`: the record allows more than one answer. `waited`: Helm stopped waiting for it. `not passed`: a test that failed or took too long. */
+export type Mark = 'passed' | 'failed' | 'waited' | 'not passed' | 'running' | 'not run' | 'unknown';
 export type Stages = {
   /** The hooks by their first stage in this operation, and by weight in it. */
   readonly hooks: readonly HookMember[];
@@ -29,7 +29,7 @@ export type Stages = {
   readonly finished: boolean;
 };
 
-const results: Record<HookStatus, Mark> = { Succeeded: 'passed', Failed: 'failed', 'Wait ended': 'waited', Running: 'running', 'Not run': 'not run', Unknown: 'unknown' };
+const results: Record<HookStatus, Mark> = { Succeeded: 'passed', Failed: 'failed', 'Wait ended': 'waited', 'Did not pass': 'not passed', Running: 'running', 'Not run': 'not run', Unknown: 'unknown' };
 
 /** Where a hook after the objects failed, those that were new can be deleted again: a client can be asked to, and no record says so. */
 function objectsOf({ head, record: { operation, stoppedAt, finished } }: Pick<ReleaseFacts, 'head' | 'record'>): Stages['objects'] {
@@ -37,8 +37,9 @@ function objectsOf({ head, record: { operation, stoppedAt, finished } }: Pick<Re
   if (stoppedAt === 'before') return 'not applied';
   if (!finished && stoppedAt !== 'after') return 'unknown';
   if (operation === 'install' || head.change.state === 'absent') return 'applied';
+  if (!operation) return 'unknown';
   const objects = valueOf(head.change)?.objects, moved = objects && valueOf(objects);
-  return finished || moved?.added === 0 ? 'changed' : 'unknown';
+  return moved && (finished || moved.added === 0) ? 'changed' : 'unknown';
 }
 
 export function stagesOf(facts: Pick<ReleaseFacts, 'members' | 'head' | 'record' | 'pending'>): Stages {

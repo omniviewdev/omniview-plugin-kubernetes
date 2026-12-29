@@ -87,15 +87,16 @@ function mainOf(objects: readonly Fields[]): readonly FieldChange[] {
 function changedObject(object: Fields): ChangedObject | undefined {
   const ref = refOf(object);
   const { change } = object;
-  return ref && (change === 'added' || change === 'removed' || change === 'differs') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
+  return ref && (change === 'added' || change === 'removed' || change === 'differs' || change === 'kept') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
 const hooksIn = (value: unknown) => { const fields = members(value); return fields && { added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs) }; };
-function changeOf(row: Stored, older: Stored | undefined, item: unknown, omitted: number): Known<ChangeSet> {
-  const fields = members(item);
-  const against = count(fields?.against);
+/** `against`: the last revision whose objects are proven to have reached the cluster, which the plugin names. It need not be the one before. */
+function changeOf(row: Stored, stored: readonly Stored[], item: unknown, omitted: number): Known<ChangeSet> {
+  const fields = members(item), against = count(fields?.against), older = stored.find(({ number }) => number === against);
   if (!fields || !against || !older) {
-    return row.number === 1 ? absent
-      : unknown(omitted ? 'Older records are stored but were not read' : against ? partial : 'No older record is stored, so what it changed is unknown');
+    const unproven = count(fields?.unproven);
+    return row.number === 1 || fields?.first === true ? absent
+      : unknown(against ? partial : stored.some(({ number }) => number === unproven) ? `How far r${unproven} came is unknown` : omitted ? 'Older records are stored but were not read' : 'No older record is stored, so what it changed is unknown');
   }
   if (!row.chart || !older.chart) return unknown(partial);
   return known({
@@ -103,7 +104,7 @@ function changeOf(row: Stored, older: Stored | undefined, item: unknown, omitted
     unlisted: each(fields.objects, object => count(object.moreFields)).reduce((sum, more) => sum + more, 0),
     values: fields.valuesKnown === true ? known({ settings: count(fields.settings), names: each(fields.values, value => { const name = textOf(value.name); return name ? { name, settings: count(value.settings) } : undefined; }) }) : unknown(partial),
     objects: fields.objectsKnown === true ? known({
-      added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs), hooks: hooksIn(fields.hooks), unidentified: fields.unidentified === true,
+      added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs), kept: count(fields.kept), hooks: hooksIn(fields.hooks), unidentified: fields.unidentified === true,
       listed: each(fields.objects, changedObject),
     }) : unknown(partial),
   });
@@ -198,7 +199,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    const events = texts(item.events), from = instant(item.started), phase = hookStatusOf(textOf(item.phase), item.waited === true);
+    const events = texts(item.events), from = instant(item.started), phase = hookStatusOf(textOf(item.phase), item.waited === true, events.includes('test'));
     // An operation that is over left nothing that runs, whoever ended it. A test can.
     const word = phase === 'Running' && !isPending(row.status) && row.status !== 'Uninstalling' && !events.includes('test') ? 'Unknown' : phase;
     const passed = word === 'Running' && events.length === 1 && /^pre-(install|upgrade|rollback)$/.test(events[0]) && from !== undefined && applied > Date.parse(from);
@@ -206,8 +207,9 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
       hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : word, from, to: instant(item.completed), own: item.ran === true, stages: stagesIn(item.stages), logs: notRead.logs } };
   });
   const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change }; });
-  const items = history.map(({ stored, change }, index): Revision => ({
-    ...stored, change: changeOf(stored, history[index + 1]?.stored, change, omitted),
+  const rows = history.map(({ stored }) => stored);
+  const items = history.map(({ stored, change }): Revision => ({
+    ...stored, change: changeOf(stored, rows, change, omitted),
     unusable: stored.status === 'Failed' ? `r${stored.number} was never deployed.` : isPending(stored.status) ? 'It has no result.' : stored.unread ? 'Its record was not read.' : stored.status === 'Deployed' || stored.status === 'Superseded' ? undefined : `Helm records it as ${stored.status.toLowerCase()}.`,
   }));
   // A detail always starts with its latest revision. One that does not still has the row.

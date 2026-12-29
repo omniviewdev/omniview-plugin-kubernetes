@@ -133,7 +133,7 @@ export function Changes({ plan, noun, connection, loss, fresh, openText, openObj
   // The text of a new object is in the plan alone, and a large plan leaves some out.
   const readable = useMemo(() => new Set(objects.filter(({ action, text }) => operation === 'rollback' || operation === 'uninstall' || text !== undefined || (operation === 'upgrade' && action !== 'create')).map(({ id }) => id)), [objects, operation]);
   const columns = useMemo((): readonly DataTableColumn<Row>[] => [
-    { id: 'object', header: 'Object', fit: 'id', lead: 64, text: ({ group, object, field, more, rights }) => group ? group.kind : rights ? '' : field?.path ?? more ?? titleOf(object.ref),
+    { id: 'object', header: 'Object', fit: 'id', lead: 64, text: ({ group, object, field, more, rights }) => group ? group.kind : rights ? '' : field?.path ?? more ?? object.ref.name,
       cell: ({ group, object, inside, field, more, rights }) => group ? <span className={styles.object}>
         <Button size="row" variant="ghost" icon={group.open ? 'chevron-down' : 'chevron-right'} aria-expanded={group.open} onClick={() => { fold(group); }}>{group.kind}</Button><ResourceGlyph {...glyphOf(connection, group.objects[0].ref)} size={16} decorative /><Mark object={group} count={group.objects.length} />
       </span> : rights ? <span className={styles.field} data-inside={inside || undefined}><Reach reach={reach.of(object.id)!} grown={object.action !== 'create'} /></span> : field || more ? <span className={styles.field} data-inside={inside || undefined}>{field ? field.path === '*' ? 'Fields' : <FieldPath path={field.path} /> : <Text tone="muted">{more}</Text>}</span> : <span className={styles.object} data-inside={inside || undefined}>

@@ -30,7 +30,7 @@ function choicesOf(workloads: readonly Member[], act: ReleaseAct, choose: (membe
 function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): PageHeaderCommands {
   const { head, deployed, health, rollback: back, newer, members, record, pending, manager } = facts;
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
-  const against = valueOf(head.change)?.against;
+  const against = facts.revisions.items.find(item => item.number < head.number)?.number;
   const hooks = members.some(item => item.relation === 'hook');
   const failedHook = failedHookIn(facts);
   const utility: PageHeaderCommand | undefined = act.refresh && { id: 'refresh', label: 'Refresh release', onSelect: act.refresh };

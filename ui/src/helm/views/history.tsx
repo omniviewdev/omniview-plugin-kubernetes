@@ -21,7 +21,7 @@ import { amount, differences, helmFace, helmRank, makerWord, rev } from './words
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
 const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
 /** What a revision changed, and before it why it failed. */
-const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
+const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} number={row.number} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
 const changedColumns = (connection: Connection, linkOf: LinkOf): readonly DataTableColumn<ChangedObject>[] => [
   { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
   { id: 'kind', header: 'Kind', fit: 'flex', lead: 22, text: row => row.ref.kind, cell: row => <span className={styles.about}><Kind visual={glyphOf(connection, row.ref)}>{row.ref.kind}</Kind>{row.hook && <Text tone="muted">hook</Text>}</span> },
@@ -79,8 +79,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
   const objects = valueOf(change?.objects ?? { state: 'absent' })?.listed ?? [];
   const same = change?.unchanged ?? [];
   const rows = change ? changeRows(change, link.chart) : [];
-  const gap = own && own.against < shown.number - 1 && from?.number === own.against ? items.some(item => item.number === own.against + 1) ? undefined
-    : `${shown.number - 1 - own.against} not stored between` : undefined;
+  const gap = from && from.number < shown.number - 1 && !items.some(({ number }) => number > from.number && number < shown.number) ? `${shown.number - 1 - from.number} not stored between` : undefined;
   const lost = [missing.length > 0 && `Not stored: ${missing.join(', ')}`, omitted > 0 && `${amount(omitted)} older not read`].filter(Boolean).join(' · ');
   // The older of the two is the one to go back to. The newest revision is what runs, or what failed last.
   const back = [from, shown].filter(row => row !== undefined).filter(row => row !== head && row.unusable === undefined).sort((a, b) => a.number - b.number)[0];
@@ -102,7 +101,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
     {live && <div ref={place}><LiveCard live={live} facts={facts} act={act} /></div>}
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
-        meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}
+        meta={change ? gap : shown.change.state === 'absent' ? shown.number === 1 ? 'First revision' : 'Installed' : undefined}
         actions={<>{change?.withheld && <Masked label="Values withheld" />}{rollback && back && from && <Button size="row" variant="ghost" icon="undo" disabledReason={busyWord(facts)} onClick={() => { rollback(back.number); }}>{`Review rollback to ${rev(back.number)}…`}</Button>}</>}>
         {told && <Stack gap={8} pad={12}>
           {(several || rows.length > 0) && <KeyValue rows={[

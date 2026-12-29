@@ -2,7 +2,7 @@ import { Badge, DataTable, ListRows, ResourceRef, SectionCard, StackBar, Status,
 import { useMemo } from 'react';
 
 import { valueOf, type HookMember, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
-import { bareFace, glyphOf, isPod, isWorkload, titleOf } from './objects';
+import { bareFace, glyphOf, isPod, isWorkload } from './objects';
 import { spent } from './operations';
 import { Word } from './parts';
 import { OpenRun } from './release';
@@ -70,7 +70,7 @@ export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonl
   // Only what ran in this operation. A record keeps the end of a hook from the last time.
   const hooks = members.filter((item): item is HookMember => item.relation === 'hook' && item.hook.from !== undefined && (item.hook.status === 'Running' || (since !== undefined && item.hook.own === true)));
   const columns = useMemo((): readonly DataTableColumn<Moving>[] => [
-    { id: 'name', header: 'Workload', fit: 'id', lead: 22, text: ({ workload }) => titleOf(workload.ref), cell: ({ workload }) => <ResourceRef kind={workload.ref.kind} name={workload.ref.name} target={act.link.object?.(workload)} {...glyphOf(connection, workload.ref)} /> },
+    { id: 'name', header: 'Workload', fit: 'id', lead: 22, text: ({ workload }) => workload.ref.name, cell: ({ workload }) => <ResourceRef kind={workload.ref.kind} name={workload.ref.name} target={act.link.object?.(workload)} {...glyphOf(connection, workload.ref)} /> },
     { id: 'bar', header: 'Pods', fit: 'fixed', width: 180, cell: item => <StackBar label={`Pods of ${item.workload.ref.name}`} size="micro" {...barOf(item)} /> },
     { id: 'ready', header: 'Ready', fit: 'fixed', width: 76, align: 'end', cell: ({ ready, desired }) => `${ready} of ${desired}` },
     { id: 'state', header: 'Status', fit: 'fixed', width: 150, cell: item => {

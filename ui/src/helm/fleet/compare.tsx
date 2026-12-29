@@ -22,16 +22,16 @@ import { tile } from './releases';
 import { isKnown, mayKeep, standOf, type Cluster, type FleetRow } from './rows';
 
 const unread = <Unknown word />;
-type Fact = { readonly id: string; readonly label: string; readonly one: ReactNode; readonly other: ReactNode; readonly text: string };
+type Fact = { readonly id: string; readonly label: string; readonly one: ReactNode; readonly other: ReactNode; /** What a column measures of each. */ readonly text: { readonly one: string; readonly other: string } };
 const healthOf = ({ health, checking, gap }: Side): ReactNode => gap ? <Word face={gap.face} /> : health ? <Status {...statusProps(healthFace(health))}>{healthFace(health).label}</Status> : checking ? 'Checking' : unread;
 function factsOf(sides: readonly [Side, Side], now: string): readonly Fact[] {
-  const line = (id: string, label: string, read: (side: Side) => string | undefined): Fact => { const [one, other] = sides.map(read), [first, second] = sides.map(side => side.reading ? 'Reading' : unread); return { id, label, one: one ?? first, other: other ?? second, text: `${one ?? ''} ${other ?? ''}` }; };
+  const line = (id: string, label: string, read: (side: Side) => string | undefined): Fact => { const [one, other] = sides.map(read), [first, second] = sides.map(side => side.reading ? 'Reading' : unread); return { id, label, one: one ?? first, other: other ?? second, text: { one: one ?? '', other: other ?? '' } }; };
   const [one, other] = sides.map(healthOf);
   return [
     line('chart', 'Chart', ({ stored }) => stored && [stored.chart, stored.version].filter(Boolean).join(' ') || undefined),
     line('app', 'App', ({ stored }) => stored?.app),
     line('kube', 'Kubernetes', ({ kube }) => kube),
-    { id: 'health', label: 'Health', one, other, text: 'Degraded 5/6' },
+    { id: 'health', label: 'Health', one, other, text: { one: 'Degraded 5/6', other: 'Degraded 5/6' } },
     line('revision', 'Revision', ({ stored }) => stored && [rev(stored.revision), stored.at && `${age(stored.at, now)} ago`].filter(Boolean).join(' · ')),
   ];
 }
@@ -103,7 +103,7 @@ function Pair({ plugin, fleet, rows, health, objectGlyph, one, other }: CompareP
     stored: found.state !== 'ready' && row?.status === 'Deployed' ? { revision: row.revision, status: row.status, at: row.updated, chart: row.chart, version: row.version, app: row.app } : stored });
   const sides = [sideOf(of[0], a, gaps[0], last?.one), sideOf(of[1], b, gaps[1], last?.other)] as const;
   const facts = factsOf(sides, now), columns = useMemo((): readonly DataTableColumn<Fact>[] => {
-    const head = (id: 'one' | 'other', title: string): DataTableColumn<Fact> => ({ id, header: title, fit: 'flex', text: row => row.text, cell: row => row[id] });
+    const head = (id: 'one' | 'other', title: string): DataTableColumn<Fact> => ({ id, header: title, fit: 'flex', text: row => row.text[id], cell: row => row[id] });
     return [{ id: 'label', header: 'Fact', hideHeader: true, fit: 'fixed', width: 120, cell: row => <Text tone="muted">{row.label}</Text> }, head('one', titles[0]), head('other', titles[1])];
   }, [titles[0], titles[1]]); // oxlint-disable-line react/exhaustive-deps
   return <Stack gap={12}>
