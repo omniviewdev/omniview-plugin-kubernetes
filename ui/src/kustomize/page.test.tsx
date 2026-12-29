@@ -35,7 +35,7 @@ const open = vi.fn(), pickFolder = vi.fn<(setting: string) => Promise<string>>()
 let settings: object = { open };
 const listeners = new Set<() => void>(), connect = vi.fn();
 let clusters: { readonly connections: readonly object[] } = { connections: [] };
-const cluster = (key: string, state = 'connected', word = 'Connected') => ({ key, name: `kind-${key}`, labels: {}, state, word, role: state === 'connected' ? 'healthy' : 'stopped' });
+const cluster = (key: string, state = 'connected', word = 'Connected') => ({ key, name: `kind-${key}`, identity: { visual: `conn:kubernetes/${key}`, name: `kind-${key}` }, labels: {}, state, word, role: state === 'connected' ? 'healthy' : 'stopped' });
 const connections = { subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, getSnapshot: () => clusters, connect };
 const tellClusters = async (...next: readonly object[]) => { clusters = { connections: next }; act(() => { for (const listener of listeners) listener(); }); await settle(); };
 const targets = new Map<string, unknown>();
@@ -308,6 +308,10 @@ const compare = { folder: 'f1', view: 'compare', path: 'base', to: 'prod' };
 const isAbout = (item: Element, words: string) => { const [, kind, , name] = item.querySelector('[data-object]')?.getAttribute('data-object')?.split(' ') ?? []; return `${kind}/${name}` === words || textIn(item).includes(words); };
 const row = (words: string) => [...document.querySelectorAll('tr')].find(item => isAbout(item, words))!;
 
+/** The list of what a kustomization is compared with, open. */
+const others = () => { fireEvent.click(document.querySelector('button[aria-label^="With"]')!, { detail: 1 }); return [...document.querySelectorAll('[role="option"]')]; };
+const choose = (label: string) => { fireEvent.click(others().find(item => item.textContent.includes(label))!); };
+
 it('compares two only when both are chosen, and can swap them', async () => {
   answers['kustomize.compare'] = { problems: [], change: differs };
   const page = await show();
@@ -315,7 +319,7 @@ it('compares two only when both are chosen, and can swap them', async () => {
   expect(page.params()).toEqual({ folder: 'f1', view: 'compare', path: 'prod' });
   expect(said()).toContain('Choose two overlays');
   expect(of('kustomize.compare')).toEqual([]);
-  fireEvent.change(document.querySelector('select[aria-label="With"]')!, { target: { value: 'base' } });
+  choose('base');
   await settle();
   expect(of('kustomize.compare')).toEqual([{ folder: 'f1', path: 'prod', to: 'base' }]);
   await press('Swap');
@@ -325,6 +329,16 @@ it('compares two only when both are chosen, and can swap them', async () => {
   // One with itself is no comparison, and one that is gone is not chosen.
   for (const [to, word] of [['base', 'Choose two overlays'], ['gone', 'Not in this folder']]) { await show({ ...compare, to }); expect(said()).toContain(word); cleanup(); }
   expect(of('kustomize.compare')).toHaveLength(2);
+});
+
+it('says what a choice is beside a base and a cluster alone, and not again on every overlay', async () => {
+  clusters = { connections: [cluster('a')] };
+  await show({ folder: 'f1', view: 'compare', path: 'gone' });
+  const offered = others().map(item => item.textContent);
+  expect(offered.filter(words => words.includes('Overlay'))).toEqual([]);
+  expect(offered.find(words => words.startsWith('base'))).toContain('Bases');
+  expect(offered.find(words => words.includes('kind-a'))).toContain('Cluster');
+  expect(offered.some(words => words.trim() === 'prod')).toBe(true);
 });
 
 it('says each field with both values, and an object that nobody knows apart', async () => {
@@ -515,11 +529,13 @@ const liveOf = (more: object = {}) => ({ problems: [], live: { matches: 4, objec
 it('compares with a cluster that a person chooses, and offers only connected ones', async () => {
   clusters = { connections: [cluster('a'), cluster('b', 'disconnected', 'Disconnected')] };
   answers['kustomize.live'] = liveOf();
-  const page = await show({ folder: 'f1', view: 'compare', path: 'prod' }), pick = document.querySelector<HTMLSelectElement>('select[aria-label="With"]')!;
-  expect(pick.textContent).toContain('kind-a');
-  expect(pick.textContent).not.toContain('kind-b');
+  const page = await show({ folder: 'f1', view: 'compare', path: 'prod' }), offered = others();
+  expect(offered.map(item => item.textContent).join()).toContain('kind-a');
+  expect(offered.map(item => item.textContent).join()).not.toContain('kind-b');
+  const own = offered.find(item => item.textContent.includes('kind-a'))!;
+  expect(own.querySelector('[data-ov-part="avatar"]')).not.toBeNull();
   expect(of('kustomize.live')).toEqual([]);
-  fireEvent.change(pick, { target: { value: [...pick.options].find(({ text }) => text === 'kind-a')!.value } });
+  fireEvent.click(own);
   await settle();
   expect(page.params()).toEqual(inCluster);
   expect(of('kustomize.live')).toEqual([{ folder: 'f1', path: 'prod' }]);

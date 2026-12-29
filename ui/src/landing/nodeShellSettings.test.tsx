@@ -13,7 +13,7 @@ import { settle } from './organization/testing';
 const SAVED = { node_shell_image: 'busybox:1.35.0' };
 const mount = (first?: ConnectionSettingsResultV1) => {
   const fake = accessorOf(first);
-  render(<NodeShellSettings accessor={fake.accessor} connection="north" name="North prod" openSettings={() => undefined} />);
+  render(<NodeShellSettings identity={{ visual: 'conn:kubernetes/north', name: 'North prod' }} accessor={fake.accessor} connection="north" name="North prod" openSettings={() => undefined} />);
   return fake;
 };
 const box = (name: string) => screen.getByRole<HTMLInputElement>('textbox', { name });
@@ -123,7 +123,10 @@ describe('the Node shell card: its states', () => {
     const { write } = mount(held(SAVED, { withheld: 2 }));
     expect(await screen.findByText('2 not applied')).toBeInTheDocument();
     press('Clear');
-    expect(within(screen.getByRole('dialog', { name: 'Clear Node shell settings for North prod?' })).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    const question = screen.getByRole('dialog', { name: 'Clear Node shell settings' });
+    expect(within(question).getByText('North prod')).toBeInTheDocument();
+    expect(question.querySelector('[data-ov-part="avatar"]')).not.toBeNull();
+    expect(within(question).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     inDialog('Cancel');
     expect(write).not.toHaveBeenCalled();
     write.mockResolvedValueOnce({ ok: false, reason: 'notRunning' });
@@ -183,7 +186,7 @@ describe('the Node shell card: what it follows', () => {
     const fake = accessorOf();
     const older = Promise.withResolvers<ConnectionSettingsResultV1>();
     fake.read.mockImplementationOnce(() => older.promise);
-    render(<NodeShellSettings accessor={fake.accessor} connection="north" name="North prod" openSettings={() => undefined} />);
+    render(<NodeShellSettings identity={{ visual: 'conn:kubernetes/north', name: 'North prod' }} accessor={fake.accessor} connection="north" name="North prod" openSettings={() => undefined} />);
     act(() => {
       fake.change(held(SAVED));
     });

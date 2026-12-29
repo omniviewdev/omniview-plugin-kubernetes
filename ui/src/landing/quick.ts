@@ -31,7 +31,7 @@ function recordOf(row: ConnectionRow, facts: Facts, folders: readonly Folder[], 
   const filed = folders.filter(({ id }) => row.folders.includes(id)).map(({ id, name }) => (row.automatic.includes(id) ? `${name} (by rule)` : name));
   return {
     title: row.name,
-    icon: 'server',
+    identity: row.identity,
     meta: row.description,
     status: { label: word, role },
     rows: [

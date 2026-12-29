@@ -3,6 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ChartMark, type ChartLook } from './look';
+import { untiled } from './tiles.testing';
 import { ChangeHeader } from './views/planned';
 
 // Which visual the pages ask the window's store for, and what they draw until it has one.
@@ -60,4 +61,10 @@ it.each([['trash', 'danger'], ['arrow-up', 'accent'], ['undo', 'accent']] as con
   held.set('res:plate', { src: '/_visuals/web.png', mode: 'image' });
   render(<VisualSourceProvider source={source}><ChangeHeader title="Web" crumb="Web" icon={icon} facts={facts} act={{ openReleases: () => undefined }} state={{ role: 'stopped', label: 'Draft' }} lines={[]} /></VisualSourceProvider>);
   expect(document.querySelector('[data-ov-header-tile] [data-ov-plate]')?.getAttribute('data-ov-plate')).toBe(colour);
+});
+
+it('draws the tile of the cluster beside its name in the head of a change', () => {
+  const facts = { release: { namespace: 'shop', name: 'web' }, connection: { id: 'work', label: 'Quorrum', identity: { visual: 'conn:kubernetes/work', name: 'Quorrum' }, releaseVisual: 'type:t' } } as unknown as Parameters<typeof ChangeHeader>[0]['facts'];
+  render(<ChangeHeader title="Upgrade web" crumb="Upgrade" icon="arrow-up" facts={facts} act={{ openReleases: () => undefined }} state={undefined} lines={[]} />);
+  expect(untiled('Quorrum')).toEqual([]);
 });

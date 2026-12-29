@@ -52,7 +52,7 @@ export function Chart({ context, useObjects }: { readonly context: CustomPageCon
   const from = { ...of, mark: mark ?? markOf(source, versions?.mark) };
   // Each tab has parameters of its own. Only the chart and its version go with them all.
   const at = (next: Params) => { setParams(written({ ...of, version: params.version, cluster: params.cluster, ...next })); };
-  return <><ChartView chart={{ ...of, ...where }} version={version} listing={allowed === undefined ? { state: 'reading' } : listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectGlyph={objectGlyph}
+  return <><ChartView chart={{ ...of, ...where }} version={version} listing={allowed === undefined ? { state: 'reading' } : listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} identity={compared.identity} objectGlyph={objectGlyph}
     load={allowed !== false ? undefined : () => { allowChart(source, name); }}
     act={{
       listAgain, readAgain, stopReading, at, origin,

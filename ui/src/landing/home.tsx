@@ -28,10 +28,10 @@ import { ConnectionsSection, ViewsSection } from './sections';
 // line and the Refresh that reads them again (and the command to the plugin's settings, where the host has Settings to open), and its cards (`sections.tsx`, the mock's `homeCards`): the connections, the first eight of them as the rows of a compact table with the action each is offered, and the way to all of them when there are more;
 // a card for each folder, with the first five of its connections (put there by hand or by its rules) and the way to all of them when there are more; and the saved views. The connections are the window's (`context.connections`: the host's own list, words and way of opening one); nothing here keeps a list of them. The order is the mock's (`homeOrder`): the
 // person's pins first, in the order they were pinned (`organization/`, where the host keeps their organization), then the connections they opened lately, the most recent first (`organization/recent.ts`), then the host's: by name.
-// The cards draw the connections, so they wait until the host has answered the keys the rows are drawn from (earlier they would show a list in the wrong order, or a tile of the wrong color), and a key that cannot be read leaves out its own card alone
+// The cards draw the connections, so they wait until the host has answered the keys the rows are drawn from (earlier they would show a list in the wrong order, or a folder without its connections), and a key that cannot be read leaves out its own card alone
 // (the folders, or the tags their rules read; the views). A host that keeps no saved data draws the card of the connections only. The folders and the views are in the order the person put them in, and each has a `…` menu (`organize.ts`: open, change, move, delete); a card's collapse is remembered.
 
-/** The keys the rows of every card are drawn from: the pins, the connections opened lately (the order) and the tags and colors. */
+/** The keys the rows of every card are drawn from: the pins, the connections opened lately (the order) and the tags. */
 const ROWS = [ORGANIZATION_KEY, RECENT_KEY, IDENTITIES_KEY];
 
 /** What the cards' dialogs do when the person leaves the page they were opened from: nothing, since the home page is not at the folder or the view that is deleted. */
@@ -110,7 +110,7 @@ export function Home({ context }: { readonly context: CustomPageContextV1 }) {
             {views.length === 0 ? null : <ViewsSection views={views} menu={organize.viewMenu} />}
           </>
         )}
-        {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+        {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
         {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
         {organize.asked === undefined || filing === undefined ? null : organize.asked.kind === 'edit' ? (
           <FolderSheet folder={organize.asked.folder} folders={filing} rows={rows} onClose={organize.stopAsking} />

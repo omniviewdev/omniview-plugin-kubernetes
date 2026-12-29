@@ -1,4 +1,4 @@
-import { Badge, Button, KeyValue, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type SectionCardProps } from '@omniviewdev/kit';
+import { Avatar, Badge, Button, KeyValue, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { type HookMember, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
@@ -14,6 +14,10 @@ export function CopyRequest({ text, copy }: { readonly text: string; readonly co
 /** A missing permission, and the way to ask for it. */
 export const Needs = ({ needs, text, copy }: { readonly needs: string; readonly text: string; readonly copy: ReleaseAct['copy'] }) =>
   <Notice tone="warning" icon="lock" title={`Needs ${needs}`} actions={<CopyRequest copy={copy} text={text} />} />;
+
+/** The name of a cluster behind its tile. */
+export const ClusterName = ({ identity, children }: { readonly identity: IdentityRef | undefined; readonly children: ReactNode }) =>
+  <span className={styles.clusterName}>{identity && <Avatar identity={identity} size={16} />}<span className={styles.clip} data-ov-clip="">{children}</span></span>;
 
 /** Deployed, Superseded and other records are not states to look at, so they have no glyph. */
 export const Word = ({ face: { role, label }, face: shown }: { readonly face: Face }) =>

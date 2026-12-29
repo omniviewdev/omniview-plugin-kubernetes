@@ -3320,6 +3320,7 @@ describe('an upgrade and an install', () => {
     it('is entered from the list of releases', async () => {
       fake.rows['helm.release.health'] = [];
       const { opened } = await show('helm-releases');
+      expect(document.querySelector('header [data-ov-part="avatar"]')?.parentElement?.textContent).toContain('work');
       await press('Install chart…');
       expect(opened).toEqual([{ page: 'helm-install' }]);
     });
@@ -3867,6 +3868,8 @@ describe('an uninstall', () => {
     const { opened } = await show('helm-release');
     await press('Uninstall…');
     expect([dialogTitle(), opened]).toEqual(['Uninstall checkout', []]);
+    // It says which cluster, by the name and the tile that it has everywhere.
+    expect(document.querySelector('dialog [data-ov-part="avatar"]')?.parentElement?.textContent).toMatch(/^work \/ /);
   });
 
   it('asks about a new plan after a declined question, and says how long to wait where the host asks nobody', async () => {

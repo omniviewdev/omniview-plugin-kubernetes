@@ -6,7 +6,7 @@ import { ownObjects } from './contents';
 import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTabs, toolOf, valueOf, type Member, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { loggedKind, releaseTile, restarts, titleOf } from './objects';
-import { Clock, Masked, When } from './parts';
+import { Clock, ClusterName, Masked, When } from './parts';
 import { busyWord, cannotUpgrade, chartLine, failedHookIn, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
 import { waysOut } from './wayOut';
@@ -114,7 +114,7 @@ export function ReleaseFrame({ facts, act, params, tab, refreshing, fault, asked
       : observedAt && reading.state === 'live' ? [{ text: absolute(observedAt, now), icon: isStateOld(facts) ? 'history' as const : 'clock' as const }] : [reading.state === 'live' ? { text: 'Live' } : { text: clock(reading.at), icon: 'clock' as const }]),
   ];
   const header = <PageHeader title={release.name} tile={releaseTile(connection, visual)} state={chip satisfies PageHeaderState | undefined} facts={lines}
-    path={[{ label: 'Helm releases', onSelect: act.openReleases }, { label: connection.label }, { label: release.namespace }, { label: release.name }]}
+    path={[{ label: 'Helm releases', onSelect: act.openReleases }, { label: connection.label, identity: connection.identity }, { label: release.namespace }, { label: release.name }]}
     commands={{ ...commands, utility: commands.utility && { ...commands.utility, busy: refreshing } }} />;
   return <>
     <ViewFrame label={`${release.name} ${releaseTabs.find(({ id }) => id === tab)!.label}`} header={header} fill={tab === 'resources' || tab === 'topology'} resetKey={tab}
@@ -161,7 +161,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
   const { connection, head, deployed, record, manager, revisions: { items, missing, omitted }, reading, now } = facts;
   const { firstDeployed, deleted, description } = record;
   return <KeyValue rows={[
-    { label: 'Connection', value: connection.label }, { label: 'Storage', value: record.storage },
+    { label: 'Connection', value: <ClusterName identity={connection.identity}>{connection.label}</ClusterName> }, { label: 'Storage', value: record.storage },
     { label: 'Latest', value: `${rev(head.number)} · ${head.status}` },
     ...(head.comment ? [{ label: 'Note', value: head.comment }] : []),
     ...(head.note ? [{ label: 'Message', value: head.note }] : []),

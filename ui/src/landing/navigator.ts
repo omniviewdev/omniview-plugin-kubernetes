@@ -1,6 +1,5 @@
-import { avatarColorOf } from '@omniviewdev/kit';
 import type { ConnectionsViewV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { connectionVisualKey, folderVisualKey } from '@omniviewdev/runtime/ui/v2';
+import { folderVisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import { CONNECTIONS_PAGE, LANDING_PAGE, PLUGIN_TITLE } from './entry';
 import { scopeCounts, type ConnectionRow, type Scope } from './model';
@@ -26,16 +25,15 @@ const LIST = 'connection-list';
 const needsLook = (row: Pick<ConnectionRow, 'role'>): boolean => row.role === 'attention' || row.role === 'error';
 
 /**
- * One connection: it opens that connection (the host starts it first), and says in the host's word where it stands when that needs a look. It is drawn as the host's visual store draws the connection (`conn:` key: what a pack or a rule of the person's
- * made of its picture, glyph and tone), and until the store says, as its tile is on the pages: the glyph of a server in the color the person gave it, else the hue of its name (`avatarColorOf`, the kit's, which the tile's tint is too).
+ * One connection: it opens that connection (the host starts it first), and says in the host's word where it stands when that needs a look. Its tile is the host's (`identity`), with a dot while it is connected.
  */
-function leafOf(plugin: string, row: ConnectionRow): SidebarNodeV1 {
+function leafOf(row: ConnectionRow): SidebarNodeV1 {
   return {
     id: `connection-${row.key}`,
     label: row.name,
     icon: 'server',
-    visual: connectionVisualKey(plugin, row.key),
-    tone: row.color ?? avatarColorOf(row.name),
+    identity: row.identity,
+    connected: row.state === 'connected',
     connection: row.key,
     ...(needsLook(row) ? { status: { role: row.role, label: row.word } } : {}),
   };
@@ -69,6 +67,6 @@ export function navigatorOf(plugin: string, view: ConnectionsViewV1, params: Rea
     { id: ATTENTION, label: 'Needs attention', icon: 'triangle-alert', count: count(counts.attention), ...opening('attention') },
     ...(filed.length === 0 ? [] : [{ id: FOLDERS, label: 'Folders', icon: 'folder' as const, expanded: true, children: filed }]),
     ...(saved.length === 0 ? [] : [{ id: VIEWS, label: 'Saved views', icon: 'bookmark' as const, expanded: true, children: saved }]),
-    ...(rows.length === 0 ? [] : [{ id: LIST, label: 'Connections', icon: 'server' as const, count: rows.length, expanded: true, children: rows.map((row) => leafOf(plugin, row)) }]),
+    ...(rows.length === 0 ? [] : [{ id: LIST, label: 'Connections', icon: 'server' as const, count: rows.length, expanded: true, children: rows.map(leafOf) }]),
   ];
 }

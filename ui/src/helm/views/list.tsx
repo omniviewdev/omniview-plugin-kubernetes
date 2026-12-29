@@ -169,7 +169,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   const close = () => { setPreview(undefined); };
   return <div className={styles.page}>
     <PageHeader title="Helm releases" tile={releaseTile(connection)} stale={since ? { label: since, graceMs: 0 } : undefined}
-      facts={[{ text: connection.label, icon: 'server' }, ...(storage === 'Secrets' ? [] : [{ text: storage }]),
+      facts={[{ text: connection.label, identity: connection.identity }, ...(storage === 'Secrets' ? [] : [{ text: storage }]),
         ...(since ? [{ text: since, icon: 'history' as const }] : reading?.state === 'live' ? [{ text: 'Live' }] : reading?.state === 'read' ? [{ text: clock(reading.at), icon: 'clock' as const }] : []),
         ...attentionFacts([
           ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },

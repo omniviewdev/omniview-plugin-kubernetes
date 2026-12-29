@@ -1,4 +1,4 @@
-import type { DataColor, StatusRole } from '@omniviewdev/kit';
+import type { IdentityRef, StatusRole } from '@omniviewdev/kit';
 import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { connectionName } from '../connection';
@@ -41,8 +41,8 @@ export type ConnectionRow = {
   /** What the person wrote of it (`organization/identities.ts`): its tags in their order, which the editor shows, and its note. The search reads both; nothing draws them. No tags at all (`undefined`) until the key is read, and while it cannot be: no rule then says a tag is there or is not. */
   readonly tags: readonly string[] | undefined;
   readonly note: string | undefined;
-  /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it, until the host's visual store says another for the connection. Absent: the default, which is the hue of its name (`avatarColorOf`, the kit's). */
-  readonly color: DataColor | undefined;
+  /** What stands for it wherever it is named (`ConnectionV1.identity`): the host makes and keeps its letters, its color and its picture. */
+  readonly identity: IdentityRef | undefined;
   /** The environment the person chose for it (`organization/environments.ts`), as its id is stored, whether this build knows the id or not: its second line says it (the mock's `platform · environment`), and the column, the quick view, the rules and the search read it. None when it is not set, and until the key is read: no rule or search then says it is one or is not. */
   readonly environment?: string | undefined;
   /** The folders it is in, by id: the ones that hold it by hand and the ones whose rules all hold of it (`organization/rules.ts`), the union, computed here and never stored. */
@@ -58,16 +58,16 @@ const NEVER: ReadonlyMap<string, number> = new Map();
 
 /**
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
- * last opened it (`opened`: by key) and the tags, the color and the environment they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * last opened it (`opened`: by key) and the tags and the environment they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
 export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities?: ReadonlyMap<string, Identity>, folders: readonly Folder[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
-    const identity = identities?.get(connection.key);
+    const written = identities?.get(connection.key);
     const name = connectionName(connection, connections);
-    const tags = identities === undefined ? undefined : (identity?.tags ?? []);
-    const environment = identity?.environment;
+    const tags = identities === undefined ? undefined : (written?.tags ?? []);
+    const environment = written?.environment;
     const facts = factsOf({ platform, region, name, state: connection.state, tags, environment });
     const ruled = folders.filter((folder) => evaluate(facts, folder.rules) === true);
     return {
@@ -85,8 +85,8 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       pinned: pinned.has(connection.key),
       opened: opened.get(connection.key),
       tags,
-      note: identity?.note,
-      color: identity?.color,
+      note: written?.note,
+      identity: connection.identity,
       environment,
       folders: folders.filter((folder) => folder.members.has(connection.key) || ruled.includes(folder)).map((folder) => folder.id),
       automatic: ruled.map((folder) => folder.id),

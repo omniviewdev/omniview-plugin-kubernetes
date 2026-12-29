@@ -41,8 +41,8 @@ export function Install({ context, objectGlyph }: ReleaseProps) {
   useRecordOpen(context);
   const { plugin, route: { params, connection: where }, openPage, setParams, scope: selection } = context, { again, namespace: given = '' } = params;
   const [draft] = useState(() => again ? draftOf(where, { namespace: given, name: again }) : undefined);
-  const { id, label, home, reach, missing } = useCarried(context), clock = useNow();
-  const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectGlyph }), [id, label, objectGlyph]);
+  const { id, label, identity, home, reach, missing } = useCarried(context), clock = useNow();
+  const connection = useMemo(() => ({ id: id ?? '', label, identity, releaseVisual: RELEASE_VISUAL, objectGlyph }), [id, label, identity, objectGlyph]);
   // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
   const typed = useTyped('install', draft), { picked, pick } = typed, started = draft ?? typed.run, choice = started ? withPicked(started.choice, picked) : choiceIn(params, picked);
   const sources = useSources(plugin, choice.source === 'hub' ? undefined : id, choice), { target } = sources;

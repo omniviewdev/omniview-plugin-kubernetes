@@ -1,3 +1,4 @@
+import { connectionIdentity } from '@omniviewdev/runtime/ui/v2';
 import type { ConnectionStateV1, ConnectionV1, ConnectionsHostV1, ConnectionsViewV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { vi } from 'vitest';
 
@@ -21,7 +22,7 @@ export const WORDS: Readonly<Record<ConnectionStateV1, readonly [word: string, r
 /** A connection as the host tells it (`ConnectionV1`): the host's word and role for its state, and the labels the plugin's backend put on it. */
 export function connectionOf(key: string, state: ConnectionStateV1, over: Partial<ConnectionV1> = {}): ConnectionV1 {
   const [word, role] = WORDS[state];
-  return { key, name: key, labels: {}, state, word, role, ...over };
+  return { key, name: key, identity: connectionIdentity({ plugin: 'kubernetes', key, name: over.name ?? key }), labels: {}, state, word, role, ...over };
 }
 
 export const viewOf = (...connections: readonly ConnectionV1[]): ConnectionsViewV1 => ({ loaded: true, failed: false, connections });
@@ -37,6 +38,8 @@ export function hostOf(first: ConnectionsViewV1, renames = false, credentials = 
   const remove = vi.fn<ConnectionsHostV1['remove']>(() => Promise.resolve({ ok: true }));
   const refresh = vi.fn<ConnectionsHostV1['refresh']>(() => Promise.resolve());
   const rename = vi.fn<NonNullable<ConnectionsHostV1['rename']>>(() => Promise.resolve({ ok: true }));
+  const editIdentity = vi.fn<NonNullable<ConnectionsHostV1['editIdentity']>>();
+  const offerTone = vi.fn<NonNullable<ConnectionsHostV1['offerTone']>>(() => Promise.resolve({ ok: true }));
   const openCredentials = vi.fn<NonNullable<ConnectionsHostV1['openCredentials']>>();
   const connections: ConnectionsHostV1 = {
     subscribe: (listener) => {
@@ -52,6 +55,8 @@ export function hostOf(first: ConnectionsViewV1, renames = false, credentials = 
     disconnect,
     remove,
     refresh,
+    editIdentity,
+    offerTone,
     ...(renames ? { rename } : {}),
     ...(credentials ? { openCredentials } : {}),
   };
@@ -61,7 +66,7 @@ export function hostOf(first: ConnectionsViewV1, renames = false, credentials = 
       listener();
     }
   };
-  return { connections, open, connect, check, disconnect, remove, refresh, rename, openCredentials, set };
+  return { connections, open, connect, check, disconnect, remove, refresh, rename, editIdentity, offerTone, openCredentials, set };
 }
 
 /** A folder as the folders are read (`organization/folders.ts`): its members, and the object it was read from. */
