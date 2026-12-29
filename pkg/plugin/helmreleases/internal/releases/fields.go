@@ -46,6 +46,7 @@ type Comparison struct {
 	// ManifestProblem and ValuesProblem say why a part could not be compared.
 	ManifestProblem, ValuesProblem string
 	Added, Removed, Differs        int
+	Hooks                          changes
 	Unidentified                   bool
 	Objects                        []ObjectFields
 	MoreObjects                    int
@@ -73,7 +74,7 @@ func (c Comparison) Object() map[string]any {
 		"metadata": map[string]any{"name": c.Key.Name, "namespace": c.Key.Namespace},
 		"from":     revision(c.From), "to": revision(c.To), "notesDiffer": c.NotesDiffer, "withheld": c.Withheld,
 		"manifest": part(c.ManifestProblem, map[string]any{
-			"added": c.Added, "removed": c.Removed, "differs": c.Differs, "unidentified": c.Unidentified, "objects": objectsOf(c.Objects), "moreObjects": c.MoreObjects,
+			"added": c.Added, "removed": c.Removed, "differs": c.Differs, "hooks": c.Hooks.object(), "unidentified": c.Unidentified, "objects": objectsOf(c.Objects), "moreObjects": c.MoreObjects,
 		}),
 		"values": part(c.ValuesProblem, map[string]any{"fields": c.Values.List(), "moreFields": c.Values.More}),
 	}
@@ -279,6 +280,8 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 		}
 	}
 	slices.SortStableFunc(parts, func(a, b part) int { return a.Compare(b.Object) })
+	objects := changes{}
+	defer func() { c.Added, c.Removed, c.Differs = objects.Added, objects.Removed, objects.Differs }()
 	for _, p := range parts {
 		if ctx.Err() != nil {
 			return
@@ -291,23 +294,25 @@ func (c *Comparison) compareManifests(ctx context.Context, m manifests.Masker, o
 		switch {
 		case before == nil:
 			item.Change = manifests.Added
-			c.Added++
 		case after == nil:
 			item.Change = manifests.Removed
-			c.Removed++
 		case manifests.Same(before, after):
 			if c.Own != nil {
 				c.Own.add(m, p, &item.FieldList, before, after)
 			}
 			continue
 		default:
-			c.Differs++
 			if c.Own == nil {
 				m.Compare(&item.FieldList, p.Object, before, after)
 			} else {
 				item.Was = c.Own.was[p]
 				c.Own.add(m, p, &item.FieldList, before, after)
 			}
+		}
+		if p.Hook {
+			*c.Hooks.count(item.Change)++
+		} else {
+			*objects.count(item.Change)++
 		}
 		if len(c.Objects) == manifests.MaxObjects {
 			c.MoreObjects++

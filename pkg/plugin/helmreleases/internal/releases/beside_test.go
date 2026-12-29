@@ -359,7 +359,7 @@ func TestAHookWithADrawnNameKeepsItInItsColumn(t *testing.T) {
 			"manifest": "apiVersion: v1\nkind: Pod\nmetadata: {name: " + name + ", annotations: {helm.sh/hook: test}}\nspec: {containers: [{name: x, image: '" + image + "'}]}\n"}}}
 	}
 	got := beside(t, Key{Namespace: "pay", Name: "web"}, Key{Namespace: "shop", Name: "web"}, of("web-test-bbbbb", "x:1"), of("web-test-ccccc", "x:2"))
-	if len(got.Objects) != 1 || got.Objects[0].Was != "web-test-bbbbb" || got.Objects[0].Name != "web-test-ccccc" || got.Differs != 1 {
+	if len(got.Objects) != 1 || got.Objects[0].Was != "web-test-bbbbb" || got.Objects[0].Name != "web-test-ccccc" || got.Hooks.Differs != 1 || got.Differs != 0 {
 		t.Errorf("%+v", got.Objects)
 	}
 }

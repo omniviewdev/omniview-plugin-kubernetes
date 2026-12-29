@@ -77,7 +77,7 @@ func TestChangeNamesWhatDiffersFromTheOlderStoredRevision(t *testing.T) {
 			t.Errorf("%d: against %d: %s", i, got[i].Against, words(got[i]))
 		}
 	}
-	if c := got[0]; !c.ObjectsKnown || !c.ValuesKnown || c.Added != 1 || c.Removed != 1 || c.Differs != 1 || c.Settings != 3 {
+	if c := got[0]; !c.ObjectsKnown || !c.ValuesKnown || c.Added != 1 || c.Removed != 1 || c.Differs != 0 || c.Hooks.Differs != 1 || c.Settings != 3 {
 		t.Errorf("%+v", c)
 	}
 }
@@ -104,13 +104,13 @@ func TestAHookWithANewNameEachTimeIsTheSameHook(t *testing.T) {
 	if words(got[1]) != "" || got[1].Added+got[1].Removed+got[1].Differs != 0 {
 		t.Errorf("%+v", got[1])
 	}
-	if words(got[0]) != "differs Pod/web-test-ccccc hook" || got[0].Objects[0].Was != "web-test-bbbbb" || got[0].Differs != 1 {
+	if words(got[0]) != "differs Pod/web-test-ccccc hook" || got[0].Objects[0].Was != "web-test-bbbbb" || got[0].Hooks.Differs != 1 || got[0].Differs != 0 {
 		t.Errorf("%+v", got[0])
 	}
 	reader := serve(t, secrets...)
 	for _, c := range []struct{ from, to, differs int }{{1, 2, 0}, {2, 3, 1}} {
 		compared, err := reader.Compare(t.Context(), "payments", "checkout", c.from, c.to)
-		if err != nil || compared.Added+compared.Removed != 0 || compared.Differs != c.differs || len(compared.Objects) != c.differs {
+		if err != nil || compared.Added+compared.Removed+compared.Differs != 0 || compared.Hooks.Differs != c.differs || len(compared.Objects) != c.differs {
 			t.Fatalf("%d and %d: %+v, %v", c.from, c.to, compared, err)
 		}
 		for _, o := range compared.Objects {
@@ -374,5 +374,22 @@ func TestAChangedHookHasTheGroupOfItsManifest(t *testing.T) {
 	}
 	if own := got.Hooks[0]; own.APIVersion != listed[0].APIVersion || own.Namespace != listed[0].Namespace {
 		t.Fatalf("%+v is not %+v", own, listed[0])
+	}
+}
+
+// A list that is cut keeps what runs Pods, whatever else changed, and counts no hook as an object.
+func TestALongChangeTellsWhatRunsPodsFirst(t *testing.T) {
+	revision := func(value string) map[string]any {
+		var objects []string
+		for i := range maxChanges + 10 {
+			objects = append(objects, configMap(fmt.Sprintf("a%03d", i), value))
+		}
+		objects = append(objects, "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: zoo}\nspec: {serviceName: s"+value+"}")
+		return map[string]any{"manifest": manifestOf(objects...), "hooks": []any{map[string]any{"name": "load", "kind": "Job", "manifest": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: load}\nspec: {parallelism: " + value + "}"}}}
+	}
+	got := changesOf(t, stored(t, 1, revision("1")), stored(t, 2, revision("2")))[0]
+	said := words(got)
+	if got.Differs != maxChanges+11 || got.Hooks.Differs != 1 || len(got.Objects) != maxChanges || !strings.Contains(said, "StatefulSet/zoo") || !strings.Contains(said, "Job/load hook") {
+		t.Fatalf("%d objects, %+v, %d told: %s", got.Differs, got.Hooks, len(got.Objects), said)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
@@ -43,6 +44,8 @@ type Change struct {
 	// Unidentified says that a document of either revision names no object.
 	Unidentified            bool
 	Added, Removed, Differs int
+	// Hooks are changed too, and are no objects of the release.
+	Hooks changes
 	// Objects lists the first of them, and Values the top-level names under which
 	// settings differ. Settings counts every one that differs.
 	Objects  []ObjectChange
@@ -84,7 +87,7 @@ func (c Change) object() map[string]any {
 	}
 	return map[string]any{
 		"against": c.Against, "objectsKnown": c.ObjectsKnown, "valuesKnown": c.ValuesKnown, "unidentified": c.Unidentified,
-		"added": c.Added, "removed": c.Removed, "differs": c.Differs, "objects": objects, "settings": c.Settings, "values": values,
+		"added": c.Added, "removed": c.Removed, "differs": c.Differs, "hooks": c.Hooks.object(), "objects": objects, "settings": c.Settings, "values": values,
 	}
 }
 
@@ -107,6 +110,26 @@ type contents struct {
 	// templates is what the Pods of its workloads are made from.
 	templates map[manifests.Object]manifests.Print
 	hooks     []manifests.Hook
+	// runs are when its hooks began to run, by which a copy of a run is known.
+	runs map[hookKey]time.Time
+}
+
+// changes counts what differs.
+type changes struct{ Added, Removed, Differs int }
+
+func (c changes) object() map[string]any {
+	return map[string]any{"added": c.Added, "removed": c.Removed, "differs": c.Differs}
+}
+
+// count answers the number that a change of an object or of a hook is counted in.
+func (c *changes) count(change string) *int {
+	switch change {
+	case manifests.Added:
+		return &c.Added
+	case manifests.Removed:
+		return &c.Removed
+	}
+	return &c.Differs
 }
 
 func compare(newer, older contents, against int, names *int) Change {
@@ -143,7 +166,6 @@ func (c *Change) compareObjects(now, then contents, names *int) {
 		object := part{is.Object, true}
 		renamed[object], renamed[part{was.Object, true}] = true, true
 		if is.Body != was.Body {
-			c.Differs++
 			found = append(found, ObjectChange{part: object, Change: manifests.Differs, Was: was.Name})
 		}
 	}
@@ -152,24 +174,55 @@ func (c *Change) compareObjects(now, then contents, names *int) {
 			continue
 		}
 		if before, ok := older[object]; !ok {
-			c.Added++
 			found = append(found, ObjectChange{part: object, Change: manifests.Added})
 		} else if before != body {
-			c.Differs++
 			found = append(found, ObjectChange{part: object, Change: manifests.Differs})
 		}
 	}
 	for object := range older {
 		if _, ok := newer[object]; !ok && !renamed[object] {
-			c.Removed++
 			found = append(found, ObjectChange{part: object, Change: manifests.Removed})
 		}
 	}
-	slices.SortFunc(found, func(a, b ObjectChange) int {
-		return cmp.Or(cmp.Compare(a.Change, b.Change), a.Compare(b.Object))
-	})
-	c.Objects = found[:min(len(found), maxChanges, *names)]
+	slices.SortFunc(found, byChange)
+	objects := changes{}
+	for _, o := range found {
+		if o.Hook {
+			*c.Hooks.count(o.Change)++
+		} else {
+			*objects.count(o.Change)++
+		}
+	}
+	c.Added, c.Removed, c.Differs = objects.Added, objects.Removed, objects.Differs
+	if most := min(maxChanges, *names); len(found) > most {
+		// What runs Pods is told before all else, and a hook after it.
+		slices.SortStableFunc(found, func(a, b ObjectChange) int { return cmp.Compare(a.rank(), b.rank()) })
+		found = found[:most]
+		slices.SortFunc(found, byChange)
+	}
+	c.Objects = found
 	*names -= len(c.Objects)
+}
+
+func byChange(a, b ObjectChange) int {
+	return cmp.Or(cmp.Compare(a.Change, b.Change), a.Compare(b.Object))
+}
+
+var workloads = map[string][]string{"apps": {"DaemonSet", "Deployment", "ReplicaSet", "StatefulSet"}, "batch": {"CronJob", "Job"}, "": {"Pod", "ReplicationController"}}
+
+// rank is how much a change is worth telling where there is no room for all.
+func (p part) rank() int {
+	group := ""
+	if at := strings.IndexByte(p.APIVersion, '/'); at >= 0 {
+		group = p.APIVersion[:at]
+	}
+	switch {
+	case p.Hook:
+		return 1
+	case slices.Contains(workloads[group], p.Kind):
+		return 0
+	}
+	return 2
 }
 
 func (c *Change) compareValues(newer, older map[manifests.Digest]setting, names *int) {
@@ -224,6 +277,12 @@ func kept(m *manifests.Documents, r *record) contents {
 		}
 	})
 	for _, h := range r.Hooks {
+		if !h.LastRun.StartedAt.IsZero() {
+			if out.runs == nil {
+				out.runs = make(map[hookKey]time.Time)
+			}
+			out.runs[hookKey{h.Kind, h.Name, h.Path}] = h.LastRun.StartedAt.Time
+		}
 		if object := (manifests.Object{Kind: h.Kind, Name: h.Name}); object.Identified() {
 			hook := manifests.NewHook(h.Kind, h.Name, h.Path, h.Events, h.Manifest)
 			if len(out.hooks) < maxCompared {
