@@ -252,6 +252,20 @@ describe('useForward: pressing an entry', () => {
     expect(hook.result.current.operation).toBeUndefined();
   });
 
+  it('does not say that a port could not be forwarded where the host does not know what came of it', async () => {
+    const { forward, press } = mount();
+    const answer = Promise.withResolvers<PortForwardSessionV1>();
+    const words = 'The answer was lost, so the forward may be running. Look in Ports before you start it again.';
+    forward.mockReturnValue(answer.promise);
+    press(0);
+    await act(async () => {
+      answer.reject(refusal('UNKNOWN', words));
+      await answer.promise.catch(() => undefined);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(words);
+    expect(said()).not.toContain('could not be forwarded');
+  });
+
   it('says its own words, and not the text of the rejection, for one that is not the host\'s typed error', async () => {
     const { forward, press } = mount();
     const answer = Promise.withResolvers<PortForwardSessionV1>();

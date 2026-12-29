@@ -65,6 +65,20 @@ const rowOf = (name: string): HTMLElement => {
   return found;
 };
 
+describe('the room of a covered value', () => {
+  it('holds its Reveal, mask and size where every other value is short and the table is narrow', () => {
+    // jsdom measures no text: eight px a character, in every face.
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) })) as never);
+    const region = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function narrow(this: HTMLElement) { return this.getAttribute('role') === 'region' ? 420 : 0; });
+    draw(modelOf({ env: [{ name: 'MODE', value: 'on' }, { name: 'TOKEN', valueFrom: { secretKeyRef: { name: 'app-db', key: 'password' } } }] }, LAB));
+    const value = table().querySelectorAll('col')[1]!;
+    canvas.mockRestore();
+    region.mockRestore();
+    // Reveal 24, a gap of 4, the mask's eight dots, a gap of 8, the size in its smaller face, and the cell's insets of 10.
+    expect(parseFloat(value.style.getPropertyValue('--_width'))).toBeGreaterThanOrEqual(24 + 4 + 8 * 8 + 8 + 4 * 6 + 20);
+  });
+});
+
 describe('the rows of the environment', () => {
   const model = envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB });
 
