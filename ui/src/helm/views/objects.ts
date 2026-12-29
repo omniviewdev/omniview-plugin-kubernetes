@@ -110,3 +110,6 @@ export function rootOf(member: Member, members: ReadonlyMap<string, Member>): Me
   while (at.relation === 'controller') { const above = members.get(at.owner); if (!above) return at; at = above; }
   return at;
 }
+
+/** About as wide as the letters of a kind are drawn. They differ too much to count them alike. */
+export const kindRoom = (kind: string) => Math.ceil([...kind].reduce((sum, letter) => sum + (/[iltrfj]/.test(letter) ? 4.4 : /[A-Z]/.test(letter) ? 9 : 7.2), 0));

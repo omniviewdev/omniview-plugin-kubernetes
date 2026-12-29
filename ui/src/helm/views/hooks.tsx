@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
-import { glyphOf } from './objects';
+import { glyphOf, kindRoom } from './objects';
 import { Clock } from './parts';
 import { Kind } from './refs';
 import { stagesOf, took, type Mark } from './stages';
@@ -17,8 +17,6 @@ const marks: Record<Mark, { readonly icon: IconName; readonly word: (number: num
 };
 /** The least of a name. */
 const NAMED = 170;
-/** About as wide as a kind is drawn, with its glyph and the insets of its cell. Its letters differ too much to count them alike. */
-const kindRoom = (kind: string) => Math.ceil([...kind].reduce((sum, letter) => sum + (/[iltrfj]/.test(letter) ? 4.4 : /[A-Z]/.test(letter) ? 9 : 7.2), 48));
 /** The room of a header word and the insets of its cell. */
 const roomOf = (stage: string, strong: boolean) => 20 + Math.ceil((strong ? 7.2 : 5.9) * stage.length);
 
@@ -35,7 +33,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
     const dayOf = (from: string) => { const said = head.at === undefined ? '' : absolute(from, head.at); return said.includes(',') ? said.slice(0, said.indexOf(',')) : ''; }, dated = hooks.some(({ hook: { from } }) => from !== undefined && dayOf(from) !== '');
     const isOwn = (stage: string) => stage === before || stage === after;
     return [
-      { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => kindRoom(ref.kind)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
+      { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => 48 + kindRoom(ref.kind)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
       { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: ({ ref }) => ref.name, cell: ({ ref }) => <MiddleEllipsis>{ref.name}</MiddleEllipsis> },
       ...(hooks.some(({ hook }) => hook.weight !== 0) ? [{ id: 'weight', header: 'Weight', fit: 'fixed', width: 66, align: 'end', cell: ({ hook: { weight } }) => weight ? `${weight}`.replace('-', '−') : <Text tone="muted">0</Text> } satisfies DataTableColumn<HookMember>] : []),
       ...stages.map((stage): DataTableColumn<HookMember> => ({ id: `at:${stage}`, header: stage, fit: 'fixed', width: roomOf(stage, isOwn(stage)), head: <span className={styles.stage} data-strong={isOwn(stage) || undefined}>{stage}</span>,

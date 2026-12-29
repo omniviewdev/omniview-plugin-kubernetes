@@ -1,7 +1,7 @@
 import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
 
 import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
-import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf } from './objects';
+import { glyphOf, kindRoom, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf } from './objects';
 import { Masked, Word } from './parts';
 import { Kind, Ref } from './refs';
 import styles from './views.module.css';
@@ -20,8 +20,8 @@ export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) =>
 
 export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: string): DataTableColumn<Member> => ({
   id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem, sortKey: member => titleOf(member.ref), 
-  // The name alone: the table measures the kind beside it where it is drawn.
-  text: member => member.ref.name,
+  // The name alone, by which the shared start is judged. The kind beside it asks only for room.
+  text: member => [{ text: member.ref.name, extra: kindRoom(member.ref.kind) + 8 }],
   cell: member => <ResourceRef kind={member.ref.kind} name={member.ref.name} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} />,
 });
