@@ -192,8 +192,8 @@ it('plans nothing with an answer about another release, or with a reason that it
 });
 
 it('has a tab with the name of the release and the word Copy once, which says where the release runs', async () => {
-  // The host puts the name and the kind together, as for the upgrade of a release.
-  expect(helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, () => null, () => null)['helm-copy'].definition).toMatchObject({ kind: 'Copy', identity: { name: 'fromName', facets: ['fromNamespace'] } });
+  // The host puts the name and the kind together, as for the upgrade of a release. The same name in another cluster is another release.
+  expect(helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, () => null, () => null)['helm-copy'].definition).toMatchObject({ kind: 'Copy', identity: { name: 'fromName', facets: ['fromNamespace', 'fromCluster'] } });
   openCopy();
   await settle();
   expect(tabSays).toBe('from stg-eu / pay');
