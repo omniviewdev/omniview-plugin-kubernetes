@@ -1,6 +1,6 @@
 import { count, each, instant, members, sentence, textOf, texts, type Fields, oneOf } from './fields';
 import { healthIn, liveOf, managerIn, partRefusedAt, refusedAt } from './live';
-import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type HookRun, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
+import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type HookRun, type Operation, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, unseen } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
@@ -90,13 +90,14 @@ function changedObject(object: Fields): ChangedObject | undefined {
   return ref && (change === 'added' || change === 'removed' || change === 'differs' || change === 'kept') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
 const hooksIn = (value: unknown) => { const fields = members(value); return fields && { added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs) }; };
-/** `against`: the last revision whose objects are proven to have reached the cluster, which the plugin names. It need not be the one before. */
+const operationOf = (fields: Fields): Operation => ({ operation: oneOf(fields.operation, 'install', 'upgrade', 'rollback', 'delete'), finished: fields.finished === true, stoppedAt: oneOf(fields.stoppedAt, 'before', 'after') });
+/** `against`: the last revision before it that finished, which the plugin names. It need not be the one before. */
 function changeOf(row: Stored, stored: readonly Stored[], item: unknown, omitted: number): Known<ChangeSet> {
   const fields = members(item), against = count(fields?.against), older = stored.find(({ number }) => number === against);
   if (!fields || !against || !older) {
     const unproven = count(fields?.unproven);
     return row.number === 1 || fields?.first === true ? absent
-      : unknown(against ? partial : stored.some(({ number }) => number === unproven) ? `How far r${unproven} came is unknown` : omitted ? 'Older records are stored but were not read' : 'No older record is stored, so what it changed is unknown');
+      : unknown(against ? partial : stored.some(({ number }) => number === unproven) ? `Whether r${unproven} finished is unknown` : omitted ? 'Older records are stored but were not read' : 'No older record is stored, so what it changed is unknown');
   }
   if (!row.chart || !older.chart) return unknown(partial);
   return known({
@@ -206,10 +207,10 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     return ref && { id: `${idOf(ref)}#${events.join(', ')}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
       hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : word, from, to: instant(item.completed), own: item.ran === true, stages: stagesIn(item.stages), logs: notRead.logs } };
   });
-  const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change }; });
+  const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change, did: operationOf(item) }; });
   const rows = history.map(({ stored }) => stored);
-  const items = history.map(({ stored, change }): Revision => ({
-    ...stored, change: changeOf(stored, rows, change, omitted),
+  const items = history.map(({ stored, change, did }): Revision => ({
+    ...stored, ...did, change: changeOf(stored, rows, change, omitted),
     unusable: stored.status === 'Failed' ? `r${stored.number} was never deployed.` : isPending(stored.status) ? 'It has no result.' : stored.unread ? 'Its record was not read.' : stored.status === 'Deployed' || stored.status === 'Superseded' ? undefined : `Helm records it as ${stored.status.toLowerCase()}.`,
   }));
   // A detail always starts with its latest revision. One that does not still has the row.
@@ -232,7 +233,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),
     ...(back ? { rollback: { to: back.number } } : {}),
     record: {
-      storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), operation: oneOf(fields.operation, 'install', 'upgrade', 'rollback', 'delete'), finished: fields.finished === true, stoppedAt: fields.stoppedAt === 'before' || fields.stoppedAt === 'after' ? fields.stoppedAt : undefined, description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
+      storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), ...operationOf(fields), description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
       notes: notes ? known({ text: notes, cut: fields.notesTruncated === true, hidden: count(fields.notesHidden) }) : absent,
     },
   };

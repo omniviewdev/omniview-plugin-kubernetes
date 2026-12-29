@@ -124,7 +124,7 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
     ...(settled && newer && chart ? [{ id: 'newer', icon: 'arrow-up', tone: 'link', says: 'Newer chart', kind: <Kind visual={releaseGlyph(connection, visual)}>Newer chart</Kind>, name: <Link to={chart(newer.version)} label={`Chart ${newer.version}`}><MiddleEllipsis>{newer.name}</MiddleEllipsis></Link>,
       detail: <span className={styles.code}><Text tone="muted">{`${head.version ?? ''} → `}</Text>{newer.version}</span> } satisfies Line] : []),
   ];
-  const against = change?.against, first = became === 'applied', before = facts.revisions.items.find(item => item.number < head.number), at = became ? head.at : record.deleted;
+  const against = change?.against, first = became === 'applied' || head.change.state === 'absent', before = facts.revisions.items.find(item => item.number < head.number), at = became ? head.at : record.deleted;
   const title = became === undefined ? head.status : first ? done ? `Installed as ${number}` : `Install of ${number}` : done ? `Changed in ${number}` : `Changes of ${number}`;
   if (became === undefined && !stages.hooks.length) return null;
   const meta = [became && against !== undefined && against !== before?.number && `vs ${rev(against)}`, at && when(at, now), ranLine(stages, coverage.moreHooks)].filter(Boolean).join(' · ');

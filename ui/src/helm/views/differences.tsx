@@ -2,9 +2,10 @@ import { Link, Text, type KeyValueRow } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
 import { hooksOf } from './compared';
-import { text, valueOf, type ChangeSet, type FieldChange, type Known, type ReleaseAct, type Shown } from './facts';
+import { text, valueOf, type ChangeSet, type FieldChange, type ReleaseAct, type Revision, type Shown } from './facts';
 import { shownText } from './objects';
 import { Marks, Moved, Unknown } from './parts';
+import { sentOf } from './stages';
 import { plural } from './words';
 import styles from './views.module.css';
 
@@ -63,5 +64,12 @@ export function changeParts(change: ChangeSet): readonly { readonly id: string; 
     ...(more > 0 ? [{ id: 'more', part: `+${more}` }] : []), ...(values === '' ? [] : [{ id: 'values', part: values }]), ...(isMoved(change.objects) ? [{ id: 'objects', part: objectsOf(change.objects!) }] : []),
   ];
 }
+/** What the history says where it names no change. */
+export function lineWord(revision: Revision) {
+  const { change, number, finished } = revision, sent = sentOf(revision, change);
+  if (sent === 'not applied') return 'Not applied';
+  if (change.state === 'absent' && (finished || sent === undefined)) return number === 1 ? 'First revision' : 'Installed';
+  return finished && sent !== undefined && valueOf(change) ? undefined : sent === 'applied' && finished ? 'Installed' : 'Unknown';
+}
 /** What a table measures for that line. */
-export const changeText = (change: Known<ChangeSet>) => (valueOf(change)?.fields ?? []).map(({ label, from, to }) => [label, shownText(from, ''), shownText(to, '')].join(' ')).join(' · ') || 'First revision';
+export const changeText = (revision: Revision) => lineWord(revision) ?? (valueOf(revision.change)?.fields ?? []).map(({ label, from, to }) => [label, shownText(from, ''), shownText(to, '')].join(' ')).join(' · ');

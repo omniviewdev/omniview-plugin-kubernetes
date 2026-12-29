@@ -3,8 +3,8 @@ import { Fragment, useEffect, useMemo, useRef } from 'react';
 
 import { isSame } from './compared';
 import { fieldColumn, sideColumn, word, type Differing, type Side } from './contents';
-import { changeParts } from './differences';
-import { valueOf, type ChangedObject, type ChangeSet, type Connection, type Known, type Place, type ReleaseAct } from './facts';
+import { changeParts, lineWord } from './differences';
+import { valueOf, type ChangedObject, type ChangeSet, type Connection, type Place, type ReleaseAct, type Revision } from './facts';
 import { namedIn, titleOf, unnamedWord } from './objects';
 import { Unknown } from './parts';
 import type { LinkOf } from './refs';
@@ -35,9 +35,11 @@ function rowsOf({ values, objects }: ChangeSet, both = false): readonly Row[] {
   ];
 }
 
-/** What a revision changed, in one line of the history. */
-export function ChangeLine({ change, number }: { readonly change: Known<ChangeSet>; readonly number: number }) {
-  if (change.state === 'absent') return <Text tone="muted">{number === 1 ? 'First revision' : 'Installed'}</Text>;
+/** What a revision changed, in one line of the history. Of one that did not finish nothing is counted. */
+export function ChangeLine({ revision }: { readonly revision: Revision }) {
+  const { change, number } = revision, word = lineWord(revision);
+  if (word === 'Unknown') return <Unknown word why={change.state === 'unknown' ? change.reason : undefined} />;
+  if (word) return <Text tone="muted">{word}</Text>;
   const value = valueOf(change);
   if (!value) return <Unknown why={change.state === 'unknown' ? change.reason : undefined} />;
   const parts = changeParts(value);

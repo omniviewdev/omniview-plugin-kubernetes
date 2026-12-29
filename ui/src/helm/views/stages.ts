@@ -1,4 +1,4 @@
-import { valueOf, type HookMember, type ReleaseFacts } from './facts';
+import { valueOf, type HookMember, type Operation, type ReleaseFacts, type Revision } from './facts';
 import { hookStatusIn } from './standing';
 import { age, type HookStatus } from './words';
 
@@ -31,14 +31,14 @@ export type Stages = {
 
 const results: Record<HookStatus, Mark> = { Succeeded: 'passed', Failed: 'failed', 'Wait ended': 'waited', 'Did not pass': 'not passed', Running: 'running', 'Not run': 'not run', Unknown: 'unknown' };
 
-/** Where a hook after the objects failed, those that were new can be deleted again: a client can be asked to, and no record says so. */
-function objectsOf({ head, record: { operation, stoppedAt, finished } }: Pick<ReleaseFacts, 'head' | 'record'>): Stages['objects'] {
+/** What an operation sent to the cluster. The card of a revision and its line in the history both take this. Where a hook after the objects failed, those that were new can be deleted again: a client can be asked to, and no record says so. */
+export function sentOf({ operation, stoppedAt, finished }: Operation, change: Revision['change']): Stages['objects'] {
   if (operation === 'delete') return undefined;
   if (stoppedAt === 'before') return 'not applied';
   if (!finished && stoppedAt !== 'after') return 'unknown';
-  if (operation === 'install' || head.change.state === 'absent') return 'applied';
+  if (operation === 'install' || change.state === 'absent') return 'applied';
   if (!operation) return 'unknown';
-  const objects = valueOf(head.change)?.objects, moved = objects && valueOf(objects);
+  const objects = valueOf(change)?.objects, moved = objects && valueOf(objects);
   return moved && (finished || moved.added === 0) ? 'changed' : 'unknown';
 }
 
@@ -61,7 +61,7 @@ export function stagesOf(facts: Pick<ReleaseFacts, 'members' | 'head' | 'record'
   const seen = [...new Set(found.flatMap(({ hook }) => hook.events))], all = [...ORDER.filter(stage => seen.includes(stage)), ...seen.filter(stage => !ORDER.includes(stage))];
   const order = new Map([...reach, ...all].map((stage, _, list) => [stage, list.indexOf(stage)] as const));
   const hooks = [...found].sort((a, b) => (order.get(first(a)) ?? 0) - (order.get(first(b)) ?? 0) || a.hook.weight - b.hook.weight);
-  return { hooks, all, before, after, mark, first, ran: found.filter(({ hook }) => hook.own).length, objects: objectsOf(facts), finished };
+  return { hooks, all, before, after, mark, first, ran: found.filter(({ hook }) => hook.own).length, objects: sentOf(facts.record, facts.head.change), finished };
 }
 
 /** How long a run took: `< 1 s`, `5 min`. */

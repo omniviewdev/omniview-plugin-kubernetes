@@ -198,7 +198,7 @@ export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; /*
 /** One typed field that moved. Supplied values never come here: nothing says which of them are secret. */
 export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown; /** The objects in which it moved so. */ readonly in?: readonly ObjectId[] | undefined };
 export type ChangeSet = {
-  /** The older revision of the two. In a history it is the last one whose objects are proven to have reached the cluster. */
+  /** The older revision of the two. In a history it is the last one that finished. */
   readonly against: number;
   readonly fields: readonly FieldChange[];
   /** Images and counts that differ too, and that the answer only counts. */
@@ -218,6 +218,8 @@ export type ChangeSet = {
   readonly withheld?: string | undefined;
   readonly unchanged?: readonly { readonly label: string; readonly value: Shown }[] | undefined;
 };
+/** What is proven of an operation. `stoppedAt`: the hooks before or after the objects at which it stopped. Without `operation` the record allows more than one. */
+export type Operation = { readonly operation?: 'install' | 'upgrade' | 'rollback' | 'delete' | undefined; readonly finished?: boolean | undefined; readonly stoppedAt?: 'before' | 'after' | undefined };
 /** `origin`: the source that Omniview took the chart of this very revision from. */
 type Origins = { readonly origin?: { readonly id: string; readonly mark: string } | undefined };
 export type Revision = Origins & {
@@ -229,7 +231,9 @@ export type Revision = Origins & {
   readonly comment?: string | undefined;
   /** Why its record was not read. Then the chart, the times and the note are not known, which is not the same as not there. */
   readonly unread?: string | undefined;
-  /** Compared with an older stored revision. Absent: there is none to compare with. */
+  /** What the plugin proves of the operation that made it, or that ended the release. */
+  readonly operation?: Operation['operation']; readonly finished?: Operation['finished']; readonly stoppedAt?: Operation['stoppedAt'];
+  /** Compared with the last one before it that finished. Absent: there is none, so all of it is new. */
   readonly change: Known<ChangeSet>;
   /** Why it cannot be rolled back to, when that is known. */
   readonly unusable?: string | undefined;

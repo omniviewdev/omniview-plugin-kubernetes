@@ -19,9 +19,9 @@ import styles from './views.module.css';
 import { amount, differences, helmFace, helmRank, makerWord, rev } from './words';
 
 const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
-const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
+const line = (row: Revision) => [failure(row), changeText(row), row.comment].filter(Boolean).join(' · ');
 /** What a revision changed, and before it why it failed. */
-const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} number={row.number} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
+const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine revision={row} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
 const changedColumns = (connection: Connection, linkOf: LinkOf): readonly DataTableColumn<ChangedObject>[] => [
   { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
   { id: 'kind', header: 'Kind', fit: 'flex', lead: 22, text: row => row.ref.kind, cell: row => <span className={styles.about}><Kind visual={glyphOf(connection, row.ref)}>{row.ref.kind}</Kind>{row.hook && <Text tone="muted">hook</Text>}</span> },

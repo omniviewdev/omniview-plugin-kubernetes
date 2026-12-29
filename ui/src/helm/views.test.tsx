@@ -1066,7 +1066,7 @@ describe('the live state', () => {
 
 describe('what a revision changed', () => {
   const changed = (...fields: readonly unknown[]) => ({
-    ...failed, history: failed.history.map((item, index) => index ? item : { ...item, change: { ...item.change, objects: [{ change: 'differs', hook: false, apiVersion: 'apps/v1', kind: 'Deployment', name: 'web', namespace: '', fields }] } }),
+    ...failed, history: failed.history.map((item, index) => index ? item : { ...item, status: 'deployed', operation: 'upgrade', finished: true, change: { ...item.change, objects: [{ change: 'differs', hook: false, apiVersion: 'apps/v1', kind: 'Deployment', name: 'web', namespace: '', fields }] } }),
   });
   const image = (from?: string, to?: string) => ({ path: 'spec.template.spec.containers[web].image', change: 'differs', hidden: from === undefined, from, to });
   it('is told old and new for an image and the replicas, on the overview and in the history alike', () => {
