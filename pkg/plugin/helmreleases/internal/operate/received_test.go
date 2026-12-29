@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -36,23 +37,52 @@ import (
 )
 
 // These tests ask nobody what is right. Helm runs against a cluster that keeps what it receives, and each count that the reader
-// tells must be what changed in that cluster between the beginning of the operation and its end.
+// tells must be what is another in that cluster since the last revision that finished. What a failed revision added and Helm 3
+// left there is in no revision that finished, so nothing is told of it.
 
 // receiver is a cluster that keeps the objects that Helm sends it, as Helm's own client does it: see Update there.
 type receiver struct {
 	fake.PrintingKubeClient
 	rest rest.Interface
-	live map[string]string
+	live state
 	// stops is where the next operation fails, once.
 	stops string
 }
 
-func dataOf(info *resource.Info) string {
-	body, err := json.Marshal(info.Object.(*unstructured.Unstructured).Object["data"])
+// state has the data of each object.
+type state map[string]map[string]string
+
+func (s state) clone() state {
+	out := make(state, len(s))
+	for name, data := range s {
+		out[name] = maps.Clone(data)
+	}
+	return out
+}
+
+func dataOf(info *resource.Info) map[string]string {
+	data, _, err := unstructured.NestedStringMap(info.Object.(*unstructured.Unstructured).Object, "data")
 	if err != nil {
 		panic(err)
 	}
-	return string(body)
+	return data
+}
+
+// patch does what Helm 3 does: it compares three ways, and what only the cluster has stays.
+func (c *receiver) patch(original kube.ResourceList, target *resource.Info) {
+	live, now := c.live[target.Name], dataOf(target)
+	if live == nil {
+		c.live[target.Name] = now
+		return
+	}
+	if was := original.Get(target); was != nil {
+		for key := range dataOf(was) {
+			if _, stays := now[key]; !stays {
+				delete(live, key)
+			}
+		}
+	}
+	maps.Copy(live, now)
 }
 
 func (c *receiver) Build(r io.Reader, _ bool) (kube.ResourceList, error) {
@@ -83,13 +113,16 @@ func (c *receiver) fails(at string) error {
 		return nil
 	}
 	c.stops = ""
+	if at == "timeout" {
+		return errors.New("context deadline exceeded")
+	}
 	return errors.New("BackoffLimitExceeded")
 }
 
 func (c *receiver) Create(all kube.ResourceList) (*kube.Result, error) {
 	for _, info := range all {
 		if info.Mapping.GroupVersionKind.Kind == "ConfigMap" { // The others are hooks.
-			c.live[info.Name] = dataOf(info)
+			c.patch(nil, info)
 		}
 	}
 	return &kube.Result{Created: all}, nil
@@ -108,7 +141,7 @@ func (c *receiver) Update(original, target kube.ResourceList, _ bool) (*kube.Res
 		} else {
 			out.Created = append(out.Created, info)
 		}
-		c.live[info.Name] = dataOf(info)
+		c.patch(original, info)
 	}
 	for _, info := range original.Difference(target) {
 		if info.Object.(*unstructured.Unstructured).GetAnnotations()[kube.ResourcePolicyAnno] != kube.KeepPolicy {
@@ -118,6 +151,8 @@ func (c *receiver) Update(original, target kube.ResourceList, _ bool) (*kube.Res
 	}
 	return out, nil
 }
+
+func (c *receiver) Wait(kube.ResourceList, time.Duration) error { return c.fails("timeout") }
 
 func (c *receiver) Delete(all kube.ResourceList) (*kube.Result, []error) {
 	for _, info := range all {
@@ -141,15 +176,16 @@ func (c *receiver) WatchUntilReady(all kube.ResourceList, _ time.Duration) error
 type witness struct {
 	*written
 	cluster *receiver
-	had     map[int]map[string]string
+	had     map[int]state
 }
 
 func (w *witness) Create(key string, r *release.Release) error {
-	w.had[r.Version] = maps.Clone(w.cluster.live)
+	w.had[r.Version] = w.cluster.live.clone()
 	return w.written.Create(key, r)
 }
 
-// chartOf has a ConfigMap for each `name=value`, and the hooks before and after the objects of an upgrade and of a rollback. A name with a star is kept.
+// chartOf has a ConfigMap for each `name=value`, or `name=value,more` with one key more, and the hooks before and after the objects of
+// an upgrade and of a rollback, unless one is called `bare`. A name with a star is kept.
 func chartOf(objects string) *chart.Chart {
 	out := &chart.Chart{Metadata: &chart.Metadata{APIVersion: "v2", Name: "shop", Version: "1.0.0"}}
 	file := func(name, text string) {
@@ -157,11 +193,15 @@ func chartOf(objects string) *chart.Chart {
 	}
 	for _, one := range strings.Fields(objects) {
 		name, value, _ := strings.Cut(one, "=")
+		value, more, _ := strings.Cut(value, ",")
 		marks := ""
 		if bare, kept := strings.CutPrefix(name, "*"); kept {
 			name, marks = bare, "  annotations: {helm.sh/resource-policy: keep}\n"
 		}
-		file(name, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+name+"\n"+marks+"data: {v: \""+value+"\"}\n")
+		file(name, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+name+"\n"+marks+"data: {v: \""+value+"\""+strings.Repeat(", key: x", min(len(more), 1))+"}\n")
+	}
+	if strings.Contains(objects, "bare=") {
+		return out
 	}
 	for name, events := range map[string]string{"before": "pre-upgrade,pre-rollback", "after": "post-upgrade,post-rollback"} {
 		file(name, fmt.Sprintf("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: %s\n  annotations: {helm.sh/hook: %q}\n", name, events))
@@ -169,24 +209,45 @@ func chartOf(objects string) *chart.Chart {
 	return out
 }
 
-// differsIn answers what became of the objects of a cluster.
-func differsIn(before, after map[string]string) []string {
+// differsIn answers what is another in a cluster, of the objects of two revisions that finished. known are those of all until
+// the first of the two: any other was left by one that failed.
+func differsIn(before, after, known, first, second state) []string {
 	var out []string
-	for name, body := range after {
-		if had, ok := before[name]; !ok {
-			out = append(out, "added "+name)
-		} else if had != body {
-			out = append(out, "differs "+name)
+	both := second.clone()
+	for name, data := range first {
+		if both[name] == nil {
+			both[name] = make(map[string]string)
 		}
+		maps.Copy(both[name], data)
 	}
-	for name := range before {
-		if _, ok := after[name]; !ok {
+	for name, keys := range both {
+		had, was := before[name]
+		if known[name] == nil {
+			was = false
+		}
+		has, is := after[name]
+		switch {
+		case is && !was:
+			out = append(out, "added "+name)
+		case was && !is:
 			out = append(out, "removed "+name)
+		case second[name] == nil, first[name] == nil && !maps.Equal(had, known[name]):
+			// Helm kept it when a chart dropped it, and one that failed wrote to it in between.
+		default:
+			for key := range keys {
+				if had[key] != has[key] {
+					out = append(out, "differs "+name)
+					break
+				}
+			}
 		}
 	}
 	slices.Sort(out)
 	return out
 }
+
+// turn is an operation: how it goes, and with which objects.
+type turn struct{ goes, objects string }
 
 func TestACountIsWhatTheClusterReceived(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
@@ -197,145 +258,174 @@ func TestACountIsWhatTheClusterReceived(t *testing.T) {
 		t.Fatal(err)
 	}
 	const first = "web=1 config=1 old=1 *held=1 same=1"
-	outcomes := []string{"finished", "before", "middle", "after", "cleaned", "atomic", "atomic after", "rollback"}
-	charts := map[string][]string{
-		"r2": {"web=2 config=1 old=1 *held=1 same=1", "web=2 config=1 extra=1 same=1"},
-		"r3": {"web=2 config=1 extra=1 same=1", "web=3 config=2 fresh=1 *held=2 same=1", first},
-	}
-	counted, unknown := 0, 0
-	for _, second := range outcomes {
-		for a, next := range charts["r2"] {
-			for _, third := range outcomes {
-				for b, last := range charts["r3"] {
-					name := fmt.Sprintf("%s %d, %s %d", second, a, third, b)
-					cluster := &receiver{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard, LogOutput: io.Discard}, rest: client, live: make(map[string]string)}
-					store := &witness{&written{Driver: driver.NewMemory(), last: make(map[int][]byte)}, cluster, make(map[int]map[string]string)}
-					store.Driver.(*driver.Memory).SetNamespace("payments")
-					config := &action.Configuration{Releases: helmstore.Init(store), KubeClient: cluster, Capabilities: chartutil.DefaultCapabilities, Log: func(string, ...any) {}}
-					install := action.NewInstall(config)
-					install.ReleaseName, install.Namespace = "checkout", "payments"
-					if _, err := install.Run(chartOf(first), nil); err != nil {
-						t.Fatal(name, err)
-					}
-					// ends is how each operation went. A failure that is undone by itself makes two revisions.
-					ends := []string{"finished"}
-					// clear says that everybody can know what the cluster has.
-					clear := []bool{true}
-					does := func(outcome, objects string) {
-						if outcome == "rollback" {
-							rollback := action.NewRollback(config)
-							rollback.Version = 1
-							if err := rollback.Run("checkout"); err != nil {
-								t.Fatal(name, err)
-							}
-							ends, clear = append(ends, "finished"), append(clear, true)
-							return
-						}
-						upgrade := action.NewUpgrade(config)
-						upgrade.Namespace = "payments"
-						stops, undo := outcome, false
-						if rest, ok := strings.CutPrefix(outcome, "atomic"); ok {
-							undo, stops = true, map[string]string{"": "before", " after": "after"}[rest]
-						}
-						if outcome == "cleaned" {
-							upgrade.CleanupOnFail, stops = true, "after"
-						}
-						upgrade.Atomic = undo
-						if cluster.stops = stops; stops == "finished" {
-							cluster.stops = ""
-						}
-						had := maps.Clone(cluster.live)
-						if _, err := upgrade.Run("checkout", chartOf(objects), nil); (err == nil) != (stops == "finished") {
-							t.Fatal(name, outcome, err)
-						}
-						ends = append(ends, stops)
-						adds := slices.ContainsFunc(strings.Fields(objects), func(one string) bool {
-							object, _, _ := strings.Cut(strings.TrimPrefix(one, "*"), "=")
-							_, there := had[object]
-							return !there
-						})
-						was := clear[len(clear)-1]
-						clear = append(clear, stops == "finished" || stops == "before" && was || stops == "after" && was && !adds)
-						if undo {
-							ends, clear = append(ends, "finished"), append(clear, true)
-						}
-					}
-					does(second, next)
-					does(third, last)
+	outcomes := []string{"finished", "before", "middle", "after", "timeout", "cleaned", "atomic before", "atomic after", "atomic timeout", "rollback"}
+	seconds := []string{"web=2,more config=1 old=1 *held=1 same=1", "web=2 config=1 extra=1 same=1"}
+	thirds := []string{"web=2 config=1 extra=1 same=1", "web=3 config=2 fresh=1 *held=2 same=1", first}
 
-					var items []v1.Secret
-					for revision, r := range timed(t, store.last) {
-						data, err := json.Marshal(r)
-						if err != nil {
-							t.Fatal(err)
-						}
-						var fields map[string]any
-						if err := json.Unmarshal(data, &fields); err != nil {
-							t.Fatal(err)
-						}
-						items = append(items, helmtest.Release("payments", "checkout", revision, r.Info.Status.String(), fields))
-					}
-					memory := kubetest.InMemory(t)
-					memory.Put(items...)
-					from, err := helmtest.Connect(memory.Config)
-					if err != nil {
-						t.Fatal(err)
-					}
-					got, err := releases.Open(from, false).Describe(t.Context(), "payments", "checkout")
-					if err != nil || len(got.History) != len(ends) {
-						t.Fatal(name, err, len(got.History), ends)
-					}
-					for i := 1; i < len(ends); i++ {
-						revision, end := i+1, ends[i]
-						change := got.History[len(ends)-revision].Change
-						after := store.had[revision+1]
-						if revision == len(ends) {
-							after = cluster.live
-						}
-						received := differsIn(store.had[revision], after)
-						var told []string
-						for _, o := range change.Objects {
-							if !o.Hook && o.Change != "kept" {
-								told = append(told, o.Change+" "+o.Name)
-							}
-							if _, there := after[o.Name]; o.Change == "kept" && !there {
-								t.Errorf("%s: r%d kept %s, which is gone", name, revision, o.Name)
-							}
-						}
-						slices.Sort(told)
-						if change.ObjectsKnown != clear[i-1] {
-							t.Errorf("%s: r%d is counted: %v, and the revisions before it ended %v", name, revision, change.ObjectsKnown, ends[:i])
-						}
-						if !change.ObjectsKnown {
-							unknown++
-							if change.Unproven == 0 {
-								t.Errorf("%s: r%d does not say why", name, revision)
-							}
-							continue
-						}
-						if change.Added+change.Removed+change.Differs != len(told) {
-							t.Errorf("%s: r%d counts others than it names: %+v", name, revision, change)
-						}
-						if end == "before" && len(received) != 0 {
-							t.Fatalf("%s: r%d: the cluster received %v", name, revision, received)
-						}
-						if end == "finished" || end == "after" && change.Added == 0 {
-							counted++
-							if !slices.Equal(told, received) {
-								t.Errorf("%s: r%d after %v:\n told     %v against r%d\n received %v", name, revision, ends[:i], told, change.Against, received)
-							}
-						}
-					}
-					end := ends[len(ends)-1]
-					if want := map[string]string{"before": "before", "after": "after"}[end]; got.Finished != (end == "finished") || got.StoppedAt != want {
-						t.Errorf("%s: %q was told as finished: %v, stopped: %q", name, end, got.Finished, got.StoppedAt)
-					}
+	compared, unknown, wrong := 0, 0, 0
+	try := func(steps ...turn) {
+		t.Helper()
+		c, u, w := follow(t, client, steps)
+		compared, unknown, wrong = compared+c, unknown+u, wrong+w
+	}
+	report := func(what string) {
+		t.Logf("%s: %d revisions were compared with their cluster, and %d are unknown", what, compared, unknown)
+		if unknown != 0 || compared == 0 {
+			t.Errorf("%s: %d are unknown, although every record is there", what, unknown)
+		}
+		compared, unknown = 0, 0
+	}
+	for _, second := range outcomes {
+		for _, next := range seconds {
+			for _, third := range outcomes {
+				for _, last := range thirds {
+					try(turn{"finished", first}, turn{second, next}, turn{third, last})
 				}
 			}
 		}
 	}
-	if counted < 390 || unknown == 0 {
-		t.Errorf("%d revisions were compared with their cluster and %d are unknown", counted, unknown)
+	report("pairs")
+
+	// These are what a person meets most.
+	good := turn{"finished", first}
+	try(good, turn{"timeout", seconds[0]}, turn{"finished", thirds[1]})
+	try(good, turn{"atomic timeout", seconds[0]})
+	try(turn{"timeout", first}, turn{"finished", seconds[0]}, turn{"finished", thirds[1]})
+	try(turn{"finished", "bare=1 web=1"}, turn{"timeout", "bare=1 web=2,more"}, turn{"finished", "bare=1 web=1"})
+	try(good, turn{"after", seconds[0]}, good)
+	try(good, turn{"before", seconds[0]}, turn{"timeout", seconds[1]}, turn{"atomic after", thirds[1]}, turn{"finished", seconds[0]})
+	report("chains")
+
+	few := []string{"finished", "before", "middle", "after", "timeout", "rollback"}
+	charts := slices.Concat(seconds, thirds)
+	for i := range len(few) * len(few) * len(few) * len(few) {
+		chain := []turn{good}
+		for n := i; len(chain) < 5; n /= len(few) {
+			chain = append(chain, turn{few[n%len(few)], charts[(i+2*len(chain))%len(charts)]})
+		}
+		try(chain...)
 	}
-	t.Logf("%d revisions were compared with their cluster, and %d are unknown", counted, unknown)
+	report("chains of five")
+	if wrong > 0 {
+		t.Errorf("%d counts are wrong", wrong)
+	}
+}
+
+// follow does the steps, and compares what the reader tells of each revision with the cluster.
+func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknown, wrong int) {
+	t.Helper()
+	cluster := &receiver{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard, LogOutput: io.Discard}, rest: client, live: make(state)}
+	store := &witness{&written{Driver: driver.NewMemory(), last: make(map[int][]byte)}, cluster, make(map[int]state)}
+	store.Driver.(*driver.Memory).SetNamespace("payments")
+	config := &action.Configuration{Releases: helmstore.Init(store), KubeClient: cluster, Capabilities: chartutil.DefaultCapabilities, Log: func(string, ...any) {}}
+	var ends []string // How each revision went. A failure that is undone by itself makes two.
+	for i, s := range steps {
+		stops, undo := strings.CutPrefix(s.goes, "atomic ")
+		cleans := stops == "cleaned"
+		if cleans {
+			stops = "after"
+		}
+		if cluster.stops = stops; stops == "finished" || stops == "rollback" {
+			cluster.stops = ""
+		}
+		var err error
+		switch {
+		case i == 0:
+			install := action.NewInstall(config)
+			install.ReleaseName, install.Namespace, install.Wait = "checkout", "payments", true
+			_, err = install.Run(chartOf(s.objects), nil)
+		case stops == "rollback":
+			rollback := action.NewRollback(config)
+			rollback.Version, stops = 1, "finished"
+			err = rollback.Run("checkout")
+		default:
+			upgrade := action.NewUpgrade(config)
+			upgrade.Namespace, upgrade.Wait, upgrade.Atomic, upgrade.CleanupOnFail = "payments", true, undo, cleans
+			_, err = upgrade.Run("checkout", chartOf(s.objects), nil)
+		}
+		if (err == nil) != (stops == "finished") {
+			t.Fatal(steps, i, err)
+		}
+		if ends = append(ends, stops); undo {
+			ends = append(ends, "finished")
+		}
+	}
+	var items []v1.Secret
+	has := make(map[int]state) // The objects of each record.
+	for revision, r := range timed(t, store.last) {
+		list, err := cluster.Build(strings.NewReader(r.Manifest), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		has[revision] = make(state)
+		for _, info := range list {
+			has[revision][info.Name] = dataOf(info)
+		}
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		items = append(items, helmtest.Release("payments", "checkout", revision, r.Info.Status.String(), fields))
+	}
+	memory := kubetest.InMemory(t)
+	memory.Put(items...)
+	from, err := helmtest.Connect(memory.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := releases.Open(from, false).Describe(t.Context(), "payments", "checkout")
+	if err != nil || len(got.History) != len(ends) {
+		t.Fatal(steps, err, len(got.History), ends)
+	}
+	store.had[len(ends)+1] = cluster.live
+	told, base := make(state), 0
+	for i, end := range ends {
+		revision, row := i+1, got.History[len(ends)-i-1]
+		if want := map[string]string{"before": "before", "after": "after"}[end]; row.Finished != (end == "finished") || row.StoppedAt != want {
+			t.Errorf("%v: r%d went %q and was told as finished: %v, stopped: %q", steps, revision, end, row.Finished, row.StoppedAt)
+		}
+		before, after := store.had[revision], store.had[revision+1]
+		if end == "before" && !reflect.DeepEqual(before, after) {
+			t.Fatalf("%v: r%d: the cluster received something", steps, revision)
+		}
+		if row.Change.First != (base == 0) || row.Change.Against != base {
+			t.Errorf("%v: r%d is told against r%d (nothing: %v), and r%d is the last that finished", steps, revision, row.Change.Against, row.Change.First, base)
+		}
+		if end != "finished" {
+			continue
+		}
+		since, known := base, told.clone()
+		maps.Copy(told, has[revision])
+		if base = revision; since == 0 {
+			continue
+		}
+		if !row.Change.ObjectsKnown {
+			unknown++
+			continue
+		}
+		var names []string
+		for _, o := range row.Change.Objects {
+			if !o.Hook && o.Change != "kept" {
+				names = append(names, o.Change+" "+o.Name)
+			}
+			if _, there := after[o.Name]; o.Change == "kept" && !there {
+				wrong++
+				t.Logf("%v: r%d kept %s, which is gone", steps, revision, o.Name)
+			}
+		}
+		slices.Sort(names)
+		if row.Change.Added+row.Change.Removed+row.Change.Differs != len(names) {
+			t.Errorf("%v: r%d counts others than it names: %+v", steps, revision, row.Change)
+		}
+		compared++
+		if received := differsIn(store.had[since+1], after, known, has[since], has[revision]); !slices.Equal(names, received) {
+			wrong++
+			t.Logf("%v: r%d against r%d\n told %v\n is   %v", steps, revision, since, names, received)
+		}
+	}
+	return compared, unknown, wrong
 }

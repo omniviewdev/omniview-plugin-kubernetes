@@ -49,8 +49,11 @@ type Hook struct {
 // Revision is one stored revision and how it differs from the older one before it.
 type Revision struct {
 	Release
-	Change   Change
-	contents contents
+	Change Change
+	// Operation, Finished and StoppedAt are what is proven of the operation that made it: see Detail.
+	Operation, StoppedAt string
+	Finished             bool
+	contents             contents
 }
 
 // Detail is one release: its latest stored revision and what else is stored of it.
@@ -97,6 +100,7 @@ func (d Detail) Object() map[string]any {
 		delete(item, "storage")
 		delete(item, "also")
 		item["change"] = r.Change.object()
+		item["operation"], item["finished"], item["stoppedAt"] = r.Operation, r.Finished, r.StoppedAt
 		history[i] = item
 	}
 	objects := make([]any, len(d.Objects))

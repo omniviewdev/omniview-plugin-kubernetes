@@ -2,6 +2,7 @@ package releases
 
 import (
 	"cmp"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,6 +19,10 @@ type operation struct {
 	target                int
 	first, began, deleted time.Time
 	hooks                 []hookRun
+	// overtaken says that a rollback after it failed, or that nobody knows what came after it. replaced says that an install came
+	// after it, over what was uninstalled. denied says that the record contradicts its sentence of a rollback. See among.
+	// alone says that no revision before it finished.
+	overtaken, replaced, denied, alone bool
 }
 
 type hookRun struct {
@@ -90,45 +95,88 @@ func (o *operation) failure() (verb, why string) {
 	return "", ""
 }
 
-// works are the operations that can have made the record.
+// works are the operations that can have made the record. A person can write a sentence of Helm too, so none is believed that
+// the rest of the record contradicts.
 func (o *operation) works() []string {
 	const install, upgrade, rollback, remove = 0, 1, 2, 3
 	only := func(work int) []string { return allWorks[work : work+1] }
 	verb, _ := o.failure()
+	timed := !o.first.IsZero() && !o.began.IsZero()
 	switch {
-	case o.status == "uninstalling", o.status == "uninstalled", verb == "Uninstall":
+	case o.status == "uninstalling", o.status == "uninstalled", o.status == "failed" && verb == "Uninstall":
 		return only(remove)
-	case o.status == "pending-install", o.revision == 1, o.description == saidInstalled, o.description == saidInstalling:
+	case o.status == "pending-install", o.begins(), !timed && (o.description == saidInstalled || o.description == saidInstalling):
 		return only(install)
-	case o.status == "pending-rollback", o.target != 0, verb == "Rollback", saidRollback.MatchString(o.description):
+	case o.status == "pending-rollback", o.target != 0, o.status == "failed" && verb == "Rollback", o.saysRollback():
 		return only(rollback)
 	case o.status == "pending-upgrade", verb == "Upgrade", o.description == saidUpgraded, o.description == saidUpgrading:
 		return only(upgrade)
-	case o.first.IsZero() || o.began.IsZero():
+	case !timed:
 		return allWorks[:3]
-	case o.first.Equal(o.began): // Only an install begins the life of a release.
-		return only(install)
-	case verb == "Release":
+	case o.status == "failed" && verb == "Release", o.overtaken && (verb == "Release" || verb == "Rollback"):
 		return only(rollback)
 	}
 	return only(upgrade) // Helm names every rollback, by its sentence or by its target.
 }
 
-// failed says that the operation ended without its goal. A later one can give the record another status, but not another sentence.
+func (o *operation) saysRollback() bool { return !o.denied && saidRollback.MatchString(o.description) }
+
+// failed says that the operation ended without its goal. Helm calls no such revision deployed, and one of them superseded only
+// where a rollback after it failed too, or where an upgrade had no better one to begin from. It keeps its sentence then. Anywhere
+// else such a sentence is of a person.
 func (o *operation) failed() bool {
 	verb, _ := o.failure()
-	return o.status == "failed" || verb != "" && (o.status == "superseded" || o.status == "deployed")
+	return o.status == "failed" || verb != "" && o.status == "superseded" && (o.overtaken || o.alone && (verb == "Release") == o.begins())
 }
 
-// failedToGoBack says that this can be a rollback that failed.
-func (o *operation) failedToGoBack() bool {
-	return o == nil || o.failed() && slices.Contains(o.works(), "rollback")
+// begins says that it is the first of the life of a release, which only an install is.
+func (o *operation) begins() bool {
+	return o.revision == 1 || !o.first.IsZero() && o.first.Equal(o.began)
 }
 
-// finished says that the operation came to a good end. A rollback that fails calls the revision before it superseded, whatever became of that one.
+// finished says that the operation came to a good end.
 func (o *operation) finished() bool {
-	return !o.failed() && (o.status == "deployed" || o.status == "superseded" || o.status == "uninstalled") &&
-		o.description != saidInstalling && o.description != saidUpgrading && o.description != saidDeleting
+	switch o.status {
+	case "deployed", "uninstalled":
+		return true
+	case "superseded":
+		return !o.failed() && (!o.overtaken || o.description != saidInstalling && o.description != saidUpgrading)
+	}
+	return false
+}
+
+// doubted says that nobody knows whether it finished: a rollback has its sentence from its beginning on.
+func (o *operation) doubted() bool {
+	return o.status == "superseded" && o.overtaken && !o.failed() && slices.Contains(o.works(), "rollback")
+}
+
+// among gives what the revisions beside it say of the operation. The rows are the newest first, and whole says that all of the
+// older ones were read.
+func (o operation) among(rows []Revision, i int, whole, alone bool, runs map[run]bool) *operation {
+	o.overtaken, o.alone = true, alone
+	if i > 0 && rows[i-1].Revision == o.revision+1 {
+		if next := rows[i-1].contents.did; next != nil {
+			o.overtaken = next.status == "failed" && slices.Contains(next.works(), "rollback")
+			o.replaced = o.description == saidReplaced && next.works()[0] == "install"
+		}
+	}
+	to := saidRollback.FindStringSubmatch(o.description)
+	if to == nil || o.target != 0 {
+		return &o
+	}
+	at := slices.IndexFunc(rows[i+1:], func(row Revision) bool { return strconv.Itoa(row.Revision) == to[1] && row.contents.did != nil })
+	if at < 0 {
+		o.denied = whole
+		return &o
+	}
+	// A rollback stores the objects of its target again, and has no run but copies and those of its own hooks.
+	target := &rows[i+1+at].contents
+	o.denied = !maps.Equal(rows[i].contents.objects, target.objects) || slices.ContainsFunc(o.hooks, func(h hookRun) bool {
+		return !h.started.IsZero() && !h.started.Before(o.began) && !runs[runOf(&h)] && !slices.ContainsFunc(h.events, func(event string) bool {
+			return event == "pre-rollback" || event == "post-rollback" || event == eventTest
+		})
+	})
+	return &o
 }
 
 // stoppedIn is the stage of the hooks that the sentence of Helm names.
@@ -143,9 +191,15 @@ func (o *operation) stoppedIn() string {
 	return stoppedAfter
 }
 
+// refused says that the server refused one of its objects. Helm deletes what a chart dropped only after all of them.
+func (o *operation) refused() bool {
+	_, why := o.failure()
+	return why != "" && o.failed() && o.stoppedIn() == "" && !waitEnded.MatchString(why) && !sawFail.MatchString(why)
+}
+
 // goesTo is the revision that a rollback went to, or 0 where the record does not say.
 func (o *operation) goesTo() int {
-	if said := saidRollback.FindStringSubmatch(o.description); said != nil && o.target == 0 {
+	if said := saidRollback.FindStringSubmatch(o.description); said != nil && o.target == 0 && !o.denied {
 		to, _ := strconv.Atoi(said[1])
 		return to
 	}
@@ -171,8 +225,6 @@ type before struct {
 	runs map[run]bool
 	// lost says that the revision which a rollback copied can be one that is not stored any more.
 	lost bool
-	// doubted says that a rollback after this one failed, which leaves the same record whether this one had finished or not.
-	doubted bool
 }
 
 func (o *operation) account(past before) account {
@@ -182,7 +234,7 @@ func (o *operation) account(past before) account {
 	if deletes {
 		began = o.deleted
 	}
-	out := account{hooks: make([]hookAccount, len(o.hooks)), finished: o.finished() && !past.doubted}
+	out := account{hooks: make([]hookAccount, len(o.hooks)), finished: o.finished() && !o.doubted()}
 	some := false
 	for i, h := range o.hooks {
 		it := &out.hooks[i]

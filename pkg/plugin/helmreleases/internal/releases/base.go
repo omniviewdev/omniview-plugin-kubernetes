@@ -6,43 +6,46 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 )
 
-// What a revision changed is told against what was in the cluster before it. That is not always the revision before: one that
-// stopped before its objects changed nothing, and of one that stopped among them nobody knows what is there.
+// What a revision changed is told against the last one before it that finished too. One that failed is passed over, however far
+// it came: Helm 3 does not look at what it left, and no record says how much that is.
 
-// tellChanges gives each revision its change and answers what is proven of the newest. The rows are the newest first.
+// tellChanges gives each revision its change and what is proven of it, and answers the account of the newest. The rows are the newest first.
 func tellChanges(rows []Revision) account {
 	var told account
 	bases := make([]base, len(rows))
 	past := before{runs: make(map[run]bool)}
-	now, whole := base{at: -1, change: Change{First: true}}, true // whole: every older revision was read.
+	nothing := base{at: -1, change: Change{First: true}}
+	now, whole := nothing, true // whole: every older revision was read.
+	quiet := true               // No revision since then deleted anything.
 	for i := len(rows) - 1; i >= 0; i-- {
 		row := &rows[i]
 		if older := row.Revision - 1; older > 0 && (i == len(rows)-1 || rows[i+1].Revision != older) {
 			now, whole = lost(older), false
 		}
 		bases[i] = now
-		did := row.contents.did
-		if did == nil {
+		if row.contents.did == nil {
 			told, whole, now = account{}, false, lost(row.Revision)
 			continue
 		}
-		rollsBack := did.works()[0] == "rollback"
+		did := row.contents.did.among(rows, i, whole, now.change.First, past.runs)
 		past.lost = !whole && !hasRevision(rows[i+1:], did.goesTo())
-		past.doubted = did.status == "superseded" && rollsBack && (i == 0 || rows[i-1].Revision != row.Revision+1 || rows[i-1].contents.did.failedToGoBack())
 		told = did.account(past)
-		// A rollback deletes what the revision before it lists, and an upgrade what the cluster has.
-		if now.at >= 0 && rollsBack {
+		row.Operation, row.Finished, row.StoppedAt = told.work, told.finished, told.stoppedAt
+		switch {
+		case told.work == "install":
+			bases[i] = nothing
+		case told.work == "rollback" && now.at >= 0 && quiet: // It deletes what the revision before it lists, and an upgrade what the cluster has.
 			bases[i].from = &rows[i+1].contents
 		}
 		switch {
-		case told.work == "delete" || did.description == saidReplaced:
+		case told.work == "delete" && told.finished || did.replaced:
+			now = nothing
+		case told.work == "delete" || did.doubted():
 			now = lost(row.Revision)
-		case told.stoppedAt == stoppedBefore:
-			// The cluster has what it had.
-		case told.finished, told.stoppedAt == stoppedAfter && (told.work == "install" || now.at >= 0 && !bases[i].lacks(row.contents)):
-			now = base{at: i, had: &row.contents, change: Change{Against: row.Revision}, left: bases[i].leaves(row.contents)}
-		default: // What a failure made can be deleted again, and no record says so.
-			now = lost(row.Revision)
+		case told.finished:
+			now, quiet = base{at: i, had: &row.contents, change: Change{Against: row.Revision}, left: bases[i].leaves(row.contents)}, true
+		case told.stoppedAt != stoppedBefore && !did.refused():
+			quiet = false
 		}
 		for n := range did.hooks {
 			if h := &did.hooks[n]; !h.started.IsZero() {
@@ -59,7 +62,7 @@ func tellChanges(rows []Revision) account {
 	return told
 }
 
-// base is what the cluster had before an operation.
+// base is the revision that a change is told against.
 type base struct {
 	// at is the place of the revision, or -1 where it is none or not known.
 	at     int
@@ -114,16 +117,6 @@ func (b *base) leaves(next contents) map[part]manifests.Digest {
 		}
 	}
 	return out
-}
-
-// lacks says that a revision has an object that was not there.
-func (b *base) lacks(next contents) bool {
-	for object := range next.objects {
-		if _, ok := b.object(object); !ok && !object.Hook {
-			return true
-		}
-	}
-	return !next.objectsKnown || !b.had.objectsKnown
 }
 
 func hasRevision(rows []Revision, revision int) bool {

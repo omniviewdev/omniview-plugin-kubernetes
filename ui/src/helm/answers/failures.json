@@ -35,11 +35,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -116,6 +119,143 @@
     "storage": "secret",
     "updated": "2026-12-23T19:10:00Z"
   },
+  "install after an uninstall with its history kept": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Install complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:04Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:04Z",
+        "operation": "install",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:04Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:06Z",
+        "events": [
+          "pre-install"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-install": "passed"
+        },
+        "started": "2026-12-23T19:10:05Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "install",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:04Z"
+  },
   "install, its hook after failed": {
     "appVersion": "",
     "chart": "shop",
@@ -152,11 +292,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Release \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "failed",
+        "stoppedAt": "after",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -269,11 +412,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Release \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -404,11 +550,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Release \"checkout\" failed: timed out",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "failed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -563,11 +712,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Rollback to 1",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "rollback",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:02Z"
       },
       {
@@ -637,11 +789,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -669,11 +824,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -820,11 +978,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Rollback to 1",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "rollback",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:02Z"
       },
       {
@@ -852,11 +1013,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       }
     ],
@@ -989,11 +1153,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Rollback to 1",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "rollback",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:02Z"
       },
       {
@@ -1055,11 +1222,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -1087,11 +1257,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -1232,11 +1405,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Rollback to 1",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "rollback",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "pending-rollback",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:02Z"
       },
       {
@@ -1306,11 +1482,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -1338,11 +1517,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -1489,11 +1671,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Rollback \"checkout\" failed: Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "rollback",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "failed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:02Z"
       },
       {
@@ -1555,11 +1740,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -1587,11 +1775,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -1724,11 +1915,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Uninstallation complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "delete",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "uninstalled",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:03Z"
       },
       {
@@ -1756,11 +1950,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -1861,11 +2058,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Uninstallation complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "delete",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "uninstalled",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -2030,11 +2230,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -2062,11 +2265,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -2140,32 +2346,69 @@
         "appVersion": "",
         "change": {
           "added": 0,
-          "against": 0,
-          "differs": 0,
+          "against": 1,
+          "differs": 2,
           "first": false,
           "hooks": {
             "added": 0,
-            "differs": 0,
+            "differs": 1,
             "removed": 0
           },
           "kept": 0,
-          "objects": [],
-          "objectsKnown": false,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "3"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
-          "unproven": 2,
+          "unproven": 0,
           "values": [],
-          "valuesKnown": false
+          "valuesKnown": true
         },
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:04Z"
       },
       {
@@ -2227,11 +2470,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -2259,11 +2505,254 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:06Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:05Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 3,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:04Z"
+  },
+  "upgrade after one that was described as replaced": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 2,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "2",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "3"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "deployed",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:04Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "superseded",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -2392,11 +2881,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:04Z"
       },
       {
@@ -2458,11 +2950,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -2490,11 +2985,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -2631,11 +3129,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "after",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -2663,11 +3164,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -2810,11 +3314,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -2842,11 +3349,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -2975,11 +3485,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "superseded",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -3007,11 +3520,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -3140,11 +3656,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -3172,11 +3691,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -3305,11 +3827,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -3337,11 +3862,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -3478,11 +4006,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: Job migrate failed",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -3510,11 +4041,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -3669,11 +4203,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -3701,11 +4238,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -3862,11 +4402,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "after",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -3894,11 +4437,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -4063,11 +4609,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: context canceled",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -4095,11 +4644,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -4272,11 +4824,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Preparing upgrade",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "pending-upgrade",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -4304,11 +4859,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -4455,11 +5013,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Preparing upgrade",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "pending-upgrade",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -4487,11 +5048,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -4620,11 +5184,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Details withheld.",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -4652,11 +5219,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -4785,11 +5355,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Details withheld.",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -4817,11 +5390,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -4950,11 +5526,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Details withheld.",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -4982,11 +5561,527 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, described with a sentence of a rollback": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Rollback to 1",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Rollback to 1",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, described with a sentence of a rollback to no revision": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Rollback to 12",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Rollback to 12",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, described with a sentence of an install": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Install complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "stoppedAt": "",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "finished": true,
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -5081,11 +6176,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Rollback to 1",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "rollback",
         "payload": "read",
         "problem": "",
         "revision": 3,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:04Z"
       },
       {
@@ -5155,11 +6253,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -5187,11 +6288,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -5354,11 +6458,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "after",
         "updated": "2026-12-23T19:10:03Z"
       },
       {
@@ -5386,11 +6493,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -5577,11 +6687,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:03Z"
       },
       {
@@ -5609,11 +6722,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -5800,11 +6916,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:03Z"
       },
       {
@@ -5832,11 +6951,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -6007,11 +7129,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "after",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -6039,11 +7164,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -6174,11 +7302,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -6206,11 +7337,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -6349,11 +7483,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: timed out. Details withheld.",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -6381,11 +7518,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -6540,11 +7680,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade \"checkout\" failed: not ready in time: Job migrate",
+        "finished": false,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "failed",
+        "stoppedAt": "before",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -6572,11 +7715,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],
@@ -6731,11 +7877,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Upgrade complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "upgrade",
         "payload": "read",
         "problem": "",
         "revision": 2,
         "status": "deployed",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:01Z"
       },
       {
@@ -6763,11 +7912,14 @@
         "chart": "shop",
         "chartVersion": "1.0.0",
         "description": "Install complete",
+        "finished": true,
         "firstDeployed": "2026-12-23T19:10:00Z",
+        "operation": "install",
         "payload": "read",
         "problem": "",
         "revision": 1,
         "status": "superseded",
+        "stoppedAt": "",
         "updated": "2026-12-23T19:10:00Z"
       }
     ],

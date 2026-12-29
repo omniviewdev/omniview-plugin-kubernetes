@@ -34,11 +34,11 @@ const (
 // name is told only when it looks like one a template can ask for.
 var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,39}$`)
 
-// Change says what differs between a revision and the last one before it whose objects are proven to have reached the cluster.
+// Change says what differs between a revision and the last one before it that finished.
 type Change struct {
 	// Against is that older revision, or 0 when there is none to compare with.
 	Against int
-	// First says that nothing of the release was there before. Unproven is the revision of which nobody knows how far it came,
+	// First says that nothing of the release was there before. Unproven is the revision of which nobody knows whether it finished,
 	// or that is not stored any more, when that is why there is none.
 	First    bool
 	Unproven int

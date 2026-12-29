@@ -275,6 +275,11 @@ func TestWhereAnOperationStopped(t *testing.T) {
 		{"rollback, its hook before failed", "rollback", []string{"restore:pre-rollback", "tell:post-rollback"}, server{fails: "restore"}, "rollback ? | restore last - ; tell - notRun"},
 		{"rollback, objects refused, with runs of a clock that was ahead", "rollback ahead", []string{"role:pre-install,pre-rollback,post-rollback"}, server{refuses: `ConfigMap "config" is invalid`}, "rollback ? | role passed unknown"},
 		{"rollback without hooks, with runs of a clock that was ahead", "rollback ahead no-hooks", []string{"role:pre-install,pre-rollback,post-rollback"}, server{}, "rollback finished | role notRun notRun"},
+		{"upgrade, described with a sentence of an install", "upgrade described Install complete", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade, described with a sentence of a rollback", "upgrade described Rollback to 1", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade, described with a sentence of a rollback to no revision", "upgrade described Rollback to 12", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade after one that was described as replaced", "upgrade replaced", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"install after an uninstall with its history kept", "install replaces", []string{"migrate:pre-install"}, server{}, "install finished | migrate passed -"},
 		{"rollback without hooks to a revision that is gone, with runs of a clock that was ahead", "rollback ahead no-hooks pruned", []string{"role:pre-install,pre-rollback,post-rollback"}, server{}, "rollback finished | role unknown unknown"},
 		{"upgrade that failed, called superseded by a rollback that is gone", "upgrade superseded", []string{"migrate:pre-upgrade"}, server{fails: "migrate"}, "upgrade before | migrate last -"},
 		{"uninstall, history kept", "uninstall", []string{"migrate:pre-install", "stop:pre-delete", "check:test"}, server{}, "delete finished | migrate - - ; stop passed - ; check - -"},
@@ -304,6 +309,25 @@ func TestWhereAnOperationStopped(t *testing.T) {
 			}
 			if _, err := install.Run(before, nil); err != nil && does != "install" {
 				t.Fatal(err)
+			}
+			if is("replaced") {
+				upgrade := action.NewUpgrade(config)
+				upgrade.Description = "superseded by new release"
+				if _, err := upgrade.Run("checkout", charted, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if is("replaces") {
+				uninstall := action.NewUninstall(config)
+				uninstall.KeepHistory = true
+				if _, err := uninstall.Run("checkout"); err != nil {
+					t.Fatal(err)
+				}
+				again := action.NewInstall(config)
+				again.ReleaseName, again.Namespace, again.Replace = "checkout", "payments", true
+				if _, err := again.Run(charted, nil); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if is("ahead") {
 				first, err := config.Releases.Get("checkout", 1)
