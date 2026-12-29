@@ -132,6 +132,14 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it('names the way to the chart versions before the counts, so that it is the last to fold', async () => {
+  open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+  await answers();
+  const links = [...document.querySelectorAll('header a')].map(item => item.textContent);
+  expect(links[0]).toBe('Chart versions');
+  expect(links.length).toBeGreaterThan(1);
+});
+
 it('reads the clusters that are connected and no other, and connects one only when a person says so', async () => {
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('dev', 'disconnected'), connection('old', 'unauthorized'));
   open('helm-all-releases', connections.handle);
@@ -293,7 +301,8 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
   const page = open('helm-updates', connections.handle);
   await answers();
-  expect(said()).toContain('0 updates · 2 source?');
+  expect(said()).toContain('2 source?');
+  expect(said()).toContain('0 updates');
   unfold('web');
   expect(screen.queryByRole('link', { name: /Review upgrade of/ })).toBeNull();
   expect(screen.queryByRole('checkbox', { name: /^Select/ })).toBeNull();
@@ -307,7 +316,9 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   await answers();
   expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', at: 3, first: '2026-12-01T08:00:00.000Z' } } } });
   expect(JSON.stringify(host.saved)).not.toContain('two.test');
-  expect(said()).toContain('1 update · 1 major · 1 source?');
+  expect(screen.getByRole('link', { name: '1 major' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: '1 source?' })).toBeTruthy();
+  expect(said()).toContain('1 update');
   page.unmount();
 
   // Another day.
@@ -322,7 +333,8 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   host.sources = [one, { ...two, mark: 'another' }];
   open('helm-updates', connections.handle);
   await answers();
-  expect(said()).toContain('0 updates · 2 source?');
+  expect(said()).toContain('2 source?');
+  expect(said()).toContain('0 updates');
   unfold('web');
   expect(screen.queryByRole('link', { name: /Review upgrade of/ })).toBeNull();
   fireEvent.click(within(screen.getAllByRole('row')[2]).getByRole('button', { name: 'Choose source' }));
@@ -1024,7 +1036,7 @@ describe('a cluster that is not read', () => {
       const { handle } = connectionsOf(), view = { ...handle.getSnapshot(), ...stands };
       open(page, { ...handle, getSnapshot: () => view } as ConnectionsHostV1);
       expect(said()).not.toMatch(/0 releases(?! loaded)/);
-      expect(said()).toContain(stands.loaded ? 'Not known' : 'Loading…');
+      expect(said()).toContain(!stands.loaded ? 'Loading…' : stands.failed ? 'Connections not read' : page === 'helm-versions' ? 'Not known' : 'No clusters');
       cleanup();
     }
     open('helm-all-releases', connectionsOf(connection('dev', 'disconnected')).handle);
@@ -1034,6 +1046,6 @@ describe('a cluster that is not read', () => {
     host.phase.us = { phase: 'stale' };
     host.rows.us = [];
     open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
-    expect(said()).toContain('1 release known');
+    expect(said()).toContain('1 release loaded');
   });
 });

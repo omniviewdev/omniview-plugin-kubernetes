@@ -1,7 +1,7 @@
 import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { helmPages } from '../contribution';
@@ -67,7 +67,8 @@ const quiet = (params: Record<string, string>) => {
 
 it('says how each source stands, what warns, and asks no server for it', async () => {
   await show();
-  expect(said()).toContain('4 sources · 1 failing · 1 need a login');
+  for (const name of ['1 failing', '1 need a login']) expect(screen.getByRole('link', { name })).toBeTruthy();
+  expect(said().match(/4 sources/g)).toHaveLength(1);
   for (const word of ['Up to date', 'Certificate not trusted', 'Login needed']) expect(said()).toContain(word);
   const marks = [...document.querySelectorAll('[role="img"]')].map(item => item.getAttribute('aria-label'));
   expect(marks).toContain('Certificate not verified');

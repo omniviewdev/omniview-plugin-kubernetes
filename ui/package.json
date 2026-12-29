@@ -17,14 +17,14 @@
     "test:scripts": "node --test scripts/*.test.mjs ../hack/package.test.mjs"
   },
   "dependencies": {
-    "@omniviewdev/kit": "0.37.1-feature-ui-next.1763.1",
+    "@omniviewdev/kit": "0.37.1-feature-ui-next.1776.1",
     "@omniviewdev/kubernetes-extension-points": "3.0.0-feature-ui-next.534.1",
-    "@omniviewdev/runtime": "0.37.1-feature-ui-next.1763.1",
+    "@omniviewdev/runtime": "0.37.1-feature-ui-next.1776.1",
     "react": "19.3.1",
     "yaml": "2.9.1"
   },
   "devDependencies": {
-    "@omniviewdev/vite-plugin": "0.37.1-feature-ui-next.1763.1",
+    "@omniviewdev/vite-plugin": "0.37.1-feature-ui-next.1776.1",
     "@tanstack/react-query": "5.105.0",
     "@testing-library/dom": "10.4.2",
     "@testing-library/jest-dom": "7.0.1",
