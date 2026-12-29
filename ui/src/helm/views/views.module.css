@@ -311,7 +311,7 @@
     block-size: calc(var(--ov-table-header-height) + 8 * var(--_row) + 1px);
     border-block-start: 1px solid var(--ov-border-subtle);
   }
-  .moment,
+  .happenedAt,
   .read {
     font-variant-numeric: tabular-nums;
   }
@@ -508,15 +508,14 @@
     gap: var(--ov-spacing-20);
     min-inline-size: 0;
   }
+  .column[data-narrow] {
+    max-inline-size: 760px;
+  }
 
   .policy {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 112px;
     gap: var(--ov-spacing-12);
-  }
-
-  .column[data-narrow] {
-    max-inline-size: 760px;
   }
 
   /* The choice of a chart, and what its author says of it. */
@@ -598,6 +597,9 @@
     gap: var(--ov-spacing-4) var(--ov-spacing-8);
     min-inline-size: 0;
   }
+  .facts:empty {
+    display: none;
+  }
 
   /* What a row says of an object in short words. It never makes the row taller. */
   .reach {
@@ -606,10 +608,6 @@
     gap: var(--ov-spacing-6);
     min-inline-size: 0;
     white-space: nowrap;
-  }
-
-  .facts:empty {
-    display: none;
   }
 
   /* The kit spreads its steps over the whole row. Here they stay together at the start, as the content under them does. */
