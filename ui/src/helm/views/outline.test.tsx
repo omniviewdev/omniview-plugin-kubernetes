@@ -182,3 +182,17 @@ it('lets a person bring back a column that Resources hides, and draws what they 
   draw({ value: { order: ['resource', 'state', 'issue', 'source'], hidden: ['source'] }, onChange });
   expect(heads()).not.toContain('Evidence');
 });
+
+it('finds by its namespace an object whose chart writes none, and keeps the running age out of the text that has a tip', () => {
+  const connection = { ...facts.connection, isNamespaced: ({ kind }: { readonly kind: string }) => kind !== 'ClusterRole' };
+  const failing = known({ state: { role: 'error' as const, label: 'ImagePullBackOff' }, problem: { title: 'Image not pulled', since: at(3590) } }) as Member['live'];
+  const of = { ...facts, connection, members: [{ ...thing('apps', 'Deployment', 'shop-web', failing), space: 'shop' }, thing('', 'Pod', 'shop-web-a', ready(), 'apps/Deployment//shop-web'), thing('', 'ConfigMap', 'shop-late'), { ...thing('', 'Secret', 'shop-far'), space: 'pay' }, thing('rbac', 'ClusterRole', 'shop-all')] } as unknown as ReleaseFacts;
+  const named = (params: Params, now = facts.now) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Resources facts={{ ...of, now }} act={act()} params={params} /></LinkProvider></ThemeProvider>); return screen.getAllByRole('row').slice(1).map(row => row.querySelector('[data-ov-full]')?.getAttribute('data-ov-full') ?? row.querySelector('[data-ov-part="name"]')?.textContent); };
+  expect(named({ place: 'shop' }).toSorted()).toEqual(['shop-late', 'shop-web', 'shop-web-a']);
+  expect(named({ place: 'pay' })).toEqual(['shop-far']);
+  expect(named({ place: 'None' })).toEqual(['shop-all']);
+  expect(chips()).toEqual([]);
+  const issue = (seconds: number) => { named({}, at(seconds)); const text = screen.getByText('Image not pulled'); return [text.hasAttribute('data-ov-clip'), text.textContent, text.parentElement!.textContent]; };
+  expect(issue(3600)).toEqual([true, 'Image not pulled', 'Image not pulled · 10\u00a0s']);
+  expect(issue(3601)).toEqual([true, 'Image not pulled', 'Image not pulled · 11\u00a0s']);
+});

@@ -4,7 +4,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { useTextScale } from './collection';
-import { awayIn, bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, nameLines, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
+import { awayOf, bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, nameLines, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
 import { NoContents, Word } from './parts';
 import { Kind, Placed } from './refs';
 import { headFace } from './standing';
@@ -64,7 +64,7 @@ function outlineOf({ connection, release, visual, head, deployed, members, healt
     const { id, ref } = member, below = owned.get(id), stem = stemOf(ref.name, above) ?? stemOf(ref.name, release.name);
     const children = below && [...below].sort((a, b) => Number(wrong(b)) - Number(wrong(a)) || templateOf(b) - templateOf(a)).flatMap(item => place(item, ref.name) ?? []);
     if (keeps && !children?.length && !keeps.has(member)) return undefined;
-    return { id, member, kind: ref.kind, name: ref.name, stem, visual: glyph(ref), ...toldOf(member), namespace: awayIn(ref, release), children: children?.length ? children : undefined };
+    return { id, member, kind: ref.kind, name: ref.name, stem, visual: glyph(ref), ...toldOf(member), namespace: awayOf(member, { connection, release }), children: children?.length ? children : undefined };
   };
   const placed = (list: readonly Member[]) => list.flatMap(item => place(item, release.name) ?? []);
   const roots: Member[] = [], hooks: Member[] = [], orphans: Member[] = [], alone = new Map<string, Member[]>();

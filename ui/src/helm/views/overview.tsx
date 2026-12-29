@@ -110,10 +110,10 @@ export function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonl
     return hasState(stored) ? stored : [...stored.filter(item => isWorkload(item.ref)), ...stored.filter(item => !isWorkload(item.ref))];
   }, [members]);
   const state = hasState(rows);
-  const scale = useTextScale(), stateSpace = useStateRoom(rows), columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection, facts.release, scale), ...(state ? [stateColumn(stateSpace)] : []), ...(openManifest ? [{
+  const scale = useTextScale(), stateSpace = useStateRoom(rows), columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts, scale), ...(state ? [stateColumn(stateSpace)] : []), ...(openManifest ? [{
     id: 'manifest', header: 'Manifest', fit: 'fixed', width: 40, hideHeader: true,
     cell: item => <IconButton icon="file-code" size="row" label={`Stored manifest of ${titleOf(item.ref)}`} onClick={() => { openManifest(item.id); }} />,
-  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, facts.release, openManifest, scale, state, stateSpace]);
+  } satisfies DataTableColumn<Member>] : [])], [act, facts, openManifest, scale, state, stateSpace]);
   if (!members.length) return <NoContents title="Resources" facts={facts} />;
   return <SectionCard title="Resources" count={facts.coverage.manifest} meta={coverageLine(facts) || undefined} actions={<>{health.state === 'unknown' && !health.word && <Unknown word why={health.reason} />}<Button size="row" variant="ghost" onClick={() => { act.openTab('resources'); }}>All resources</Button></>}>
     <DataTable label="Resources in the manifest" rows={rows} columns={columns} getRowKey={item => item.id} maxHeight={240} />

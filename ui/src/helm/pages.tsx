@@ -9,7 +9,7 @@ import { ClusterSheet } from './charts/clusters';
 import { installTarget, registryOf } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
-import type { ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
+import type { IsNamespaced, ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
 import { useTypeOver } from './connected';
 import { copyParams } from './copying';
 import { installIn } from './fleet/links';
@@ -104,7 +104,7 @@ export function Releases(props: ReleaseProps) {
 }
 
 const nothing: readonly never[] = [], nothingMore = {};
-export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo };
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo; readonly isNamespaced: IsNamespaced };
 /** One press on an object that is not done yet. */
 type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
 export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {

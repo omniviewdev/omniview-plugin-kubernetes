@@ -215,6 +215,21 @@
   .cutLine {
     display: block;
   }
+  /* The age stands beside the text and not in it: a text that changes closes its tip. Where there is no room for the age it goes to a second line, which is not seen. */
+  .issue {
+    display: flex;
+    overflow: hidden;
+    flex-wrap: wrap;
+    block-size: var(--ov-lh-16);
+    white-space: pre;
+  }
+  .issue > * {
+    line-height: var(--ov-lh-16);
+  }
+  .issue > :first-child {
+    max-inline-size: 100%;
+    white-space: nowrap;
+  }
   .named {
     display: flex;
     align-items: center;

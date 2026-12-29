@@ -60,13 +60,15 @@ export const isPast = (members: readonly Member[]) => members.some(({ live }) =>
 
 export const isFailing = (member: Member) => member.relation === 'hook' ? member.hook.status === 'Failed' : verdictOf(member) === 'error' || valueOf(member.live)?.problem !== undefined;
 
-export function issueOf(member: Member, now: string): string | undefined {
-  if (member.relation === 'hook') return member.hook.message ?? member.hook.reason;
-  if (member.live.state === 'denied') return `Needs ${member.live.needs}`;
-  if (member.live.state === 'absent') return member.live.expected ? undefined : member.live.reason;
+/** What is wrong with an object, and for how long, which is another text each second. */
+export function issueOf(member: Member, now: string): { readonly text: string; readonly age?: string | undefined } | undefined {
+  const said = (text: string | undefined) => text === undefined ? undefined : { text };
+  if (member.relation === 'hook') return said(member.hook.message ?? member.hook.reason);
+  if (member.live.state === 'denied') return said(`Needs ${member.live.needs}`);
+  if (member.live.state === 'absent') return said(member.live.expected ? undefined : member.live.reason);
   if (member.live.state === 'unknown') return undefined;
   const problem = valueOf(member.live)?.problem;
-  return problem && [problem.title, problem.since && age(problem.since, now)].filter(Boolean).join(' · ');
+  return problem && { text: problem.title, age: problem.since && age(problem.since, now) };
 }
 
 /** `current` or `previous`, where a workload has more than one ReplicaSet. */
@@ -122,6 +124,17 @@ export const wordRoom = (word: string, scale: number) => Math.ceil([...word].red
 
 /** The namespace of an object that is not in the one of the release. A chart can put objects of one name into several. */
 export const awayIn = ({ namespace }: ObjectRef, release: ReleaseName) => namespace !== undefined && namespace !== '' && namespace !== homeOf(release) ? namespace : undefined;
+/** Said of an object whose namespace nobody knows: no namespace can have this name. */
+export const PLACE_UNKNOWN = 'Unknown';
+/** The namespace that an object of the release lies in, and undefined for one of the whole cluster. A chart mostly leaves out that of the release. */
+export function placeOf({ ref, relation, space }: Member, { connection, release }: Pick<ReleaseFacts, 'connection' | 'release'>): string | undefined {
+  if (space !== undefined) return space || undefined;
+  if (relation === 'controller') return ref.namespace ?? homeOf(release);
+  const namespaced = connection.isNamespaced?.(ref);
+  return namespaced === false ? undefined : ref.namespace ?? (namespaced ? homeOf(release) : PLACE_UNKNOWN);
+}
+/** The same where it is known and not the one of the release. */
+export const awayOf = (member: Member, facts: Pick<ReleaseFacts, 'connection' | 'release'>) => { const place = placeOf(member, facts); return place === PLACE_UNKNOWN || place === homeOf(facts.release) ? undefined : place; };
 /** What a namespace takes beside a name: the gap, the padding and the edges of its chip, and its letters. */
 export const placeRoom = (namespace: string | undefined, scale: number) => namespace ? 18 + wordRoom(namespace, scale) : 0;
 /**
@@ -150,7 +163,7 @@ const NAMES = 520, ISSUE = 72;
  * What the column of issues asks for. An issue comes, goes and counts its age, and no column may move for that, so this knows the names and the width alone.
  * A long namespace counts as one of the usual length. Names that a table fits by itself leave it all that is free. Longer ones get their room by their share of `free`, and it gets what they leave.
  */
-export function issueRoom(members: readonly Member[], release: ReleaseName, free: number, scale: number) {
-  const need = INSETS + 24 + members.reduce((most, { ref }) => Math.max(most, wordRoom(ref.kind, scale) + wordRoom(ref.name, scale) + Math.min(110 * scale, placeRoom(awayIn(ref, release), scale))), 0);
+export function issueRoom({ members, ...facts }: Pick<ReleaseFacts, 'members' | 'connection' | 'release'>, free: number, scale: number) {
+  const need = INSETS + 24 + members.reduce((most, member) => Math.max(most, wordRoom(member.ref.kind, scale) + wordRoom(member.ref.name, scale) + Math.min(110 * scale, placeRoom(awayOf(member, facts), scale))), 0);
   return need <= NAMES ? NAMES : Math.round(Math.min(NAMES, Math.max(ISSUE, NAMES * free / need - NAMES)));
 }

@@ -2,8 +2,8 @@ import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, type DataTa
 import { useMemo, useState } from 'react';
 
 import { useTextScale } from './collection';
-import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type ReleaseName, type Shown } from './facts';
-import { awayIn, glyphOf, isPod, NAME_END, nameLines, podTail, shownText, stateOf, stateRoom, stateWidth, stepOf, titleOf, verdictOf, wordRoom } from './objects';
+import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
+import { awayOf, glyphOf, isPod, NAME_END, nameLines, podTail, shownText, stateOf, stateRoom, stateWidth, stepOf, titleOf, verdictOf, wordRoom } from './objects';
 import { Masked, Word } from './parts';
 import { Kind, Placed, Ref } from './refs';
 import styles from './views.module.css';
@@ -20,11 +20,11 @@ export const bySeverity = (members: readonly Member[]) => members.map((member, i
 /** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
 export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
 
-export const resourceColumn = (act: ReleaseAct, connection: Connection, release: ReleaseName, scale: number): DataTableColumn<Member> => ({
-  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem: `${release.name}-`, sortKey: member => titleOf(member.ref), 
+export const resourceColumn = (act: ReleaseAct, facts: Pick<ReleaseFacts, 'connection' | 'release'>, scale: number): DataTableColumn<Member> => ({
+  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem: `${facts.release.name}-`, sortKey: member => titleOf(member.ref), 
   // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
-  text: ({ ref }) => nameLines(ref.name, awayIn(ref, release), scale, wordRoom(ref.kind, scale)),
-  cell: member => <Placed name={member.ref.name} stem={`${release.name}-`} kind={member.ref.kind} said={titleOf(member.ref)} namespace={awayIn(member.ref, release)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
+  text: member => nameLines(member.ref.name, awayOf(member, facts), scale, wordRoom(member.ref.kind, scale)),
+  cell: member => <Placed name={member.ref.name} stem={`${facts.release.name}-`} kind={member.ref.kind} said={titleOf(member.ref)} namespace={awayOf(member, facts)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(facts.connection, member.ref)} target={act.link.object?.(member)}
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></Placed>,
 });
 

@@ -3,7 +3,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useTextScale, useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
-import { awayIn, glyphOf, NAME_END, nameLines, wordRoom } from './objects';
+import { awayOf, glyphOf, NAME_END, nameLines, wordRoom } from './objects';
 import { Clock } from './parts';
 import { Kind, Placed } from './refs';
 import { stagesOf, took, type Mark } from './stages';
@@ -34,7 +34,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
     const isOwn = (stage: string) => stage === before || stage === after;
     return [
       { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => 48 + wordRoom(ref.kind, scale)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
-      { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: ({ ref }) => nameLines(ref.name, awayIn(ref, release), scale), cell: ({ ref }) => <Placed name={ref.name} stem={`${release.name}-`} namespace={awayIn(ref, release)}><MiddleEllipsis tail={NAME_END}>{ref.name}</MiddleEllipsis></Placed> },
+      { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: hook => nameLines(hook.ref.name, awayOf(hook, { connection, release }), scale), cell: hook => <Placed name={hook.ref.name} stem={`${release.name}-`} namespace={awayOf(hook, { connection, release })}><MiddleEllipsis tail={NAME_END}>{hook.ref.name}</MiddleEllipsis></Placed> },
       ...(hooks.some(({ hook }) => hook.weight !== 0) ? [{ id: 'weight', header: 'Weight', fit: 'fixed', width: 66, align: 'end', cell: ({ hook: { weight } }) => weight ? `${weight}`.replace('-', '−') : <Text tone="muted">0</Text> } satisfies DataTableColumn<HookMember>] : []),
       ...stages.map((stage): DataTableColumn<HookMember> => ({ id: `at:${stage}`, header: stage, fit: 'fixed', width: roomOf(stage, isOwn(stage)), head: <span className={styles.stage} data-strong={isOwn(stage) || undefined}>{stage}</span>,
         cell: hook => { const did = mark(hook, stage); if (!did) return null; const { icon, word } = marks[did], says = `${stage} · ${word(number)}`; return <span className={styles.stage} data-mark={did} role="img" aria-label={says} {...tip(says)}><Icon name={icon} size={icon === 'circle' ? 12 : 16} /></span>; } })),
