@@ -19,6 +19,7 @@ export const mutatingWebhookConfigurationDefinition: KindDefinition<MutatingWebh
   page: 'mutatingwebhookconfigurations',
   tile: { icon: 'webhook', tone: 'blue' },
   model: { row: mutatingWebhookConfigurationRow, rows: mutatingWebhookConfigurationRows, searchText: mutatingWebhookConfigurationSearchText, record: mutatingWebhookConfigurationRecord },
+  reads: ['/webhooks/*/name', '/webhooks/*/clientConfig', '/webhooks/*/failurePolicy', '/webhooks/*/sideEffects', '/webhooks/*/rules'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('webhooks', 'Webhooks', 'fixed', 88, 'right', 'number'),

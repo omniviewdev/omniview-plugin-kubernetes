@@ -27,6 +27,7 @@ export const priorityClassDefinition: KindDefinition<PriorityClassRow> = {
   // The mock's glyph is Lucide `arrow-up-wide-narrow`, which the kit's registry has since G1.
   tile: { icon: 'arrow-up-wide-narrow', tone: 'blue' },
   model: { row: priorityClassRow, rows: priorityClassRows, searchText: priorityClassSearchText, record: priorityClassRecord },
+  reads: ['/value', '/globalDefault', '/preemptionPolicy', '/description'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('value', 'Value', 'fixed', 112, 'right', 'number'),

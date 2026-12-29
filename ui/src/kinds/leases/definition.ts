@@ -19,6 +19,7 @@ export const leaseDefinition: KindDefinition<LeaseRow> = {
   page: 'leases',
   tile: { icon: 'hourglass', tone: 'blue' },
   model: { row: leaseRow, rows: leaseRows, searchText: leaseSearchText, record: leaseRecord },
+  reads: ['/spec'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // A set width: left to take what is left the holder shrinks to its header.

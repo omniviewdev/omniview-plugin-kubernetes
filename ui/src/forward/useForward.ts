@@ -48,6 +48,8 @@ type Asked = {
   /** Absent while the person chooses. */
   readonly state?: 'running' | 'refused';
   readonly words?: string;
+  /** The host has no answer about the last try (the forward may be running), so the page does not say that it failed. */
+  readonly untold?: boolean;
   readonly refusals: number;
 };
 
@@ -113,7 +115,7 @@ const thingOf = (asked: Asked, name: string): string => (asked.port.container ==
 // What the host's answer makes of the forward that was asked for. Apart from the hook's `try`, which the React Compiler leaves uncompiled with a conditional in it.
 const started = (asked: Asked | undefined): Asked | undefined => asked && { ...asked, state: 'running' };
 
-const refusedWith = (words: string) => (asked: Asked | undefined): Asked | undefined => asked && { ...asked, state: 'refused', words, refusals: asked.refusals + 1 };
+const refusedWith = (words: string, untold: boolean) => (asked: Asked | undefined): Asked | undefined => asked && { ...asked, state: 'refused', words, untold, refusals: asked.refusals + 1 };
 
 /**
  * The request that asks the host to forward one port of the resource that `target` is the record of: the resource's id, its key and its reference, the port, and TCP (the host forwards no other), a body only when the resource's forwarder reads
@@ -170,7 +172,9 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
       forget();
       setAsked(undefined);
     } catch (error: unknown) {
-      setAsked(refusedWith(wordsOf(error)));
+      // The host's code `UNKNOWN` is also that of an error it could read no code from, which is its cause. Without an answer the cause is none, or what `fetch` throws for a lost connection: a `TypeError` with no cause of its own, as the host tells it.
+      const untold = error instanceof Error && error.name === 'PortForwardError' && 'code' in error && error.code === 'UNKNOWN' && (error.cause === undefined || (error.cause instanceof TypeError && !('cause' in error.cause)));
+      setAsked(refusedWith(wordsOf(error), untold));
     }
   }
 
@@ -196,7 +200,7 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
   }
 
   const number = String(asked.port.port);
-  const refused = asked.state === 'refused' ? `Port ${number} could not be forwarded. ${asked.words ?? ''}` : undefined;
+  const refused = asked.state !== 'refused' ? undefined : asked.untold ? asked.words : `Port ${number} could not be forwarded. ${asked.words ?? ''}`;
   if (asked.shown) {
     const blocked = running ? undefined : whyBlocked(asked, record, declared, name);
     const dialog = createElement(ForwardSheet, {

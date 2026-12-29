@@ -72,7 +72,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   const commands: PageHeaderCommands = {
     primary: connected
       ? { id: 'open', label: 'Open cluster', icon: 'arrow-right', disabledReason: allowed.open, onSelect: () => { open(row); } }
-      : { id: 'connect', label: first.label === 'Open' ? 'Connect' : first.label, icon: 'plug', busy: first.busy, disabledReason: allowed.connect, onSelect: () => { run('connect', row); } },
+      : { id: 'connect', label: first.label === 'Open' ? 'Connect' : first.label, icon: 'plug', disabledReason: allowed.connect, onSelect: () => { run('connect', row); } },
     // Where a certificate is not trusted the mock sends the person to the plugin's settings, and a retry alone will not help.
     secondary: [{ id: 'identity', label: EDIT_IDENTITY, icon: 'pencil', onSelect: () => { connections.editIdentity?.(row.key); } }, ...(connected ? [{ id: 'check', label: 'Check connection', icon: 'circle-check' as const, disabledReason: allowed.check, onSelect: () => { run('check', row); } }] : []), ...(row.state === 'certificate' ? (settingsCommands(settings).secondary ?? []) : [])],
     danger: connected ? { id: 'disconnect', label: 'Disconnect', icon: 'unplug', disabledReason: allowed.disconnect, onSelect: () => { run('disconnect', row); } } : undefined,

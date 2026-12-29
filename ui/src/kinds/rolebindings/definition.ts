@@ -33,6 +33,7 @@ export const roleBindingDefinition: KindDefinition<RoleBindingRow> = {
     searchText: roleBindingSearchText,
     record: roleBindingRecord,
   },
+  reads: ['/roleRef', '/subjects/*/kind', '/subjects/*/name'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('role', 'Role', 'flex', 72, 'left', 'text'),

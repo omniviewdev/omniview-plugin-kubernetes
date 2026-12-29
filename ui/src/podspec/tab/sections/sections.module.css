@@ -326,6 +326,12 @@
   min-width: 0;
 }
 
+/* Beside the chip of its object the key takes what the chip leaves, so that a narrow column still says which object a value is from. A shrink factor would take a fraction of a pixel from the chip too, which cuts its name. No wider than its text: a mark after it stays beside it. */
+.origin > .originKey {
+  flex: 1 1 0;
+  max-inline-size: max-content;
+}
+
 .originKey {
   min-width: 0;
   overflow: hidden;

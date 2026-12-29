@@ -14,6 +14,7 @@ export type WorkloadObjects = {
   readonly sets: readonly HostRecord[];
 };
 
+// Whole objects: a page tells of them by more than their own lists show.
 const PODS = { type: 'k8s:/pods' };
 const REPLICA_SETS = { type: 'k8s:apps/replicasets' };
 const NONE: readonly HostRecord[] = [];

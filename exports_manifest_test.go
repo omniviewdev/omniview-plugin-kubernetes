@@ -96,6 +96,7 @@ func TestOnlyNamedTypesAreLent(t *testing.T) {
 
 // The pages draw a connection by the identity that host 0.38.0 gives it and have no look of their own, so an older host is
 // offered no release and refuses the plugin by name.
+// The lists name fields inside the items of a list, which an older host does not know either: it leaves the whole list out, and says nothing.
 func TestNoReleaseIsForAHostOlderThan0380(t *testing.T) {
 	for file, key := range map[string]string{".github/workflows/release.yml": "min-ide-version", ".github/workflows/feature-channel.yaml": "min-ide-version", "plugin.yaml": "min_ide_version"} {
 		content, err := os.ReadFile(file)

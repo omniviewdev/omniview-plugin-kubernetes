@@ -47,7 +47,7 @@ function recordOf(row: ConnectionRow, facts: Facts, folders: readonly Folder[], 
       { label: 'Connection ID', value: row.key, mono: true, copy: true },
     ],
     notice: reason === undefined || reason === '' ? undefined : { tone: toneOf(row.role), message: reason },
-    primary: { label: primary.label, onSelect: () => { open(row); }, disabled: allowedOf(row).open, busy: primary.busy },
+    primary: { label: primary.label, onSelect: () => { open(row); }, disabled: allowedOf(row).open },
     menu: { id: menu, key: row.key },
     onClose: close,
   };

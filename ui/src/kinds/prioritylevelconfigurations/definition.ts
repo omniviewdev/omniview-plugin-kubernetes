@@ -28,6 +28,7 @@ export const priorityLevelConfigurationDefinition: KindDefinition<PriorityLevelC
   page: 'prioritylevelconfigurations',
   tile: { icon: 'list-filter', tone: 'blue' },
   model: { row: priorityLevelConfigurationRow, rows: priorityLevelConfigurationRows, searchText: priorityLevelConfigurationSearchText, record: priorityLevelConfigurationRecord },
+  reads: ['/spec'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('type', 'Type', 'fixed', 80, 'left', 'text'),

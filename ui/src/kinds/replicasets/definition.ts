@@ -34,6 +34,16 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   page: 'replicasets',
   tile: { icon: 'copy', tone: 'blue' },
   model: { row: replicaSetRow, rows: replicaSetRows, searchText: replicaSetSearchText, record: replicaSetRecord },
+  reads: [
+    '/spec/selector',
+    '/metadata/ownerReferences/*/controller',
+    '/metadata/ownerReferences/*/kind',
+    '/metadata/ownerReferences/*/name',
+    '/spec/replicas',
+    '/status/replicas',
+    '/status/readyReplicas',
+    '/status/availableReplicas',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

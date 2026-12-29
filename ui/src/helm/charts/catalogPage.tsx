@@ -32,9 +32,9 @@ export function Catalog({ context }: { readonly context: CustomPageContextV1 }) 
   // More of the same list, until it is another one. That the cluster says its Kubernetes, or goes, makes none.
   const key = JSON.stringify([text, source, sort, show, view]), [more, setMore] = useState({ key, steps: 1 }), steps = more.key === key ? more.steps : 1;
   const catalog = useCatalog(plugin, charts, query, steps * STEP[view]), { again } = catalog;
-  // The hub is asked only for what was sent (`hub.ts`). A search was sent with the words that `hub` has: with another key it is another one.
+  // The hub is asked only for what was sent (`hub.ts`). A search was sent with the words that `hub` has: with another key it is another one. In a category it is a search of that category.
   const shelf = shelfIn(params.cat), words = text.trim(), asks = catalog.page?.hub === true && show === 'all' && (source === '' || source === HUB);
-  const question = useMemo((): HubQuestion | undefined => !asks ? undefined : shelf ? shelf.question : words && params.hub === words ? { query: words.slice(0, 100) } : undefined, [asks, shelf?.id, words, params.hub]);
+  const question = useMemo((): HubQuestion | undefined => !asks ? undefined : !words ? shelf?.question : params.hub === words ? { ...shelf?.question, query: words.slice(0, 100) } : undefined, [asks, shelf?.id, words, params.hub]);
   const hub = useHub(plugin, charts, question, params.sort === 'updated' ? 'updated' : shelf ? 'stars' : 'match', useMemo(() => catalog.page?.sources.map(({ id, state }) => `${id} ${state}`).join('\n'), [catalog.page]));
   const picks = useMemo(() => picksIn(params.pick), [params.pick]), latest = useRef({ params, setParams });
   useEffect(() => { latest.current = { params, setParams }; });
