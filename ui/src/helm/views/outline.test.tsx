@@ -1,10 +1,13 @@
-import { LinkProvider, ThemeProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, ThemeProvider } from '@omniviewdev/kit';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ChangeCard, RevisionCard } from './changed';
 import { known, unknown, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
+import { Contents, Workloads } from './overview';
+import type { ColumnChoice } from './collection';
+import { Resources } from './resources';
 import { Topology } from './topology';
 
 beforeEach(() => {
@@ -126,4 +129,90 @@ it('says a namespace beside a name whole in its tip, where the chip gives way', 
   render(<Page of={{ ...facts, members: [far] }} />);
   const table = within(screen.getByRole('treegrid')), chip = table.getByText('kube-system');
   expect(chip.closest('[data-ov-tip]')?.getAttribute('data-ov-tip')).toBe('Namespace kube-system');
+});
+
+/** What tells objects of one name apart, with what a person hears of it. */
+const chips = () => [...document.querySelectorAll('[data-ov-tip^="Namespace "]')].map(chip => chip.getAttribute('data-ov-tip')).filter((tip, index, all) => tip !== all[index - 1]);
+it('tells objects of one name in several namespaces apart, in both cards of the overview and in the hooks', () => {
+  const inside = (namespace: string): Member => ({ ...thing('', 'ConfigMap', 'shop-coredns'), id: `v1/ConfigMap/${namespace}/shop-coredns`, ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace } });
+  const several = [inside('shop'), inside('kube-system'), inside('monitoring')], listed = several.map(({ id, ref }) => ({ id, ref, change: 'differs' as const, hook: false }));
+  const of = { ...facts, members: several, head: { ...facts.head, change: known({ against: 2, fields: [], values: known({ settings: 0, names: [] }), objects: known({ added: 0, removed: 0, differs: 3, same: 0, hooks: { added: 0, removed: 0, differs: 0 }, kept: 0, mayRemain: 0, listed }) }) } } as unknown as ReleaseFacts;
+  const around = (view: React.ReactNode) => render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider></ThemeProvider>);
+  const two = ['Namespace kube-system', 'Namespace monitoring'];
+  around(<Contents facts={of} act={act()} />);
+  expect(chips()).toEqual(two);
+  cleanup();
+  around(<ChangeCard facts={{ ...of, deployed: of.head } as ReleaseFacts} act={act()} />);
+  expect(chips()).toEqual(two);
+  cleanup();
+  const hooks = members.filter(item => item.relation === 'hook').map((item, index) => index ? item : { ...item, ref: { ...item.ref, namespace: 'kube-system' } }) as readonly Member[];
+  render(<Page given={{ lens: 'hooks' }} of={{ ...facts, members: hooks }} />);
+  expect(within(screen.getByRole('region', { name: /Hooks/ })).getAllByText('kube-system')).toHaveLength(1);
+});
+
+it('says a cut issue whole in its tip, and a namespace beside a name and in the filter in place of a column', () => {
+  const failing = known({ state: { role: 'error' as const, label: 'ImagePullBackOff' }, problem: { title: 'Image not pulled: registry.example/shop:1' } });
+  const of = { ...facts, members: [{ ...thing('', 'Pod', 'shop-a', failing as Member['live']), relation: 'manifest' }, { ...thing('', 'ConfigMap', 'shop-coredns'), id: 'far', ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace: 'kube-system' } }] } as unknown as ReleaseFacts;
+  const draw = (params: Params) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Resources facts={of} act={act()} params={params} /></LinkProvider></ThemeProvider>); };
+  draw({});
+  expect(screen.getByText(/^Image not pulled/).hasAttribute('data-ov-clip')).toBe(true);
+  expect(screen.queryByRole('columnheader', { name: 'Namespace' })).toBeNull();
+  expect(chips()).toEqual(['Namespace kube-system']);
+  draw({ place: 'kube-system' });
+  expect(screen.queryByText(/^Image not pulled/)).toBeNull();
+  expect(chips()).toEqual(['Namespace kube-system']);
+  draw({ q: 'kube-system' });
+  expect(chips()).toEqual(['Namespace kube-system']);
+});
+
+it('lets a person bring back a column that Resources hides, and draws what they chose', () => {
+  const of = { ...facts, members: [{ ...thing('', 'ConfigMap', 'shop-coredns'), id: 'far', ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace: 'kube-system' } }] } as unknown as ReleaseFacts, onChange = vi.fn();
+  const draw = (layout?: ColumnChoice) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><MenuHost><Resources facts={of} act={act()} params={{}} layout={layout} /></MenuHost></LinkProvider></ThemeProvider>); };
+  const heads = () => screen.getAllByRole('columnheader').map(head => head.textContent);
+  draw();
+  expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+  draw({ value: undefined, onChange });
+  expect(heads()).not.toContain('Namespace');
+  fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Namespace' }));
+  const [[chosen]] = onChange.mock.calls as [[ColumnChoice['value']]];
+  draw({ value: chosen, onChange });
+  expect(heads()).toContain('Namespace');
+  expect(heads()).not.toContain('Relation');
+  draw({ value: { order: ['resource', 'state', 'issue', 'source'], hidden: ['source'] }, onChange });
+  expect(heads()).not.toContain('Evidence');
+});
+
+it('finds by its namespace an object whose chart writes none, and keeps the running age out of the text that has a tip', () => {
+  const connection = { ...facts.connection, isNamespaced: ({ kind }: { readonly kind: string }) => kind !== 'ClusterRole' };
+  const failing = known({ state: { role: 'error' as const, label: 'ImagePullBackOff' }, problem: { title: 'Image not pulled', since: at(3590) } }) as Member['live'];
+  const of = { ...facts, connection, members: [{ ...thing('apps', 'Deployment', 'shop-web', failing), space: 'shop' }, thing('', 'Pod', 'shop-web-a', ready(), 'apps/Deployment//shop-web'), thing('', 'ConfigMap', 'shop-late'), { ...thing('', 'Secret', 'shop-far'), space: 'pay' }, thing('rbac', 'ClusterRole', 'shop-all')] } as unknown as ReleaseFacts;
+  const named = (params: Params, now = facts.now) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Resources facts={{ ...of, now }} act={act()} params={params} /></LinkProvider></ThemeProvider>); return screen.getAllByRole('row').slice(1).map(row => row.querySelector('[data-ov-full]')?.getAttribute('data-ov-full') ?? row.querySelector('[data-ov-part="name"]')?.textContent); };
+  expect(named({ place: 'shop' }).toSorted()).toEqual(['shop-late', 'shop-web', 'shop-web-a']);
+  expect(named({ place: 'pay' })).toEqual(['shop-far']);
+  expect(named({ place: 'None' })).toEqual(['shop-all']);
+  expect(chips()).toEqual([]);
+  const issue = (seconds: number) => { named({}, at(seconds)); const text = screen.getByText('Image not pulled'); return [text.hasAttribute('data-ov-clip'), text.textContent, text.parentElement!.textContent]; };
+  expect(issue(3600)).toEqual([true, 'Image not pulled', 'Image not pulled · 10\u00a0s']);
+  expect(issue(3601)).toEqual([true, 'Image not pulled', 'Image not pulled · 11\u00a0s']);
+});
+
+it('says a namespace once: in its column while that is drawn, else beside the name', () => {
+  const namespace = 'kube-system', of = { ...facts, members: [{ ...thing('', 'ConfigMap', 'shop-coredns', ready()), id: 'far', ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace } }] } as unknown as ReleaseFacts;
+  const chosen = { value: { order: ['resource', 'state', 'issue', 'namespace', 'source', 'inspect'] }, onChange: vi.fn() };
+  const draw = (layout?: ColumnChoice, params: Params = {}) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><MenuHost><Resources facts={of} act={act()} params={params} layout={layout} /></MenuHost></LinkProvider></ThemeProvider>); return [chips(), screen.queryAllByRole('cell', { name: namespace }).length]; };
+  expect(draw()).toEqual([[`Namespace ${namespace}`], 0]);
+  expect(draw(chosen)).toEqual([[], 1]);
+  // Beside a panel the column can give way.
+  const wide = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+  expect(draw(chosen, { on: 'far' })).toEqual([[`Namespace ${namespace}`], 0]);
+  wide.mockRestore();
+});
+
+it('says the namespace of a Pod that is not in the one of the release', () => {
+  const pod = thing('', 'Pod', 'shop-web-a', ready(), 'apps/Deployment//shop-web');
+  const of = { ...facts, members: [thing('apps', 'Deployment', 'shop-web'), pod, { ...pod, id: 'far', ref: { ...pod.ref, name: 'shop-web-b', namespace: 'kube-system' } }] } as unknown as ReleaseFacts;
+  render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Workloads facts={of} act={act()} /></LinkProvider></ThemeProvider>);
+  expect(chips()).toEqual(['Namespace kube-system']);
+  expect(screen.getByRole('row', { name: /shop-web-b.*kube-system/ })).toBeTruthy();
 });

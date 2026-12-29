@@ -23,10 +23,10 @@ export function useChange(props: ReleaseProps, counting = false, looks = true) {
   return useChangeOf(props, counting, looks);
 }
 /** The same for a dialog, which is no page that was opened. */
-export function useChangeOf({ context, objectTarget, objectGlyph, objectLogo }: ReleaseProps, counting = false, looks = true) {
+export function useChangeOf({ context, objectTarget, objectGlyph, objectLogo, isNamespaced }: ReleaseProps, counting = false, looks = true) {
   const { plugin, route: { params }, openPage, setParams } = context;
   const { namespace = '', name = '' } = params;
-  const read = useRelease(context, { objectGlyph, objectLogo }, counting, looks), { id, facts: stored, snapshot, needs, refresh, readAgain, reach } = read;
+  const read = useRelease(context, { objectGlyph, objectLogo, isNamespaced }, counting, looks), { id, facts: stored, snapshot, needs, refresh, readAgain, reach } = read;
   const followed = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach);
   const release = useMemo(() => ({ namespace, name }), [namespace, name]), { run } = followed, facts = useMemo(() => stored && heardOf(stored, run), [stored, run]);
   const act = {

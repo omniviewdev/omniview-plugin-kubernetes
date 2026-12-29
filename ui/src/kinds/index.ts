@@ -286,6 +286,12 @@ function objectsOf(types: readonly ResourceType[]) {
       return glyph;
     },
 
+    /** Whether objects of the kind lie in a namespace. Undefined: neither the plugin nor the catalog knows the kind. */
+    isNamespaced({ group, kind }: GroupKind): boolean | undefined {
+      const key = `${group}/${kind}`;
+      return DRAWN.get(key)?.namespaced ?? served.get(key)?.identityDimensions.some(({ name }) => name === 'namespace');
+    },
+
     /** The key of the look of `one` object: the logo of what it runs. */
     objectLogo({ group, kind }: GroupKind, one: OneObject): string | undefined {
       const key = `${group}/${kind}`;

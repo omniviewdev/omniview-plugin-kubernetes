@@ -22,8 +22,10 @@ export type { ObjectGlyph };
 export type ObjectTarget = (object: ObjectRef) => { readonly page: string; readonly params?: Readonly<Record<string, string>> } | undefined;
 /** The key of the look of one object in a namespace: the logo of what it runs. Nothing for a kind that nothing tells of. */
 export type ObjectLogo = (object: Pick<ObjectRef, 'group' | 'kind'>, one: { readonly authority: string; readonly namespace: string; readonly name: string }) => string | undefined;
+/** Whether objects of a kind lie in a namespace, where that is known. */
+export type IsNamespaced = (kind: Pick<ObjectRef, 'group' | 'kind'>) => boolean | undefined;
 /** The links and looks of the objects of the cluster `connection`. */
-export type ObjectsHook = (plugin: string, connection: string | undefined) => { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo };
+export type ObjectsHook = (plugin: string, connection: string | undefined) => { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo; readonly isNamespaced: IsNamespaced };
 /** Reads what one Pod says of itself, the end of a log and its warnings, for as long as it is drawn. */
 export type PodReader = (props: PodEvidenceOptions & { readonly draw: (read: PodEvidenceRead) => ReactNode }) => ReactNode;
 

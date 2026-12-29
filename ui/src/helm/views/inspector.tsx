@@ -2,7 +2,7 @@ import { Button, InspectorPanel, KeyValue, Stack, Text, type KeyValueRow } from 
 import type { ReactNode } from 'react';
 
 import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, managerLine, strayLine, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './facts';
-import { evidenceOf, glyphOf, isPod, stateOf, releaseAmongOthers } from './objects';
+import { awayOf, evidenceOf, glyphOf, isPod, stateOf, releaseAmongOthers } from './objects';
 import type { Lost } from './looked';
 import { CopyRequest, HookDetails } from './parts';
 import { linkTo, nodeRef, Ref } from './refs';
@@ -26,7 +26,7 @@ export function MemberInspector({ member, facts, act, lost, onClose, children, b
   const problem = value?.problem;
   const owner = member.relation === 'controller' ? facts.members.find(item => item.id === member.owner) : undefined;
   const hook = member.relation === 'hook' ? member.hook : undefined;
-  const { openManifest, openObject } = act;
+  const { openManifest, openObject } = act, away = awayOf(member, facts);
   const rows: KeyValueRow[] = [
     ...(lost ? [{ label: 'Last state', value: state.label }] : []),
     ...(problem?.since ? [{ label: isPod(ref) ? 'Not ready for' : 'For', value: age(problem.since, now) }] : []),
@@ -35,7 +35,7 @@ export function MemberInspector({ member, facts, act, lost, onClose, children, b
     ...(owner ? [{ label: 'Owner', value: <Ref connection={connection} of={owner.ref} to={act.link.object?.(owner)} /> }] : []), { label: 'Evidence', value: evidenceOf(member, facts) },
     ...(member.relation === 'controller' && member.template ? [{ label: 'Template of', value: rev(member.template) }] : []),
     ...(ref.version === undefined ? [] : [{ label: 'API version', value: apiVersionOf(ref) }]),
-    ...(ref.namespace && ref.namespace !== homeOf(release) ? [{ label: 'Namespace', value: ref.namespace }] : []),
+    ...(away ? [{ label: 'Namespace', value: away }] : []),
     ...(value?.pod ? [{ label: 'Node', value: value.pod.node && <span className={styles.facts}><Ref connection={connection} of={nodeRef(value.pod.node)} to={lost ? undefined : linkTo(act, nodeRef(value.pod.node))} />{value.pod.zone && <Text tone="muted">{value.pod.zone}</Text>}</span> }, { label: 'Restarts', value: value.pod.restarts === undefined ? undefined : `${value.pod.restarts}` }] : []),
     ...(value?.created ? [{ label: 'Created', value: when(value.created, now) }] : []),
     ...(value?.rollout ? [{ label: 'Rollout', value: value.rollout === 'current' ? 'Current' : 'Previous' }] : []),

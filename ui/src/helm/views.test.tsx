@@ -1359,6 +1359,17 @@ it('copies with the source that an upgrade would take, where nobody stored the o
   expect(way).not.toContain('99.0.0');
 });
 
+it('keeps the columns that a person chose for the resources of a release with those of the page, and waits for them', () => {
+  host.answer = (binding: unknown) => { const { representation } = binding as ReleaseBinding; return { state: { phase: 'ready' }, data: representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : representation === 'helm.release.live' ? [stored('shop', 'storefront', storefrontAnswer.live)] : [] }; };
+  const asked: string[] = [], writer = () => () => undefined, snapshot = { layout: { order: ['resource', 'state', 'issue', 'source'], hidden: ['source'] }, writable: true };
+  const draw = (waiting: boolean) => { show(<release.Body key={`${waiting}`} context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab: 'resources' } }, setParams() {}, openPage() {}, columns: { subscribe: () => () => undefined, snapshot: (scope: string) => { asked.push(scope); return snapshot; }, waiting: () => waiting, unreadable: () => false, writer } } as never} />); return [...document.querySelectorAll('[role="columnheader"], th')].map(head => head.textContent); };
+  expect(draw(true)).toEqual([]);
+  const heads = draw(false);
+  expect(heads).toContain('Resource');
+  expect(heads).not.toContain('Evidence');
+  expect(new Set(asked)).toEqual(new Set(['page:helm-release']));
+});
+
 describe('a release whose cluster is lost', () => {
   const page = (tab: string, freshness: 'live' | 'stale') => {
     host.answer = answeringOf(freshness);

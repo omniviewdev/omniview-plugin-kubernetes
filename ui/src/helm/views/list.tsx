@@ -1,7 +1,7 @@
-import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
+import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
-import { Collection, Totals, type Facet } from './collection';
+import { Collection, Totals, type ColumnChoice, type Facet } from './collection';
 import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
@@ -118,7 +118,7 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
 type ReleaseListProps = {
   readonly facts: ReleaseListFacts; readonly act: ReleaseListAct; readonly params: Params;
   /** The columns a person chose, where the owner of the page can keep them. */
-  readonly layout?: { readonly value: DataTableLayout | undefined; readonly onChange: (next: DataTableLayout) => void; /** Why a choice cannot be kept now. */ readonly fixed?: string | undefined } | undefined;
+  readonly layout?: ColumnChoice | undefined;
   /** The control of the namespaces that are read, for a place whose window has none. */
   readonly scope?: ReactNode;
   readonly refreshing?: boolean | undefined;

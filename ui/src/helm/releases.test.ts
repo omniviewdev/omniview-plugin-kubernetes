@@ -6,6 +6,7 @@ import checkout from './answers/checkout.json';
 import mixed from './answers/mixed';
 import broken from './answers/pull-broken.json';
 import retired from './answers/retired.json';
+import storefront from './answers/storefront.json';
 import { comparisonOf, factsOf, rowOf, storedTextOf } from './record';
 import { compareOf, listOf, manifestOf, projection, RELEASE_TYPE, RELEASE_VISUAL, releaseOf, releasesOf } from './releases';
 import { readingOf } from './snapshot';
@@ -216,7 +217,15 @@ describe('the live state', () => {
       .toEqual({ config: 'Missing', deployment: 'No access', rollout: 'Kind not served', job: 'Not found', ingress: 'No answer', secret: 'Deleting', claim: 'Other release', service: 'Present' });
     expect(read.health).toEqual({ state: 'denied', needs: 'get deployments.apps/checkout in shop' });
     expect(coverageLine(read)).toBe('1 missing · 1 no access · 2 unknown');
-    expect(issueOf(named(read, 'PersistentVolumeClaim checkout-data'), now)).toBe('Owned by shop/storefront');
+    expect(issueOf(named(read, 'PersistentVolumeClaim checkout-data'), now)?.text).toBe('Owned by shop/storefront');
+  });
+
+  it('takes the namespace of an object from the cluster, which knows its kind, and from no answer that knows it not', () => {
+    const { objects } = storefront.live, wide = { ...objects[0]!, namespace: '' };
+    const space = (first: object) => named(seen({ ...storefront, live: { ...storefront.live, objects: [first, ...objects.slice(1)] } } as unknown as Answer), `${objects[0]!.kind} ${objects[0]!.name}`).space;
+    expect(space(objects[0]!)).toBe('shop');
+    expect(['observed', 'absent', 'denied'].map(state => space({ ...wide, state }))).toEqual(['', '', '']);
+    expect(['notServed', 'unknown', 'unauthenticated'].map(state => space({ ...wide, state }))).toEqual([undefined, undefined, undefined]);
   });
 
   it('expects nothing of a release that was uninstalled', () => {
