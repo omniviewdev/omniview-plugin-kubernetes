@@ -25,7 +25,7 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
 }
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' || !field ? 'Only here' : fieldWidth(field, side);
 const columnsOf = (from: string, to: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Difference>[] => [
-  { id: 'object', header: 'Object', fit: 'id', required: true, lead: 52, text: ({ object }) => narrow ? object.name : [titleOf(object), object.namespace].filter(Boolean).join('  '), cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
+  { id: 'object', header: 'Object', fit: 'id', required: true, lead: 56, text: ({ object }) => narrow ? object.name : [titleOf(object), object.namespace].filter(Boolean).join('  '), cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
   { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => field ? pathWidth(field) : 'New name', cell: ({ field, renamed, more }) => field ? <FieldPath path={field.path} /> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
   { id: 'from', header: from, fit: 'flex', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
   { id: 'to', header: to, fit: 'flex', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },

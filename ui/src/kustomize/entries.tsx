@@ -34,7 +34,7 @@ const isNone = ({ change }: FieldChange, side: Of) => change === (side === 'from
 /** One side of a field, in a cell of its own. */
 export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => isNone(field, side) ? <Text tone="muted">–</Text> : field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : field[side] ? <span className={styles.clipped}><code className={styles.value}><MiddleEllipsis>{field[side]}</MiddleEllipsis></code></span> : <Value value={field[side]} />;
 /** The end of a path says which field it is, and what is before it can be cut. */
-export const pathWidth = ({ path }: FieldChange) => [{ text: path.slice(-28), font: 'mono' as const }];
+export const pathWidth = ({ path }: FieldChange) => [{ text: path.slice(-26), font: 'mono' as const }];
 /** What it shows, for the width of its column. */
 export const fieldWidth = (field: FieldChange, side: Of) => field.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field[side] ?? '').slice(0, 64), font: 'mono' as const }];
 const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><FieldPath path={path} />
