@@ -419,10 +419,6 @@
     gap: var(--ov-spacing-24);
   }
 
-  .prose {
-    max-inline-size: 860px;
-  }
-
   .column {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

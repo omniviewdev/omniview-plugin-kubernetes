@@ -72,17 +72,15 @@ function answer(answers: Readonly<Record<string, unknown>>) {
 }
 const refusal = (code: string, field?: string) => Object.assign(new Error('Refused'), { code, title: 'Refused', message: 'Refused', detail: 'Refused', status: 409, type: 'omniview:x', ...(field ? { fields: { [field]: 'Refused' } } : {}) });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
-/** A long readme is drawn a part at a time, each after the one before, until no more comes. */
-const allParts = async () => { for (let drawn = -1; drawn !== document.querySelectorAll('section').length;) { drawn = document.querySelectorAll('section').length; await settle(); } };
 
 /** What the page says to tell its tab from another of the same title. */
 let tabSays: string | undefined;
 /** The addresses that the host was asked to open. */
 const external = vi.fn(async (_address: string) => ({ ok: true as const }));
-async function show(page: keyof typeof chartPages, given: Record<string, string>, host: { readonly external?: typeof external } = {}) {
+async function show(page: keyof typeof chartPages, given: Record<string, string>) {
   const opened: unknown[] = [], { Body } = chartPages[page];
   let params: Readonly<Record<string, string>> = given;
-  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } }, ...host }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays = word; }}><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
+  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } }, external }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays = word; }}><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
   return { opened, params: () => params, go: (next: Record<string, string>) => { params = next; drawn.rerender(view()); } };
@@ -272,38 +270,46 @@ it.each([['unsigned', 'Not signed'], ['notVerified', 'Signed, not verified'], ['
   expect(['Not signed', 'Signed, not verified', 'Signature not checked'].filter(text => said().includes(text))).toEqual([word]);
 });
 
-it('shows where a link of a readme leads, whatever its author says, and copies that', async () => {
+it('shows where a link of a readme leads, whatever its author says, and opens that through the host', async () => {
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: '[https://good.test](https://bad.test/x "https://good.test")' } });
-  const written = vi.fn(async (_text: string) => undefined);
-  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: written } } }));
-  await show('helm-chart', web);
-  const link = document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')!;
-  expect(link.dataset.ovTip).toBe('https://bad.test/x');
-  expect(fireEvent.click(link)).toBe(false);
-  expect(fireEvent.contextMenu(link)).toBe(false);
-  await settle();
-  expect(written.mock.calls).toEqual([['https://bad.test/x']]);
-  expect(said()).toContain('Copied https://bad.test/x');
-});
-
-it('draws a long readme in parts, and says where it cuts one', async () => {
-  // More than is drawn, in few rows: each row that is drawn takes time.
-  vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: async () => undefined } } }));
-  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `[a](https://bad.test/x "https://good.test")\n\n|a|b|\n|-|-|\n${`|${'a'.repeat(1000)}|b|\n`.repeat(420)}` } });
   external.mockClear();
-  // As in the app, where the host opens addresses.
-  await show('helm-chart', web, { external });
-  await allParts();
-  expect(document.querySelectorAll('table').length).toBeGreaterThan(3);
-  await press('Show all as text');
-  await press('Show formatted');
-  await allParts();
-  const link = document.querySelector<HTMLElement>('[role="link"][data-ov-tip="https://bad.test/x"]')!;
+  await show('helm-chart', web);
+  const link = document.querySelector<HTMLElement>('section[aria-label="Readme of web"] [role="link"]')!;
   expect(link.textContent).toContain('bad.test');
+  expect(link.dataset.ovTip).toBe('https://bad.test/x');
+  expect(document.querySelector('a[href="https://bad.test/x"]')).toBeNull();
   fireEvent.click(link);
   expect(external.mock.calls).toEqual([['https://bad.test/x']]);
+});
+
+it('says that there is no readme where the file is empty', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: ' \n' } });
+  await show('helm-chart', web);
+  expect(said()).toContain('No readme');
+});
+
+it('shows a readme as text where the page holds only a part of it, and keeps the focus on the button', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `# Web\n\n${`${'a'.repeat(1000)}\n\n`.repeat(250)}` } });
+  await show('helm-chart', web);
+  expect(said()).not.toContain('Cut here');
+  for (const [name, next] of [['Show all as text', 'Show formatted'], ['Show formatted', 'Show all as text']] as const) {
+    button(name).focus();
+    await press(name);
+    expect(document.activeElement?.textContent).toBe(next);
+  }
+});
+
+it('cuts a long readme at the end of a line, says so, and shows all of it as text', async () => {
+  const lines = `${'a'.repeat(1000)}\n\n`.repeat(420);
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `# Web\n\n${lines}The end` } });
+  await show('helm-chart', web);
+  expect(said()).toContain('Cut here');
+  expect(document.querySelectorAll('section[aria-label="Readme of web"]')).toHaveLength(1);
   await press('Show all as text');
-  expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/a\|b\|\n$/);
+  expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/The end$/);
+  await press('Show formatted');
+  expect(document.querySelectorAll('section[aria-label="Readme of web"]')).toHaveLength(1);
+  expect(said()).toContain('Cut here');
 });
 
 it('asks for each file of the package on screen, and reads the chart again when there is another one', async () => {
@@ -1077,7 +1083,7 @@ describe('a chart without its cluster', () => {
   it('stays when the connection is given up, and says nothing of that cluster any more', async () => {
     answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] }) });
     await show('helm-chart', web);
-    await allParts();
+    await settle();
     expect(said()).toContain('front');
     silence();
     among(connection('work', 'disconnected'));
@@ -1109,7 +1115,7 @@ describe('a chart without its cluster', () => {
     const list = (known: boolean) => versions({ versions: ['1.1.0', '1.0.0'].map(version => ({ version, appVersion: '3', created: '2026-12-20T00:00:00Z', deprecated: false, kubeVersion: '', fits: !known ? 'unknown' : version === '1.1.0' ? 'no' : 'yes', installed: 0 })) });
     answer({ ...chartAnswers, 'helm.charts.versions': ({ kubeVersion }: Asked['input']) => list(kubeVersion !== undefined), 'helm.charts.read': ({ version }: Asked['input']) => contents({ version }) });
     await show('helm-chart', web);
-    await allParts();
+    await settle();
     const read = () => asked.filter(({ action }) => action === 'helm.charts.read').map(({ input }) => input.version);
     expect(new Set(read())).toEqual(new Set(['1.0.0']));
     asked = [];
@@ -1138,7 +1144,7 @@ describe('a chart without its cluster', () => {
     answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')], { installs: 'unknown' }) });
     const page = await show(name, params);
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
-    await allParts();
+    await settle();
     expect(said()).toContain(text);
     expect(new Set(routes)).toEqual(new Set(['']));
     silence();
@@ -1154,7 +1160,7 @@ describe('a chart without its cluster', () => {
     place.kube = undefined;
     answer(chartAnswers);
     const page = await show('helm-chart', web);
-    await allParts();
+    await settle();
     expect(said()).toContain('Serves');
     expect(asked.some(({ input }) => 'kubeVersion' in input)).toBe(false);
     silence();
@@ -1169,7 +1175,7 @@ describe('a chart without its cluster', () => {
     among(connection('work', 'disconnected'));
     answer(chartAnswers);
     await show('helm-chart', web);
-    await allParts();
+    await settle();
     expect(said()).toContain('Serves');
     becomes();
     asked = [];
@@ -1185,7 +1191,7 @@ it('keeps charts beside each other in sight when the cluster says its Kubernetes
   place.kube = undefined;
   answer(chartAnswers);
   const params = { charts: 'repo%3Alab/web/1.1.0,repo%3Aother/web' }, page = await show('helm-chart-comparison', params);
-  await allParts();
+  await settle();
   const before = said();
   expect(before).toContain('Same: ');
   silence();

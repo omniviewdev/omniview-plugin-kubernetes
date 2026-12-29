@@ -99,6 +99,8 @@ const tell = (what: string, body: { readonly metadata: typeof answers.release } 
 });
 const told = { loaded: true, failed: false, connections: [{ key: 'work', name: 'work', labels: {}, state: 'connected', word: 'Connected', role: 'healthy' }] }, connections = { subscribe: () => () => undefined, getSnapshot: () => told };
 /** The page as it stands in a tab: its parameters change, and other pages are only asked for. */
+/** The addresses that the host was asked to open. */
+const external = vi.fn(async (_address: string) => ({ ok: true as const }));
 async function show(page: keyof typeof pages, more: Record<string, string> = {}) {
   own = page !== 'helm-release' && page !== 'helm-releases';
   const opened: { readonly page: string; readonly params?: Readonly<Record<string, string>> | undefined }[] = [];
@@ -109,7 +111,7 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   };
   goneTo();
   const { Body } = pages[page];
-  const view = () => <ThemeProvider themeId="void"><VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider></ThemeProvider>;
+  const view = () => <ThemeProvider themeId="void"><VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined, external }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider></ThemeProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.
@@ -3372,22 +3374,19 @@ describe('an upgrade and an install', () => {
       expect(sentTo(start)).toEqual([{ action: 'refresh-repository', type: 'helm:repositories', input: {} }]);
     });
 
-    it('opens the readme when asked, as text: no picture is loaded, and a link gives its address', async () => {
+    it('opens the readme when asked, as text: no picture is loaded, and a link opens through the host', async () => {
       call.mockImplementation(async ({ request: { action } }) => jsonToValue(action === 'list-charts' ? installs.charts() : action === 'get-versions' ? installs.versions() : { data: { readme: '# Checkout\n\n![logo](https://pictures.example.com/logo.png) [Site](https://example.com/docs)\n\n<script>alert(1)</script>\n' } }));
-      const write = vi.fn(async () => undefined);
-      vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { clipboard: { writeText: write } }));
       await show('helm-install');
       await choose('Repository', 'northstar');
       await row('Charts', 'checkout');
       expect(call.mock.calls.some(([{ request }]) => request.action === 'get-readme')).toBe(false);
       await press('Readme of checkout');
       vi.useRealTimers();
-      const link = await vi.waitFor(() => { const found = [...document.querySelectorAll('section[aria-label="Readme of checkout"] a')].find(item => item.textContent.includes('Site')); expect(found).toBeDefined(); return found!; }, 4000);
+      const link = await vi.waitFor(() => { const found = [...document.querySelectorAll('section[aria-label="Readme of checkout"] [role="link"]')].find(item => item.textContent.includes('Site')); expect(found).toBeDefined(); return found!; }, 4000);
       expect(call.mock.calls.map(([{ request }]) => request).filter(({ action }) => action === 'get-readme').map(({ input }) => valueToJSON(input!))).toEqual([{ version: '2.10.0' }]);
       expect(document.querySelector('section[aria-label="Readme of checkout"] img, section[aria-label="Readme of checkout"] script')).toBeNull();
       await act(async () => { fireEvent.click(link); });
-      expect(write).toHaveBeenCalledWith('https://example.com/docs');
-      expect(said()).toContain('Copied https://example.com/docs');
+      expect(external.mock.calls).toEqual([['https://example.com/docs']]);
     });
 
     it('takes the name from the chart and the namespace from the choice, and asks for the type, because there is no release', async () => {
