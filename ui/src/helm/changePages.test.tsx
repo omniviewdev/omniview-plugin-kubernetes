@@ -1,10 +1,11 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, ThemeProvider, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1, StopRunResultV1, StopRunTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, type DataState, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
 import { cleanup, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
 
 import definitions from './answers/definitions.json';
 import * as installs from './answers/install';
@@ -20,7 +21,7 @@ import { helmPages } from './contribution';
 import { send } from './operate';
 import { installPlanOf, recoveryPlanOf, rollbackPlanOf, runOf, uninstallPlanOf, upgradePlanOf } from './operations';
 import type { ReleaseBinding } from './releases';
-import { act, endLast } from './testing';
+import { act, endLast, textIn } from './testing';
 import { useRelease } from './useRelease';
 import { lossIn, movedBetween, titleIn } from './views/operations';
 import { clock } from './views/words';
@@ -108,7 +109,7 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   };
   goneTo();
   const { Body } = pages[page];
-  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
+  const view = () => <ThemeProvider themeId="void"><VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider></ThemeProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.
@@ -131,11 +132,11 @@ const later = (time: number) => act(async () => {
 function drawnIn(part: Element | null) {
   const copy = part?.cloneNode(true) as Element | undefined;
   for (const item of copy?.querySelectorAll('[hidden]') ?? []) item.remove();
-  return (copy?.textContent ?? '').replaceAll('\u00a0', ' ');
+  return textIn(copy);
 }
 const said = () => drawnIn(document.body), status = () => drawnIn(document.querySelector('[aria-label="Run status"]'));
 /** The rows of a list, by its name. */
-const rowsIn = (list: string) => [...document.querySelectorAll(`ul[aria-label="${list}"] > li`)].map(item => item.textContent.replaceAll('\u00a0', ' '));
+const rowsIn = (list: string) => [...document.querySelectorAll(`ul[aria-label="${list}"] > li`)].map(textIn);
 /** The numbers of the marks with these names. */
 const marks = (...names: readonly string[]) => names.map(name => [...document.querySelectorAll('[role="img"]')].find(item => item.getAttribute('aria-label')?.startsWith(name))?.textContent);
 /** The name of a button without the hidden sentence that describes it. */
@@ -230,7 +231,7 @@ beforeEach(async () => {
   Object.assign(fake, { old: false, stopRun: undefined, pod: undefined, gone: undefined, asked: [], affected: undefined, rows: { [DETAIL]: [record('helm:releases', answers.detail([7, 'failed'], [6, 'deployed'], [3, 'superseded']))], [RUN]: [record('helm:runs', { ...answers.stored('failed'), record: { revision: 7, status: 'failed' } })] }, state: {}, connection: 'connected', unreached: undefined });
 });
 /** The texts that stand on the page and are longer than a line, or are whole sentences. What a tip or a hidden description says is not on the page. */
-const prose = () => [...document.querySelectorAll('body *')].filter(item => item.childElementCount === 0 && !item.closest('[hidden], textarea, style, script')).map(item => item.textContent.trim()).filter(text => text.length > 80 || /\w\.$/.test(text));
+const prose = () => [...document.querySelectorAll('body *')].filter(item => item.childElementCount === 0 && !item.closest('[hidden], [data-ov-full], textarea, style, script')).map(item => item.textContent.trim()).filter(text => text.length > 80 || /\w\.$/.test(text));
 /** A no is for the plan that was asked about. Another plan is offered at once, and where the host asks nobody the page says for how long. */
 async function declined(open: () => Promise<unknown>, name: string) {
   const answer = question();
@@ -555,7 +556,7 @@ describe('an operation of another client', () => {
   });
 
   it.each([['2026-12-23T19:08:30Z', 'Succeeded'], ['2026-12-23T19:09:30Z', 'Running']])('takes a hook before the objects as passed once it made a newer ReplicaSet, begun at %s: %s', async (started, word) => {
-    await open(upgrading('2026-12-23T19:08:00Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started }] }), moving('pending-upgrade'));
+    await open(upgrading('2026-12-23T19:08:00Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started, ran: true, stages: { 'pre-upgrade': 'last' } }] }), moving('pending-upgrade'));
     expect(rowsIn('Hooks of this operation')).toEqual([expect.stringContaining(word)]);
   });
 
@@ -627,8 +628,8 @@ describe('the review', () => {
       { ...plan.objects[0], moreFields: 0, fields: [{ path: 'spec.replicas', change: 'changes', stored: '2', live: '5', after: '2', hidden: false }], stays: [stays(`${pod}.image`, 'busybox', pod), stays(`${pod}.securityContext.privileged`, 'true', pod)], moreStays: 0 },
       { ...plan.objects[4], id: '/ConfigMap//flags', kind: 'ConfigMap', name: 'flags', action: 'same', stays: [stays('data.more', undefined)], moreStays: 0 }] });
     const { opened } = await show('helm-rollback', { to: 'r7' });
-    const rows = [...document.querySelectorAll('tbody tr')].map(row => row.textContent);
-    expect(rows).toEqual([expect.stringContaining('checkout'), 'containers[debug].imageStays busybox', 'containers[debug].securityContext.privilegedStays true', 'spec.replicas5 → 2', expect.stringContaining('flags'), 'data.moreStays']);
+    const rows = [...document.querySelectorAll('tbody tr')].map(textIn);
+    expect(rows).toEqual([expect.stringContaining('checkout'), 'spec.template.spec.containers[debug].imageStays busybox', 'spec.template.spec.containers[debug].securityContext.privilegedStays true', 'spec.replicas5 → 2', expect.stringContaining('flags'), 'data.moreStays']);
     expect(said()).toContain('Stayscontainers[debug] and data.more');
     await press('Open Deployment checkout');
     expect(opened).toMatchObject([{ page: 'deployment' }]);
@@ -657,7 +658,7 @@ describe('the review', () => {
   it('begins each step at what is there now, and says of a hidden one that it is withheld', async () => {
     answerPlans(answers.plan());
     await show('helm-rollback', { to: 'r3' });
-    const drawn = [...document.querySelectorAll('tbody tr')], rows = drawn.map(row => [...row.children].map(cell => cell.textContent));
+    const drawn = [...document.querySelectorAll('tbody tr')], rows = drawn.map(row => [...row.children].map(textIn));
     const cells = (path: string) => rows.find(([first]) => first?.includes(path))?.slice(1, 3);
     const named = (path: string) => [...drawn.find(row => row.textContent.includes(path))!.querySelectorAll('[role="img"]')].map(item => item.getAttribute('aria-label'));
     expect(cells('spec.replicas')).toEqual(['5 → 2', '3']);
@@ -780,7 +781,7 @@ describe('the review', () => {
   });
 
   it.each([['overview', 'Installed as r8|Changed in r8'], ['history', 'r8']])('shows the note of a revision on %s', async (tab, card) => {
-    const body = answers.detail([8, 'deployed'], [7, 'superseded']), told = { note: 'Fix the rounding', description: 'Rollback to 3' };
+    const body = { ...answers.detail([8, 'deployed'], [7, 'superseded']), operation: 'rollback', finished: true }, told = { note: 'Fix the rounding', description: 'Rollback to 3' };
     fake.rows[DETAIL] = [record('helm:releases', { ...body, ...told, history: body.history.map((row: object, index: number) => index ? row : { ...row, ...told }) })];
     await show('helm-release', { tab });
     expect(said()).toMatch(new RegExp(`(${card}).*NoteFix the rounding`));
@@ -1514,7 +1515,7 @@ describe('the review', () => {
 
     it('says before an upgrade what the rollback after its failure deletes, and takes the tick for that', async () => {
       await open('helm-upgrade', upgradeMakesOne);
-      expect(rowsIn('Delete the data of')).toEqual([`CustomResourceDefinition widgets.x.test (on rollback)${plenty}`]);
+      expect(rowsIn('Delete the data of')).toEqual([`CustomResourceDefinition widgets.x.test${plenty}On rollback`]);
       expect([field('widgets.x.test'), isOff('Upgrade')]).toEqual([undefined, false]);
     });
 
@@ -2829,7 +2830,7 @@ describe('an upgrade and an install', () => {
       await press('Values');
       await press('Review');
       expect(planned()[0]).toMatchObject({ onFailure: 'rollback' });
-      expect(said()).toContain('Delete the data ofPersistentVolumeClaim oldPersistentVolumeClaim new (on rollback)');
+      expect(said()).toContain('Delete the data ofPersistentVolumeClaim oldPersistentVolumeClaim newOn rollback');
       expect(isOff('Upgrade')).toBe(true);
       await tick('Delete the data of');
       expect(planned().at(-1)).toMatchObject({ accept: [YES] });
@@ -3008,7 +3009,7 @@ describe('an upgrade and an install', () => {
       fake.pod = 'gone';
       await tell(RUN, upgrades.rolledBack('succeeded', { run: 'RUN-LOG', rollout: { ...rollout, more: 1 } }) as unknown as { readonly metadata: typeof answers.release });
       expect(asked()).toEqual([{ action: 'helm.run.logs', type: 'helm:runs', input: { run: 'RUN-LOG' } }]);
-      expect(document.querySelector('[aria-label="Pod checkout-a"]')?.textContent).toContain(`Log at ${clock('2026-12-23T19:10:09Z', true)}checkout-aappExit 1`);
+      expect(textIn(document.querySelector('[aria-label="Pod checkout-a"]'))).toContain(`Log at ${clock('2026-12-23T19:10:09Z', true)}Pod checkout-aappExit 1`);
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     });
 
@@ -3546,7 +3547,7 @@ describe('an upgrade and an install', () => {
       await press('Review');
       expect(rowsIn('CRDs')).toEqual(['things.example.com']);
       expect(rowsIn('Kept on uninstall')).toEqual(['CustomResourceDefinition things.example.com']);
-      expect(said()).toContain('Delete data, maybe more thanThing one (on uninstall)');
+      expect(said()).toContain('Delete data, maybe more thanThing oneOn uninstall');
       await flip('Install CRDs');
       expect(params()).toMatchObject({ crds: 'skip' });
       expect(inputs().at(-1)).toMatchObject({ skipCrds: true });

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -39,13 +40,20 @@ type Hook struct {
 	Events                    []string
 	Weight                    int
 	Phase, Started, Completed string
+	// Ran says that the run is of the operation that made the record, or ended it. Waited says that Helm stopped waiting for it.
+	Ran, Waited bool
+	// Stages says of each event what the hook did there, as far as it is proven.
+	Stages map[string]string
 }
 
 // Revision is one stored revision and how it differs from the older one before it.
 type Revision struct {
 	Release
-	Change   Change
-	contents contents
+	Change Change
+	// Operation, Finished and StoppedAt are what is proven of the operation that made it: see Detail.
+	Operation, StoppedAt string
+	Finished             bool
+	contents             contents
 }
 
 // Detail is one release: its latest stored revision and what else is stored of it.
@@ -71,6 +79,11 @@ type Detail struct {
 	ManifestCut          bool
 	Hooks                []Hook
 	MoreHooks            int
+	// StoppedAt is the stage of the hooks, before or after the objects, at which an operation without a good end stopped.
+	StoppedAt string
+	// Operation is what made the record, or ended the release, and Finished says that it came to a good end.
+	Operation string
+	Finished  bool
 	// templates is what the newest revisions have for the Pods of each workload.
 	templates map[manifests.Object][]manifests.StoredTemplate
 }
@@ -87,6 +100,7 @@ func (d Detail) Object() map[string]any {
 		delete(item, "storage")
 		delete(item, "also")
 		item["change"] = r.Change.object()
+		item["operation"], item["finished"], item["stoppedAt"] = r.Operation, r.Finished, r.StoppedAt
 		history[i] = item
 	}
 	objects := make([]any, len(d.Objects))
@@ -102,15 +116,20 @@ func (d Detail) Object() map[string]any {
 		for j, event := range h.Events {
 			events[j] = event
 		}
+		stages := make(map[string]any, len(h.Stages))
+		for event, word := range h.Stages {
+			stages[event] = word
+		}
 		hooks[i] = map[string]any{
 			"apiVersion": h.APIVersion, "namespace": h.Namespace, "name": h.Name, "kind": h.Kind, "events": events, "weight": h.Weight,
-			"phase": h.Phase, "started": h.Started, "completed": h.Completed,
+			"phase": h.Phase, "started": h.Started, "completed": h.Completed, "ran": h.Ran, "waited": h.Waited, "stages": stages,
 		}
 	}
 	out["history"], out["omitted"] = history, d.Omitted
 	out["objects"], out["moreObjects"] = objects, d.MoreObjects
 	out["skipped"], out["manifestCut"] = d.Skipped, d.ManifestCut
 	out["hooks"], out["moreHooks"] = hooks, d.MoreHooks
+	out["stoppedAt"], out["operation"], out["finished"] = d.StoppedAt, d.Operation, d.Finished
 	return out
 }
 
@@ -293,7 +312,7 @@ func contentsOf(texts *manifests.Documents, row Release, body []byte) contents {
 	if row.Status == statusUnreadable || json.Unmarshal(body, &r) != nil {
 		return contents{}
 	}
-	return kept(texts, &r)
+	return kept(texts, &r, row)
 }
 
 // assemble puts the history of a detail together from its revisions.
@@ -305,11 +324,7 @@ func (d *described) assemble(origin func(row Release, at mark) host.Home) {
 		size += len(row.contents.objects) + len(row.contents.settings)
 	}
 	rows = newest(rows, maxHistory)
-	names := maxAllChanges
-	for i := range len(rows) - 1 {
-		row, before := &rows[i], &rows[i+1]
-		row.Change = compare(row.contents, before.contents, before.Revision, &names)
-	}
+	d.detail.tell(tellChanges(rows))
 	for i := range rows {
 		rows[i].From = origin(rows[i].Release, d.stored[rows[i].Revision])
 	}
@@ -338,6 +353,37 @@ func (d *described) assemble(origin func(row Release, at mark) host.Home) {
 	if size > maxKept || d.detail.Omitted != 0 {
 		d.kept = nil
 	}
+}
+
+// tell says what the operation did that made the newest revision, or that ended the release.
+func (d *Detail) tell(told account) {
+	d.StoppedAt, d.Operation, d.Finished = told.stoppedAt, told.work, told.finished
+	hooks := slices.Clone(d.Hooks) // Somebody can read those of the answer before.
+	for i := range hooks {
+		if i == len(told.hooks) {
+			break
+		}
+		it := told.hooks[i]
+		if hooks[i].Ran, hooks[i].Waited, hooks[i].Stages = it.ran, it.waited, it.stages; it.copied || it.unsure {
+			hooks[i].Phase, hooks[i].Started, hooks[i].Completed = "", "", ""
+		}
+		if it.unsure {
+			hooks[i].Phase = "Unknown"
+		}
+	}
+	d.Hooks = hooks
+}
+
+func operationOf(r *record, row Release) *operation {
+	said := strings.TrimSpace(r.Info.Description)
+	if row.Note != "" { // The rest is of a person.
+		said = row.Description
+	}
+	out := &operation{name: row.Name, status: r.Info.Status, description: said, target: r.Info.RollbackRevision, revision: row.Revision, first: r.Info.FirstDeployed.Time, began: r.Info.LastDeployed.Time, deleted: r.Info.Deleted.Time, hooks: make([]hookRun, len(r.Hooks))}
+	for i, h := range r.Hooks {
+		out.hooks[i] = hookRun{hookKey{h.Kind, h.Name, h.Path}, h.Events, h.Weight, h.LastRun.Phase, h.LastRun.StartedAt.Time}
+	}
+	return out
 }
 
 func (r *Reader) describe(ctx context.Context, k Key, known map[int]mark) (described, error) {
@@ -401,9 +447,11 @@ func newest(rows []Revision, limit int) []Revision {
 // record holds what a detail reads of a stored revision beside its summary.
 type record struct {
 	Info struct {
-		FirstDeployed stamp `json:"first_deployed"`
-		Deleted       stamp
-		Notes         string
+		Status, Description, Notes string
+		FirstDeployed              stamp `json:"first_deployed"`
+		LastDeployed               stamp `json:"last_deployed"`
+		Deleted                    stamp
+		RollbackRevision           int `json:"rollback_revision"`
 	}
 	Chart struct {
 		Metadata struct {
@@ -479,5 +527,5 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		}
 		detail.Hooks = append(detail.Hooks, hook)
 	}
-	return detail, kept(texts, &rest)
+	return detail, kept(texts, &rest, release)
 }

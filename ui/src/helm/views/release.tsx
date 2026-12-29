@@ -3,11 +3,11 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
 import type { AskedText } from './compared';
 import { ownObjects } from './contents';
-import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTabs, toolOf, valueOf, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
+import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTabs, toolOf, valueOf, type Member, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { loggedKind, releaseTile, restarts, titleOf } from './objects';
-import { Clock, FactsCard, HookDetails, Masked, Named, When } from './parts';
-import { busyWord, cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
+import { Clock, Masked, Named, When } from './parts';
+import { busyWord, cannotUpgrade, chartLine, failedHookIn, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
 import { waysOut } from './wayOut';
 import { absolute, amount, clock, face, isPending, makerWord, rev, when, type Face } from './words';
@@ -30,9 +30,9 @@ function choicesOf(workloads: readonly Member[], act: ReleaseAct, choose: (membe
 function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): PageHeaderCommands {
   const { head, deployed, health, rollback: back, newer, members, record, pending, manager } = facts;
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
-  const against = valueOf(head.change)?.against;
+  const against = facts.revisions.items.find(item => item.number < head.number)?.number;
   const hooks = members.some(item => item.relation === 'hook');
-  const failedHook = members.find(item => item.relation === 'hook' && item.hook.status === 'Failed');
+  const failedHook = failedHookIn(facts);
   const utility: PageHeaderCommand | undefined = act.refresh && { id: 'refresh', label: 'Refresh release', onSelect: act.refresh };
   const compare: PageHeaderCommand[] = against === undefined ? [] : [{
     id: 'compare', label: `Compare ${rev(against)} vs ${rev(head.number)}`, icon: 'git-compare', onSelect: () => { act.openTab('history', { from: rev(against), to: rev(head.number) }); } }];
@@ -46,7 +46,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): 
     : [turning.length > 1 ? { id: 'restart', icon: 'rotate-cw', label: 'Restart…', disabled: held, items: choicesOf(turning, act, again) } : { id: 'restart', icon: 'rotate-cw', label: `Restart ${turning[0].ref.name}…`, disabled: held, onSelect: () => { again(turning[0]); } }];
   const reads: PageHeaderMenuItem[] = [
     ...(valueOf(record.notes) ? [{ id: 'notes', icon: 'file-text', label: 'Release notes', onSelect: sheet('notes') } as const] : []),
-    ...(hooks ? [{ id: 'hooks', icon: 'workflow', label: 'Hooks', onSelect: sheet('hooks') } as const] : []),
+    ...(hooks ? [{ id: 'hooks', icon: 'workflow', label: 'Hooks', onSelect: () => { act.openTab('topology', { lens: 'hooks' }); } } as const] : []),
     ...(act.openManifest ? [{ id: 'manifest', icon: 'file-code', label: 'Stored manifest', onSelect: sheet('manifest') } as const] : []),
     ...(deployed && compareLive ? [{ id: 'live', icon: 'file-diff', label: 'Compare with live', onSelect: () => { compareLive(); } } as const] : []),
     ...(act.compareWith ? [{ id: 'other', icon: 'git-compare', label: 'Compare with…', onSelect: act.compareWith } as const] : []),
@@ -64,7 +64,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): 
   const next: PageHeaderCommand | undefined = takeAway && !back && (failed || isPending(head.status)) ? { ...takeAway, disabledReason: busy } : undefined;
   if (!deployed) return {
     primary: openRun && { id: 'rollout', icon: 'activity', label: 'View rollout', onSelect: openRun },
-    danger: next, secondary: [...rollback, ...seen, ...logs, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: sheet('hooks') } as const] : []),
+    danger: next, secondary: [...rollback, ...seen, ...logs, ...(failedHook ? [{ id: 'job', label: `Inspect ${failedHook.ref.kind}`, icon: 'workflow', onSelect: () => { act.openTab('topology', { lens: 'hooks', on: failedHook.id }); } } as const] : []),
       ...(install && failed ? [{ id: 'install', label: 'Review new install…', icon: 'plus', onSelect: install } as const] : compare)],
     menu: [...recovery, ...listed, ...restart, ...reads, ...(next ? [] : last)], utility,
   };
@@ -146,14 +146,14 @@ export const MissingRelease = ({ release, state, openReleases, search, retry, si
 
 // ---- Record, notes, hooks and manifest ----
 
-const sheetTitles: Record<ReleaseSheet, string> = { record: 'Release record', notes: 'Release notes', hooks: 'Hooks', manifest: 'Stored manifest' };
+const sheetTitles: Record<ReleaseSheet, string> = { record: 'Release record', notes: 'Release notes', manifest: 'Stored manifest' };
 function ReleaseSheets({ facts, act, params, asked, texts }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct; readonly params: Params; readonly asked: AskedText | undefined; readonly texts: Texts }) {
   const sheet = releaseSheets.find(item => item === params.sheet);
   if (!sheet) return null;
   const { release, head, coverage } = facts;
   const of = sheet !== 'manifest' ? rev(head.number) : asked?.chosen ? [asked.before, asked.after].filter(side => side !== undefined).map(rev).join(' → ') : rev(coverage.revision);
   return <Sheet title={sheetTitles[sheet]} meta={`${release.namespace} / ${release.name} · ${of}`} onClose={() => { act.setParams({ sheet: undefined, object: undefined, diff: undefined, at: undefined }); }}>
-    {sheet === 'record' ? <RecordSheet facts={facts} /> : sheet === 'notes' ? <NotesSheet facts={facts} /> : sheet === 'hooks' ? <HooksSheet facts={facts} />
+    {sheet === 'record' ? <RecordSheet facts={facts} /> : sheet === 'notes' ? <NotesSheet facts={facts} />
       : <ManifestSheet asked={asked} texts={texts} act={act} />}
   </Sheet>;
 }
@@ -184,14 +184,6 @@ function NotesSheet({ facts: { record: { notes }, release, head } }: { readonly 
   return <Stack gap={12}>
     {(value.cut || value.hidden > 0) && <Stack direction="row" align="center" gap={8}>{value.hidden > 0 && <Masked label="Values withheld" count={value.hidden} />}{value.cut && <Text tone="muted">Truncated</Text>}</Stack>}
     <div className={styles.document}><CodeEditor uri={`helm-notes:/${release.namespace}/${release.name}/${head.number}`} language="text" readOnly wrap value={value.text} accessibleLabel={`Release notes of ${release.name}`} /></div>
-  </Stack>;
-}
-function HooksSheet({ facts: { members, now, coverage } }: { readonly facts: ReleaseFacts }) {
-  const hooks = members.filter((item): item is HookMember => item.relation === 'hook');
-  return <Stack gap={24}>
-    {hooks.length ? hooks.map(hook => <FactsCard key={hook.id} title={hook.ref.name} meta={`${hook.ref.kind} · ${rev(hook.revision)}`}><HookDetails member={hook} now={now} /></FactsCard>)
-      : <Text tone="muted">No hooks</Text>}
-    {coverage.moreHooks > 0 && <Text tone="muted">{`+${amount(coverage.moreHooks)}`}</Text>}
   </Stack>;
 }
 export const OpenRun = ({ act }: { readonly act: ReleaseAct }) => act.openRun && <Button size="compact" icon="activity" onClick={act.openRun}>Open run</Button>;

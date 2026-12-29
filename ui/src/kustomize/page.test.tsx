@@ -53,7 +53,14 @@ async function show(given: Record<string, string> = { folder: 'f1', path: 'prod'
   await settle();
   return { opened, params: () => params };
 }
-const said = () => { const copy = document.body.cloneNode(true) as Element; for (const item of copy.querySelectorAll('[hidden], style')) item.remove(); return copy.textContent.replaceAll('\u00a0', ' '); };
+/** The text of a part of the page as a person reads it: a kind stands apart from the name behind it, and a path is there once. */
+function textIn(part: Element): string {
+  const copy = part.cloneNode(true) as Element;
+  for (const kind of copy.querySelectorAll('[data-ov-part="resource-ref"] > [data-ov-part="kind"]')) kind.append(' ');
+  for (const painted of copy.querySelectorAll('[data-ov-full] > [aria-hidden]')) painted.remove();
+  return copy.textContent.replaceAll('\u00a0', ' ');
+}
+const said = () => { const copy = document.body.cloneNode(true) as Element; for (const item of copy.querySelectorAll('[hidden], style')) item.remove(); return textIn(copy); };
 const button = (name: string) => [...document.querySelectorAll('button')].find(item => (item.getAttribute('aria-label') ?? item.textContent).startsWith(name));
 const press = async (name: string) => { fireEvent.click(button(name)!); await settle(); };
 const of = (action: string) => asked.filter(item => item.action === action).map(({ input }) => input);
@@ -108,11 +115,11 @@ it('explains an entry when it is opened, and no other one', async () => {
   expect(of('kustomize.steps')).toEqual([]);
   await press('cpu.yaml');
   expect(of('kustomize.steps')).toEqual([{ folder: 'f1', path: 'prod', field: 'patches', index: 0 }]);
-  expect(said()).toContain('…containers[web].resources.limits.cpu500m→1');
+  expect(said()).toContain('spec.template.spec.containers[web].resources.limits.cpu500m→1');
   expect(said()).toContain('data.password');
   expect(said()).toContain('Hidden');
   // Nobody can say what became of it, so it is not among those that were added.
-  const seed = [...document.querySelectorAll('li')].find(item => item.textContent.includes('Job/seed'))!;
+  const seed = [...document.querySelectorAll('li')].find(item => textIn(item).includes('Job seed'))!;
   expect(seed.textContent).toContain('After');
   expect(seed.querySelector('[aria-label*="Unknown"]')).not.toBeNull();
   expect(document.querySelector('[aria-label="Added"]')).toBeNull();
@@ -297,7 +304,9 @@ it('keeps the page when a later look at the folders fails', async () => {
 const differs = { added: [object('Ingress', 'web')], removed: [], same: 9, unknown: [{ ...object('Job', 'seed'), side: 'before' }],
   changed: [{ ...object('Deployment', 'web'), was: { ...object('Deployment', 'web'), namespace: 'stage' }, fields: [{ path: 'spec.replicas', change: 'changed', hidden: false, from: 1, to: 5 }, { path: 'data.password', change: 'changed', hidden: true }] }, { ...object('StatefulSet', 'db'), renamed: true, fields: [] }] };
 const compare = { folder: 'f1', view: 'compare', path: 'base', to: 'prod' };
-const row = (words: string) => [...document.querySelectorAll('tr')].find(item => item.textContent.includes(words))!;
+/** The row that says these words, or that begins an object: `Ingress/web`. */
+const isAbout = (item: Element, words: string) => { const [, kind, , name] = item.querySelector('[data-object]')?.getAttribute('data-object')?.split(' ') ?? []; return `${kind}/${name}` === words || textIn(item).includes(words); };
+const row = (words: string) => [...document.querySelectorAll('tr')].find(item => isAbout(item, words))!;
 
 /** The list of what a kustomization is compared with, open. */
 const others = () => { fireEvent.click(document.querySelector('button[aria-label^="With"]')!, { detail: 1 }); return [...document.querySelectorAll('[role="option"]')]; };
@@ -427,7 +436,7 @@ it('opens the right one of two that have one name', async () => {
   const twin = (at: number) => ({ ...object('Secret', 'login-<hidden>'), file: 'base/all.yaml', at });
   answers['kustomize.compare'] = { problems: [], change: { same: 0, added: [twin(1), twin(2)] } };
   await show(compare);
-  fireEvent.click([...document.querySelectorAll('tr')].filter(item => item.textContent.includes('Secret/login'))[1].querySelector('td')!);
+  fireEvent.click([...document.querySelectorAll('tr')].filter(item => item.textContent.includes('login'))[1].querySelector('td')!);
   await settle();
   expect(of('kustomize.object')).toMatchObject([{ path: 'prod', file: 'base/all.yaml', at: 2 }]);
 });
@@ -506,7 +515,8 @@ it('opens the YAML of a row from the keyboard', async () => {
   cleanup();
   answers['kustomize.compare'] = { problems: [], change: differs };
   await show(compare);
-  await press('Ingress/web');
+  fireEvent.click(row('Ingress/web').querySelector('button')!);
+  await settle();
   expect(of('kustomize.object').at(-1)).toMatchObject({ kind: 'Ingress' });
 });
 
@@ -642,7 +652,8 @@ it('says a hidden value only on the side that has one', async () => {
 it('gives the focus back to the row when the YAML is closed', async () => {
   answers['kustomize.compare'] = { problems: [], change: differs };
   await show(compare);
-  await press('Ingress/web');
+  fireEvent.click(row('Ingress/web').querySelector('button')!);
+  await settle();
   await press('Close');
-  expect(document.activeElement?.textContent).toBe('Ingress/web');
+  expect(document.activeElement?.textContent).toBe('web');
 });

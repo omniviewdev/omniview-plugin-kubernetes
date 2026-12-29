@@ -1,4 +1,4 @@
-import { CodeEditor, DiffEditor, KeyHint, LoadingBody, Notice, Select, Stack, Text } from '@omniviewdev/kit';
+import { CodeEditor, DiffEditor, FieldPath, KeyHint, LoadingBody, Notice, Select, Stack, Text } from '@omniviewdev/kit';
 import { useEffect } from 'react';
 
 import type { AskedText } from './compared';
@@ -18,7 +18,7 @@ function Places({ object }: { readonly object: ChangedObject }) {
   // The text below shows the others. A covered one is seen here or nowhere.
   const ordered = [...places.filter(covered), ...places.filter(place => !covered(place))].map((place, index) => ({ place, id: `${index}` }));
   const left = Math.max(0, places.length - 4) + more;
-  return <div>{ordered.slice(0, 4).map(({ place, id }) => <div key={id} className={styles.moved}><span className={styles.path}>{place.path.replace('spec.template.spec.', '')}</span>
+  return <div>{ordered.slice(0, 4).map(({ place, id }) => <div key={id} className={styles.moved}><FieldPath path={place.path} />
     <span className={styles.code}>{place.change === 'order' ? 'Reordered' : <Moved from={place.from} to={place.to} />}</span></div>)}
     {unnamed > 0 && <Text variant="caption" tone="muted">{unnamedWord(unnamed)}</Text>}
     {left > 0 && <Text variant="caption" tone="muted">{`+${left}`}</Text>}</div>;

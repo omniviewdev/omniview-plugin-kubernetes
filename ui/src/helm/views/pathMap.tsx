@@ -1,4 +1,4 @@
-import { Badge, Button, DataTable, IdentityCell, InspectorPanel, ListRows, ResourceGlyph, Stack, Text, tip, type DataTableColumn } from '@omniviewdev/kit';
+import { Badge, Button, DataTable, FieldPath, IdentityCell, InspectorPanel, ListRows, ResourceGlyph, Stack, Text, tip, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, useState } from 'react';
 
 import type { Edge, ObjectRef, ReleaseFacts } from './facts';
@@ -8,7 +8,9 @@ import { ObjectMark } from './objectMark';
 import { glyphOf } from './objects';
 import { Word } from './parts';
 import { laneNames, pathOf, type PathLane, type PathMap, type PathNode, type Pip } from './path';
+import { Kind } from './refs';
 import styles from './layers.module.css';
+import views from './views.module.css';
 
 // ---- Cards ----
 
@@ -47,8 +49,8 @@ export function PathList({ facts, edges, select, open }: { readonly facts: Relea
   }, [facts, edges]);
   const stateOf = ({ lines, count, state, ref }: PathNode) => [count && `${count} ready`, ...lines.filter(line => line !== state?.label && line !== ref.kind)].filter(Boolean).join(' · ');
   const columns = useMemo((): readonly DataTableColumn<Row>[] => [
-    { id: 'name', header: 'Name', fit: 'id', text: ({ node }) => node.title, cell: ({ node }) => <IdentityCell name={node.title} lead={<ResourceGlyph {...glyphOf(connection, node.ref)} decorative />} /> },
-    { id: 'kind', header: 'Kind', fit: 'fixed', width: 112, cell: ({ node }) => node.ref.kind },
+    { id: 'name', header: 'Name', fit: 'id', text: ({ node }) => node.title, cell: ({ node }) => <IdentityCell name={node.title} /> },
+    { id: 'kind', header: 'Kind', fit: 'fixed', width: 112, cell: ({ node }) => <Kind visual={glyphOf(connection, node.ref)}>{node.ref.kind}</Kind> },
     { id: 'state', header: 'State', fit: 'flex', text: ({ node }) => [node.state?.label, stateOf(node)].filter(Boolean).join(' · '), cell: ({ node }) => node.state ? <Word face={{ ...node.state, label: [node.state.label, stateOf(node)].filter(Boolean).join(' · ') }} /> : <Text tone="muted">{stateOf(node)}</Text> },
     { id: 'to', header: 'Leads to', fit: 'flex', text: row => row.to, cell: row => row.to },
   ], [connection]);
@@ -66,7 +68,7 @@ export function Connections({ facts, edges, id, select }: { readonly facts: Rele
   if (!near.length) return null;
   return <Stack gap={4}>
     <Text variant="title">Connections</Text>
-    <ListRows label="Connections" rows={(all ? near : near.slice(0, SHOWN)).map(({ edge, other, ref }) => ({ id: `${edge.from}>${edge.to}`, title: ref.name, detail: edge.fault ? `${edge.fault} · ${edge.field}` : edge.field, meta: edge.named ? 'Named' : undefined, tip: `${ref.kind} ${ref.name} · ${edge.field}`,
+    <ListRows label="Connections" rows={(all ? near : near.slice(0, SHOWN)).map(({ edge, other, ref }) => ({ id: `${edge.from}>${edge.to}`, title: ref.name, detail: edge.fault ? <span className={views.facts}>{edge.fault}<FieldPath path={edge.field} /></span> : <FieldPath path={edge.field} />, meta: edge.named ? 'Named' : undefined, tip: `${ref.kind} ${ref.name} · ${edge.field}`,
       icon: edge.fault ? <Badge status="error" label={edge.fault} focusable={false} /> : <ResourceGlyph {...glyphOf(facts.connection, ref)} decorative />, onActivate: () => { select(other); } }))} />
     {near.length > SHOWN && !all && <Stack direction="row"><Button size="row" variant="ghost" onClick={() => { setAll(true); }}>{`${near.length - SHOWN} more`}</Button></Stack>}
   </Stack>;
@@ -75,5 +77,5 @@ export function Connections({ facts, edges, id, select }: { readonly facts: Rele
 /** One card that stands for several. */
 export const FoldInspector = ({ node: { title, ref, lines, fold = [] }, connection, select }: { readonly node: PathNode; readonly connection: ReleaseFacts['connection']; readonly select: (id: string) => void }) =>
   <InspectorPanel title={title} visual={glyphOf(connection, ref)} meta={lines.join(' · ') || undefined}>
-    <ListRows label={title} rows={fold.map(({ id, ref: { name }, state }) => ({ id, title: name, meta: state.role === 'info' ? undefined : state.label, onActivate: () => { select(id); } }))} />
+    <ListRows label={title} rows={fold.map(({ id, ref: { name }, state }) => ({ id, icon: <ResourceGlyph {...glyphOf(connection, ref)} decorative />, title: name, meta: state.role === 'info' ? undefined : state.label, onActivate: () => { select(id); } }))} />
   </InspectorPanel>;

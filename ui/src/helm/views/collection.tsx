@@ -1,4 +1,4 @@
-import { DataView, FilterList, Link, ListFilterInspector, SearchField, Text, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
+import { DataView, FilterList, Link, ListFilterInspector, SearchField, Text, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget, useTheme } from '@omniviewdev/kit';
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf, sortIn, sortParam } from './conditions';
@@ -154,6 +154,9 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
 /** The totals of a list as plain text. A count that needs a look is a link that sets the condition it counts. */
 export const Totals = ({ total, items }: { readonly total: string; readonly items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[] }) =>
   <Text>{total}{items.filter(item => item.count > 0).map(({ count, label, to }) => <Fragment key={label}> · <Link to={to}>{`${amount(count)} ${label}`}</Link></Fragment>)}</Text>;
+
+/** How much larger than at 100 % text is drawn (Settings, Appearance). */
+export const useTextScale = () => Number(useTheme().textSize) / 100;
 
 /** The width of the list, once it is drawn. */
 export function useWidth() {

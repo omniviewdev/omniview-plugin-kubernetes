@@ -90,9 +90,9 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'values': return body(value => <Values asking={asking} contents={value} field={params.field} />);
       case 'templates': return body(value => <Files asking={asking} contents={value} file={params.file} open={file => { act.change({ file }); }} />);
       case 'dependencies': return body(value => <Dependencies contents={value} />);
-      case 'crds': return body(value => <Crds contents={value} chart={chart} version={version} />);
+      case 'crds': return body(value => <Crds objectGlyph={objectGlyph} contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
-      case 'versions': return <Versions asking={asking} listing={listing} from={params.from} now={now} act={act} />;
+      case 'versions': return <Versions objectGlyph={objectGlyph} asking={asking} listing={listing} from={params.from} now={now} act={act} />;
       default: return body(value => <Stack gap={16}>
         {!value.library && <WhatYouGet asking={asking} objectGlyph={objectGlyph} />}
         <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade} />

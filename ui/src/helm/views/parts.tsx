@@ -1,8 +1,7 @@
-import { Avatar, Badge, Button, KeyValue, Link, MiddleEllipsis, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
+import { Avatar, Badge, Button, KeyValue, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import { type HookMember, type Member, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
-import { podTail } from './objects';
+import { type HookMember, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
 import styles from './views.module.css';
 import { age, clock, hookFace, interval, statusProps, utc, when, type Face } from './words';
 
@@ -23,11 +22,6 @@ export const Named = ({ identity, children }: { readonly identity: IdentityRef |
 /** Deployed, Superseded and other records are not states to look at, so they have no glyph. */
 export const Word = ({ face: { role, label }, face: shown }: { readonly face: Face }) =>
   role === 'stopped' || role === 'info' ? <Text tone="muted">{label}</Text> : <Status {...statusProps(shown)}>{label}</Status>;
-/** The name of a Pod. When there is no room its end stays, because that is all that tells it from its siblings. */
-export function PodName({ pod: { ref: { name } }, to }: { readonly pod: Member; readonly to: ReturnType<NonNullable<ReleaseAct['link']['object']>> }) {
-  const shown = <MiddleEllipsis tail={podTail()}>{name}</MiddleEllipsis>;
-  return to ? <Link to={to}>{shown}</Link> : shown;
-}
 /** How old something is, with the full time in the tip. */
 export const Age = ({ at, now }: { readonly at: string; readonly now: string }) =>
   <time dateTime={at} {...tip(`${when(at, now)} · ${utc(at)}`)}>{age(at, now)}</time>;
@@ -42,7 +36,7 @@ export function HookDetails({ member: { hook }, now }: { readonly member: HookMe
     ...(hook.attempts === undefined ? [] : [{ label: 'Attempts', value: `${hook.attempts}` }]),
     ...(hook.from ? [{ label: hook.to ? 'Ran' : 'Started', value: hook.to ? <span {...tip(`${utc(hook.from)} to ${utc(hook.to)}`)}>{interval(hook.from, hook.to, now)}</span> : <When at={hook.from} now={now} /> }] : []),
     ...(hook.logs.state === 'known' || hook.logs.state === 'stale' ? [{ label: 'Logs', value: hook.logs.value }] : hook.logs.state === 'denied' ? [{ label: 'Logs', value: `Needs ${hook.logs.needs}` }] : []),
-    { label: 'Event', value: [hook.events, hook.weight !== 0 && `weight ${hook.weight}`].filter(Boolean).join(' · ') },
+    { label: 'Stages', value: hook.events.join(', ') }, ...(hook.weight ? [{ label: 'Weight', value: `${hook.weight}` }] : []),
     ...(hook.deletePolicy ? [{ label: 'Delete policy', value: hook.deletePolicy }] : []),
   ]} />;
 }

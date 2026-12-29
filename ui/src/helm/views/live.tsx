@@ -1,10 +1,11 @@
 import { Badge, Button, DataTable, IconButton, MissingValue, Notice, SectionCard, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useCallback, useMemo, useState } from 'react';
 
-import { fieldColumn, ImageName, isImage, sideColumn, word, type Side } from './contents';
+import { fieldColumn, ImageName, isImage, sideColumn, word, type Differing, type Side } from './contents';
 import type { ObjectId, ReleaseAct, ReleaseFacts, Shown } from './facts';
-import { titleIn, type Refusal } from './operations';
+import { refIn, titleIn, type Refusal } from './operations';
 import { CopyRequest } from './parts';
+import { useLinks } from './refs';
 import { busyWord } from './standing';
 import styles from './views.module.css';
 import { accessRequest, age, clock, rev, writerWord } from './words';
@@ -36,7 +37,7 @@ export type LiveDiff = {
 /** A comparison that a person asked for. The last answer stays while another one is made. */
 export type LiveReading = { readonly revision: number; readonly diff?: LiveDiff | undefined; readonly making: boolean; readonly refused?: Refusal | undefined; readonly again: () => void; /** The object that a person came for stands first. */ readonly first?: ObjectId | undefined };
 
-type Row = { readonly id: string; readonly label: string; readonly path: string; readonly from: Side; readonly to: Side; readonly by: string; readonly dry?: LiveObject['dry']; readonly owner?: string | undefined; readonly why?: string | undefined; /** Somebody wrote it, whether that is known or not. */ readonly whose?: boolean; /** To where a person can take away what was added. */ readonly open?: (() => void) | undefined };
+type Row = Differing & { readonly id: string; readonly object?: ObjectId; readonly from: Side; readonly to: Side; readonly by: string; readonly dry?: LiveObject['dry']; readonly owner?: string | undefined; readonly why?: string | undefined; /** Somebody wrote it, whether that is known or not. */ readonly whose?: boolean; /** To where a person can take away what was added. */ readonly open?: (() => void) | undefined };
 const states = { missing: 'Missing', taken: 'Other release', unknown: 'Unknown', unsure: 'Additions not known', differs: 'Differs' } as const;
 const tried = (dry: Row['dry'], owner: string | undefined) => dry === 'owned' ? `Owned by ${owner ?? 'others'}` : dry === 'refused' ? 'Refused' : 'Not tried';
 
@@ -47,13 +48,13 @@ const sidesOf = ({ change, whole, stored, live }: LivePlace) => whole ? { from: 
 
 function rowsOf({ objects, more, cluster }: LiveDiff, now: string, all: boolean, openerOf: (id: ObjectId) => (() => void) | undefined): readonly Row[] {
   return [...objects.flatMap(({ id, state, dry, why, holder, unexplained, places, more: rest }): Row[] => {
-    const label = titleIn(id), of = { label, dry, why, owner: holder && writerWord(holder) };
+    const label = titleIn(id), of = { label, object: id, ref: refIn(id), dry, why, owner: holder && writerWord(holder) };
     return [
       ...(places.length && state === 'differs' ? [] : [{ ...of, id, path: '', from: word(state === 'missing' ? 'Present' : ''), to: word(states[state]), by: '' }]),
       // A name that is not told is a star, so two places can have one path.
       ...places.map((place, index) => ({ ...of, id: `${id}:${index}`, path: pathOf(place), ...sidesOf(place), ...(place.change ? { open: place === places.find(({ change }) => change) ? openerOf(id) : undefined } : {}), ...(place.change === 'added' ? { dry: undefined } : {}), whose: true, by: wrote(place, now) })),
       ...(unexplained && places.length ? [{ ...of, dry: undefined, id: `${id}:unsure`, path: '', from: word(''), to: word(states.unsure), by: '' }] : []),
-      ...(rest ? [{ ...of, id: `${id}:more`, path: `+${rest} more`, from: word(''), to: word(''), by: '' }] : []),
+      ...(rest ? [{ ...of, id: `${id}:more`, path: '', note: `+${rest} more`, from: word(''), to: word(''), by: '' }] : []),
     ];
   }), ...(more ? [{ id: 'more', label: `+${more} more`, path: '', from: word(''), to: word(''), by: '' }] : []),
   ...(all ? cluster.flatMap(({ id, places }) => places.map((place, index) => ({ id: `cluster:${id}:${index}`, label: titleIn(id), path: pathOf(place), ...sidesOf(place), by: ['Cluster', wrote(place, now)].filter(Boolean).join(' · ') }))) : [])];
@@ -69,16 +70,16 @@ function side(id: string, header: string, read: (row: Row) => Side): DataTableCo
 export function LiveCard({ live: { revision, diff: read, making, refused, again, first }, facts, act }: { readonly live: LiveReading; readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { now, connection, release, members } = facts, { rollback } = act;
   const diff = useMemo(() => read && first ? { ...read, objects: read.objects.toSorted((a, b) => Number(b.id === first) - Number(a.id === first)) } : read, [read, first]);
-  const { openObject } = act;
+  const { openObject } = act, linkOf = useLinks(facts, act);
   const openerOf = useCallback((id: ObjectId) => { const member = members.find(item => item.id === id); return member && openObject ? () => { openObject(member); } : undefined; }, [members, openObject]);
   const [all, showAll] = useState(false), rows = useMemo(() => diff ? rowsOf(diff, now, all, openerOf) : [], [diff, now, all, openerOf]);
   const dries = rows.some(({ dry }) => dry && dry !== 'tried'), written = rows.some(({ by, whose }) => by || whose);
   const columns = useMemo((): readonly DataTableColumn<Row>[] => [
-    fieldColumn(), side('stored', rev(revision), ({ from }) => from), side('live', 'Live', ({ to }) => to),
+    fieldColumn(connection, ({ object }) => linkOf(object)), side('stored', rev(revision), ({ from }) => from), side('live', 'Live', ({ to }) => to),
     ...(written ? [{ id: 'by', header: 'Changed by', fit: 'flex', text: row => row.by, cell: row => row.by || (row.whose ? <MissingValue name="Not recorded" /> : null) } satisfies DataTableColumn<Row>] : []),
     ...(dries ? [{ id: 'dry', header: 'Dry run', fit: 'flex', text: ({ dry, owner }) => dry && dry !== 'tried' ? `••• ${tried(dry, owner)}` : '', cell: ({ dry, owner, why }) => dry && dry !== 'tried' ? <Stack direction="row" gap={4}><Badge icon="circle-help" label={tried(dry, owner)} detail={why} /><Text tone="muted">{tried(dry, owner)}</Text></Stack> : null } satisfies DataTableColumn<Row>] : []),
     ...(rows.some(({ open }) => open) ? [{ id: 'open', header: 'Open', hideHeader: true, fit: 'fixed', width: 40, cell: ({ open, label }) => open && <IconButton icon="arrow-right" size="row" label={`Open ${label}`} onClick={open} /> } satisfies DataTableColumn<Row>] : []),
-  ], [revision, written, dries, rows]);
+  ], [connection, linkOf, revision, written, dries, rows]);
   const { differs = 0, missing = 0, taken = 0, unknown = 0, unsure = 0, untried = 0 } = diff?.counts ?? {};
   const said = [differs && `${differs} changed`, missing && `${missing} missing`, taken && `${taken} taken`, unknown && `${unknown} unknown`, unsure && `${unsure} with unknown additions`, untried && `${untried} not tried`].filter(Boolean).join(' · ');
   const needs = [...new Set(diff?.objects.flatMap(object => object.needs ?? []) ?? [])];

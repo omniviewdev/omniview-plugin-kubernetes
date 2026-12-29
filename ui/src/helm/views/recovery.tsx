@@ -3,9 +3,10 @@ import type { ReactNode } from 'react';
 
 import { useBegun } from '../press';
 import type { ReleaseFacts } from './facts';
-import { brief, isActive, stopOf, titleIn, type RecoveryPlan, type Standing } from './operations';
+import { brief, isActive, stopOf, type RecoveryPlan, type Standing } from './operations';
 import { Age, Unknown } from './parts';
 import { ChangeHeader, ChecksCard, PlanNotices, startOn, type ChangeAct } from './planned';
+import { RefIn } from './refs';
 import styles from './views.module.css';
 import { rev } from './words';
 
@@ -36,12 +37,12 @@ export function Recovery({ facts, standing, act }: { readonly facts: ReleaseFact
             { label: 'Started', value: plan.record.at && <Age at={plan.record.at} now={now} /> },
             { label: 'Last write', value: plan.lastWrite ? <Age at={plan.lastWrite} now={now} /> : <Unknown /> },
             { label: 'Client', value: plan.writer ?? <Unknown /> },
-            ...plan.hooks.map(({ id, state }) => ({ id, label: 'Hook', value: <span className={styles.facts}>{hookMarks[state] ?? <Unknown />}{titleIn(id)}</span> })),
+            ...plan.hooks.map(({ id, state }) => ({ id, label: 'Hook', value: <span className={styles.facts}>{hookMarks[state] ?? <Unknown />}<RefIn connection={facts.connection} id={id} /></span> })),
             // Nobody can see whether another client still works on it. The person has to know.
             ...(plan.safeWhen.length ? [{ label: 'Only when', value: <Text>{brief(plan.safeWhen[0])}</Text> }] : []),
           ]} />
         </SectionCard>
-        <ChecksCard checks={plan.checks} warnings={plan.warnings} />
+        <ChecksCard connection={facts.connection} checks={plan.checks} warnings={plan.warnings} />
       </div>}
     </Stack></div>
   </ViewFrame>;
