@@ -1,7 +1,7 @@
-import { ColumnChooser, IconButton, Link, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
-import { useMemo } from 'react';
+import { ColumnChooser, IconButton, Link, Stack, Text, useWidth, type DataTableColumn } from '@omniviewdev/kit';
+import { useMemo, useRef } from 'react';
 
-import { Collection, isDrawn, takenBy, useTextScale, useWidth, type ColumnChoice, type Facet } from './collection';
+import { Collection, isDrawn, takenBy, useTextScale, type ColumnChoice, type Facet } from './collection';
 import { bySeverity, hasState, resourceColumn, stateColumn, useStateRoom } from './contents';
 import { apiVersionOf, coverageLine, isUnanswered, whyNot, type Member, type ReleaseFacts, type ReleaseViewProps } from './facts';
 import { MemberInspector } from './inspector';
@@ -28,7 +28,7 @@ export function Resources({ facts, act, params, looked, layout }: ReleaseViewPro
   const issues = rows.filter(isIssue).length;
   const state = hasState(members);
   const placed = members.some(member => awayOf(member, facts) !== undefined);
-  const scale = useTextScale(), stateSpace = useStateRoom(members), [frame, width = 0] = useWidth();
+  const scale = useTextScale(), stateSpace = useStateRoom(members), frame = useRef<HTMLDivElement>(null), width = useWidth(frame, 0);
   // The namespace of a row is said once: in its column while that is drawn, else beside the name.
   const column = placed && isDrawn({ id: 'namespace', defaultHidden: true }, layout?.value);
   const others = takenBy([{ id: 'state', width: stateSpace }, ...(placed ? [{ id: 'namespace', width: 112 * scale, defaultHidden: true } as const] : []), { id: 'relation', width: RELATION, defaultHidden: true }, { id: 'source', width: evidenceRoom(scale) }], layout?.value);

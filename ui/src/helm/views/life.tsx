@@ -1,7 +1,7 @@
-import { DataTable, FieldPath, Icon, IconButton, MissingValue, SectionCard, SegmentedControl, Stack, Text, Timeline, tip, type DataTableColumn } from '@omniviewdev/kit';
+import { DataTable, FieldPath, Icon, IconButton, MissingValue, SectionCard, SegmentedControl, Stack, Text, Timeline, tip, useWidth, type DataTableColumn } from '@omniviewdev/kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { useTextScale, useWidth } from './collection';
+import { useTextScale } from './collection';
 import type { ReleaseAct, ReleaseFacts } from './facts';
 import { drawnOf, firstOf, happenedOf, isAsking, isReady, leads, notesOf, rangeFor, ranges, type Happened, type Life, type Range } from './living';
 import { awayIn, glyphOf, NAME_END, nameLines, releaseGlyph } from './objects';
@@ -73,7 +73,7 @@ function reveal(box: HTMLElement | null, index: number) {
 
 /** Revisions, Pods and what was written from outside on one axis, and under it all that happened. It says what came when, and never why. */
 export function LifeCard({ life, facts, act }: { readonly life: Life; readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const [frame, width] = useWidth(), box = useRef<HTMLDivElement>(null);
+  const frame = useRef<HTMLDivElement>(null), width = useWidth(frame, 0) || undefined, box = useRef<HTMLDivElement>(null);
   const { now: instant, connection, release, visual, deployed, head } = facts, now = Date.parse(instant);
   const happened = useMemo(() => happenedOf(facts, life), [facts, life]), pending = useFirstAnswers(isAsking(facts, life));
   const [picked, pick] = useState<Range>(), range = picked ?? rangeFor(facts, now);

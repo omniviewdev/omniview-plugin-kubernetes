@@ -1,7 +1,7 @@
-import { Button, DataTable, Icon, MiddleEllipsis, Status, Text, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { Button, DataTable, Icon, MiddleEllipsis, Status, Text, tip, useWidth, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useTextScale, useWidth } from './collection';
+import { useTextScale } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
 import { awayOf, glyphOf, NAME_END, nameLines, wordRoom } from './objects';
 import { Clock } from './parts';
@@ -25,7 +25,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
   const { connection, release, head, members, record, pending } = facts, { number } = head;
   const { hooks, all: stages, before, after, mark, first } = useMemo(() => stagesOf({ members, head, record, pending }), [members, head, record, pending]);
   const starts = useMemo(() => new Set(hooks.filter((hook, index) => index > 0 && first(hook) !== first(hooks[index - 1]))), [hooks, first]);
-  const [frame, width] = useWidth(), [whole, showWhole] = useState(false), pressed = useRef(false), scale = useTextScale();
+  const frame = useRef<HTMLDivElement>(null), width = useWidth(frame, 0) || undefined, [whole, showWhole] = useState(false), pressed = useRef(false), scale = useTextScale();
   // The button moves with the columns, and a browser drops the focus of what moves.
   useLayoutEffect(() => { if (pressed.current) frame.current?.querySelector<HTMLElement>('[data-stages] button')?.focus(); pressed.current = false; }, [whole, frame]);
   const all = useMemo((): readonly DataTableColumn<HookMember>[] => {

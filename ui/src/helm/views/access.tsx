@@ -1,7 +1,6 @@
-import { Badge, DataTable, IconButton, MiddleEllipsis, SectionCard, Sheet, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
-import { useMemo, useState } from 'react';
+import { Badge, DataTable, IconButton, MiddleEllipsis, SectionCard, Sheet, Stack, Text, useWidth, type DataTableColumn } from '@omniviewdev/kit';
+import { useMemo, useRef, useState } from 'react';
 
-import { useWidth } from './collection';
 import { valueOf, whyNot, type Entry, type EntryAddress, type Member, type ReleaseAct, type ReleaseFacts, type Way } from './facts';
 import { CopyRequest, Unknown, Unread, Word } from './parts';
 import { accessRequest, amount, lastSeen } from './words';
@@ -30,7 +29,7 @@ const isSame = (one: Entry | undefined, other: Entry) => one !== undefined && pl
 const ROOMY = 500;
 function Ways({ ways, act, stale }: { readonly ways: readonly Way[]; readonly act: ReleaseAct; readonly stale: boolean }) {
   const { copy, copyEntry, copied, forward, working } = act;
-  const [frame, width = ROOMY] = useWidth(), roomy = width >= ROOMY;
+  const frame = useRef<HTMLDivElement>(null), roomy = useWidth(frame, ROOMY) >= ROOMY;
   const columns = useMemo((): readonly DataTableColumn<Way>[] => [
     { id: 'address', header: 'Address', fit: 'id', text: way => way.address, cell: way => <Stack direction="row" align="center" gap={4}>{way.secure && <Badge icon="lock" label="TLS" />}<span>{way.address}</span>{roomy && way.paths && <Text tone="muted">{`${way.paths} paths`}</Text>}</Stack> },
     { id: 'to', header: 'Leads to', fit: 'fixed', width: roomy ? 120 : 94, text: way => way.to, cell: way => <MiddleEllipsis tail={6}>{way.to}</MiddleEllipsis> },
