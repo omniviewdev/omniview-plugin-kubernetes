@@ -10,9 +10,9 @@ import styles from './kustomize.module.css';
 import { verdictOf } from './says';
 import { cutName, titleOf } from './words';
 
-const columnsOf = (open: (key: string) => void, narrow: boolean): readonly DataTableColumn<KubeObject>[] => [
+const columnsOf = (open: (key: string) => void, narrow: boolean, /** Some say that they are generated. */ chips: boolean): readonly DataTableColumn<KubeObject>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: 22, text: ({ kind }) => kind, cell: object => <Kind visual={visualOf(object)}>{object.kind}</Kind> },
-  { id: 'name', header: 'Name', fit: 'id', required: true, text: ({ name, generated }) => generated ? `${name} Generated` : name, cell: item => { const { name, generated } = item; return <span className={styles.line}><span data-object={objectKey(item)} {...tip(name)}><Button size="row" variant="ghost" onClick={() => { open(objectKey(item)); }}>{narrow ? cutName(name) : name}</Button></span>{generated && <Text tone="muted">Generated</Text>}</span>; } },
+  { id: 'name', header: 'Name', fit: 'id', required: true, trail: chips ? 72 : 0, text: ({ name }) => name, cell: item => { const { name, generated } = item; return <span className={styles.line}><span data-object={objectKey(item)} {...tip(name)}><Button size="row" variant="ghost" onClick={() => { open(objectKey(item)); }}>{narrow ? cutName(name) : name}</Button></span>{generated && <Text tone="muted">Generated</Text>}</span>; } },
   { id: 'namespace', header: 'Namespace', fit: 'id', text: ({ namespace }) => namespace ?? '', cell: ({ namespace }) => namespace ?? <Text tone="muted">–</Text> },
   { id: 'file', header: 'File', fit: 'flex', text: ({ file }) => file ?? '', cell: ({ file }) => file ?? <Text tone="muted">Unknown</Text> },
 ];
@@ -55,7 +55,7 @@ export function YamlOfBoth({ from, to, before, after, differs, live, close, ...a
 }
 
 export function ObjectList({ items, chosen, choose, ...asked }: Props) {
-  const object = useMemo(() => items?.find(item => objectKey(item) === chosen), [items, chosen]), narrow = object !== undefined, columns = useMemo(() => columnsOf(choose, narrow), [choose, narrow]), within = useWayBack(object);
+  const object = useMemo(() => items?.find(item => objectKey(item) === chosen), [items, chosen]), narrow = object !== undefined, chips = items?.some(({ generated }) => generated) === true, columns = useMemo(() => columnsOf(choose, narrow, chips), [choose, narrow, chips]), within = useWayBack(object);
   if (!items) return <LoadingBody label="Objects" columns={4} />;
   if (!items.length) return <EmptyState compact icon="box" title="No objects" />;
   return <div ref={within} className={styles.objects} data-open={object !== undefined || undefined}>
