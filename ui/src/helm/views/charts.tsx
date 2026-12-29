@@ -39,7 +39,7 @@ export const ChosenChart = ({ name, chart, change, children }: { readonly name: 
 export const Readme = ({ title, file, close }: { readonly title: string; readonly file: ChartFile; readonly close: () => void }) =>
   <section className={styles.readme} aria-label={`Readme of ${title}`}><InspectorPanel title={title} meta="Readme" icon="file-text" onClose={close}>
     {file.state === 'reading' ? <LoadingBody label="Readme" columns={1} /> : file.state === 'failed' ? <Notice tone="warning" title="Readme not read">{brief(file.reason)}</Notice>
-      : file.text.trim() ? <ReadmeText name={title} uri={`helm-readme:/${title}`} text={file.text} /> : <EmptyState compact icon="file-text" title="No readme" />}
+      : <ReadmeText name={title} uri={`helm-readme:/${title}`} text={file.text} />}
   </InspectorPanel></section>;
 export const ReadmeButton = ({ chart, open }: { readonly chart: string; readonly open: () => void }) => <IconButton icon="file-text" size="row" label={`Readme of ${chart}`} onClick={open} />;
 

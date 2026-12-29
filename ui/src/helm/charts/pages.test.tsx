@@ -282,6 +282,23 @@ it('shows where a link of a readme leads, whatever its author says, and opens th
   expect(external.mock.calls).toEqual([['https://bad.test/x']]);
 });
 
+it('says that there is no readme where the file is empty', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: ' \n' } });
+  await show('helm-chart', web);
+  expect(said()).toContain('No readme');
+});
+
+it('shows a readme as text where the page holds only a part of it, and keeps the focus on the button', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `# Web\n\n${`${'a'.repeat(1000)}\n\n`.repeat(250)}` } });
+  await show('helm-chart', web);
+  expect(said()).not.toContain('Cut here');
+  for (const [name, next] of [['Show all as text', 'Show formatted'], ['Show formatted', 'Show all as text']] as const) {
+    button(name).focus();
+    await press(name);
+    expect(document.activeElement?.textContent).toBe(next);
+  }
+});
+
 it('cuts a long readme at the end of a line, says so, and shows all of it as text', async () => {
   const lines = `${'a'.repeat(1000)}\n\n`.repeat(420);
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `# Web\n\n${lines}The end` } });

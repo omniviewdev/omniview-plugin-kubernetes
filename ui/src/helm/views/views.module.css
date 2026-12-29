@@ -905,9 +905,9 @@
     flex-basis: 140px;
   }
 
-  /* A cell is as wide as its longest word, and the table scrolls where that is too much. */
+  /* Room for a short word such as a type, which would else break letter by letter. A longer one still breaks, so that no table grows past the page. */
   .readmeText :is(th, td) {
-    overflow-wrap: break-word;
+    min-inline-size: 6ch;
   }
 
   .evidence {
