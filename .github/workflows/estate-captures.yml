@@ -1,12 +1,13 @@
 name: Estate captures
 
 # The host (omniviewdev/omniview) tests its links on captures of what this plugin declares: a copy of keys.golden.json and of connection-keys.golden.json. This runs the host's own replay tool
-# (scripts/links/estate-eks-small) on this checkout and fails when the plugin and the captures differ. The AWS plugin checks its half in the same way (its lint.yml).
+# (scripts/links/estate-eks-small) on this checkout and fails when the plugin and the captures differ. The AWS plugin runs the same tool on its half after each merge (its lint.yml).
 #
 # The host is taken at the head of its `main` and is not pinned: the captures that count are those that its tests read now, and a pin would stay green on captures that the host no longer has.
 #
 # A pull request runs this only when it changes a file that the check reads, so that captures that moved in the host do not turn an unrelated pull request red. A key declaration that changes without
-# its golden fails `Go test (race)` in go-checks.yml. A push runs it always: that finds captures that moved in the host alone.
+# its golden fails `Go test (race)` in go-checks.yml. A push runs it always: that finds captures that moved in the host alone (the fix is then in the host), and a pull request of more than 300 files,
+# of which GitHub may match only the first 300 with the paths.
 #
 # If the change of the keys is intended, take the captures again in the host, merge them there and re-run this check. The tool's -update does it from a checkout of this branch and one of the AWS plugin, which is private.
 
