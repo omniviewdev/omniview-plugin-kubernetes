@@ -746,6 +746,16 @@
     align-self: baseline;
   }
 
+  /* The tile stays beside the first line of a name that takes two. */
+  .clusterName:has(> .wrapped) {
+    align-items: flex-start;
+  }
+
+  .wrapped {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
   .clip {
     min-inline-size: 0;
     overflow: hidden;

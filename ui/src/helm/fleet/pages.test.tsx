@@ -312,7 +312,10 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   // For one release of the two.
   fireEvent.click(within(screen.getAllByRole('row')[2]).getByRole('button', { name: 'Choose source' }));
   const sources = () => screen.getByRole('list', { name: 'Sources' });
-  expect(sources().parentElement?.querySelector('[data-ov-part="avatar"]')?.parentElement?.textContent).toBe('eu');
+  const cluster = sources().closest('[data-ov-part="body"]')!.querySelector('[data-ov-part="row"]')!;
+  expect(cluster.textContent).toBe('Clustereu');
+  expect(cluster.querySelector('[data-ov-part="avatar"]')).not.toBeNull();
+  expect(cluster.nextElementSibling?.textContent).toContain('Chart');
   expect(within(sources()).queryByRole('link')).toBeNull();
   expect(sources().textContent.replaceAll('\u00a0', ' ')).toContain('Does not have 1.0.0');
   fireEvent.click(within(sources()).getByRole('button', { name: 'Use two' }));
