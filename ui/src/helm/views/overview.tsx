@@ -1,12 +1,12 @@
-import { Button, DataTable, IconButton, KeyValue, Notice, SectionCard, SectionGrid, Stack, Status, type DataTableColumn } from '@omniviewdev/kit';
-import { useMemo } from 'react';
+import { Button, DataTable, IconButton, KeyValue, Notice, SectionCard, SectionGrid, Stack, Status, useWidth, type DataTableColumn } from '@omniviewdev/kit';
+import { useMemo, useRef } from 'react';
 
 import { AccessCard } from './access';
 import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn, useStateRoom } from './contents';
 import { CredentialsCard } from './credentials';
 import { ChangeCard } from './changed';
-import { givingWay, useTextScale, useWidth } from './collection';
+import { givingWay, useTextScale } from './collection';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type Asked, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { awayOf, isWorkload, nameLines, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, Unknown, Unread, When, Word } from './parts';
@@ -65,7 +65,7 @@ const podWidth = (pods: readonly Member[]) => Math.min(164, Math.max(100, ...pod
 const NAMED = 180, UNNAMED = 150;
 /** With what the Pods use there is not always room for the rest. The revision goes first where all have the same, then the age, and the use itself before the state is cut. */
 function PodTable({ pods, columns, usage, mixed }: { readonly pods: readonly Member[]; readonly columns: readonly DataTableColumn<Member>[]; readonly usage: Usage | undefined; readonly mixed: boolean }) {
-  const [frame, width] = useWidth();
+  const frame = useRef<HTMLDivElement>(null), width = useWidth(frame, 0) || undefined;
   const shown = useMemo(() => {
     if (!usage) return columns;
     const all = columns.flatMap(column => column.id === 'age' ? [...usageColumns(usage), column] : [column]);

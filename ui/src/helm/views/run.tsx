@@ -1,4 +1,4 @@
-import { Badge, Button, ConfirmDialog, EmptyState, ListRows, LoadingBody, Notice, ProgressBar, SectionCard, Status, Text, tip, ViewFrame, type PageHeaderCommand, type PageHeaderState } from '@omniviewdev/kit';
+import { Badge, Button, ConfirmDialog, EmptyState, ListRows, LoadingBody, Notice, ProgressBar, SectionCard, Status, Text, tip, useWidth, ViewFrame, type PageHeaderCommand, type PageHeaderState } from '@omniviewdev/kit';
 import type { StopRunResultV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
@@ -178,16 +178,15 @@ function Again({ run, act }: { readonly run: LiveRun; readonly act: RunAct }) {
 /** The facts of an end in one line. What a person has to act on comes first and is always there: only that can make the line taller. Of the others those that do not fit are a number, which opens them in place. */
 function Facts({ weighty, others }: { readonly weighty: readonly ReactNode[]; readonly others: readonly ReactNode[] }) {
   const box = useRef<HTMLDivElement>(null), [fits, setFits] = useState(others.length), [open, setOpen] = useState(false), left = others.length - fits;
+  // Fitted anew in the frame that has the new width.
+  const width = useWidth(box, 0);
   useLayoutEffect(() => {
     const { current } = box;
     if (!current) return;
     // Those that do not fit are on a line below, which is out of sight.
     const measure = () => { const items = [...current.children] as HTMLElement[], top = items[0]?.offsetTop, over = items.findIndex(item => item.offsetTop !== top || item.offsetLeft - current.offsetLeft + item.offsetWidth > current.clientWidth + 1); setFits(over < 0 ? items.length : over); };
     measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(current);
-    return () => { observer.disconnect(); };
-  }, [others.length, open]);
+  }, [width, others.length, open]);
   return <div className={styles.ends} data-open={open || undefined}>
     {weighty.length > 0 && <div className={styles.weighty}>{weighty.map((item, index) => <span key={index}>{item}</span>)}</div>}
     <div ref={box} className={styles.others}>{others.map((item, index) => <span key={index} data-over={(!open && index >= fits) || undefined}>{item}</span>)}</div>

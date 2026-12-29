@@ -1,5 +1,5 @@
-import { DataView, FilterList, ListFilterInspector, SearchField, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget, useTheme } from '@omniviewdev/kit';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
+import { DataView, FilterList, ListFilterInspector, SearchField, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget, useTheme, useWidth } from '@omniviewdev/kit';
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf, sortIn, sortParam } from './conditions';
 import type { Params } from './facts';
@@ -101,7 +101,9 @@ type CollectionProps<T> = {
 
 /** A list, its conditions and one docked panel. The rows stay in sight beside the filters and beside the thing that is inspected. It fills the box it is given. */
 export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, lines, yields, instead, end, status, empty, complete, grasp = 'known', holding, panel }: CollectionProps<T>) {
-  const [filtering, setFiltering] = useState(false), filterOpen = filtering && !panel, beside = filterOpen || panel !== undefined, [frame, width] = useWidth();
+  const [filtering, setFiltering] = useState(false), filterOpen = filtering && !panel, beside = filterOpen || panel !== undefined;
+  // Nothing gives way by width until the list is drawn.
+  const frame = useRef<HTMLDivElement>(null), width = useWidth(frame, 0) || undefined;
   const gone = beside ? givingWay(table.columns, yields, table.layout, width) : [];
   const { rows, columns, was, word, watch } = useSteady(live, instead && gone.includes(instead.without) ? instead.columns : table.columns, table.getRowKey, holding);
   const [pinned, setPinned] = useState(defaults);
@@ -169,19 +171,6 @@ export const attentionFacts = (items: readonly { readonly count: number; readonl
 /** How much larger than at 100 % text is drawn (Settings, Appearance). */
 export const useTextScale = () => Number(useTheme().textSize) / 100;
 
-/** The width of the list, once it is drawn. */
-export function useWidth() {
-  const frame = useRef<HTMLDivElement>(null), [width, setWidth] = useState<number>();
-  useLayoutEffect(() => {
-    const place = frame.current;
-    if (!place) return;
-    const measure = () => { setWidth(place.clientWidth); }, seen = new ResizeObserver(measure);
-    measure();
-    seen.observe(place);
-    return () => { seen.disconnect(); };
-  }, []);
-  return [frame, width] as const;
-}
 type Sized = { readonly id: string; readonly width: number; readonly defaultHidden?: true | undefined };
 export const isDrawn = ({ id, defaultHidden }: Pick<Sized, 'id' | 'defaultHidden'>, layout: DataTableLayout | undefined) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id) === true);
 /** What these columns take, those of them that are drawn and as wide as a person made them. */
