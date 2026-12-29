@@ -4,7 +4,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { useTextScale } from './collection';
-import { awayIn, bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, placeRoom, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
+import { awayIn, bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, nameLines, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
 import { NoContents, Word } from './parts';
 import { Kind, Placed } from './refs';
 import { headFace } from './standing';
@@ -135,7 +135,7 @@ function roomIn(rows: readonly Owned[]): Room {
 const KEPT = 10, KEPT_PLACED = 18;
 const columnsOf = (stem: string, scale: number, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: room.lead, text: () => room.kind, cell: ({ kind, visual }) => <Kind visual={visual}><Highlight text={kind} matcher={matcher} /></Kind> },
-  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: placeRoom(namespace, scale) }], keepEnd: () => room.placed ? KEPT_PLACED : KEPT,
+  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => nameLines(name, namespace, scale), keepEnd: () => room.placed ? KEPT_PLACED : KEPT,
     cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <Placed name={name} stem={own} namespace={namespace} strong={!member}>
       {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : NAME_END}>{name}</MiddleEllipsis>}</Placed> },
   { id: 'state', header: 'State', fit: 'fixed', width: room.state, cell: ({ face: shown }) => shown && <Word face={shown} /> },

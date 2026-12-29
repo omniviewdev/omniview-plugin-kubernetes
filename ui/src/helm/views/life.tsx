@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTextScale, useWidth } from './collection';
 import type { ReleaseAct, ReleaseFacts } from './facts';
 import { drawnOf, firstOf, happenedOf, isAsking, isReady, leads, notesOf, rangeFor, ranges, type Happened, type Life, type Range } from './living';
-import { awayIn, glyphOf, NAME_END, placeRoom, releaseGlyph } from './objects';
+import { awayIn, glyphOf, NAME_END, nameLines, releaseGlyph } from './objects';
 import { CopyRequest } from './parts';
 import { Kind, Name, Placed, useLinks, type LinkOf } from './refs';
 import styles from './views.module.css';
@@ -47,7 +47,7 @@ function columnsOf({ connection, release, visual, deployed, head }: Pick<Release
     { id: 'at', header: 'When', fit: 'fixed', width: WHEN, cell: ({ at }) => <When at={at} /> },
     { id: 'by', header: 'By', fit: 'fixed', width: byWidth, cell: ({ row, tone, by = 'Cluster' }) => <span className={styles.kind}><Sign row={row} tone={tone} /><span className={styles.cut} data-ov-clip="">{by}</span></span> },
     { id: 'kind', header: 'Kind', fit: 'fixed', width: kindWidth, cell: ({ ref }) => <Kind visual={ref ? glyphOf(connection, ref) : look}>{ref?.kind ?? 'Release'}</Kind> },
-    { id: 'name', header: 'Name', fit: 'fixed', width: nameWidth, stem, text: ({ ref }) => [{ text: ref?.name ?? release.name, extra: ref ? placeRoom(awayIn(ref, release), scale) : 0 }],
+    { id: 'name', header: 'Name', fit: 'fixed', width: nameWidth, stem, text: ({ ref }) => nameLines(ref?.name ?? release.name, ref && awayIn(ref, release), scale),
       cell: ({ ref, object, revision }) => { const name = ref?.name ?? release.name; return <Placed name={name} stem={stem} namespace={ref && awayIn(ref, release)}><Name to={revision ? link.tab('history', { to: rev(revision) }) : linkOf(object)} tail={NAME_END}>{name}</Name></Placed>; } },
     { id: 'change', header: 'Change', fit: 'id', cell: row => <Change {...row} /> },
     { id: 'open', header: 'Open', hideHeader: true, fit: 'fixed', width: OPEN, align: 'end', cell: ({ write, revision }) =>

@@ -124,6 +124,14 @@ export const wordRoom = (word: string, scale: number) => Math.ceil([...word].red
 export const awayIn = ({ namespace }: ObjectRef, release: ReleaseName) => namespace !== undefined && namespace !== '' && namespace !== homeOf(release) ? namespace : undefined;
 /** What a namespace takes beside a name: the gap, the padding and the edges of its chip, and its letters. */
 export const placeRoom = (namespace: string | undefined, scale: number) => namespace ? 18 + wordRoom(namespace, scale) : 0;
+/**
+ * A name for the width of its column. The first line is what the names of a column are judged by, all of them shortened when one does not fit: a namespace gives way
+ * first, so it counts with the few characters that stay of it. The second asks for the room of the whole, and for a little more: in a column as wide as its longest name none fits.
+ */
+export function nameLines(name: string, namespace: string | undefined, scale: number, ahead = 0) {
+  const whole = placeRoom(namespace, scale);
+  return [{ text: name, extra: ahead + Math.min(whole, 4 + 47 * scale) }, { text: name, extra: ahead + whole + 6 }];
+}
 
 /** The insets of a cell, and a glyph with its gap. */
 export const INSETS = 20;
@@ -140,9 +148,9 @@ export const evidenceRoom = (scale: number) => INSETS + Math.ceil(102 * scale);
 const NAMES = 520, ISSUE = 72;
 /**
  * What the column of issues asks for. An issue comes, goes and counts its age, and no column may move for that, so this knows the names and the width alone.
- * Names that a table fits by itself leave it all that is free. Longer ones get their room by their share of `free`, and it gets what they leave.
+ * A long namespace counts as one of the usual length. Names that a table fits by itself leave it all that is free. Longer ones get their room by their share of `free`, and it gets what they leave.
  */
 export function issueRoom(members: readonly Member[], release: ReleaseName, free: number, scale: number) {
-  const need = INSETS + 24 + members.reduce((most, { ref }) => Math.max(most, wordRoom(ref.kind, scale) + wordRoom(ref.name, scale) + placeRoom(awayIn(ref, release), scale)), 0);
+  const need = INSETS + 24 + members.reduce((most, { ref }) => Math.max(most, wordRoom(ref.kind, scale) + wordRoom(ref.name, scale) + Math.min(110 * scale, placeRoom(awayIn(ref, release), scale))), 0);
   return need <= NAMES ? NAMES : Math.round(Math.min(NAMES, Math.max(ISSUE, NAMES * free / need - NAMES)));
 }

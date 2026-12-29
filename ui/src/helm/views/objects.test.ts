@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 
 import type { Member, ReleaseFacts } from './facts';
-import { evidenceOf, issueRoom, stateRoom, wordRoom } from './objects';
+import { evidenceOf, issueRoom, nameLines, stateRoom, wordRoom } from './objects';
 
 // As both browsers draw them at 13 px.
 const drawn: Record<string, number> = { A: 8.79, B: 8.46, C: 9.45, D: 9.34, E: 7.77, F: 7.63, G: 9.66, H: 9.62, I: 3.44, J: 7.05, K: 8.48, L: 7.31, M: 11.56, N: 9.79, O: 9.9, P: 8.25, Q: 9.9, R: 8.31, S: 8.29, T: 8.35, U: 9.64, V: 8.79, W: 12.34, X: 8.35, Y: 8.64, Z: 8.13, a: 7.33, b: 8.07, c: 7.26, d: 8.07, e: 7.57, f: 4.69, g: 7.92, h: 7.68, i: 3.08, j: 3.08, k: 7.07, l: 3.08, m: 11.3, n: 7.61, o: 7.76, p: 7.92, q: 7.92, r: 4.84, s: 6.8, t: 4.73, u: 7.55, v: 7.24, w: 10.56, x: 7.02, y: 7.24, z: 7.04, 0: 8.13, 1: 6.04, 2: 7.87, 3: 8.27, 4: 8.35, 5: 7.9, 6: 8.11, 7: 7.67, 8: 8.01, 9: 8.11, '.': 3.66, '-': 5.98 };
@@ -42,4 +42,12 @@ it('gives issues their place by the names and the width, never by an issue or it
   const away = named(long).map(member => ({ ...member, ref: { ...member.ref, namespace: 'kube-system' } })) as readonly Member[];
   expect(at(766, away)).toBeLessThan(at(766));
   for (const name of [short, long]) expect(issueRoom(named(name, failing), release, 1026, 1)).toBe(issueRoom(named(name), release, 1026, 1));
+});
+
+it('judges a name with the few characters that stay of its namespace, and asks for the room of the whole', () => {
+  const [judged, asked] = nameLines('web', 'a-very-long-namespace-of-a-team', 1), [same] = nameLines('web', 'dev', 1);
+  expect(judged!.extra).toBe(51);
+  expect(asked!.extra).toBeGreaterThan(200);
+  expect(same!.extra).toBeLessThan(51);
+  expect(nameLines('web', undefined, 1, 40)[0]!.extra).toBe(40);
 });
