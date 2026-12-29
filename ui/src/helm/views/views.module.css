@@ -388,12 +388,17 @@
     min-inline-size: 0;
     white-space: nowrap;
   }
+  /* The rest of a long note is cut. */
   .told {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: anywhere;
     min-inline-size: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
   }
   .told[data-wide] {
     grid-column: 3 / -1;
-    overflow-wrap: anywhere;
   }
   .places {
     display: flex;
@@ -401,15 +406,14 @@
     gap: var(--ov-spacing-6);
     min-inline-size: 0;
   }
-  .stage {
+  .hookStage {
     display: flex;
-    justify-content: center;
   }
-  .stage[data-strong] {
+  .hookStage[data-strong] {
     color: var(--ov-fg);
     font-weight: 600;
   }
-  .stage:is([data-mark='not run'], [data-mark='unknown']) {
+  .hookStage:is([data-mark='not run'], [data-mark='unknown']) {
     color: var(--ov-fg-secondary);
   }
   .mark {
@@ -947,6 +951,7 @@
 
   .said {
     display: grid;
+    padding-block: var(--ov-spacing-4);
     border-block-start: 1px solid var(--ov-border-subtle);
   }
 
@@ -954,7 +959,7 @@
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 
-  .lines {
+  .podLog {
     min-inline-size: 0;
   }
 
@@ -968,12 +973,12 @@
     list-style: none;
   }
 
-  .lines + .warned {
+  .podLog + .warned {
     border-inline-start: 1px solid var(--ov-border-subtle);
   }
 
   /* What an event says. The rest of a long one is in its tip. */
-  .told {
+  .warningText {
     display: -webkit-box;
     overflow: hidden;
     overflow-wrap: anywhere;
@@ -1034,7 +1039,7 @@
   }
 
   /* What was copied stays in sight, however far down the link is. */
-  .said {
+  .copiedLink {
     position: sticky;
     inset-block-start: 0;
     z-index: 1;
