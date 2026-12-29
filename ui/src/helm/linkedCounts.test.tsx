@@ -12,6 +12,7 @@ import { AllReleases } from './fleet/releases';
 import { clustersOf, fleetRows } from './fleet/rows';
 import { Updates } from './fleet/updates';
 import { factsOf, rowOf } from './record';
+import { ALL_RELEASES_PAGE, UPDATES_PAGE } from './releases';
 import { textIn } from './testing';
 import { denied, known, unknown, type Params, type ReleaseAct, type ReleaseRow } from './views/facts';
 import { ReleaseList } from './views/list';
@@ -71,11 +72,12 @@ const links = { hrefOf: (target: LinkTarget) => `#${JSON.stringify(target)}`, on
 const draw = (view: ReactNode) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={links as never}><MenuHost>{view}</MenuHost></LinkProvider></ThemeProvider>); };
 /** How many things the lines of the table stand for: a line for a group says its number. */
 const rowsShown = () => [...document.querySelectorAll('tbody tr')].map(line => /(\d+) releases? · /.exec(textIn(line))?.[1]).reduce((sum, count) => sum + Number(count ?? 1), 0);
+const own = ['here', ALL_RELEASES_PAGE, UPDATES_PAGE];
 /** Each count of a page that links to a part of its own list, and how many rows are there once it is followed. */
 function followed(view: (params: Params) => ReactNode) {
   draw(view({}));
-  const counts = [...document.querySelectorAll('a')].flatMap(link => { const said = /^(\d+) (.+)$/.exec(textIn(link)); return said ? [{ count: Number(said[1]), label: said[2]!, to: JSON.parse(link.getAttribute('href')!.slice(1)) as { params?: Params } }] : []; });
-  return counts.filter(({ to }) => to.params).map(({ count, label, to }) => { draw(view(to.params!)); return { label, count, rows: rowsShown() }; });
+  const counts = [...document.querySelectorAll('a')].flatMap(link => { const said = /^(\d+) (.+)$/.exec(textIn(link)); return said ? [{ count: Number(said[1]), label: said[2]!, to: JSON.parse(link.getAttribute('href')!.slice(1)) as { page: string; params?: Params } }] : []; });
+  return counts.filter(({ to }) => own.includes(to.page)).map(({ count, label, to }) => { draw(view(to.params!)); return { label, count, rows: rowsShown() }; });
 }
 
 beforeAll(() => {
