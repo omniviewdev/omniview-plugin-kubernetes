@@ -126,7 +126,7 @@ describe('a release', () => {
   });
 
   it('counts the Pod of a hook to no Pods of the release, and says that a test did not run', () => {
-    const facts = factsFrom({ ...storefront, hooks: [{ kind: 'Pod', name: 'web-test-x1', events: ['test'] }, { kind: 'Job', name: 'load', events: ['post-upgrade'] }] });
+    const facts = factsFrom({ ...storefront, operation: 'upgrade', finished: true, hooks: [{ kind: 'Pod', name: 'web-test-x1', events: ['test'], stages: { test: 'notRun' } }, { kind: 'Job', name: 'load', events: ['post-upgrade'], stages: { 'post-upgrade': 'notRun' } }] });
     const page = overview({ ...facts, pods: known(noPods), members: [...facts.members, pod] });
     const listed = [...document.querySelectorAll('[aria-label="Pods"] tbody tr')].map(row => row.textContent);
     expect(listed).toHaveLength(1);

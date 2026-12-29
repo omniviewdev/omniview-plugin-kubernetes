@@ -19,7 +19,9 @@ export const bySeverity = (members: readonly Member[]) => members.map((member, i
 export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
 
 export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: string): DataTableColumn<Member> => ({
-  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem, sortKey: member => titleOf(member.ref), text: member => titleOf(member.ref),
+  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem, sortKey: member => titleOf(member.ref), 
+  // The name alone: the table measures the kind beside it where it is drawn.
+  text: member => member.ref.name,
   cell: member => <ResourceRef kind={member.ref.kind} name={member.ref.name} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} />,
 });

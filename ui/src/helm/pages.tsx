@@ -141,7 +141,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
 
   // A question is asked by the page that shows its answer, once, and it is about records that do not change any more.
   // The overview names the places that the newest revision changed.
-  const own = facts && tab === 'overview' ? valueOf(facts.head.change) : undefined, differs = own && (own.objects && valueOf(own.objects)?.differs);
+  const own = facts && tab === 'overview' ? valueOf(facts.head.change) : undefined, stored = own?.objects && valueOf(own.objects), differs = stored && stored.differs + (stored.hooks?.differs ?? 0);
   const pair = facts && tab === 'history' ? pairOf(facts, params, true) : facts && differs ? pairOf(facts, {}, false) : undefined;
   const from = pair?.from?.number, to = pair?.shown.number;
   const compared = useAsked(useMemo(() => subject && from && to ? compareOf(plugin, subject, from, to) : undefined, [plugin, subject, from, to]), `list secrets in ${namespace}`,

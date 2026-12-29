@@ -133,6 +133,10 @@ export type HookRun = {
   /** The stages it is of, such as `pre-upgrade`, and `test`. */
   readonly events: readonly string[]; readonly weight: number; readonly deletePolicy?: string | undefined; readonly status: HookStatus;
   readonly from?: string | undefined; readonly to?: string | undefined;
+  /** The run is of the operation that made the revision or ended it, or of a test after it. */
+  readonly own?: boolean | undefined;
+  /** What is proven of each stage. `last`: the run was there, and `status` says how it went. */
+  readonly stages?: Readonly<Record<string, 'passed' | 'notRun' | 'last' | 'unknown'>> | undefined;
   readonly reason?: string | undefined; readonly message?: string | undefined; readonly exitCode?: number | undefined; readonly attempts?: number | undefined;
   readonly logs: Known<string>;
 };
@@ -205,7 +209,7 @@ export type ChangeSet = {
   readonly objects?: Known<{
     readonly added: number; readonly removed: number; readonly differs: number;
     /** Some documents name no object, so they were not compared. */
-    readonly unidentified: boolean;
+    readonly unidentified: boolean; /** Those of the hooks, which are no objects of the release. */ readonly hooks?: { readonly added: number; readonly removed: number; readonly differs: number } | undefined;
     readonly listed: readonly ChangedObject[];
   }> | undefined;
   /** The release notes differ. Their text is not compared. */
@@ -329,6 +333,10 @@ export type ReleaseFacts = {
     readonly storage: string; readonly also?: Twin | undefined; readonly firstDeployed?: string | undefined; readonly deleted?: string | undefined;
     /** The hooks at which an operation without a good end stopped: those before its objects, or after them. Absent: the record allows more than one answer. */
     readonly stoppedAt?: 'before' | 'after' | undefined;
+    /** The operation that made the newest revision, or that ended the release. Absent: the record allows more than one. */
+    readonly operation?: 'install' | 'upgrade' | 'rollback' | 'delete' | undefined;
+    /** It came to a good end. */
+    readonly finished?: boolean | undefined;
     readonly description?: string | undefined; readonly deprecated?: boolean | undefined;
     /** Plain text by the author of the chart. `hidden` counts the values that the reader covered in it. */
     readonly notes: Known<{ readonly text: string; readonly cut: boolean; readonly hidden: number }>;

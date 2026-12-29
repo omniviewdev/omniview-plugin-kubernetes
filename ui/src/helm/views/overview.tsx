@@ -5,12 +5,12 @@ import { AccessCard } from './access';
 import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { CredentialsCard } from './credentials';
-import { ChangeCard, failedHookIn } from './changed';
+import { ChangeCard } from './changed';
 import { givingWay, useWidth } from './collection';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type Asked, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, Unknown, Unread, When, Word } from './parts';
-import { blockedBy, canWrite, isRolling, isRunning, isUnfinished } from './standing';
+import { blockedBy, canWrite, failedHookIn, isRolling, isRunning, isUnfinished } from './standing';
 import { Named, Ref, Refs } from './refs';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
@@ -147,7 +147,7 @@ export function Overview({ facts, act, compared }: ReleaseViewProps & { readonly
     {moves && <Activity facts={facts} act={act} />}
     <SectionGrid sections={[
       { id: 'objects', content: <Stack gap={16}>
-        {failedHook && <FactsCard title="Failed hook"><Stack gap={8}>
+        {failedHook && <FactsCard title={failedHook.hook.status === 'Failed' ? 'Failed hook' : 'Hook'}><Stack gap={8}>
           <Ref connection={connection} of={failedHook.ref} />
           <HookDetails member={failedHook} now={now} />
           {logs && <Stack direction="row"><CopyRequest copy={act.copy} text={accessRequest(connection.label, logs, `The log says why ${titleOf(failedHook.ref)} of ${nameOf(release)} failed.`)} /></Stack>}

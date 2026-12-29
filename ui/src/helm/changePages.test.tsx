@@ -556,7 +556,7 @@ describe('an operation of another client', () => {
   });
 
   it.each([['2026-12-23T19:08:30Z', 'Succeeded'], ['2026-12-23T19:09:30Z', 'Running']])('takes a hook before the objects as passed once it made a newer ReplicaSet, begun at %s: %s', async (started, word) => {
-    await open(upgrading('2026-12-23T19:08:00Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started }] }), moving('pending-upgrade'));
+    await open(upgrading('2026-12-23T19:08:00Z', { hooks: [{ id: 'batch/Job//migrate', apiVersion: 'batch/v1', kind: 'Job', name: 'migrate', namespace: 'shop', events: ['pre-upgrade'], phase: 'Running', started, ran: true, stages: { 'pre-upgrade': 'last' } }] }), moving('pending-upgrade'));
     expect(rowsIn('Hooks of this operation')).toEqual([expect.stringContaining(word)]);
   });
 
@@ -781,7 +781,7 @@ describe('the review', () => {
   });
 
   it.each([['overview', 'Installed as r8|Changed in r8'], ['history', 'r8']])('shows the note of a revision on %s', async (tab, card) => {
-    const body = answers.detail([8, 'deployed'], [7, 'superseded']), told = { note: 'Fix the rounding', description: 'Rollback to 3' };
+    const body = { ...answers.detail([8, 'deployed'], [7, 'superseded']), operation: 'rollback', finished: true }, told = { note: 'Fix the rounding', description: 'Rollback to 3' };
     fake.rows[DETAIL] = [record('helm:releases', { ...body, ...told, history: body.history.map((row: object, index: number) => index ? row : { ...row, ...told }) })];
     await show('helm-release', { tab });
     expect(said()).toMatch(new RegExp(`(${card}).*NoteFix the rounding`));

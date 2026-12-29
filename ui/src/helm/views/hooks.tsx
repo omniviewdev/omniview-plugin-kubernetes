@@ -1,5 +1,5 @@
-import { DataTable, Icon, MiddleEllipsis, Status, Text, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
-import { useMemo } from 'react';
+import { Button, DataTable, Icon, MiddleEllipsis, Status, Text, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { useMemo, useState } from 'react';
 
 import { useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
@@ -9,10 +9,10 @@ import { Kind } from './refs';
 import { stagesOf, took, type Mark } from './stages';
 import { hookStatusIn } from './standing';
 import styles from './views.module.css';
-import { absolute, clock, hookFace, rev, statusProps, utc } from './words';
+import { absolute, clock, hookFace, plural, rev, statusProps, utc } from './words';
 
 const marks: Record<Mark, { readonly icon: IconName; readonly word: (number: number) => string }> = {
-  passed: { icon: 'status-success', word: () => 'Succeeded' }, failed: { icon: 'status-error', word: () => 'Failed' }, running: { icon: 'loader-circle', word: () => 'Running' },
+  passed: { icon: 'status-success', word: () => 'Succeeded' }, failed: { icon: 'status-error', word: () => 'Failed' }, waited: { icon: 'status-warning', word: () => 'Wait ended' }, running: { icon: 'loader-circle', word: () => 'Running' },
   'not run': { icon: 'circle', word: number => `Not run in ${rev(number)}` }, unknown: { icon: 'circle', word: number => `Not recorded in ${rev(number)}` },
 };
 /** The least of a name. */
@@ -27,7 +27,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
   const { connection, release, head, members, record, pending } = facts, { number } = head;
   const { hooks, all: stages, before, after, mark, first } = useMemo(() => stagesOf({ members, head, record, pending }), [members, head, record, pending]);
   const starts = useMemo(() => new Set(hooks.filter((hook, index) => index > 0 && first(hook) !== first(hooks[index - 1]))), [hooks, first]);
-  const [frame, width] = useWidth();
+  const [frame, width] = useWidth(), [whole, showWhole] = useState(false);
   const all = useMemo((): readonly DataTableColumn<HookMember>[] => {
     // The day is the one of the revision, but a test can run on any later one.
     const dayOf = (from: string) => { const said = head.at === undefined ? '' : absolute(from, head.at); return said.includes(',') ? said.slice(0, said.indexOf(',')) : ''; }, dated = hooks.some(({ hook: { from } }) => from !== undefined && dayOf(from) !== '');
@@ -43,11 +43,14 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
       { id: 'took', header: 'Took', fit: 'fixed', width: 58, align: 'end', cell: ({ hook: { from, to } }) => from && to ? took(from, to) : null },
     ];
   }, [connection, release.name, hooks, stages, before, after, mark, number, head.at, pending]);
-  // The stages of other operations did not come in this one, so they give way together where there is no room for all.
+  // The stages of other operations did not come in this one, so they give way together where there is no room for all. A button in their place shows them.
   const columns = useMemo(() => {
     const isOther = (id: string) => id.startsWith('at:') && ![`at:${before}`, `at:${after}`, 'at:test'].includes(id);
-    return width === undefined || all.reduce((sum, column) => sum + (column.width ?? NAMED), 0) <= width ? all : all.filter(({ id }) => !isOther(id));
-  }, [all, before, after, width]);
+    const others = all.filter(({ id }) => isOther(id)).length;
+    if (whole || width === undefined || !others || all.reduce((sum, column) => sum + (column.width ?? NAMED), 0) <= width) return all;
+    const label = `+${plural(others, 'stage')}`, more: DataTableColumn<HookMember> = { id: 'more', header: label, fit: 'fixed', width: 96, head: <Button size="row" variant="ghost" onClick={() => { showWhole(true); }}>{label}</Button>, cell: () => null };
+    return all.flatMap(column => column.id === 'result' ? [more, column] : isOther(column.id) ? [] : [column]);
+  }, [all, before, after, width, whole]);
   return <div ref={frame} className={styles.whole}><DataTable label={`Hooks of ${release.name}`} rows={hooks} columns={columns} getRowKey={({ id }) => id} groupStart={hook => starts.has(hook)} current={selected}
     onRowActivate={({ id }) => { select(id); }} onRowFocus={hook => { if (hook && hook.id !== selected) select(hook.id); }} /></div>;
 }

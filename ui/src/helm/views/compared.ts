@@ -5,9 +5,12 @@ import { rev } from './words';
 export const hasPlaces = ({ values, objects }: ChangeSet) => !!valueOf(values)?.places || !!(objects && valueOf(objects)?.listed.some(({ places }) => places));
 
 /** Every part of both records was compared, and nothing in them differs. A part that is unknown, or that names no object, is no such answer. */
+/** How many hooks differ. */
+export const hooksOf = ({ hooks }: { readonly hooks?: { readonly added: number; readonly removed: number; readonly differs: number } | undefined }) => hooks ? hooks.added + hooks.removed + hooks.differs : 0;
+/** Whether a comparison is whole and found nothing. */
 export function isSame({ values, objects, withheld, fields, notes }: ChangeSet) {
   const settings = valueOf(values)?.settings, found = objects && valueOf(objects);
-  return !withheld && !notes && fields.length === 0 && settings === 0 && !!found && !found.unidentified && found.added + found.removed + found.differs === 0;
+  return !withheld && !notes && fields.length === 0 && settings === 0 && !!found && !found.unidentified && found.added + found.removed + found.differs + hooksOf(found) === 0;
 }
 
 /** The two revisions that the parameters of the page put side by side: a chosen one, or the newest, and the one that it is compared with. `any`: any older or newer one can be asked for. */

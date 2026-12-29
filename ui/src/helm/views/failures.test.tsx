@@ -1,5 +1,5 @@
 import { LinkProvider } from '@omniviewdev/kit';
-import { act as reactAct, cleanup, render, screen } from '@testing-library/react';
+import { act as reactAct, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 // What the reader of the plugin answers for records that Helm itself wrote (`operate/stopped_test.go`).
@@ -7,7 +7,7 @@ import failures from '../answers/failures.json';
 import { factsOf, rowOf } from '../record';
 
 import { ChangeCard, RevisionCard } from './changed';
-import { denied, known, unknown, type ReleaseAct, type ReleaseFacts } from './facts';
+import { denied, known, unknown, valueOf, type ReleaseAct, type ReleaseFacts } from './facts';
 import { Hooks } from './hooks';
 
 beforeEach(() => {
@@ -23,26 +23,42 @@ const show = (view: React.ReactNode) => { cleanup(); return render(<LinkProvider
 const stepsOf = (name: keyof typeof failures) => { show(<ChangeCard facts={factsIn(name)} act={act} />); return [...document.querySelectorAll('ol[aria-label^="What"] > li')].map(item => item.textContent.replaceAll('\u00a0', ' ')); };
 
 it.each([
-  ['install, its hook before failed', ['1 of 2 failedpre-install', '2 not appliedobjects', '1 not runpost-install']],
+  ['install', ['1 passedpre-install', '2 objectsapplied', '1 passedpost-install']],
+  ['install, its hook before failed', ['1 failedpre-install', '2 not appliedobjects', '1 not runpost-install']],
   ['install, objects not ready', ['1 passedpre-install', '2 objectsunknown', '1 not runpost-install']],
-  ['install, its hook after failed', ['1 passedpre-install', '2 createdobjects', '1 failedpost-install']],
-  ['upgrade, its hook before failed', ['1 of 2 failedpre-upgrade', '2 not appliedobjects', '2 not runpost-upgrade']],
-  ['upgrade, objects refused', ['2 passedpre-upgrade', '2 objectsunknown', '1 of 2 not recordedpost-upgrade']],
-  ['upgrade, its hook after failed', ['2 passedpre-upgrade', '2 changedobjects', '1 of 2 failedpost-upgrade']],
-  ['upgrade, one hook of both stages failed at one of them', ['1 not recordedpre-upgrade', '2 objectsunknown', '1 not recordedpost-upgrade']],
-  ['upgrade, client killed at the last hook before', ['1 not recordedpre-upgrade', '2 objectsunknown']],
-  ['upgrade, client killed at the first of two hooks before', ['1 of 2 not recordedpre-upgrade', '2 objectsunknown']],
-  ['upgrade without hooks, objects refused', ['1 not runpre-upgrade', '2 objectsunknown']],
-  ['rollback, its hook before failed', ['1 not recordedpre-rollback', '2 objectsunknown', '1 not runpost-rollback']],
+  ['install, its hook after failed', ['1 passedpre-install', '2 objectsapplied', '1 failedpost-install']],
   ['upgrade', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade without hooks', ['1 not runpre-upgrade', '2 changedobjects']],
+  ['upgrade, its hook before failed', ['1 failedpre-upgrade', '2 not appliedobjects', '2 not runpost-upgrade']],
+  ['upgrade, objects refused', ['2 passedpre-upgrade', '2 objectsunknown', '2 not runpost-upgrade']],
+  ['upgrade, its hook after failed', ['2 passedpre-upgrade', '2 changedobjects', '1 failedpost-upgrade']],
+  ['upgrade that adds an object, its hook after failed, cleaned up', ['3 objectsunknown', '1 failedpost-upgrade']],
+  ['upgrade, one hook of both stages failed at one of them', ['1 not recordedpre-upgrade', '2 objectsunknown', '1 not recordedpost-upgrade']],
+  ['upgrade, a hook of both stages failed before another one', ['1 failedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, a hook of both stages failed the second time', ['2 passedpre-upgrade', '2 changedobjects', '1 failedpost-upgrade']],
+  ['upgrade, the wait for a hook ended', ['1 wait endedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, the wait for a hook ended, as Helm 4 says it', ['1 wait endedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, a hook failed, as Helm 4 says it', ['1 failedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, a person stopped the client at a hook', ['1 wait endedpre-upgrade', '2 not appliedobjects', '1 not runpost-upgrade']],
+  ['upgrade, client killed at the last hook before', ['1 not recordedpre-upgrade', '2 objectsunknown']],
+  ['upgrade, client killed at the first of two hooks before', ['1 of 2 not recordedpre-upgrade', '2 not appliedobjects']],
+  ['upgrade without hooks, objects refused', ['1 not runpre-upgrade', '2 objectsunknown']],
+  ['upgrade, failed and rolled back by itself', ['2 changedobjects', '1 passedpost-rollback']],
+  ['rollback', ['1 passedpre-rollback', '2 changedobjects', '1 passedpost-rollback']],
+  ['rollback, its hook before failed', ['1 not recordedpre-rollback', '2 objectsunknown', '1 not runpost-rollback']],
+  ['rollback, objects refused, with runs of a clock that was ahead', ['1 passedpre-rollback', '2 objectsunknown', '1 not recordedpost-rollback']],
+  ['rollback without hooks, with runs of a clock that was ahead', ['1 not runpre-rollback', '2 changedobjects', '1 not runpost-rollback']],
+  ['upgrade that failed, called superseded by a rollback that is gone', ['1 failedpre-upgrade', '2 not appliedobjects']],
   ['uninstall, history kept', ['1 passedpre-delete', '1 not runtest']],
+  ['uninstall of a second revision, history kept', []],
 ] as const)('says of an operation only what the record of Helm proves: %s', (name, steps) => {
   expect(stepsOf(name)).toEqual(steps);
 });
+it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(28); });
 
 it('says of no object that it was changed, or made, where nobody knows', () => {
   const said = () => [...document.querySelectorAll('ul[aria-label] [role="img"]')].map(sign => sign.getAttribute('aria-label')).filter(label => /Changed|Created|Added$|Differs$/.test(label ?? ''));
-  for (const name of ['upgrade, objects refused', 'upgrade, its hook before failed', 'rollback, its hook before failed'] as const) { stepsOf(name); expect(said()).toEqual([]); }
+  for (const name of ['upgrade, objects refused', 'upgrade, its hook before failed', 'rollback, its hook before failed', 'upgrade that adds an object, its hook after failed, cleaned up'] as const) { stepsOf(name); expect(said()).toEqual([]); }
   for (const name of ['install, objects not ready', 'install, its hook before failed'] as const) { stepsOf(name); expect(document.body.textContent).not.toMatch(/Installed as|created/); }
   stepsOf('uninstall, history kept');
   expect(document.body.textContent).toMatch(/^Uninstalled/);
@@ -68,14 +84,24 @@ it('lists what matters most first: what runs Pods, then the rest by its kind', (
   expect([...document.querySelectorAll('ul[aria-label^="Chang"] > li')].map(item => item.textContent).slice(0, 5)).toEqual([expect.stringMatching(/^Deployment.*d/), expect.stringMatching(/^Deployment.*e/), expect.stringMatching(/^Service/), expect.stringMatching(/^ConfigMap/), expect.stringMatching(/\+1/)]);
 });
 
-it('names a changed hook as one, with its glyph, its place and the way to it', () => {
-  const facts = factsIn('upgrade'), change = facts.head.change, hook = facts.members.find(({ relation }) => relation === 'hook')!;
-  if (change.state !== 'known') throw new Error('no change');
-  const listed = { id: 'batch/Job//migrate#hook', ref: hook.ref, change: 'differs' as const, hook: true }, places = [{ path: 'spec.backoffLimit', change: 'differs' as const, from: { masked: true as const }, to: { masked: true as const } }];
-  const set = (item: object) => known({ ...change.value, objects: known({ added: 0, removed: 0, differs: 1, unidentified: false, listed: [item] }) }) as typeof change;
-  show(<ChangeCard facts={{ ...facts, head: { ...facts.head, change: set(listed) } }} act={act} compared={set({ ...listed, places })} />);
-  expect(document.querySelector('ul[aria-label^="Chang"] > li')?.textContent).toMatch(/^Job.*hook.*migrate.*spec\.backoffLimit/);
+const linesOf = (name: keyof typeof failures) => { stepsOf(name); return [...document.querySelectorAll('ul[aria-label] > li')].map(item => [item.querySelector('[role="img"]')?.getAttribute('aria-label'), item.textContent.replaceAll('\u00a0', ' ')].join(': ')); };
+it('gives a changed hook its own run as its sign, and tells it once', () => {
+  // The Job itself was changed too: what became of it says more.
+  expect(linesOf('upgrade, its hook before failed').filter(line => line.includes('migrate'))).toEqual(['Failed: JobmigrateFailed after 1 s']);
+  expect(linesOf('upgrade, the wait for a hook ended').filter(line => line.includes('migrate'))).toEqual(['Wait ended: JobmigrateWait ended after 1 s']);
+  expect(linesOf('upgrade without hooks').filter(line => line.includes('migrate'))).toEqual(['Not run: Jobhookmigrate']);
+  expect(linesOf('upgrade').filter(line => line.includes('migrate'))).toEqual(['Succeeded: Jobhookmigrate']);
   expect(screen.getByRole('link', { name: 'migrate' }).getAttribute('href')).toContain('topology');
+});
+it('says after a failed hook what was sent, and not what is there now', () => {
+  expect(linesOf('upgrade, its hook after failed').slice(1, 3)).toEqual(['Changed: Deploymentweb', 'Changed: ConfigMapconfig']);
+});
+it('names the place that changed in a hook', () => {
+  const facts = factsIn('upgrade'), change = facts.head.change;
+  if (change.state !== 'known') throw new Error('no change');
+  const objects = valueOf(change.value.objects!)!, places = [{ path: 'spec.parallelism', change: 'differs' as const, from: { masked: true as const }, to: { masked: true as const } }];
+  show(<ChangeCard facts={facts} act={act} compared={known({ ...change.value, objects: known({ ...objects, listed: objects.listed.map(item => item.hook ? { ...item, places } : item) }) })} />);
+  expect([...document.querySelectorAll('ul[aria-label^="Chang"] > li')].map(item => item.textContent).find(text => text.includes('migrate'))).toContain('spec.parallelism');
 });
 
 it('says once why there are no places, where the comparison failed', () => {
@@ -95,9 +121,11 @@ it('says once why there are no places, where the comparison failed', () => {
   } finally { vi.useRealTimers(); }
 });
 
-it('leaves out the stages of other operations before what became of a hook, where there is no room for all', () => {
+it('says how many stages of other operations have no room, and shows them at a press', () => {
   const facts = factsIn('upgrade, its hook after failed'), heads = () => screen.getAllByRole('columnheader').map(head => head.textContent);
   Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 640 });
   show(<Hooks facts={facts} selected={undefined} select={() => undefined} />);
-  expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'pre-upgrade', 'post-upgrade', 'Result', 'Started', 'Took']);
+  expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'pre-upgrade', 'post-upgrade', '+2 stages', 'Result', 'Started', 'Took']);
+  fireEvent.click(screen.getByRole('button', { name: '+2 stages' }));
+  expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'pre-install', 'post-install', 'pre-upgrade', 'post-upgrade', 'Result', 'Started', 'Took']);
 });

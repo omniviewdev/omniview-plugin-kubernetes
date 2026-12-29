@@ -68,7 +68,7 @@ export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonl
   const moving = useMemo(() => movingIn(members), [members]), replacing = moving.filter(isReplacing);
   const alone = pending?.alone === true, title = running && alone ? `${head.status} ${rev(head.number)}` : running && work ? [work.doing, work.to, rev(head.number)].filter(Boolean).join(' ') : replacing.length ? `Rolling out ${rev(head.number)}` : 'Pods starting';
   // Only what ran in this operation. A record keeps the end of a hook from the last time.
-  const hooks = members.filter((item): item is HookMember => item.relation === 'hook' && item.hook.from !== undefined && (item.hook.status === 'Running' || (since !== undefined && Date.parse(item.hook.from) >= Date.parse(since))));
+  const hooks = members.filter((item): item is HookMember => item.relation === 'hook' && item.hook.from !== undefined && (item.hook.status === 'Running' || (since !== undefined && item.hook.own === true)));
   const columns = useMemo((): readonly DataTableColumn<Moving>[] => [
     { id: 'name', header: 'Workload', fit: 'id', lead: 22, text: ({ workload }) => titleOf(workload.ref), cell: ({ workload }) => <ResourceRef kind={workload.ref.kind} name={workload.ref.name} target={act.link.object?.(workload)} {...glyphOf(connection, workload.ref)} /> },
     { id: 'bar', header: 'Pods', fit: 'fixed', width: 180, cell: item => <StackBar label={`Pods of ${item.workload.ref.name}`} size="micro" {...barOf(item)} /> },

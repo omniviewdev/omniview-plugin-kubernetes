@@ -17,7 +17,7 @@ const at = (seconds: number) => new Date(Date.parse('2026-11-04T16:26:20Z') + se
 const ready = (count?: string) => known({ state: { role: 'healthy' as const, label: count ? `Ready ${count}` : 'Ready' }, ...(count ? { replicas: { ready: Number(count[0]), desired: Number(count[2]) } } : {}) }), present = known({ state: { role: 'info' as const, label: 'Present' } });
 const thing = (group: string, kind: string, name: string, live: Member['live'] = present, owner?: string): Member => ({ id: `${group}/${kind}//${name}`, ref: { group, kind, name }, live, ...(owner ? { relation: 'controller', owner } : { relation: 'manifest' }) });
 const hook = (kind: string, name: string, events: readonly string[], status: HookMember['hook']['status'], from?: number, to?: number, weight = 0): HookMember =>
-  ({ id: `${kind}#${name}`, ref: { group: 'batch', kind, name }, relation: 'hook', revision: 3, live: unknown('Not read'), hook: { events, weight, status, from: from === undefined ? undefined : at(from), to: to === undefined ? undefined : at(to), logs: unknown('Not read') } });
+  ({ id: `${kind}#${name}`, ref: { group: 'batch', kind, name }, relation: 'hook', revision: 3, live: unknown('Not read'), hook: { events, weight, status, own: from !== undefined, stages: Object.fromEntries(events.map(event => [event, from === undefined || (!event.endsWith('-upgrade') && event !== 'test') ? 'notRun' as const : events.length === 1 ? 'last' as const : 'passed' as const])), from: from === undefined ? undefined : at(from), to: to === undefined ? undefined : at(to), logs: unknown('Not read') } });
 const web = 'apps/Deployment//shop-web', set = 'apps/ReplicaSet//shop-web-5d9f7c';
 const both = ['pre-install', 'pre-upgrade', 'post-install', 'post-upgrade'];
 const members: readonly Member[] = [
@@ -29,7 +29,7 @@ const changed = { id: web, ref: { group: 'apps', kind: 'Deployment', name: 'shop
 const base = {
   connection: { id: 'work', label: 'work', releaseVisual: 'type:release' }, release: { namespace: 'shop', name: 'shop' }, now: at(3600), reading: { state: 'live', at: at(3600) }, members, neighbours: [], routes: [], services: [], needs: [], drift: [], revisions: { items: [], missing: [], omitted: 0 },
   head: { number: 3, status: 'Deployed', at: at(0), note: 'Upgrade complete', chart: 'web', version: '1.0.0', change: known({ against: 2, fields: [], values: known({ settings: 0, names: [] }), objects: known({ added: 0, removed: 0, differs: 1, unidentified: false, listed: [changed] }) }) },
-  health: known({ word: 'Ready', ready: 1, desired: 1, title: '', failing: [] }), pods: known({ total: 1, ready: 1, more: 0 }), path: known([]), coverage: { revision: 3, manifest: 11, denied: [], moreObjects: 0, moreHooks: 0, unidentified: 0, cut: false }, record: { storage: 'Secrets' },
+  health: known({ word: 'Ready', ready: 1, desired: 1, title: '', failing: [] }), pods: known({ total: 1, ready: 1, more: 0 }), path: known([]), coverage: { revision: 3, manifest: 11, denied: [], moreObjects: 0, moreHooks: 0, unidentified: 0, cut: false }, record: { storage: 'Secrets', operation: 'upgrade', finished: true },
 } as unknown as ReleaseFacts;
 const facts = { ...base, deployed: base.head } as ReleaseFacts;
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
@@ -113,9 +113,9 @@ it('tells the steps of an upgrade, each changed object with its place, and count
   expect(screen.getByRole('link', { name: 'shop-web' }).getAttribute('href')).toContain('Deployment');
 });
 it('puts a failed hook first, and does not call the objects changed that were never written', () => {
-  const failed = { ...facts, deployed: undefined, head: { ...facts.head, status: 'Failed', note: 'Upgrade "shop" failed: timed out' }, record: { ...facts.record, stoppedAt: 'before' }, members: [...members.filter(({ relation }) => relation !== 'hook'), hook('Role', 'shop-admission', both, 'Succeeded', 0, 0), hook('Job', 'shop-create', ['pre-upgrade'], 'Failed', 1, 301)] } as unknown as ReleaseFacts;
+  const failed = { ...facts, deployed: undefined, head: { ...facts.head, status: 'Failed', note: 'Upgrade "shop" failed: timed out' }, record: { ...facts.record, finished: false, stoppedAt: 'before' }, members: [...members.filter(({ relation }) => relation !== 'hook'), { ...hook('Role', 'shop-admission', both, 'Succeeded', 0, 0), hook: { ...hook('Role', 'shop-admission', both, 'Succeeded', 0, 0).hook, stages: { 'pre-upgrade': 'passed', 'post-upgrade': 'notRun' } } }, hook('Job', 'shop-create', ['pre-upgrade'], 'Failed', 1, 301)] } as unknown as ReleaseFacts;
   shown(<ChangeCard facts={failed} act={act()} />);
-  expect(steps()).toEqual(['1 of 2 failedpre-upgrade', '1 not appliedobjects', '1 not runpost-upgrade', expect.stringMatching(/^Jobshop-createFailed after 5.min$/), expect.stringMatching(/^Deploymentshop-web/)]);
+  expect(steps()).toEqual(['1 failedpre-upgrade', '1 not appliedobjects', '1 not runpost-upgrade', expect.stringMatching(/^Jobshop-createFailed after 5.min$/), expect.stringMatching(/^Deploymentshop-web/)]);
   cleanup();
   shown(<RevisionCard facts={failed} act={act()} shown={failed.head} />);
   expect(document.body.textContent).toMatch(/^r3Upgrade failed/);

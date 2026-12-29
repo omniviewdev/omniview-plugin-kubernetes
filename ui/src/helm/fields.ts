@@ -20,3 +20,4 @@ export function each<T>(field: unknown, read: (fields: Fields) => T | undefined)
 export const texts = (field: unknown) => Array.isArray(field) ? field.filter((item): item is string => typeof item === 'string') : [];
 /** Without its full stop, as the views take a sentence. */
 export const sentence = (text: string) => text.replace(/\.$/, '');
+export const oneOf = <T extends string>(field: unknown, ...words: readonly T[]) => words.find(word => word === field);

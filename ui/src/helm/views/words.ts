@@ -110,14 +110,16 @@ export const attentionRank = (release: ReleaseState) => concernRanks[concernOf(r
 export const podFace = ({ ready, status, failing }: { readonly ready: boolean; readonly status: string; readonly failing: boolean }) =>
   face(ready ? 'healthy' : failing ? 'error' : 'progress', status);
 
-export type HookStatus = 'Succeeded' | 'Failed' | 'Running' | 'Not run' | 'Unknown';
+export type HookStatus = 'Succeeded' | 'Failed' | 'Wait ended' | 'Running' | 'Not run' | 'Unknown';
+/** Of these a person wants to know more. */
+export const isHookTrouble = (status: HookStatus) => status === 'Failed' || status === 'Wait ended';
 const hookRoles: Record<HookStatus, StatusRole> = {
-  Succeeded: 'healthy', Failed: 'error', Running: 'progress', 'Not run': 'stopped', Unknown: 'attention',
+  Succeeded: 'healthy', Failed: 'error', 'Wait ended': 'attention', Running: 'progress', 'Not run': 'stopped', Unknown: 'attention',
 };
 export const hookFace = (status: HookStatus) => face(hookRoles[status], status);
-/** Helm's phase of a hook. The record of one that has not run has none. Helm says `Failed` also of one that it waited for in vain. */
-export const hookStatusOf = (phase: string | undefined): HookStatus =>
-  phase === undefined ? 'Not run' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
+/** Helm's phase of a hook. The record of one that has not run has none. Helm says `Failed` also of one that it only stopped waiting for: `waited`. That one can go on. */
+export const hookStatusOf = (phase: string | undefined, waited = false): HookStatus =>
+  phase === undefined ? 'Not run' : phase === 'Failed' && waited ? 'Wait ended' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
 
 /** What is said of a live object that has no state to show. */
 export const unseen = { denied: face('attention', 'No access'), absent: face('stopped', 'Not found'), missing: face('error', 'Missing'), unknown: face('stopped', 'Unknown') } as const;

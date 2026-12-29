@@ -1,9 +1,11 @@
-import { Link, type KeyValueRow } from '@omniviewdev/kit';
+import { Link, Text, type KeyValueRow } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
+import { hooksOf } from './compared';
 import { text, valueOf, type ChangeSet, type FieldChange, type Known, type ReleaseAct, type Shown } from './facts';
 import { shownText } from './objects';
 import { Marks, Moved, Unknown } from './parts';
+import { plural } from './words';
 import styles from './views.module.css';
 
 // ---- Changes ----
@@ -36,9 +38,9 @@ function valuesOf(values: ChangeSet['values'], but: readonly string[] = []): Rea
 function objectsOf(objects: NonNullable<ChangeSet['objects']>): ReactNode {
   const value = valueOf(objects);
   if (!value) return <Unknown word why={objects.state === 'unknown' ? objects.reason : undefined} />;
-  return <span className={styles.mark}><Marks added={value.added} changed={value.differs} removed={value.removed} />{value.unidentified && <Unknown why="Some not compared" />}</span>;
+  return <span className={styles.mark}><Marks added={value.added} changed={value.differs} removed={value.removed} />{hooksOf(value) > 0 && <Text tone="muted">{plural(hooksOf(value), 'hook')}</Text>}{value.unidentified && <Unknown why="Some not compared" />}</span>;
 }
-const isMoved = (objects: ChangeSet['objects']) => { const value = objects && valueOf(objects); return !!objects && (!value || value.unidentified || value.added + value.removed + value.differs > 0); };
+const isMoved = (objects: ChangeSet['objects']) => { const value = objects && valueOf(objects); return !!objects && (!value || value.unidentified || value.added + value.removed + value.differs + hooksOf(value) > 0); };
 
 /** From one stored revision to another. Supplied values are named and never shown: nothing says which of them are secret. */
 export function changeRows(change: ChangeSet, chart?: ReleaseAct['link']['chart']): KeyValueRow[] {

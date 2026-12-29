@@ -13,7 +13,7 @@ import { isFold, LISTED_FROM, pathLine, pathOf, rootOf } from './path';
 import { Connections, FoldInspector, PathGraph, PathList } from './pathMap';
 import { linkTo, Named, nodeRef, Ref, useLinks, type LinkOf } from './refs';
 import styles from './views.module.css';
-import { amount, accessRequest, plural } from './words';
+import { amount, accessRequest, isHookTrouble, plural } from './words';
 
 type Lens = 'ownership' | 'path' | 'placement' | 'hooks';
 const lenses: readonly { readonly value: Lens; readonly label: string; readonly icon: IconName }[] = [
@@ -114,7 +114,7 @@ function EdgeInspector({ edge, lost, linkOf, facts: { members, neighbours, conne
 
 /** The first thing to look at: what the health names, then a failed hook, then what runs the Pods. */
 function firstOf({ health, members }: ReleaseFacts): string {
-  return valueOf(health)?.failing[0] ?? members.find(item => item.relation === 'hook' && item.hook.status === 'Failed')?.id ?? members.find(item => item.relation === 'manifest' && isWorkload(item.ref))?.id ?? RELEASE;
+  return valueOf(health)?.failing[0] ?? members.find(item => item.relation === 'hook' && isHookTrouble(item.hook.status))?.id ?? members.find(item => item.relation === 'manifest' && isWorkload(item.ref))?.id ?? RELEASE;
 }
 
 export function Topology({ facts, act, params, looked, time, extra, opened, onOpened }: TopologyProps) {

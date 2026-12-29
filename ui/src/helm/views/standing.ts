@@ -1,5 +1,5 @@
 import { valueOf, type HookMember, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
-import { clock, helmFace, isPending, QUIET_MS, rev, runningWord, staleSince, standingFace, type HookStatus } from './words';
+import { clock, helmFace, isHookTrouble, isPending, QUIET_MS, rev, runningWord, staleSince, standingFace, type HookStatus } from './words';
 
 export const chartLine = ({ chart, version }: Revision) => [chart, version].filter(Boolean).join(' ') || undefined;
 
@@ -47,3 +47,6 @@ export const noUpgradeNow = (row: Pick<Revision, 'status' | 'unread'> & { readon
 
 /** What a write needs. A view without writes has nothing to block. */
 export const canWrite = ({ rollback, upgrade }: ReleaseAct) => rollback !== undefined || upgrade !== undefined;
+
+/** A hook of the newest revision that failed, or that Helm did not wait for to the end, where a page tells of one alone. */
+export const failedHookIn = (facts: ReleaseFacts) => facts.members.find((item): item is HookMember => item.relation === 'hook' && isHookTrouble(item.hook.status));

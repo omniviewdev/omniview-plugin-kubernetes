@@ -1,6 +1,6 @@
-import { count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
+import { count, each, instant, members, sentence, textOf, texts, type Fields, oneOf } from './fields';
 import { healthIn, liveOf, managerIn, partRefusedAt, refusedAt } from './live';
-import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
+import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type HookRun, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
 import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, unseen } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
@@ -89,6 +89,7 @@ function changedObject(object: Fields): ChangedObject | undefined {
   const { change } = object;
   return ref && (change === 'added' || change === 'removed' || change === 'differs') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
+const hooksIn = (value: unknown) => { const fields = members(value); return fields && { added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs) }; };
 function changeOf(row: Stored, older: Stored | undefined, item: unknown, omitted: number): Known<ChangeSet> {
   const fields = members(item);
   const against = count(fields?.against);
@@ -102,7 +103,7 @@ function changeOf(row: Stored, older: Stored | undefined, item: unknown, omitted
     unlisted: each(fields.objects, object => count(object.moreFields)).reduce((sum, more) => sum + more, 0),
     values: fields.valuesKnown === true ? known({ settings: count(fields.settings), names: each(fields.values, value => { const name = textOf(value.name); return name ? { name, settings: count(value.settings) } : undefined; }) }) : unknown(partial),
     objects: fields.objectsKnown === true ? known({
-      added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs), unidentified: fields.unidentified === true,
+      added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs), hooks: hooksIn(fields.hooks), unidentified: fields.unidentified === true,
       listed: each(fields.objects, changedObject),
     }) : unknown(partial),
   });
@@ -132,7 +133,7 @@ export function comparisonOf(body: unknown, { namespace, name }: ReleaseName, fr
       return { settings: places.length + count(value.moreFields), names: [], places };
     }),
     objects: part(manifest, value => ({
-      added: count(value.added), removed: count(value.removed), differs: count(value.differs), unidentified: value.unidentified === true,
+      added: count(value.added), removed: count(value.removed), differs: count(value.differs), hooks: hooksIn(value.hooks), unidentified: value.unidentified === true,
       listed: each(value.objects, object => { const changed = changedObject(object); return changed && { ...changed, places: each(object.fields, placeOf), more: count(object.moreFields) }; }),
     })),
   });
@@ -158,6 +159,7 @@ function missingRevisions(stored: readonly number[], omitted: number): readonly 
   return ranges;
 }
 
+const stagesIn = (value: unknown): HookRun['stages'] => Object.fromEntries(Object.entries(members(value) ?? {}).flatMap(([stage, word]) => { const said = oneOf(word, 'passed', 'notRun', 'last', 'unknown'); return said ? [[stage, said]] : []; }));
 /** Two templates can hold a hook of one name. Each of them is a thing of its own. */
 function distinct<T extends Member>(list: readonly T[]): readonly T[] {
   const seen = new Map<string, number>();
@@ -196,11 +198,12 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    // A rollback copies the runs that the hooks of the older revision had. None of them is of this one.
-    const events = texts(item.events), started = instant(item.started), own = !started || !row.updated || Date.parse(started) >= Date.parse(row.updated), from = own ? started : undefined, word = hookStatusOf(own ? textOf(item.phase) : undefined);
+    const events = texts(item.events), from = instant(item.started), phase = hookStatusOf(textOf(item.phase), item.waited === true);
+    // An operation that is over left nothing that runs, whoever ended it. A test can.
+    const word = phase === 'Running' && !isPending(row.status) && row.status !== 'Uninstalling' && !events.includes('test') ? 'Unknown' : phase;
     const passed = word === 'Running' && events.length === 1 && /^pre-(install|upgrade|rollback)$/.test(events[0]) && from !== undefined && applied > Date.parse(from);
     return ref && { id: `${idOf(ref)}#${events.join(', ')}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
-      hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : word, from, to: own ? instant(item.completed) : undefined, logs: notRead.logs } };
+      hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : word, from, to: instant(item.completed), own: item.ran === true, stages: stagesIn(item.stages), logs: notRead.logs } };
   });
   const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change }; });
   const items = history.map(({ stored, change }, index): Revision => ({
@@ -227,7 +230,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),
     ...(back ? { rollback: { to: back.number } } : {}),
     record: {
-      storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), stoppedAt: fields.stoppedAt === 'before' || fields.stoppedAt === 'after' ? fields.stoppedAt : undefined, description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
+      storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), operation: oneOf(fields.operation, 'install', 'upgrade', 'rollback', 'delete'), finished: fields.finished === true, stoppedAt: fields.stoppedAt === 'before' || fields.stoppedAt === 'after' ? fields.stoppedAt : undefined, description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
       notes: notes ? known({ text: notes, cut: fields.notesTruncated === true, hidden: count(fields.notesHidden) }) : absent,
     },
   };

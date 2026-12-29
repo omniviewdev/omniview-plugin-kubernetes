@@ -143,13 +143,12 @@ describe('a stored release', () => {
     expect(coverageLine(read)).toBe('');
   });
 
-  it('calls a hook failed where Helm wrote that of its run, whatever the sentence of the revision still tells', () => {
-    const read = facts({ status: 'failed', updated: '2026-12-23T18:59:00Z', description: 'Upgrade "web" failed: timed out', hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
-    expect(read.members[0]).toMatchObject({ hook: { status: 'Failed', to: '2026-12-23T19:00:05.000Z' } });
-  });
-  it('takes no run of an older revision, which a rollback copied, for one of this revision', () => {
-    const read = facts({ status: 'deployed', updated: '2026-12-23T20:00:00Z', hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['post-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
-    expect(read.members[0]).toMatchObject({ hook: { status: 'Not run', from: undefined, to: undefined } });
+  it('calls a hook failed where Helm wrote that of its run, but not one that Helm only stopped waiting for', () => {
+    const hook = { kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z', ran: true }, of = (more: object) => facts({ status: 'failed', updated: '2026-12-23T18:59:00Z', hooks: [{ ...hook, ...more }] }).members[0];
+    expect(of({})).toMatchObject({ hook: { status: 'Failed', to: '2026-12-23T19:00:05.000Z', own: true } });
+    expect(of({ waited: true })).toMatchObject({ hook: { status: 'Wait ended' } });
+    // Nothing of an operation that is over still runs.
+    expect(of({ phase: 'Running' })).toMatchObject({ hook: { status: 'Unknown' } });
   });
 
   it('names the revision whose manifest it lists, not the one that Helm deployed last', () => {

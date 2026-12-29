@@ -1,16 +1,15 @@
-import type { HookMember, ReleaseFacts } from './facts';
+import { valueOf, type HookMember, type ReleaseFacts } from './facts';
 import { hookStatusIn } from './standing';
-import { age, isPending } from './words';
+import { age, type HookStatus } from './words';
 
-// What the hooks of the newest revision did, stage by stage. Helm keeps one run of each hook: its last. What it did at an earlier stage is told only where the record allows no other reading.
+// What the hooks of the newest revision did, stage by stage. The plugin says what is proven of each, out of the record as Helm wrote it. Here it only gets its order and its words.
 
 const PLACES = ['install', 'upgrade', 'rollback', 'delete'] as const;
-type Work = typeof PLACES[number];
 const TEST = 'test';
 const ORDER = [...PLACES.flatMap(work => [`pre-${work}`, `post-${work}`]), TEST];
 
-/** `unknown`: the record allows more than one answer. */
-export type Mark = 'passed' | 'failed' | 'running' | 'not run' | 'unknown';
+/** `unknown`: the record allows more than one answer. `waited`: Helm stopped waiting for it. */
+export type Mark = 'passed' | 'failed' | 'waited' | 'running' | 'not run' | 'unknown';
 export type Stages = {
   /** The hooks by their first stage in this operation, and by weight in it. */
   readonly hooks: readonly HookMember[];
@@ -22,53 +21,46 @@ export type Stages = {
   readonly mark: (hook: HookMember, stage: string) => Mark | undefined;
   /** The first stage of a hook that this revision could come to. */
   readonly first: (hook: HookMember) => string;
-  /** How many of them ran, each counted once. Undefined: nobody knows when the operation began. */
-  readonly ran?: number | undefined;
-  /** What became of the objects. `unknown`: the record does not say how many were written. Undefined: the operation writes none. */
-  readonly objects?: 'written' | 'not applied' | 'unknown' | undefined;
+  /** How many of them ran, each counted once. */
+  readonly ran: number;
+  /** What Helm sent to the cluster, and nothing of what became of it. `applied`: all of a chart, which nobody can tell what was there before of. `unknown`: the record does not say how many. Undefined: the operation sends none. */
+  readonly objects?: 'applied' | 'changed' | 'not applied' | 'unknown' | undefined;
+  /** The operation came to a good end, so the cluster got the revision as it is stored. */
+  readonly finished: boolean;
 };
 
-const works: Partial<Record<string, Work>> = { 'Pending install': 'install', 'Pending upgrade': 'upgrade', 'Pending rollback': 'rollback', Uninstalling: 'delete', Uninstalled: 'delete' };
-/** Which operation made the newest revision: by its state, by Helm's message, or by the only one that the hooks which ran have in common. */
-function workOf({ head }: Pick<ReleaseFacts, 'head'>, ran: readonly HookMember[]): Work | undefined {
-  const note = head.note ?? '';
-  const said = works[head.status] ?? (head.number === 1 || /^(?:Initial install|Install complete)/.test(note) ? 'install' : /^(?:Preparing upgrade|Upgrade )/.test(note) ? 'upgrade' : note.startsWith('Rollback ') ? 'rollback' : undefined);
-  if (said) return said;
-  const own = ran.filter(({ hook }) => !hook.events.includes(TEST)), able = PLACES.filter(work => own.every(({ hook }) => hook.events.some(event => event.endsWith(`-${work}`))));
-  return own.length && able.length === 1 ? able[0] : undefined;
+const results: Record<HookStatus, Mark> = { Succeeded: 'passed', Failed: 'failed', 'Wait ended': 'waited', Running: 'running', 'Not run': 'not run', Unknown: 'unknown' };
+
+/** Where a hook after the objects failed, those that were new can be deleted again: a client can be asked to, and no record says so. */
+function objectsOf({ head, record: { operation, stoppedAt, finished } }: Pick<ReleaseFacts, 'head' | 'record'>): Stages['objects'] {
+  if (operation === 'delete') return undefined;
+  if (stoppedAt === 'before') return 'not applied';
+  if (!finished && stoppedAt !== 'after') return 'unknown';
+  if (operation === 'install' || head.change.state === 'absent') return 'applied';
+  const objects = valueOf(head.change)?.objects, moved = objects && valueOf(objects);
+  return finished || moved?.added === 0 ? 'changed' : 'unknown';
 }
 
-const results: Partial<Record<string, Mark>> = { Succeeded: 'passed', Failed: 'failed', Running: 'running', 'Not run': 'not run' };
-
 export function stagesOf(facts: Pick<ReleaseFacts, 'members' | 'head' | 'record' | 'pending'>): Stages {
-  const { members, head, record } = facts;
+  const { members, record: { operation, finished = false } } = facts;
   const found = members.filter((item): item is HookMember => item.relation === 'hook');
-  const began = head.status === 'Uninstalling' || head.status === 'Uninstalled' ? record.deleted : head.at;
-  // A rollback copies the hooks of the older revision with the runs that they had then.
-  const isOwn = ({ hook: { from } }: HookMember) => from !== undefined && began !== undefined && Date.parse(from) >= Date.parse(began);
-  const own = new Set(found.filter(isOwn)), work = workOf({ head }, [...own]);
-  const before = work && `pre-${work}`, after = work && `post-${work}`;
-  const names = (hook: HookMember, stage: string | undefined) => stage !== undefined && hook.hook.events.includes(stage);
-  // How far the operation came. Helm goes on only after every hook of a stage has passed.
-  const over = head.status === 'Deployed' || head.status === 'Superseded' || head.status === 'Uninstalled', came = over ? 'end' : head.status === 'Failed' || isPending(head.status) || head.status === 'Uninstalling' ? record.stoppedAt : undefined;
+  const before = operation && `pre-${operation}`, after = operation && `post-${operation}`;
   const mark = (hook: HookMember, stage: string): Mark | undefined => {
-    const { events, from } = hook.hook, result = results[hookStatusIn(facts, hook)] ?? 'unknown';
+    const { events, stages } = hook.hook;
     if (!events.includes(stage)) return undefined;
-    if (from && (!began || (!work && own.has(hook) && stage !== TEST))) return 'unknown';
-    if (!own.has(hook) || (stage !== before && stage !== after && stage !== TEST)) return 'not run';
-    // The one run that is kept is of the operation or of a test after it.
-    if (events.includes(TEST) && (names(hook, before) || names(hook, after))) return 'unknown';
-    if (stage === TEST || !names(hook, before) || !names(hook, after)) return result;
-    if (stage === before) return came === 'end' || came === 'after' ? 'passed' : came === 'before' || result === 'passed' ? result : 'unknown';
-    return came === 'end' || (came === 'after' && result !== 'passed') ? result : came === 'before' ? 'not run' : 'unknown';
+    switch (stages?.[stage]) {
+      case 'passed': return 'passed';
+      case 'notRun': return 'not run';
+      case 'last': return results[hookStatusIn(facts, hook)];
+      default: return 'unknown';
+    }
   };
   const reach = [before, after, TEST].filter(stage => stage !== undefined);
   const first = ({ hook: { events } }: HookMember) => reach.find(stage => events.includes(stage)) ?? ORDER.find(stage => events.includes(stage)) ?? events[0] ?? '';
   const seen = [...new Set(found.flatMap(({ hook }) => hook.events))], all = [...ORDER.filter(stage => seen.includes(stage)), ...seen.filter(stage => !ORDER.includes(stage))];
   const order = new Map([...reach, ...all].map((stage, _, list) => [stage, list.indexOf(stage)] as const));
   const hooks = [...found].sort((a, b) => (order.get(first(a)) ?? 0) - (order.get(first(b)) ?? 0) || a.hook.weight - b.hook.weight);
-  return { hooks, all, before, after, mark, first, ran: began === undefined ? undefined : own.size,
-    objects: work === 'delete' ? undefined : came === 'end' || came === 'after' ? 'written' : came === 'before' && head.status === 'Failed' ? 'not applied' : 'unknown' };
+  return { hooks, all, before, after, mark, first, ran: found.filter(({ hook }) => hook.own).length, objects: objectsOf(facts), finished };
 }
 
 /** How long a run took: `< 1 s`, `5 min`. */

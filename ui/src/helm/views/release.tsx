@@ -7,7 +7,7 @@ import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTa
 import { ManifestSheet, type Texts } from './manifest';
 import { loggedKind, releaseTile, restarts, titleOf } from './objects';
 import { Clock, Masked, When } from './parts';
-import { busyWord, cannotUpgrade, chartLine, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
+import { busyWord, cannotUpgrade, chartLine, failedHookIn, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
 import { waysOut } from './wayOut';
 import { absolute, amount, clock, face, isPending, makerWord, rev, when, type Face } from './words';
@@ -32,7 +32,7 @@ function commandsOf(facts: ReleaseFacts, act: ReleaseAct, onOverview: boolean): 
   const sheet = (sheet: ReleaseSheet) => () => { act.setParams({ sheet, object: undefined, diff: undefined, at: undefined }); };
   const against = valueOf(head.change)?.against;
   const hooks = members.some(item => item.relation === 'hook');
-  const failedHook = members.find(item => item.relation === 'hook' && item.hook.status === 'Failed');
+  const failedHook = failedHookIn(facts);
   const utility: PageHeaderCommand | undefined = act.refresh && { id: 'refresh', label: 'Refresh release', onSelect: act.refresh };
   const compare: PageHeaderCommand[] = against === undefined ? [] : [{
     id: 'compare', label: `Compare ${rev(against)} vs ${rev(head.number)}`, icon: 'git-compare', onSelect: () => { act.openTab('history', { from: rev(against), to: rev(head.number) }); } }];

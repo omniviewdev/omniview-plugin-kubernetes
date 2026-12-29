@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 import { newestOf, useNow } from '../source';
 import { PlaceTable } from '../views/changes';
+import { hooksOf } from '../views/compared';
 import { Collection, type Facet } from '../views/collection';
 import { isSame } from '../views/compared';
 import { valueOf, type ObjectGlyph, type Params } from '../views/facts';
@@ -126,7 +127,7 @@ function Differences({ objectGlyph, found, titles, now, gaps, connect, retry }: 
   if (!last) return <SectionCard title="Differences" pad={told}>{told ? <Stack gap={8}>{lines}</Stack> : <LoadingBody label="Differences" columns={3} />}</SectionCard>;
   const { change, own, at } = last, values = valueOf(change.values), objects = change.objects && valueOf(change.objects);
   const partial = !values || !objects || objects.unidentified || change.withheld, old = found.state !== 'ready';
-  const meta = [old && `${age(at, now)} ago`, values && `Values ${amount(values.settings)}`, objects && `Objects ${amount(objects.added + objects.removed + objects.differs)}`].filter(Boolean).join(' · ');
+  const meta = [old && `${age(at, now)} ago`, values && `Values ${amount(values.settings)}`, objects && `Objects ${amount(objects.added + objects.removed + objects.differs)}`, objects && hooksOf(objects) > 0 && `Hooks ${amount(hooksOf(objects))}`].filter(Boolean).join(' · ');
   return <SectionCard title="Differences" meta={meta} actions={<>{found.state === 'reading' && <Status role="progress" motion="auto">Comparing</Status>}{missing.length === 0 && <IconButton size="row" icon="refresh" label="Compare again" onClick={retry} />}{own.count > 0 && <Button size="row" variant="ghost" pressed={names} onClick={() => { showNames(!names); }}>{plural(own.count, 'own name')}</Button>}{objects && <Marks added={objects.added} changed={objects.differs} removed={objects.removed} />}</>}>
     {(told || partial) && <Stack pad={12} gap={8}>
       {lines}
