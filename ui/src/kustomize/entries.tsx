@@ -1,4 +1,4 @@
-import { Badge, Button, Chip, Disclosure, FieldPath, IconButton, LoadingBody, ResourceGlyph, ResourceRef, Status, Text, tip } from '@omniviewdev/kit';
+import { Badge, Chip, Disclosure, FieldPath, IconButton, LoadingBody, MiddleEllipsis, ResourceGlyph, ResourceRef, Status, Text, tip } from '@omniviewdev/kit';
 import { useEffect, useRef, type ReactNode } from 'react';
 
 import { Masked, Unknown } from '../helm';
@@ -8,7 +8,7 @@ import { entryKey, objectKey, type Change, type Entry, type FieldChange, type Ku
 import styles from './kustomize.module.css';
 import type { Explained } from './steps';
 import { entrySaid, entryWord } from './says';
-import { cutName, titleOf } from './words';
+import { titleOf } from './words';
 
 /** How the kind of an object looks. No cluster is asked, so a kind that the plugin does not draw has a plain one. */
 export const visualOf = ({ apiVersion, kind }: Pick<KubeObject, 'apiVersion' | 'kind'>) => objectsIn().objectGlyph({ group: apiVersion.includes('/') ? apiVersion.slice(0, apiVersion.indexOf('/')) : '', kind });
@@ -21,8 +21,10 @@ export function useWayBack(open: KubeObject | undefined) {
   }, [key]);
   return within;
 }
+/** A short name stands whole, and a long one keeps both its ends. What is said behind it goes out of sight before that. */
+const roomOf = ({ kind, name }: KubeObject) => name.length <= 12 ? { flex: 'none' } : { minInlineSize: 124 + Math.ceil(kind.length * 7.5) };
 /** Where an object is said: its kind and name, and its namespace. */
-export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span className={styles.named} data-object={objectKey(object)} {...tip(titleOf(object))}><ResourceGlyph {...visualOf(object)} size={16} label={object.kind} />{!narrow && <Text tone="muted">{object.kind}</Text>}<Button size="row" variant="ghost" onClick={open}>{narrow ? cutName(object.name) : object.name}</Button></span> : <ResourceRef kind={object.kind} name={object.name} {...visualOf(object)} />}{!narrow && object.namespace && <Text tone="muted">{object.namespace}</Text>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
+export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span className={styles.named} style={narrow ? undefined : roomOf(object)} data-object={objectKey(object)} {...tip(titleOf(object))}><ResourceGlyph {...visualOf(object)} size={16} label={object.kind} />{!narrow && <Text tone="muted">{object.kind}</Text>}<button type="button" className={styles.open} onClick={open}><MiddleEllipsis>{object.name}</MiddleEllipsis></button></span> : <ResourceRef kind={object.kind} name={object.name} {...visualOf(object)} />}{!narrow && object.namespace && <Text tone="muted">{object.namespace}</Text>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
 export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
 type Of = 'from' | 'to';
 /** A side that does not have the field, also where the value of the other one is not told. */

@@ -23,13 +23,49 @@
   .line,
   .strip {
     flex-wrap: nowrap;
+    min-inline-size: 0;
+  }
+
+  /* The name gives way, and what is said beside it stays. */
+  .line > * {
+    flex: none;
+  }
+
+  /* One line in another shares its room. */
+  .line > .line {
+    display: contents;
+  }
+
+  .line > .named {
+    flex: 0 1 auto;
+  }
+
+  .named > :not(.open) {
+    flex: none;
   }
 
   .named {
     display: flex;
     align-items: center;
     min-inline-size: 0;
+    line-height: var(--ov-lh-16);
     gap: var(--ov-spacing-6);
+  }
+
+  .open {
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    min-inline-size: 0;
+    background: none;
+    text-align: start;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+  }
+
+  .open:hover {
+    text-decoration: underline;
   }
 
   .strip > :first-child {
