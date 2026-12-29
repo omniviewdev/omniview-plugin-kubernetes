@@ -5,7 +5,7 @@ import { CHARTS_PAGE, chartTarget } from '../charts/model';
 import { Pressing } from '../charts/pressed';
 import { CHART_VISUAL } from '../look';
 import { UPDATES_PAGE } from '../releases';
-import { SOURCES_PAGE } from '../sources/facts';
+import { comparedSources } from '../sources/facts';
 import { attentionFacts, Collection, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
@@ -166,7 +166,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
   const counted = (word: Verdict, label: string) => ({ count: countOf(rows, row => row.verdict === word), label, to: link({ step: word }) });
   return <div className={styles.page}>
     <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : []),
-      ...(sources.length ? [{ text: silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source'), ...(silent ? { icon: 'triangle-alert' as const } : {}), to: { page: SOURCES_PAGE } }] : []),
+      ...(sources.length ? [{ text: silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source'), ...(silent ? { icon: 'triangle-alert' as const } : {}), to: comparedSources }] : []),
       ...attentionFacts(looked ? [
       ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
       { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),

@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { helmPages } from '../contribution';
+import { comparedSources } from './facts';
 
 // The page on a double of the host. What the host was asked is kept, by the lane that it went through.
 
@@ -36,6 +37,7 @@ const sent = (lane: typeof call | typeof start) => lane.mock.calls.flatMap(([{ r
 /** No question names a cluster: each one goes to the plugin itself. */
 const isOfPlugin = () => { for (const [{ request }] of [...call.mock.calls, ...start.mock.calls]) expect(request).toEqual({ route: { connection: '' }, action: request.action, input: request.input }); };
 const answers: Record<string, unknown> = {};
+const rowsShown = () => document.querySelectorAll('tbody tr').length;
 
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -57,6 +59,16 @@ beforeEach(() => {
     (facts('shop')), (facts('team', { state: 'failing', cause: 'certificate', tls: { insecure: true, plainHttp: false, ca: false, clientCertificate: false, allHosts: false } })),
     (facts('vault', { state: 'failing', cause: 'login' })), (facts('open', { login: { state: 'stored', plain: true, place: 'repositories', helper: '', store: 'Plain text in repositories.yaml', storePlain: true, shared: 0 } })),
   ] });
+});
+
+it('lists the sources that charts are compared with without Artifact Hub, which has no index', async () => {
+  fake.rows = [facts('shop'), facts('team', { id: 'oci:team', kind: 'registry' }), facts('Artifact Hub', { id: 'hub', kind: 'hub' })];
+  await show();
+  expect(rowsShown()).toBe(3);
+  cleanup();
+  await show(comparedSources.params);
+  expect(rowsShown()).toBe(2);
+  expect(document.querySelector('tbody')?.textContent).not.toContain('Artifact Hub');
 });
 afterEach(() => { isOfPlugin(); cleanup(); vi.useRealTimers(); });
 

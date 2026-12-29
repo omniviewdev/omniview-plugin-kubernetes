@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { useHolding } from '../held';
 import { listOf } from '../releases';
 import { untiled } from '../tiles.testing';
+import { chosenIn } from '../views/conditions';
 
 import { textIn } from '../testing';
 
@@ -405,6 +406,9 @@ it('tells an index that is not there from a chart that is nowhere', async () => 
   open('helm-updates', connectionsOf(connection('eu', 'connected')).handle);
   await answers();
   expect(said()).toContain('1 of 2 sources without index');
+  // The list of the sources has Artifact Hub too, which is not compared with and is not counted.
+  const { page, params } = JSON.parse(screen.getByRole('link', { name: '1 of 2 sources without index' }).getAttribute('href')!.slice(1)) as { page: string; params?: Record<string, string> };
+  expect([page, chosenIn(params ?? {}, 'kind')]).toEqual(['helm-sources', ['Repository', 'Registry']]);
   expect(lines()[0]).toContain('Unknown');
   expect(lines()[0]).not.toContain('Not found');
 });
