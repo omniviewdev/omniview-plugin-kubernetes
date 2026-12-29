@@ -77,10 +77,12 @@ const allParts = async () => { for (let drawn = -1; drawn !== document.querySele
 
 /** What the page says to tell its tab from another of the same title. */
 let tabSays: string | undefined;
-async function show(page: keyof typeof chartPages, given: Record<string, string>) {
+/** The addresses that the host was asked to open. */
+const external = vi.fn(async (_address: string) => ({ ok: true as const }));
+async function show(page: keyof typeof chartPages, given: Record<string, string>, host: { readonly external?: typeof external } = {}) {
   const opened: unknown[] = [], { Body } = chartPages[page];
   let params: Readonly<Record<string, string>> = given;
-  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } } }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays = word; }}><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
+  const view = () => <LinkProvider handler={{ hrefOf: ({ page: to, params: more }) => `#${to}?${new URLSearchParams(more).toString()}`, onOpen: target => { opened.push(target); }, resources: { hrefOf: () => '#', onOpen: target => { opened.push(target); } }, ...host }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays = word; }}><Body context={{ plugin: 'kubernetes', connections, route: { page, params }, openPage: (target: unknown) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
   const drawn = render(view());
   await settle();
   return { opened, params: () => params, go: (next: Record<string, string>) => { params = next; drawn.rerender(view()); } };
@@ -127,7 +129,8 @@ beforeAll(async () => {
   cleanup();
 }, 60_000);
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-25T00:00:00Z') }); asked = []; routes = []; refusing = ''; place.silent = false; place.slow = false; place.kube = 'v1.35.0'; place.read = []; connect.mockClear(); among(connection('work')); });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+// The kit gives its turns with a timer. One that is left behind here would never come, and nothing more would be drawn in the next test.
+afterEach(() => { cleanup(); vi.runOnlyPendingTimers(); vi.useRealTimers(); });
 
 it('searches with each key, and keeps the charts in sight until the next answer', async () => {
   answer({ 'helm.charts.search': ({ query }: Asked['input']) => catalog(query === 'red' ? [chart('redis', { installed: 2, update: true })] : [chart('web', { installed: 1 }), chart('old', { deprecated: true })]) });
@@ -287,13 +290,18 @@ it('draws a long readme in parts, and says where it cuts one', async () => {
   // More than is drawn, in few rows: each row that is drawn takes time.
   vi.stubGlobal('navigator', Object.create(navigator, { clipboard: { value: { writeText: async () => undefined } } }));
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `[a](https://bad.test/x "https://good.test")\n\n|a|b|\n|-|-|\n${`|${'a'.repeat(1000)}|b|\n`.repeat(420)}` } });
-  await show('helm-chart', web);
+  external.mockClear();
+  // As in the app, where the host opens addresses.
+  await show('helm-chart', web, { external });
   await allParts();
   expect(document.querySelectorAll('table').length).toBeGreaterThan(3);
   await press('Show all as text');
   await press('Show formatted');
-  expect(document.querySelector<HTMLAnchorElement>('a[href="https://bad.test/x"]')?.dataset.ovTip).toBe('https://bad.test/x');
-  expect(fireEvent.click(document.querySelector('a[href="https://bad.test/x"]')!)).toBe(false);
+  await allParts();
+  const link = document.querySelector<HTMLElement>('[role="link"][data-ov-tip="https://bad.test/x"]')!;
+  expect(link.textContent).toContain('bad.test');
+  fireEvent.click(link);
+  expect(external.mock.calls).toEqual([['https://bad.test/x']]);
   await press('Show all as text');
   expect((document.querySelector('[aria-label="Readme of web"]') as HTMLTextAreaElement).value).toMatch(/a\|b\|\n$/);
 });

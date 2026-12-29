@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@omniviewdev/kubernetes-extension-points": "3.0.0-feature-ui-next.534.1",
-    "@omniviewdev/runtime": "0.37.1-feature-ui-next.1789.1"
+    "@omniviewdev/kubernetes-extension-points": "3.0.0",
+    "@omniviewdev/runtime": "0.38.0"
   }
 }
