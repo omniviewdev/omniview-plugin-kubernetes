@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { bytesOf } from '../../saved/document';
 import { CAPTURED, placeOf } from '../place';
 
-import { bytesOf, LIMITS } from './schema';
+import { LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 import { admit, change, deleteView, documentOf, EMPTY, moveView, operations, refusal, REFUSED, renameView, replaceView, saveView, VIEW_LIMITS, type Operation, type ViewsV1 } from './views';
 

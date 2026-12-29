@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
+import { bytesOf } from '../../saved/document';
+
 import { addFolders, admit, change, createFolder, deleteFolder, documentOf, editFolder, EMPTY, FOLDER_LIMITS, memberships, moveFolder, operations, refusal, REFUSED, setMember, type FoldersV1, type Operation, type Patch } from './folders';
-import { bytesOf, LIMITS } from './schema';
+import { LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
 // The folders the person made (`folders.v1`): what a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of it, what binds the writer (the limits), and two windows over one disk: no page.

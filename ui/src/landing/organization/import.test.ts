@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { Nameable } from '../../connection';
 import { isObject } from '../../kinds/object';
+import { SENTENCES } from '../../saved/store';
 
 import { admit as admitFolders, change as changeFolders, deleteFolder, editFolder } from './folders';
 import { admit as admitIdentities, fill, IDENTITY_LIMITS, refusal } from './identities';
@@ -12,7 +13,7 @@ import { WHY } from './legacyRules';
 import { admit, type MigrationV1 } from './migration';
 import { admit as admitRecent, RECENT_LIMITS } from './recent';
 import { admit as admitPins, LIMITS } from './schema';
-import { change, SENTENCES } from './store';
+import { change } from './store';
 import { diskOf } from './testing';
 
 // The import (`import.ts`): how the previous version's keys are read, how an old id is matched to a connection, what a plan keeps and leaves out of each kind, and what a run writes and in what order. The host's saved data is a stand-in with the host's own rules (`testing.ts`).

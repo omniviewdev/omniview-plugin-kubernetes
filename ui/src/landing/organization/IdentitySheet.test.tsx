@@ -3,9 +3,10 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { SENTENCES } from '../../saved/store';
+
 import { IDENTITY_LIMITS, REFUSED, UNREADABLE, useIdentities } from './identities';
 import { IdentitySheet } from './IdentitySheet';
-import { SENTENCES } from './store';
 import { diskOf, settle, type Disk } from './testing';
 
 // The editor of a connection's tags, note and environment, as the page mounts it: over the host's saved data of `identities.v1` (a stand-in with the host's own rules), with the kit's `Sheet` and form parts. The sheet is a modal `dialog`, which jsdom does not have

@@ -4,8 +4,10 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { bytesOf } from '../../saved/document';
+
 import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, fill, holds, IDENTITY_LIMITS, offered, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
-import { bytesOf, LIMITS } from './schema';
+import { LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
 // The tags, notes and avatar colors the person gave their connections (`identities.v1`): what a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what `edit` makes of it and refuses, what binds the writer (the LIMITS),

@@ -4,13 +4,14 @@ import { useEffect, useMemo } from 'react';
 
 import { useChosenConnection } from '../../connection';
 import { isObject } from '../../kinds/object';
+import { bytesOf, readDocument } from '../../saved/document';
+import { changeIn, storeOf, useStored, type Admission, type Kind } from '../../saved/store';
 
-import { bytesOf, LIMITS, readDocument, writable } from './schema';
-import { changeIn, storeOf, useStored, type Admission, type Kind } from './store';
+import { LIMITS, writable } from './schema';
 
 // The connections the person opened lately, as this plugin keeps them in its own saved data: ONE JSON document under the key `recent.v1`, apart from `organization.v1` because it is written WITHOUT a click, so it must never conflict with what the
 // person edits. It keeps the rule of `schema.ts` (`readDocument`: reading is shape, a later version or a document that is not the shape of this version is never interpreted and never written over, what it does not know is carried at every depth),
-// with the one exception that rule names for a BOUNDED LOG: the oldest valid entries drop off when a write is made, while the items that are not entries are still carried. It is written through the same engine as the organization (`store.ts`,
+// with the one exception that rule names for a BOUNDED LOG: the oldest valid entries drop off when a write is made, while the items that are not entries are still carried. It is written through the same engine as the organization (`saved/store.ts`,
 // `changeIn`: one line of changes for the store, a write made again on the document that won a race, at most four more times). Nothing of it is given to another plugin: the facts of the connection menu hold none of it, and the privacy rule of the
 // organization covers it.
 //

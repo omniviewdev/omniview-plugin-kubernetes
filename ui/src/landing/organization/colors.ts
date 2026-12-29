@@ -3,8 +3,9 @@ import type { ConnectionsHostV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { storeOf } from '../../saved/store';
+
 import { admit, change, IDENTITIES_KEY, offered, unoffered, type Color, type Identities } from './identities';
-import { storeOf } from './store';
 
 // The host keeps the color of a connection. The ones a person gave here before it did are offered to it, once each: it takes one where the person chose none there. The color stays in `identities.v1` for an earlier version of the plugin, beside
 // the mark that it was offered, so that one the person takes away in the host later does not come back.
