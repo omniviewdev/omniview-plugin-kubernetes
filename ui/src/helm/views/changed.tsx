@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { isSame } from './compared';
 import { behindWord, changeRows, sameWord } from './differences';
 import { idOf, isUnanswered, valueOf, unknown, whyNot, type Asked, type ChangedObject, type ChangeSet, type ObjectRef, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
-import { glyphOf, namedIn, releaseGlyph, stepOf as stepOfRef } from './objects';
+import { glyphOf, NAME_END, namedIn, releaseGlyph, stepOf as stepOfRef } from './objects';
 import { Unknown } from './parts';
 import { awayIn, Kind, Placed, useLinks } from './refs';
 import { stagesOf, took, type Stages } from './stages';
@@ -108,7 +108,7 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
   // It is said once and in the head, where it moves no line.
   const blind = compared && compared.state !== 'reading' && listed.some(({ change: how }) => how === 'differs') ? asked ? asked.objects && isUnanswered(asked.objects) ? whyNot(asked.objects) : undefined : isUnanswered(compared) ? whyNot(compared) : undefined : undefined;
   const settled = head === deployed && valueOf(health)?.word === 'Ready';
-  const named = (ref: ObjectRef, to: ReturnType<typeof linkOf>) => { const { name } = ref, shown = <MiddleEllipsis stem={stem}>{name}</MiddleEllipsis>; return <Placed name={name} stem={stem} namespace={awayIn(ref, release)}>{to ? <Link to={to}>{shown}</Link> : shown}</Placed>; };
+  const named = (ref: ObjectRef, to: ReturnType<typeof linkOf>) => { const { name } = ref, shown = <MiddleEllipsis stem={stem} tail={NAME_END}>{name}</MiddleEllipsis>; return <Placed name={name} stem={stem} namespace={awayIn(ref, release)}>{to ? <Link to={to}>{shown}</Link> : shown}</Placed>; };
   const behind = moved?.behind, linkTo = (ref: ObjectRef) => act.link.object?.({ id: idOf(ref), ref, relation: 'neighbour', live: unknown('Not read') });
   const lines: Line[] = became === undefined ? [] : [
     ...troubled.map((hook): Line => { const { id, ref, hook: { from, to, reason } } = hook, status = hookStatusIn(facts, hook); return { id: `hook:${id}`, ...ran[status], kind: <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind>,
