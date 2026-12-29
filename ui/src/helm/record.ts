@@ -1,7 +1,7 @@
 import { count, each, instant, members, sentence, textOf, texts, type Fields } from './fields';
 import { healthIn, liveOf, managerIn, partRefusedAt, refusedAt } from './live';
 import { absent, apiVersionOf, idOf, isUnanswered, known, masked, text as shown, unknown, valueOf, type ChangeSet, type ChangedObject, type Connection, type FieldChange, type HookMember, type Known, type LiveObject, type Member, type Neighbour, type ObjectId, type ObjectRef, type Place, type Reading, type ReleaseFacts, type ReleaseName, type ReleaseRow, type Revision, type StoredObject, type StoredText, type Twin } from './views/facts';
-import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, sawFail, unseen } from './views/words';
+import { helmStatusOf, hookStatusOf, isPending, isStuck, quietAt, unseen } from './views/words';
 
 // The one way from a record of the backend to what the views may know. It copies display fields
 // by name and keeps nothing of the body, so a field that the backend should not have sent never gets further.
@@ -196,11 +196,11 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
   const applied = Math.max(...(live && !old ? live.made : []).flatMap(({ live: set }) => { const value = valueOf(set); return value?.rollout === 'current' && value.created ? [Date.parse(value.created)] : []; }));
   const hooks = each(fields.hooks, (item): HookMember | undefined => {
     const ref = refOf({ kind: 'Hook', ...item });
-    const events = texts(item.events), from = instant(item.started), word = hookStatusOf(textOf(item.phase), events);
+    // A rollback copies the runs that the hooks of the older revision had. None of them is of this one.
+    const events = texts(item.events), started = instant(item.started), own = !started || !row.updated || Date.parse(started) >= Date.parse(row.updated), from = own ? started : undefined, word = hookStatusOf(own ? textOf(item.phase) : undefined);
     const passed = word === 'Running' && events.length === 1 && /^pre-(install|upgrade|rollback)$/.test(events[0]) && from !== undefined && applied > Date.parse(from);
-    const gaveUp = word === 'Failed' && !sawFail(textOf(fields.description));
     return ref && { id: `${idOf(ref)}#${events.join(', ')}`, ref, relation: 'hook', live: notRead.live, revision: row.revision,
-      hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : gaveUp ? 'Unknown' : word, from, to: gaveUp ? undefined : instant(item.completed), logs: notRead.logs } };
+      hook: { events, weight: typeof item.weight === 'number' ? item.weight : 0, status: passed ? 'Succeeded' : word, from, to: own ? instant(item.completed) : undefined, logs: notRead.logs } };
   });
   const history = each(fields.history, item => { const stored = storedOf(item); return stored && { stored, change: item.change }; });
   const items = history.map(({ stored, change }, index): Revision => ({
@@ -227,7 +227,7 @@ export function factsOf(row: ReleaseRow, body: unknown, { connection, now, readi
     ...(isPending(head.status) ? { pending: { stuck, since: began, quietAt: quietAt(traces) } } : {}),
     ...(back ? { rollback: { to: back.number } } : {}),
     record: {
-      storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
+      storage: storageOf(fields.storage), also: alsoOf(fields.also), firstDeployed: instant(fields.firstDeployed), deleted: instant(fields.deleted), stoppedAt: fields.stoppedAt === 'before' || fields.stoppedAt === 'after' ? fields.stoppedAt : undefined, description: textOf(fields.chartDescription), deprecated: fields.deprecated === true,
       notes: notes ? known({ text: notes, cut: fields.notesTruncated === true, hidden: count(fields.notesHidden) }) : absent,
     },
   };

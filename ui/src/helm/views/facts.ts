@@ -327,6 +327,8 @@ export type ReleaseFacts = {
   readonly steps?: readonly { readonly at: string; readonly face: Face }[] | undefined;
   readonly record: {
     readonly storage: string; readonly also?: Twin | undefined; readonly firstDeployed?: string | undefined; readonly deleted?: string | undefined;
+    /** The hooks at which an operation without a good end stopped: those before its objects, or after them. Absent: the record allows more than one answer. */
+    readonly stoppedAt?: 'before' | 'after' | undefined;
     readonly description?: string | undefined; readonly deprecated?: boolean | undefined;
     /** Plain text by the author of the chart. `hidden` counts the values that the reader covered in it. */
     readonly notes: Known<{ readonly text: string; readonly cut: boolean; readonly hidden: number }>;

@@ -143,17 +143,13 @@ describe('a stored release', () => {
     expect(coverageLine(read)).toBe('');
   });
 
-  it.each([
-    ['resource Job/shop/load not ready. status: Failed, message: Job Failed. failed: 1/1', 'Failed'],
-    ['1 error occurred: * job load failed: BackoffLimitExceeded', 'Failed'],
-    ['warning: Hook pre-upgrade shop/templates/load.yaml failed: jobs.batch is forbidden', 'Failed'],
-    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext canceled', 'Unknown'],
-    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext deadline exceeded', 'Unknown'],
-    ['timed out waiting for the condition', 'Unknown'],
-    ['Details withheld.', 'Unknown'],
-  ])('calls a hook failed only where Helm saw it fail, and not where Helm only gave up on it: %s', (why, status) => {
-    const read = facts({ status: 'failed', description: `Upgrade "web" failed: pre-upgrade hooks failed: ${why}`, hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
-    expect(read.members[0]).toMatchObject({ hook: { status, to: status === 'Failed' ? '2026-12-23T19:00:05.000Z' : undefined } });
+  it('calls a hook failed where Helm wrote that of its run, whatever the sentence of the revision still tells', () => {
+    const read = facts({ status: 'failed', updated: '2026-12-23T18:59:00Z', description: 'Upgrade "web" failed: timed out', hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
+    expect(read.members[0]).toMatchObject({ hook: { status: 'Failed', to: '2026-12-23T19:00:05.000Z' } });
+  });
+  it('takes no run of an older revision, which a rollback copied, for one of this revision', () => {
+    const read = facts({ status: 'deployed', updated: '2026-12-23T20:00:00Z', hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['post-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
+    expect(read.members[0]).toMatchObject({ hook: { status: 'Not run', from: undefined, to: undefined } });
   });
 
   it('names the revision whose manifest it lists, not the one that Helm deployed last', () => {

@@ -252,8 +252,7 @@ func TestWhereAnOperationStopped(t *testing.T) {
 			if answer["stoppedAt"] != c.want {
 				t.Errorf("%s: stopped at %q, not at %q", got.Description, answer["stoppedAt"], c.want)
 			}
-			delete(answer, "metadata")
-			answer["name"], answer["namespace"] = "checkout", "payments"
+			delete(answer["metadata"].(map[string]any), "uid") // It is another one each time.
 			answers[c.name] = answer
 		})
 	}

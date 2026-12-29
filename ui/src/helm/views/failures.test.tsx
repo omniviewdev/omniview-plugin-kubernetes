@@ -1,0 +1,103 @@
+import { LinkProvider } from '@omniviewdev/kit';
+import { act as reactAct, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+// What the reader of the plugin answers for records that Helm itself wrote (`operate/stopped_test.go`).
+import failures from '../answers/failures.json';
+import { factsOf, rowOf } from '../record';
+
+import { ChangeCard, RevisionCard } from './changed';
+import { denied, known, unknown, type ReleaseAct, type ReleaseFacts } from './facts';
+import { Hooks } from './hooks';
+
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  Object.defineProperties(HTMLElement.prototype, { offsetHeight: { configurable: true, get: () => 900 }, offsetWidth: { configurable: true, get: () => 1200 }, clientHeight: { configurable: true, get: () => 900 }, clientWidth: { configurable: true, get: () => 1200 } });
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const now = '2026-12-23T20:00:00Z', links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
+const act = { copy: async () => undefined, openReleases() {}, openTab() {}, setParams() {}, link: { tab: (tab: string) => ({ page: 'helm-release', params: { tab } }), object: ({ ref }: { readonly ref: { readonly kind: string; readonly name: string } }) => ({ page: ref.kind, params: { name: ref.name } }) } } as unknown as ReleaseAct;
+const factsIn = (name: keyof typeof failures): ReleaseFacts => { const answer = failures[name]; return factsOf(rowOf(answer, { key: 'a' })!, answer, { connection: { id: 'work', label: 'work', releaseVisual: 'type:release' }, now, reading: { state: 'live', at: now } }); };
+const show = (view: React.ReactNode) => { cleanup(); return render(<LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider>); };
+const stepsOf = (name: keyof typeof failures) => { show(<ChangeCard facts={factsIn(name)} act={act} />); return [...document.querySelectorAll('ol[aria-label^="What"] > li')].map(item => item.textContent.replaceAll('\u00a0', ' ')); };
+
+it.each([
+  ['install, its hook before failed', ['1 of 2 failedpre-install', '2 not appliedobjects', '1 not runpost-install']],
+  ['install, objects not ready', ['1 passedpre-install', '2 objectsunknown', '1 not runpost-install']],
+  ['install, its hook after failed', ['1 passedpre-install', '2 createdobjects', '1 failedpost-install']],
+  ['upgrade, its hook before failed', ['1 of 2 failedpre-upgrade', '2 not appliedobjects', '2 not runpost-upgrade']],
+  ['upgrade, objects refused', ['2 passedpre-upgrade', '2 objectsunknown', '1 of 2 not recordedpost-upgrade']],
+  ['upgrade, its hook after failed', ['2 passedpre-upgrade', '2 changedobjects', '1 of 2 failedpost-upgrade']],
+  ['upgrade, one hook of both stages failed at one of them', ['1 not recordedpre-upgrade', '2 objectsunknown', '1 not recordedpost-upgrade']],
+  ['upgrade, client killed at the last hook before', ['1 not recordedpre-upgrade', '2 objectsunknown']],
+  ['upgrade, client killed at the first of two hooks before', ['1 of 2 not recordedpre-upgrade', '2 objectsunknown']],
+  ['upgrade without hooks, objects refused', ['1 not runpre-upgrade', '2 objectsunknown']],
+  ['rollback, its hook before failed', ['1 not recordedpre-rollback', '2 objectsunknown', '1 not runpost-rollback']],
+  ['upgrade', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['uninstall, history kept', ['1 passedpre-delete', '1 not runtest']],
+] as const)('says of an operation only what the record of Helm proves: %s', (name, steps) => {
+  expect(stepsOf(name)).toEqual(steps);
+});
+
+it('says of no object that it was changed, or made, where nobody knows', () => {
+  const said = () => [...document.querySelectorAll('ul[aria-label] [role="img"]')].map(sign => sign.getAttribute('aria-label')).filter(label => /Changed|Created|Added$|Differs$/.test(label ?? ''));
+  for (const name of ['upgrade, objects refused', 'upgrade, its hook before failed', 'rollback, its hook before failed'] as const) { stepsOf(name); expect(said()).toEqual([]); }
+  for (const name of ['install, objects not ready', 'install, its hook before failed'] as const) { stepsOf(name); expect(document.body.textContent).not.toMatch(/Installed as|created/); }
+  stepsOf('uninstall, history kept');
+  expect(document.body.textContent).toMatch(/^Uninstalled/);
+});
+
+it('puts the hook first whose own phase is Failed, whatever is left of the sentence', () => {
+  stepsOf('upgrade, its hook before failed');
+  expect(document.querySelector('ul[aria-label^="Chang"] > li')?.textContent).toMatch(/^Job.*migrate/);
+  show(<Hooks facts={factsIn('upgrade, its hook before failed')} selected={undefined} select={() => undefined} />);
+  expect(screen.getByRole('row', { name: /^Job migrate .*Failed/ })).toBeDefined();
+  // One word for one state.
+  expect(screen.getByRole('row', { name: /^Job tell .*Not run/ })).toBeDefined();
+  show(<RevisionCard facts={factsIn('upgrade, its hook before failed')} act={act} shown={factsIn('upgrade, its hook before failed').head} />);
+  expect(document.body.textContent).toMatch(/^r2Upgrade failed/);
+});
+
+it('lists what matters most first: what runs Pods, then the rest by its kind', () => {
+  const facts = factsIn('upgrade'), change = facts.head.change;
+  if (change.state !== 'known') throw new Error('no change');
+  const object = (group: string, kind: string, name: string) => ({ id: `${group}/${kind}//${name}`, ref: { group, kind, name }, change: 'differs' as const, hook: false });
+  const listed = [object('', 'ConfigMap', 'a'), object('', 'Secret', 'b'), object('', 'Service', 'c'), object('apps', 'Deployment', 'd'), object('apps', 'Deployment', 'e')];
+  show(<ChangeCard facts={{ ...facts, head: { ...facts.head, change: known({ ...change.value, objects: known({ added: 0, removed: 0, differs: 5, unidentified: false, listed }) }) } }} act={act} />);
+  expect([...document.querySelectorAll('ul[aria-label^="Chang"] > li')].map(item => item.textContent).slice(0, 5)).toEqual([expect.stringMatching(/^Deployment.*d/), expect.stringMatching(/^Deployment.*e/), expect.stringMatching(/^Service/), expect.stringMatching(/^ConfigMap/), expect.stringMatching(/\+1/)]);
+});
+
+it('names a changed hook as one, with its glyph, its place and the way to it', () => {
+  const facts = factsIn('upgrade'), change = facts.head.change, hook = facts.members.find(({ relation }) => relation === 'hook')!;
+  if (change.state !== 'known') throw new Error('no change');
+  const listed = { id: 'batch/Job//migrate#hook', ref: hook.ref, change: 'differs' as const, hook: true }, places = [{ path: 'spec.backoffLimit', change: 'differs' as const, from: { masked: true as const }, to: { masked: true as const } }];
+  const set = (item: object) => known({ ...change.value, objects: known({ added: 0, removed: 0, differs: 1, unidentified: false, listed: [item] }) }) as typeof change;
+  show(<ChangeCard facts={{ ...facts, head: { ...facts.head, change: set(listed) } }} act={act} compared={set({ ...listed, places })} />);
+  expect(document.querySelector('ul[aria-label^="Chang"] > li')?.textContent).toMatch(/^Job.*hook.*migrate.*spec\.backoffLimit/);
+  expect(screen.getByRole('link', { name: 'migrate' }).getAttribute('href')).toContain('topology');
+});
+
+it('says once why there are no places, where the comparison failed', () => {
+  show(<ChangeCard facts={factsIn('upgrade')} act={act} compared={unknown('No answer')} />);
+  expect(screen.getAllByText('Unknown')).toHaveLength(1);
+  show(<ChangeCard facts={factsIn('upgrade')} act={act} compared={denied('list secrets in payments')} />);
+  expect(screen.getAllByText('Unknown')).toHaveLength(1);
+  show(<ChangeCard facts={factsIn('upgrade')} act={act} compared={{ state: 'reading' }} />);
+  expect(screen.queryByText('Unknown')).toBeNull();
+  // One that does not come says that it is still asked.
+  vi.useFakeTimers();
+  try {
+    show(<ChangeCard facts={factsIn('upgrade')} act={act} compared={{ state: 'reading' }} />);
+    expect(screen.queryByText('Comparing')).toBeNull();
+    reactAct(() => { vi.advanceTimersByTime(3000); });
+    expect(screen.getByText('Comparing')).toBeDefined();
+  } finally { vi.useRealTimers(); }
+});
+
+it('leaves out the stages of other operations before what became of a hook, where there is no room for all', () => {
+  const facts = factsIn('upgrade, its hook after failed'), heads = () => screen.getAllByRole('columnheader').map(head => head.textContent);
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 640 });
+  show(<Hooks facts={facts} selected={undefined} select={() => undefined} />);
+  expect(heads()).toEqual(['Kind', 'Name', 'Weight', 'pre-upgrade', 'post-upgrade', 'Result', 'Started', 'Took']);
+});

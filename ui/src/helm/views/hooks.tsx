@@ -1,6 +1,7 @@
 import { DataTable, Icon, MiddleEllipsis, Status, Text, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
+import { useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
 import { glyphOf } from './objects';
 import { Clock } from './parts';
@@ -14,29 +15,39 @@ const marks: Record<Mark, { readonly icon: IconName; readonly word: (number: num
   passed: { icon: 'status-success', word: () => 'Succeeded' }, failed: { icon: 'status-error', word: () => 'Failed' }, running: { icon: 'loader-circle', word: () => 'Running' },
   'not run': { icon: 'circle', word: number => `Not run in ${rev(number)}` }, unknown: { icon: 'circle', word: number => `Not recorded in ${rev(number)}` },
 };
+/** The least of a name. */
+const NAMED = 170;
+/** About as wide as a kind is drawn, with its glyph and the insets of its cell. Its letters differ too much to count them alike. */
+const kindRoom = (kind: string) => Math.ceil([...kind].reduce((sum, letter) => sum + (/[iltrfj]/.test(letter) ? 4.4 : /[A-Z]/.test(letter) ? 9 : 7.2), 48));
 /** The room of a header word and the insets of its cell. */
 const roomOf = (stage: string, strong: boolean) => 20 + Math.ceil((strong ? 7.2 : 5.9) * stage.length);
 
 /** What each hook of the newest revision did, stage by stage. */
 export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFacts; readonly selected: string | undefined; readonly select: (id: string) => void }) {
   const { connection, release, head, members, record, pending } = facts, { number } = head;
-  const { hooks, all, before, after, mark, first } = useMemo(() => stagesOf({ members, head, record, pending }), [members, head, record, pending]);
+  const { hooks, all: stages, before, after, mark, first } = useMemo(() => stagesOf({ members, head, record, pending }), [members, head, record, pending]);
   const starts = useMemo(() => new Set(hooks.filter((hook, index) => index > 0 && first(hook) !== first(hooks[index - 1]))), [hooks, first]);
-  const columns = useMemo((): readonly DataTableColumn<HookMember>[] => {
+  const [frame, width] = useWidth();
+  const all = useMemo((): readonly DataTableColumn<HookMember>[] => {
     // The day is the one of the revision, but a test can run on any later one.
     const dayOf = (from: string) => { const said = head.at === undefined ? '' : absolute(from, head.at); return said.includes(',') ? said.slice(0, said.indexOf(',')) : ''; }, dated = hooks.some(({ hook: { from } }) => from !== undefined && dayOf(from) !== '');
-    const longest = Math.max(...hooks.map(({ ref }) => ref.kind.length)), isOwn = (stage: string) => stage === before || stage === after;
+    const isOwn = (stage: string) => stage === before || stage === after;
     return [
-      { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(230, 44 + Math.ceil(6.6 * longest)), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
+      { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => kindRoom(ref.kind)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
       { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: ({ ref }) => ref.name, cell: ({ ref }) => <MiddleEllipsis>{ref.name}</MiddleEllipsis> },
       ...(hooks.some(({ hook }) => hook.weight !== 0) ? [{ id: 'weight', header: 'Weight', fit: 'fixed', width: 66, align: 'end', cell: ({ hook: { weight } }) => weight ? `${weight}`.replace('-', '−') : <Text tone="muted">0</Text> } satisfies DataTableColumn<HookMember>] : []),
-      ...all.map((stage): DataTableColumn<HookMember> => ({ id: `at:${stage}`, header: stage, fit: 'fixed', width: roomOf(stage, isOwn(stage)), head: <span className={styles.stage} data-strong={isOwn(stage) || undefined}>{stage}</span>,
+      ...stages.map((stage): DataTableColumn<HookMember> => ({ id: `at:${stage}`, header: stage, fit: 'fixed', width: roomOf(stage, isOwn(stage)), head: <span className={styles.stage} data-strong={isOwn(stage) || undefined}>{stage}</span>,
         cell: hook => { const did = mark(hook, stage); if (!did) return null; const { icon, word } = marks[did], says = `${stage} · ${word(number)}`; return <span className={styles.stage} data-mark={did} role="img" aria-label={says} {...tip(says)}><Icon name={icon} size={icon === 'circle' ? 12 : 16} /></span>; } })),
-      { id: 'result', header: 'Result', fit: 'fixed', width: 104, cell: hook => { const status = hookStatusIn({ pending }, hook), shown = hookFace(status === 'No record' ? 'Not run' : status); return <Status {...statusProps(shown)}>{shown.label}</Status>; } },
+      { id: 'result', header: 'Result', fit: 'fixed', width: 104, cell: hook => { const status = hookStatusIn({ pending }, hook), shown = hookFace(status); return <Status {...statusProps(shown)}>{shown.label}</Status>; } },
       { id: 'started', header: 'Started', fit: 'fixed', width: dated ? 150 : 76, cell: ({ hook: { from } }) => !from ? null : dated ? <time dateTime={from} {...tip(utc(from))}>{[dayOf(from), clock(from, true)].filter(Boolean).join(', ')}</time> : <Clock at={from} /> },
       { id: 'took', header: 'Took', fit: 'fixed', width: 58, align: 'end', cell: ({ hook: { from, to } }) => from && to ? took(from, to) : null },
     ];
-  }, [connection, release.name, hooks, all, before, after, mark, number, head.at, pending]);
-  return <DataTable label={`Hooks of ${release.name}`} rows={hooks} columns={columns} getRowKey={({ id }) => id} groupStart={hook => starts.has(hook)} current={selected}
-    onRowActivate={({ id }) => { select(id); }} onRowFocus={hook => { if (hook && hook.id !== selected) select(hook.id); }} />;
+  }, [connection, release.name, hooks, stages, before, after, mark, number, head.at, pending]);
+  // The stages of other operations did not come in this one, so they give way together where there is no room for all.
+  const columns = useMemo(() => {
+    const isOther = (id: string) => id.startsWith('at:') && ![`at:${before}`, `at:${after}`, 'at:test'].includes(id);
+    return width === undefined || all.reduce((sum, column) => sum + (column.width ?? NAMED), 0) <= width ? all : all.filter(({ id }) => !isOther(id));
+  }, [all, before, after, width]);
+  return <div ref={frame} className={styles.whole}><DataTable label={`Hooks of ${release.name}`} rows={hooks} columns={columns} getRowKey={({ id }) => id} groupStart={hook => starts.has(hook)} current={selected}
+    onRowActivate={({ id }) => { select(id); }} onRowFocus={hook => { if (hook && hook.id !== selected) select(hook.id); }} /></div>;
 }

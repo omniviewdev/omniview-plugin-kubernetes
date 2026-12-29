@@ -63,10 +63,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -171,10 +173,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -266,10 +270,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -461,10 +467,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -569,10 +577,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -701,10 +711,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -833,10 +845,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -979,10 +993,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -1125,10 +1141,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -1270,10 +1288,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -1402,10 +1422,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -1563,10 +1585,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -1724,10 +1748,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -1885,10 +1911,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,
@@ -2018,10 +2046,12 @@
       }
     ],
     "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
     "moreHooks": 0,
     "moreObjects": 0,
-    "name": "checkout",
-    "namespace": "payments",
     "notes": "",
     "notesHidden": 0,
     "notesTruncated": false,

@@ -110,17 +110,14 @@ export const attentionRank = (release: ReleaseState) => concernRanks[concernOf(r
 export const podFace = ({ ready, status, failing }: { readonly ready: boolean; readonly status: string; readonly failing: boolean }) =>
   face(ready ? 'healthy' : failing ? 'error' : 'progress', status);
 
-export type HookStatus = 'Succeeded' | 'Failed' | 'Running' | 'Not run' | 'No record' | 'Unknown';
+export type HookStatus = 'Succeeded' | 'Failed' | 'Running' | 'Not run' | 'Unknown';
 const hookRoles: Record<HookStatus, StatusRole> = {
-  Succeeded: 'healthy', Failed: 'error', Running: 'progress', 'Not run': 'stopped', 'No record': 'stopped', Unknown: 'attention',
+  Succeeded: 'healthy', Failed: 'error', Running: 'progress', 'Not run': 'stopped', Unknown: 'attention',
 };
 export const hookFace = (status: HookStatus) => face(hookRoles[status], status);
-/** Helm's phase of a hook. The record of one that has not run has none, and a test runs only when somebody asks for it. */
-export const hookStatusOf = (phase: string | undefined, events: readonly string[]): HookStatus =>
-  phase === undefined ? events.length === 1 && events[0] === 'test' ? 'Not run' : 'No record' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
-
-/** Whether Helm's message says that a hook itself failed, or could not be made. Helm stores the phase `Failed` also where only its wait ended: at a limit, after a stop, or with its client. The Job can still run then. */
-export const sawFail = (message: string | undefined) => message !== undefined && /status: Failed\b|\b(?:job|pod) \S+ failed\b|\bjob is failed\b|\bwarning: Hook \S+ \S+ failed: /i.test(message);
+/** Helm's phase of a hook. The record of one that has not run has none. Helm says `Failed` also of one that it waited for in vain. */
+export const hookStatusOf = (phase: string | undefined): HookStatus =>
+  phase === undefined ? 'Not run' : phase === 'Succeeded' || phase === 'Failed' || phase === 'Running' ? phase : 'Unknown';
 
 /** What is said of a live object that has no state to show. */
 export const unseen = { denied: face('attention', 'No access'), absent: face('stopped', 'Not found'), missing: face('error', 'Missing'), unknown: face('stopped', 'Unknown') } as const;

@@ -113,7 +113,7 @@ it('tells the steps of an upgrade, each changed object with its place, and count
   expect(screen.getByRole('link', { name: 'shop-web' }).getAttribute('href')).toContain('Deployment');
 });
 it('puts a failed hook first, and does not call the objects changed that were never written', () => {
-  const failed = { ...facts, deployed: undefined, head: { ...facts.head, status: 'Failed', note: 'Upgrade "shop" failed: pre-upgrade hooks failed: timed out' }, members: [...members.filter(({ relation }) => relation !== 'hook'), hook('Role', 'shop-admission', both, 'Succeeded', 0, 0), hook('Job', 'shop-create', ['pre-upgrade'], 'Failed', 1, 301)] } as unknown as ReleaseFacts;
+  const failed = { ...facts, deployed: undefined, head: { ...facts.head, status: 'Failed', note: 'Upgrade "shop" failed: timed out' }, record: { ...facts.record, stoppedAt: 'before' }, members: [...members.filter(({ relation }) => relation !== 'hook'), hook('Role', 'shop-admission', both, 'Succeeded', 0, 0), hook('Job', 'shop-create', ['pre-upgrade'], 'Failed', 1, 301)] } as unknown as ReleaseFacts;
   shown(<ChangeCard facts={failed} act={act()} />);
   expect(steps()).toEqual(['1 of 2 failedpre-upgrade', '1 not appliedobjects', '1 not runpost-upgrade', expect.stringMatching(/^Jobshop-createFailed after 5.min$/), expect.stringMatching(/^Deploymentshop-web/)]);
   cleanup();
