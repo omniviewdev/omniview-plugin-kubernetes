@@ -1,5 +1,5 @@
 import { Avatar, Button, Icon, IconButton, Link, MissingValue, Notice, Stack, Status, menuTrigger } from '@omniviewdev/kit';
-import { connectionVisualKey, useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
+import { useConnectionMetadata } from '@omniviewdev/runtime/ui/v2';
 import type { MouseEvent } from 'react';
 
 import { usePublishRead } from '../extensions/reads';
@@ -13,10 +13,9 @@ import { allowedOf, lineOf, primaryOf, standingOf, type ConnectionRow } from './
 // What a connection is drawn from, in the table of the home page and of the page of all of them, and in a card: the identity, the state, the facts and the buttons. The kit's parts do the rest.
 
 /**
- * The identity of a connection: its tile, its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start). The tile is what
- * the host's visual store draws for the connection (`conn:` key of the plugin it is installed under: a picture or a glyph and a tone a pack or a rule of the person's gave it), and until it says, a server in the color the person gave it, else the tint of its name.
+ * The identity of a connection: its tile, its name, which opens it, with the pin beside the name when the person pinned the connection (the mock's dim glyph), and under it the line the plugin says of it (or why it failed to start).
  */
-export function ConnectionIdentity({ plugin, row, onOpen }: { readonly plugin: string; readonly row: ConnectionRow; readonly onOpen: () => void }) {
+export function ConnectionIdentity({ row, onOpen }: { readonly row: ConnectionRow; readonly onOpen: () => void }) {
   const line = lineOf(row);
   // A plain press opens through the host, which starts the connection and says why it could not; every other press is the link's, as anywhere: behind, in a new tab, in a window.
   const press = (event: MouseEvent) => {
@@ -27,7 +26,7 @@ export function ConnectionIdentity({ plugin, row, onOpen }: { readonly plugin: s
   };
   return (
     <div className={styles.identity}>
-      <Avatar name={row.name} size={16} shape="square" icon="server" color={row.color} visual={connectionVisualKey(plugin, row.key)} />
+      {row.identity === undefined ? null : <Avatar identity={row.identity} size={16} />}
       <div className={styles.lines}>
         <span className={styles.title}>
           <span className={styles.name} data-ov-clip="" onClickCapture={press}>
@@ -70,7 +69,7 @@ export function ConnectionStatus({ row }: { readonly row: ConnectionRow }) {
 
 /**
  * The buttons of a connection: the action it is offered first (`primaryOf`), and the menu of the rest, which the page's one menu opens for this row's key. While the host is doing something to the connection the first
- * button is busy and does nothing, since the host would refuse what it asks. The row also says what it has read of the connection's cluster to the menu (`extensions/reads.ts`), which is made when it opens and has no hook of its own.
+ * button does nothing, since the host would refuse what it asks. The row also says what it has read of the connection's cluster to the menu (`extensions/reads.ts`), which is made when it opens and has no hook of its own.
  */
 export function RowActions({ plugin, row, open, menu }: { readonly plugin: string; readonly row: ConnectionRow; readonly open: (row: ConnectionRow) => void; readonly menu: string }) {
   usePublishRead(plugin, row.key);
@@ -80,7 +79,6 @@ export function RowActions({ plugin, row, open, menu }: { readonly plugin: strin
       <Button
         size="row"
         variant={primary.prominent ? 'primary' : 'secondary'}
-        busy={primary.busy}
         disabledReason={allowedOf(row).open}
         onClick={() => {
           open(row);

@@ -2,7 +2,7 @@ import { Button, Chip, CollectionFooter, createMatcher, DataTable, EmptyState, F
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChartMark } from '../look';
-import { countWord, type Grasp } from '../grasp';
+import { type Grasp } from '../grasp';
 import { originOf } from '../views/choice';
 import type { Params } from '../views/facts';
 import { Age } from '../views/parts';
@@ -121,20 +121,21 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const listed = page?.hub === true && show === 'all' && (source === '' || source === HUB), shelf = listed ? asked : undefined, only = source === HUB || shelf !== undefined, mine = useMemo(() => only ? [] : own, [only, own]);
   const found = listed ? hub.rows : undefined, others = useMemo(() => { const known = new Set(mine.map(({ key }) => key)); const all = found?.charts.filter(({ key }) => !known.has(key)) ?? []; return [...all.filter(({ deprecated }) => !deprecated), ...all.filter(({ deprecated }) => deprecated)]; }, [mine, found]);
   const charts = useMemo(() => others.length ? [...mine, ...others] : mine, [mine, others]), known = page?.known ?? [];
-  const send = () => { if (!term) return; hub.send({ query: term.slice(0, 100) }); change({ hub: term, cat: undefined }); };
+  const send = () => { if (!term) return; hub.send({ ...shelf?.question, query: term.slice(0, 100) }); change({ hub: term }); };
   // A category is a part of Artifact Hub, so what narrows to the sources of this computer goes with the choice.
   const browse = (id: string, ask = true) => { const next = shelfIn(id); if (next) { if (ask) hub.send(next.question); change({ cat: id, q: undefined, hub: undefined, sort: undefined, show: undefined, source: source === HUB ? source : undefined }); } };
+  // To choose what a picker already shows changes nothing: in a category, Source shows Artifact Hub, and choosing that must not leave it.
   // A letter on the closed picker chooses at once, and a key typed on the way is no request to send a question: only a choice from the open list sends one.
-  const chooseCategory = (id: string) => { if (id === NONE) clear(); else browse(id, categories.current?.querySelector('[aria-expanded="true"]') !== null); };
-  const retry = () => { if (shelf) hub.send(shelf.question); else send(); }, unsent = listed && !shelf && term !== '' && (hub.state === 'none' || hub.state === 'unsent');
+  const chooseCategory = (id: string) => { if (id === (shelf?.id ?? NONE)) return; if (id === NONE) clear(); else browse(id, categories.current?.querySelector('[aria-expanded="true"]') !== null); };
+  const retry = () => { if (shelf && !term) hub.send(shelf.question); else send(); }, unsent = listed && term !== '' && (hub.state === 'none' || hub.state === 'unsent');
   // Words can be the name of a private chart. So Enter sends them only where every source answered to them, none has a match, and the entry stands there as the chosen one.
   const chooses = unsent && !searching && !refused && !faults.length && !coming.length && sources.every(({ state, matched: here }) => state === 'ready' && here === 0);
-  const enter = () => { const first = charts[0], failed = hub.state in hubWords && listed && !found; if (chooses || (failed && !first && !shelf)) send(); else if (first && !searching && (mine.length > 0 || !hub.asking)) { if (isHub(first.source)) allowChart(first.source, first.name); open({ source: first.source, name: first.name }); } };
+  const enter = () => { const first = charts[0], failed = hub.state in hubWords && listed && !found; if (chooses || (failed && !first && (!shelf || term))) send(); else if (first && !searching && (mine.length > 0 || !hub.asking)) { if (isHub(first.source)) allowChart(first.source, first.name); open({ source: first.source, name: first.name }); } };
   const entry = <span data-entry className={styles.by}><Button variant={chooses ? 'primary' : undefined} icon="globe" onClick={send}>Search Artifact Hub</Button>{chooses && <KeyHint keys="Enter" />}</span>;
   const empty = !page ? refused ? <Notice tone="warning" live="status" title={refused.message.replace(/\.$/, '')} actions={<Button size="compact" icon="refresh" onClick={again}>Retry</Button>} /> : undefined
+    : unsent ? <Stack gap={12} align="center"><EmptyState icon={only ? 'globe' : 'search-x'} title={shelf?.label ?? (only ? HUB_NAME : here === 'known' ? 'No matching charts' : 'Incomplete answer')} />{entry}</Stack>
     : shelf && hub.state === 'unsent' ? <EmptyState icon="globe" title={shelf.label} action={{ label: 'Browse Artifact Hub', onSelect: () => { browse(shelf.id); } }} />
     : shelf && !found ? <HubState hub={hub} retry={retry} />
-    : unsent ? <Stack gap={12} align="center"><EmptyState icon={source === HUB ? 'globe' : 'search-x'} title={source === HUB ? HUB_NAME : here === 'known' ? 'No matching charts' : 'Incomplete answer'} />{entry}</Stack>
     : source === HUB && !term ? <EmptyState icon="globe" title={HUB_NAME} action={{ label: 'Browse Artifact Hub', onSelect: () => { browse(EVERYTHING); } }} />
     : listed && term && !found && hub.state !== 'none' ? <HubState hub={hub} retry={retry} />
     : isRegistry(source) ? <OpenByName key={`${source} ${chosen?.chart ?? ''}`} source={source} label={chosen?.label ?? sourceLabel(source)} chart={chosen?.chart} open={open} />
@@ -150,10 +151,14 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
     const name = target instanceof Element ? target.closest('a')?.textContent : undefined;
     if (name) for (const { source: of, name: own } of [...others, ...known]) if (own === name && isHub(of)) allowChart(of, own);
   };
+  // Under a search the footer counts what matches, so the number of all that was searched stands beside it: of the chosen source, or of every source of this computer.
+  const searched = term && !only && here === 'known' ? chosen ? `${plural(chosen.charts, 'chart')} in ${chosen.label}` : page && `${plural(page.total, 'chart')} in your sources` : undefined;
+  const installed = !page || compared.id === undefined ? undefined : page.installs === 'partial' ? 'Installed: partial' : page.installs === 'unknown' ? 'Installed: not read' : undefined;
+  const said = [searched, installed].filter(Boolean).join(' · ');
   const status = shelf || (listed && term && !unsent) ? <HubState hub={hub} retry={retry} /> : null;
   return <div ref={root} className={styles.page}>
     <PageHeader title={shelf ? shelf.label : 'Chart catalog'} tile={{ icon: shelf ? 'globe' : 'archive', tone: 'blue' }} path={shelf ? [{ label: 'Chart catalog', onSelect: clear }, { label: shelf.label }] : undefined}
-      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: countWord(readOf(sources), page.total, 'chart') }, { text: plural(sources.length, 'source') }] : [])]}
+      facts={[...(where.here && compared.name ? [{ text: compared.name, identity: compared.identity }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }] : page ? [{ text: plural(sources.length, 'source') }] : [])]}
       commands={{ secondary: [{ id: 'sources', label: 'Sources', icon: 'database', onSelect: () => { openSources(); } }], utility: { id: 'refresh', label: 'Read again', busy: searching || hub.asking, onSelect: () => { again(); hub.renew(); } } }} />
     {faults.length + coming.length > 0 && <div className={styles.faults}>{coming.slice(0, 3).map(({ id, label }) => <Status key={id} role="progress">{`Reading ${label}`}</Status>)}{coming.length > 3 && <Text tone="muted">{`+${coming.length - 3} more`}</Text>}
       {faults.slice(0, 3).map(({ id, label, state }) => <span key={id} className={styles.chips}><Chip size="small" tone="muted" icon="database">{label}</Chip><Status role="attention">{wordsOf(state)}</Status></span>)}
@@ -162,14 +167,14 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
       <Select label="Sort charts" value={shelf ? sort === 'updated' ? sort : 'stars' : sort} options={Object.entries(shelf ? hubSorts : sorts).map(([value, label]) => ({ value, label }))} onValueChange={next => { change({ sort: next === 'match' || next === 'stars' ? undefined : next }); }} />
       <SegmentedControl<'cards' | 'list'> label="Layout" value={view} onValueChange={next => { change({ view: next === 'cards' ? undefined : next }); }} options={[{ value: 'cards', icon: 'layout-grid', tip: 'Cards' }, { value: 'list', icon: 'layout-list', tip: 'List' }]} />
     </Stack>}>
-      <div className={styles.search}><SearchField label="Search charts" placeholder="Search charts" value={text} onValueChange={q => { change({ q: q || undefined, hub: undefined, cat: undefined }); }} onSubmit={enter} /></div>
-      <div className={styles.pick}><RichSelect label="Source" value={source || 'all'} onValueChange={next => { change({ source: next === 'all' ? undefined : next, cat: undefined }); }}
+      <div className={styles.search}><SearchField label="Search charts" placeholder="Search charts" value={text} onValueChange={q => { change({ q: q || undefined, hub: undefined }); }} onSubmit={enter} /></div>
+      <div className={styles.pick}><RichSelect label="Source" value={shelf ? HUB : source || 'all'} onValueChange={next => { if (next !== (shelf ? HUB : source || 'all')) change({ source: next === 'all' ? undefined : next, cat: undefined }); }}
         options={[{ value: 'all', label: 'All sources', description: page && amount(sources.reduce((sum, { matched: found }) => sum + found, 0)) }, ...sources.map(item => ({ value: item.id, label: item.label, description: described(item, now) })), ...(page?.hub ? [{ value: HUB, label: HUB_NAME }] : []), ...(source && page && !chosen && !(source === HUB && page.hub) ? [{ value: source, label: sourceLabel(source), description: 'Not configured' }] : [])]} /></div>
       <div className={styles.pick}><RichSelect label="Show" value={show} onValueChange={next => { change({ show: next === 'all' ? undefined : next }); }}
-        options={Object.entries(shows).map(([value, label]) => ({ value, label, disabledReason: value === 'installed' || value === 'updates' ? unheld : undefined }))} /></div>
+        options={Object.entries(shows).map(([value, label]) => ({ value, label, disabledReason: value !== 'all' && shelf ? 'Not for a category' : value === 'installed' || value === 'updates' ? unheld : undefined }))} /></div>
       {page?.hub === true && <div ref={categories} className={styles.pick}><RichSelect label="Category" value={shelf?.id ?? NONE} onValueChange={chooseCategory} options={categoryOptions} /></div>}
       {!where.here && compared.choices.length > 0 && <div className={styles.pick}><RichSelect label="Installed in" value={compared.id ?? ''} onValueChange={cluster => { change({ cluster: cluster || undefined }); }}
-        options={[...(compared.id === undefined ? [{ value: '', label: 'Choose cluster' }] : []), ...compared.choices.map(({ id, name }) => ({ value: id, label: name }))]} /></div>}
+        options={[...(compared.id === undefined ? [{ value: '', label: 'Choose cluster' }] : []), ...compared.choices.map(({ id, name, identity }) => ({ value: id, label: name, identity }))]} /></div>}
     </WorkspaceToolbar>
     {listed && (!term || shelf !== undefined) && found && status}
     {refused && page && <Notice tone="warning" live="status" title={refused.message.replace(/\.$/, '')} actions={<Button size="compact" icon="refresh" onClick={again}>Retry</Button>} />}
@@ -185,7 +190,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, mark, name }) => { if (isHub(of)) allowChart(of, name); open({ source: of, name, ...(isHub(of) || !others.length ? {} : { mark }) }); }} /></div>}
       {listed && !shelf && term !== '' && charts.length > 0 && (unsent || hub.state !== 'ready') && <div className={styles.hub}><Heading>Artifact Hub</Heading>{unsent ? entry : status}</div>}
       {charts.length > 0 && <div className={styles.footer}><Stack direction="row" align="center" gap={12}>
-        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: matched } : { kind: 'unknown', loaded: charts.length }} noun="chart" plural="charts" status={!page || compared.id === undefined ? undefined : page.installs === 'partial' ? { text: 'Installed: partial' } : page.installs === 'unknown' ? { text: 'Installed: not read' } : undefined} />
+        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: matched } : { kind: 'unknown', loaded: matched }} noun="chart" plural="charts" status={said ? { text: said } : undefined} />
         {more && <Button size="compact" variant="ghost" busy={searching || hub.asking} onClick={more}>Show more</Button>}
       </Stack></div>}
     </div>

@@ -20,6 +20,7 @@ export const csiStorageCapacityDefinition: KindDefinition<CSIStorageCapacityRow>
   // The mock's glyph is Lucide `chart-pie`, which the kit's registry lacks.
   tile: GENERIC_TILE,
   model: { row: csiStorageCapacityRow, rows: csiStorageCapacityRows, searchText: csiStorageCapacitySearchText, record: csiStorageCapacityRecord },
+  reads: ['/storageClassName', '/capacity', '/maximumVolumeSize'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('capacity', 'Capacity', 'fixed', 88, 'right', 'number'),

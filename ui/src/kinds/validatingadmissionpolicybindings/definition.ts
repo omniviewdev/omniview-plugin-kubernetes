@@ -30,6 +30,7 @@ export const validatingAdmissionPolicyBindingDefinition: KindDefinition<Validati
     searchText: validatingAdmissionPolicyBindingSearchText,
     record: validatingAdmissionPolicyBindingRecord,
   },
+  reads: ['/spec/policyName', '/spec/paramRef', '/spec/validationActions', '/spec/matchResources'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('policy', 'Policy', 'flex', 144, 'left', 'text'),

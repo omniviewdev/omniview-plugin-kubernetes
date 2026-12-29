@@ -35,6 +35,7 @@ export const serviceAccountDefinition: KindDefinition<ServiceAccountRow> = {
     searchText: serviceAccountSearchText,
     record: serviceAccountRecord,
   },
+  reads: ['/automountServiceAccountToken', '/secrets'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('secrets', 'Secrets', 'fixed', 67, 'right', 'number'),

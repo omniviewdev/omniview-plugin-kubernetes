@@ -35,7 +35,8 @@ function readableRecord(host: HostRecord | undefined): { readonly body: Json; re
   const groupEnd = id.indexOf('/', apiStart);
   const group = type.slice('k8s:'.length, type.indexOf('/'));
   if (groupEnd === -1 ? group !== '' : groupEnd - apiStart !== group.length || !id.startsWith(group, apiStart)) return undefined;
-  const { kind, paths } = record.coverage;
+  const { paths, projectedFrom } = record.coverage;
+  const kind = projectedFrom ?? record.coverage.kind;
   if (!Array.isArray(paths)) return undefined;
   if (kind === 'complete' ? paths.length !== 0 : kind !== 'partial' || paths.length === 0) return undefined;
   if (Object.hasOwn(body, 'apiVersion') && body.apiVersion !== id.slice(apiStart)) return undefined;

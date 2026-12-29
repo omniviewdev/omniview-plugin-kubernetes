@@ -1,4 +1,4 @@
-import type { LinkTarget } from '@omniviewdev/kit';
+import type { IconName, IdentityRef, LinkTarget } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
 import { amount, healthFace, lastSeen, managers, plural, type Face, type HealthFact, type HelmStatus, type HookStatus } from './words';
@@ -44,13 +44,19 @@ export type Shown = { readonly text: string; readonly masked?: never } | { reado
 export const text = (value: string): Shown => ({ text: value });
 export const masked: Shown = { masked: true };
 
+/** The key of the look of an object's kind in the window's store, and the glyph that stands until the store has one. */
+export type ObjectGlyph = (object: Pick<ObjectRef, 'group' | 'kind'>) => { readonly type?: string | undefined; readonly fallback: IconName };
 /** Where the facts come from. Opaque: whose connection it is, and what it points to, is not a view's business. */
 export type Connection = {
   readonly id: string; readonly label: string;
+  /** What stands for it beside its name. */
+  readonly identity?: IdentityRef | undefined;
   /** The key of the look that every release has in the window's store. */
   readonly releaseVisual: string;
-  /** The key of the look of an object's kind in the same store. */
-  readonly objectVisual?: ((object: Pick<ObjectRef, 'group' | 'kind'>) => string | undefined) | undefined;
+  /** How an object's kind looks. */
+  readonly objectGlyph?: ObjectGlyph | undefined;
+  /** Whether objects of a kind lie in a namespace, where that is known. */
+  readonly isNamespaced?: ((object: Pick<ObjectRef, 'group' | 'kind'>) => boolean | undefined) | undefined;
   /** The key of the look of one workload: the logo of what it runs. */
   readonly logo?: ((object: ObjectRef) => string | undefined) | undefined;
 };
@@ -113,6 +119,8 @@ export type LiveObject = {
   } | undefined;
   /** Of a Service: how many Pods stand behind it, and how many of them it offers no traffic. */
   readonly endpoints?: { readonly ready: number; readonly notReady: number } | undefined;
+  /** Of a Service: its type. */
+  readonly type?: string | undefined;
   /** Of a Service that is a name in the DNS: where it leads. It has no endpoints. */
   readonly elsewhere?: string | undefined;
   /** Of a Service: how many of its Pods the release did not bring. */
@@ -125,14 +133,21 @@ export type LiveObject = {
 };
 
 export type HookRun = {
-  readonly events: string; readonly weight: number; readonly deletePolicy?: string | undefined; readonly status: HookStatus;
+  /** The stages it is of, such as `pre-upgrade`, and `test`. */
+  readonly events: readonly string[]; readonly weight: number; readonly deletePolicy?: string | undefined; readonly status: HookStatus;
   readonly from?: string | undefined; readonly to?: string | undefined;
+  /** The run is of the operation that made the revision or ended it, or of a test after it. */
+  readonly own?: boolean | undefined;
+  /** What is proven of each stage. `last`: the run was there, and `status` says how it went. */
+  readonly stages?: Readonly<Record<string, 'passed' | 'notRun' | 'last' | 'unknown'>> | undefined;
   readonly reason?: string | undefined; readonly message?: string | undefined; readonly exitCode?: number | undefined; readonly attempts?: number | undefined;
   readonly logs: Known<string>;
 };
 type MemberBase = {
   readonly id: ObjectId; readonly ref: ObjectRef;
   readonly live: Known<LiveObject>;
+  /** The namespace where the cluster has it, or would: empty for one of the whole cluster. Undefined until the cluster said so. */
+  readonly space?: string | undefined;
 };
 /** An object of the release: rendered, made by a controller, or run as a hook. */
 export type Member = MemberBase & (
@@ -184,11 +199,11 @@ export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
 export type Place = { readonly path: string; readonly change: Difference | 'order'; readonly from?: Shown | undefined; readonly to?: Shown | undefined };
 /** An object whose stored manifests differ. `places` is known only of a comparison that looked into it, and `more` counts the ones it does not list. */
-export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; readonly change: Difference; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
+export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; /** `kept`: a chart dropped it and Helm left it in the cluster. `mayRemain`: nobody knows whether it is still there. */ readonly change: Difference | 'kept' | 'mayRemain'; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
 /** One typed field that moved. Supplied values never come here: nothing says which of them are secret. */
 export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown; /** The objects in which it moved so. */ readonly in?: readonly ObjectId[] | undefined };
 export type ChangeSet = {
-  /** The older revision of the two. */
+  /** The older revision of the two. In a history it is the last one that finished. */
   readonly against: number;
   readonly fields: readonly FieldChange[];
   /** Images and counts that differ too, and that the answer only counts. */
@@ -197,9 +212,11 @@ export type ChangeSet = {
   readonly values: Known<{ readonly settings: number; readonly names: readonly { readonly name: string; readonly settings: number }[]; readonly places?: readonly Place[] | undefined }>;
   /** Objects whose stored manifests differ. `listed` can be shorter than the counts. */
   readonly objects?: Known<{
-    readonly added: number; readonly removed: number; readonly differs: number;
+    readonly added: number; readonly removed: number; readonly differs: number; /** Not counted with the others: nothing became of them. */ readonly kept?: number | undefined; readonly mayRemain?: number | undefined;
+    /** What failed revisions made since `against` and that neither of the two has. `listed` can be shorter than `count`. */
+    readonly behind?: { readonly count: number; readonly of: readonly number[]; readonly listed: readonly ObjectRef[] } | undefined;
     /** Some documents name no object, so they were not compared. */
-    readonly unidentified: boolean;
+    readonly unidentified: boolean; /** Those of the hooks, which are no objects of the release. */ readonly hooks?: { readonly added: number; readonly removed: number; readonly differs: number } | undefined;
     readonly listed: readonly ChangedObject[];
   }> | undefined;
   /** The release notes differ. Their text is not compared. */
@@ -208,6 +225,8 @@ export type ChangeSet = {
   readonly withheld?: string | undefined;
   readonly unchanged?: readonly { readonly label: string; readonly value: Shown }[] | undefined;
 };
+/** What is proven of an operation. `stoppedAt`: the hooks before or after the objects at which it stopped. Without `operation` the record allows more than one. */
+export type Operation = { readonly operation?: 'install' | 'upgrade' | 'rollback' | 'delete' | undefined; readonly finished?: boolean | undefined; readonly stoppedAt?: 'before' | 'after' | undefined };
 /** `origin`: the source that Omniview took the chart of this very revision from. */
 type Origins = { readonly origin?: { readonly id: string; readonly mark: string } | undefined };
 export type Revision = Origins & {
@@ -219,9 +238,10 @@ export type Revision = Origins & {
   readonly comment?: string | undefined;
   /** Why its record was not read. Then the chart, the times and the note are not known, which is not the same as not there. */
   readonly unread?: string | undefined;
-  /** Compared with an older stored revision. Absent: there is none to compare with. */
+  /** What the plugin proves of the operation that made it, or that ended the release. */
+  readonly operation?: Operation['operation']; readonly finished?: Operation['finished']; readonly stoppedAt?: Operation['stoppedAt'];
+  /** Compared with the last one before it that finished. Absent: there is none, so all of it is new. */
   readonly change: Known<ChangeSet>;
-  readonly hooks?: readonly { readonly name: string; readonly events: string; readonly status: HookStatus }[] | undefined;
   /** Why it cannot be rolled back to, when that is known. */
   readonly unusable?: string | undefined;
   /** The client that stored its record first, by the name that it gave itself. Helm stores no person. */
@@ -322,6 +342,12 @@ export type ReleaseFacts = {
   readonly steps?: readonly { readonly at: string; readonly face: Face }[] | undefined;
   readonly record: {
     readonly storage: string; readonly also?: Twin | undefined; readonly firstDeployed?: string | undefined; readonly deleted?: string | undefined;
+    /** The hooks at which an operation without a good end stopped: those before its objects, or after them. Absent: the record allows more than one answer. */
+    readonly stoppedAt?: 'before' | 'after' | undefined;
+    /** The operation that made the newest revision, or that ended the release. Absent: the record allows more than one. */
+    readonly operation?: 'install' | 'upgrade' | 'rollback' | 'delete' | undefined;
+    /** It came to a good end. */
+    readonly finished?: boolean | undefined;
     readonly description?: string | undefined; readonly deprecated?: boolean | undefined;
     /** Plain text by the author of the chart. `hidden` counts the values that the reader covered in it. */
     readonly notes: Known<{ readonly text: string; readonly cut: boolean; readonly hidden: number }>;
@@ -336,7 +362,7 @@ export const releaseTabs = [
   { id: 'overview', label: 'Overview' }, { id: 'resources', label: 'Resources' }, { id: 'topology', label: 'Topology' }, { id: 'history', label: 'History' },
 ] as const;
 export type ReleaseTab = (typeof releaseTabs)[number]['id'];
-export const releaseSheets = ['record', 'notes', 'hooks', 'manifest'] as const;
+export const releaseSheets = ['record', 'notes', 'manifest'] as const;
 export type ReleaseSheet = (typeof releaseSheets)[number];
 /** `usedBy`: what of the release has it, such as `StatefulSet/db`. */
 export type Volume = { readonly ref: ObjectRef; readonly state: Face; readonly size?: string | undefined; readonly storageClass?: string | undefined; readonly usedBy?: string | undefined };

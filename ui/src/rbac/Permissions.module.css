@@ -1,4 +1,4 @@
-/* The fill tab supplies a definite height. Its controls and feedback keep their natural size; the matrices own both scroll axes. Only a pane too short for its controls and one row per domain scrolls here. */
+/* The fill tab supplies a definite height. Its controls and feedback keep their natural size; the matrices own both scroll axes. A pane too short for its controls and one row per domain is scrolled by the frame, which also owns the space around the tab. */
 .workspace {
   display: flex;
   flex-direction: column;
@@ -7,10 +7,6 @@
   block-size: 100%;
   min-block-size: 0;
   min-inline-size: 0;
-  /* Keep the toolbar rings inside the scrollport (up to 2px outline + 2px offset), without shifting controls relative to the matrices. */
-  padding: var(--ov-spacing-4);
-  scroll-padding: var(--ov-spacing-4);
-  overflow: auto;
 }
 
 .toolbar {

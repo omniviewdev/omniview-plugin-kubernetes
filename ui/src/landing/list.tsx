@@ -278,7 +278,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
             />
           );
         }}
-        summary={view.loaded ? `${shown.length.toLocaleString('en-US')} of ${countText(rows.length)}` : undefined}
+        summary={view.loaded && shown.length !== rows.length ? `${shown.length.toLocaleString('en-US')} of ${countText(rows.length)}` : undefined}
         end={
           <>
             <SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />
@@ -309,7 +309,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
         </div>
         <aside ref={setDock} aria-label="Filters" className={styles.dock} hidden={!filtering} />
       </div>
-      {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+      {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
       {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
       {asked === undefined || filing === undefined ? null : asked.kind === 'edit' ? (
         <FolderSheet folder={asked.folder} folders={filing} rows={rows} onClose={() => { setAsked(undefined); }} />

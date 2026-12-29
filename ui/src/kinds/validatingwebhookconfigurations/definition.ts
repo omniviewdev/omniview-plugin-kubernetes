@@ -19,6 +19,7 @@ export const validatingWebhookConfigurationDefinition: KindDefinition<Validating
   page: 'validatingwebhookconfigurations',
   tile: { icon: 'list-checks', tone: 'blue' },
   model: { row: validatingWebhookConfigurationRow, rows: validatingWebhookConfigurationRows, searchText: validatingWebhookConfigurationSearchText, record: validatingWebhookConfigurationRecord },
+  reads: ['/webhooks/*/name', '/webhooks/*/clientConfig', '/webhooks/*/failurePolicy', '/webhooks/*/sideEffects', '/webhooks/*/rules'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('webhooks', 'Webhooks', 'fixed', 88, 'right', 'number'),

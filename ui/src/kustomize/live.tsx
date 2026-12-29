@@ -1,4 +1,4 @@
-import { Button, Chip, DataTable, EmptyState, IconButton, LoadingBody, Notice, Select, Status, Text, TextInput, tip, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, Chip, DataTable, EmptyState, FieldPath, IconButton, LoadingBody, Notice, Select, Status, Text, TextInput, type DataTableColumn } from '@omniviewdev/kit';
 import type { ConnectionsHostV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useResolvedResourceTarget } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useState } from 'react';
@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { age, Unknown, useNow, type Subject } from '../helm';
 
 import { useAnswer } from './ask';
-import { FieldSide, fieldWidth, Front, ObjectName, short, Sign, useWayBack } from './entries';
+import { Beside, FieldSide, fieldWidth, pathWidth, ObjectName, Sign, useWayBack } from './entries';
 import { isMore, liveIn, objectKey, type FieldChange, type Live, type LiveObject } from './facts';
 import styles from './kustomize.module.css';
 import { YamlOfBoth, type InCluster } from './objects';
@@ -31,15 +31,15 @@ const textOf = ({ object, field }: Row) => [titleOf(object), object.namespace, o
 const lastOf = ({ by, change }: FieldChange) => by && change !== 'kept' ? `Last by ${by}` : undefined;
 function InFiles({ of: { stands, field } }: { readonly of: Row }) { return stands === 'differs' ? field ? isMore(field) ? <Text tone="muted">–</Text> : liveSaid(field) ? <Text>Here</Text> : <FieldSide field={field} side="from" /> : null : <Text>Here</Text>; }
 function Live({ of: { stands, field, object: { state } } }: { readonly of: Row }) {
-  if (stands === 'differs') return field ? liveSaid(field) ? <span className={styles.line}><Text>{liveSaid(field)}</Text>{field.unsure && <Unknown why="Removal unknown" />}{lastOf(field) && <Text tone="muted">{lastOf(field)}</Text>}</span> : <FieldSide field={field} side="to" /> : null;
+  if (stands === 'differs') return field ? liveSaid(field) ? <span className={styles.line}><span className={styles.clipped} data-ov-clip="">{liveSaid(field)}</span>{field.unsure && <Unknown why="Removal unknown" />}{lastOf(field) && <Beside>{lastOf(field)!}</Beside>}</span> : <FieldSide field={field} side="to" /> : null;
   const { word } = verdictOf(state);
-  return stands === 'missing' ? <Text>{verdictOf('absent').word}</Text> : <span className={styles.line}><Unknown word />{word !== 'Unknown' && <Text tone="muted">{word}</Text>}</span>;
+  return stands === 'missing' ? <Text>{verdictOf('absent').word}</Text> : <span className={styles.line}><Unknown word />{word !== 'Unknown' && <Beside>{word}</Beside>}</span>;
 }
 const columnsOf = (files: string, cluster: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Row>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, stands, object }) => first && <span className={styles.line}>{stands === 'unknown' ? <Unknown /> : <Sign of={stands === 'missing' ? 'added' : 'changed'} label={stands === 'missing' ? 'Not in the cluster' : undefined} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} />{object.owner && <Text tone="muted">{object.owner}</Text>}</span> },
-  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more, object }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
-  { id: 'files', header: files, fit: 'id', text: ({ field }) => field && !liveSaid(field) ? fieldWidth(field, 'from') : 'Here', cell: row => <InFiles of={row} /> },
-  { id: 'cluster', header: cluster, fit: 'id', text: ({ field, stands, object: { state } }) => field ? liveSaid(field) ? [{ text: [liveSaid(field), lastOf(field)].filter(Boolean).join('  '), extra: 40 }] : fieldWidth(field, 'to') : stands === 'unknown' ? [{ text: `Unknown ${verdictOf(state).word}`, extra: 40 }] : 'Not there', cell: row => <Live of={row} /> },
+  { id: 'object', header: 'Object', fit: 'id', required: true, lead: 56, text: ({ object }) => narrow ? object.name : [titleOf(object), object.namespace, object.owner].filter(Boolean).join('  '), cell: ({ key, first, stands, object }) => first && <span className={styles.line}>{stands === 'unknown' ? <Unknown /> : <Sign of={stands === 'missing' ? 'added' : 'changed'} label={stands === 'missing' ? 'Not in the cluster' : undefined} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} />{!narrow && object.owner && <Beside>{object.owner}</Beside>}</span> },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => field ? pathWidth(field) : 'New name', cell: ({ field, renamed, more, object }) => field ? <FieldPath path={field.path} /> : renamed || object.state === 'newName' ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+  { id: 'files', header: files, fit: 'flex', text: ({ field }) => field && !liveSaid(field) ? fieldWidth(field, 'from') : 'Here', cell: row => <InFiles of={row} /> },
+  { id: 'cluster', header: cluster, fit: 'flex', text: ({ field, stands, object: { state } }) => field ? liveSaid(field) ? [{ text: [liveSaid(field), lastOf(field)].filter(Boolean).join('  '), extra: field.unsure ? 44 : 22 }] : fieldWidth(field, 'to') : stands === 'unknown' ? [{ text: `Unknown ${verdictOf(state).word}`, extra: 28 }] : 'Not there', cell: row => <Live of={row} /> },
 ];
 
 type TableProps = { readonly plugin: string; readonly folder: string; readonly path: string; readonly turn: number; readonly live: Live; readonly title: string; readonly cluster: string; readonly at: InCluster | undefined };

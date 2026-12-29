@@ -34,15 +34,27 @@ const (
 // name is told only when it looks like one a template can ask for.
 var valueName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]{0,39}$`)
 
-// Change says what differs between a revision and the older stored one before it.
+// Change says what differs between a revision and the last one before it that finished.
 type Change struct {
-	// Against is the older revision, or 0 when there is none to compare with.
+	// Against is that older revision, or 0 when there is none to compare with.
 	Against int
+	// First says that nothing of the release was there before. Unproven is the revision of which nobody knows whether it finished,
+	// or that is not stored any more, when that is why there is none.
+	First    bool
+	Unproven int
 	// Known is false when one of the two could not be read whole.
 	ObjectsKnown, ValuesKnown bool
 	// Unidentified says that a document of either revision names no object.
 	Unidentified            bool
 	Added, Removed, Differs int
+	// Kept counts what the chart dropped and Helm left in the cluster.
+	Kept int
+	// MayRemain counts what it dropped and of which nobody knows whether it is still there.
+	MayRemain int
+	// Behind can still be in the cluster too.
+	Behind Behind
+	// Hooks are changed too, and are no objects of the release.
+	Hooks changes
 	// Objects lists the first of them, and Values the top-level names under which
 	// settings differ. Settings counts every one that differs.
 	Objects  []ObjectChange
@@ -83,8 +95,8 @@ func (c Change) object() map[string]any {
 		values[i] = map[string]any{"name": v.Name, "settings": v.Settings}
 	}
 	return map[string]any{
-		"against": c.Against, "objectsKnown": c.ObjectsKnown, "valuesKnown": c.ValuesKnown, "unidentified": c.Unidentified,
-		"added": c.Added, "removed": c.Removed, "differs": c.Differs, "objects": objects, "settings": c.Settings, "values": values,
+		"against": c.Against, "first": c.First, "unproven": c.Unproven, "kept": c.Kept, "mayRemain": c.MayRemain, "behind": c.Behind.object(), "objectsKnown": c.ObjectsKnown, "valuesKnown": c.ValuesKnown, "unidentified": c.Unidentified,
+		"added": c.Added, "removed": c.Removed, "differs": c.Differs, "hooks": c.Hooks.object(), "objects": objects, "settings": c.Settings, "values": values,
 	}
 }
 
@@ -107,17 +119,70 @@ type contents struct {
 	// templates is what the Pods of its workloads are made from.
 	templates map[manifests.Object]manifests.Print
 	hooks     []manifests.Hook
+	// keeps are the objects that Helm does not delete.
+	keeps map[part]bool
+	// did is what its record says of the operation that made it.
+	did *operation
 }
 
-func compare(newer, older contents, against int, names *int) Change {
+// changes counts what differs.
+type changes struct{ Added, Removed, Differs int }
+
+func (c changes) object() map[string]any {
+	return map[string]any{"added": c.Added, "removed": c.Removed, "differs": c.Differs}
+}
+
+// count answers the number that a change of an object or of a hook is counted in.
+func (c *changes) count(change string) *int {
+	switch change {
+	case manifests.Added:
+		return &c.Added
+	case manifests.Removed:
+		return &c.Removed
+	}
+	return &c.Differs
+}
+
+// changeKept is an object that a chart dropped and that is still there.
+const changeKept = "kept"
+
+// changeMayRemain is one of which nobody knows whether it is still there: one that failed in between can have deleted it.
+const changeMayRemain = "mayRemain"
+
+// Behind is what failed revisions made since the older of two that finished, and that neither of the two has.
+type Behind struct {
+	Count int
+	// Of are the revisions that made it.
+	Of []int
+	// Objects lists the first of them.
+	Objects []manifests.Object
+}
+
+func (b Behind) object() map[string]any {
+	of, objects := make([]any, len(b.Of)), make([]any, len(b.Objects))
+	for i, revision := range b.Of {
+		of[i] = revision
+	}
+	for i, o := range b.Objects {
+		objects[i] = map[string]any{"apiVersion": o.APIVersion, "kind": o.Kind, "name": o.Name, "namespace": o.Namespace}
+	}
+	return map[string]any{"count": b.Count, "of": of, "objects": objects}
+}
+
+// compare answers what a revision made of what the cluster had.
+func compare(newer contents, had *base, names *int) Change {
+	older := had.had
 	change := Change{
-		Against:      against,
+		Against:      had.change.Against,
 		ObjectsKnown: newer.objectsKnown && older.objectsKnown,
 		ValuesKnown:  newer.valuesKnown && older.valuesKnown,
 		Unidentified: newer.unidentified || older.unidentified,
 	}
 	if change.ObjectsKnown {
-		change.compareObjects(newer, older, names)
+		change.compareObjects(newer, had, names)
+		if had.finished {
+			change.Behind = had.behind(newer, names)
+		}
 		mask := manifests.Masker{Closed: change.Unidentified}
 		for i, o := range change.Objects {
 			before, after := older.main[o.part], newer.main[o.part]
@@ -134,16 +199,16 @@ func compare(newer, older contents, against int, names *int) Change {
 	return change
 }
 
-func (c *Change) compareObjects(now, then contents, names *int) {
+func (c *Change) compareObjects(now contents, had *base, names *int) {
+	then := had.had
 	newer, older := now.objects, then.objects
 	var found []ObjectChange
 	renamed := make(map[part]bool)
 	for place, former := range manifests.Renamed(then.hooks, now.hooks) {
 		is, was := now.hooks[place], then.hooks[former]
-		object := part{manifests.Object{Kind: is.Kind, Name: is.Name}, true}
-		renamed[object], renamed[part{manifests.Object{Kind: was.Kind, Name: was.Name}, true}] = true, true
+		object := part{is.Object, true}
+		renamed[object], renamed[part{was.Object, true}] = true, true
 		if is.Body != was.Body {
-			c.Differs++
 			found = append(found, ObjectChange{part: object, Change: manifests.Differs, Was: was.Name})
 		}
 	}
@@ -151,25 +216,65 @@ func (c *Change) compareObjects(now, then contents, names *int) {
 		if renamed[object] {
 			continue
 		}
-		if before, ok := older[object]; !ok {
-			c.Added++
+		if before, ok := had.object(object); !ok {
 			found = append(found, ObjectChange{part: object, Change: manifests.Added})
 		} else if before != body {
-			c.Differs++
 			found = append(found, ObjectChange{part: object, Change: manifests.Differs})
 		}
 	}
 	for object := range older {
 		if _, ok := newer[object]; !ok && !renamed[object] {
-			c.Removed++
-			found = append(found, ObjectChange{part: object, Change: manifests.Removed})
+			how := manifests.Removed
+			if !object.Hook {
+				how = had.dropped(object)
+			}
+			found = append(found, ObjectChange{part: object, Change: how})
 		}
 	}
-	slices.SortFunc(found, func(a, b ObjectChange) int {
-		return cmp.Or(cmp.Compare(a.Change, b.Change), a.Compare(b.Object))
-	})
-	c.Objects = found[:min(len(found), maxChanges, *names)]
+	slices.SortFunc(found, byChange)
+	objects := changes{}
+	for _, o := range found {
+		switch {
+		case o.Hook:
+			*c.Hooks.count(o.Change)++
+		case o.Change == changeKept:
+			c.Kept++
+		case o.Change == changeMayRemain:
+			c.MayRemain++
+		default:
+			*objects.count(o.Change)++
+		}
+	}
+	c.Added, c.Removed, c.Differs = objects.Added, objects.Removed, objects.Differs
+	if most := min(maxChanges, *names); len(found) > most {
+		// What runs Pods is told before all else, and a hook after it.
+		slices.SortStableFunc(found, func(a, b ObjectChange) int { return cmp.Compare(a.rank(), b.rank()) })
+		found = found[:most]
+		slices.SortFunc(found, byChange)
+	}
+	c.Objects = found
 	*names -= len(c.Objects)
+}
+
+func byChange(a, b ObjectChange) int {
+	return cmp.Or(cmp.Compare(a.Change, b.Change), a.Compare(b.Object))
+}
+
+var workloads = map[string][]string{"apps": {"DaemonSet", "Deployment", "ReplicaSet", "StatefulSet"}, "batch": {"CronJob", "Job"}, "": {"Pod", "ReplicationController"}}
+
+// rank is how much a change is worth telling where there is no room for all.
+func (p part) rank() int {
+	group := ""
+	if at := strings.IndexByte(p.APIVersion, '/'); at >= 0 {
+		group = p.APIVersion[:at]
+	}
+	switch {
+	case p.Hook:
+		return 1
+	case slices.Contains(workloads[group], p.Kind):
+		return 0
+	}
+	return 2
 }
 
 func (c *Change) compareValues(newer, older map[manifests.Digest]setting, names *int) {
@@ -194,8 +299,8 @@ func (c *Change) compareValues(newer, older map[manifests.Digest]setting, names 
 }
 
 // kept answers what is remembered of a record to compare it.
-func kept(m *manifests.Documents, r *record) contents {
-	out := contents{objects: make(map[part]manifests.Digest), main: make(map[part]map[string]any), objectsKnown: true}
+func kept(m *manifests.Documents, r *record, row Release) contents {
+	out := contents{did: operationOf(r, row), objects: make(map[part]manifests.Digest), main: make(map[part]map[string]any), objectsKnown: true}
 	twice := make(map[manifests.Object]bool)
 	keep := func(object part, body manifests.Digest) {
 		// Two documents of one identity are one entry that depends on both.
@@ -215,6 +320,12 @@ func kept(m *manifests.Documents, r *record) contents {
 		if _, twice := out.objects[object]; !twice && e.Main != nil {
 			out.main[object] = e.Main
 		}
+		if e.Keep {
+			if out.keeps == nil {
+				out.keeps = make(map[part]bool)
+			}
+			out.keeps[object] = true
+		}
 		keep(object, e.Body)
 		if e.Template != 0 && !twice[e.Object] && len(out.templates) < maxTemplates {
 			if out.templates == nil {
@@ -225,10 +336,11 @@ func kept(m *manifests.Documents, r *record) contents {
 	})
 	for _, h := range r.Hooks {
 		if object := (manifests.Object{Kind: h.Kind, Name: h.Name}); object.Identified() {
+			hook := manifests.NewHook(h.Kind, h.Name, h.Path, h.Events, h.Manifest)
 			if len(out.hooks) < maxCompared {
-				out.hooks = append(out.hooks, manifests.NewHook(h.Kind, h.Name, h.Path, h.Events, h.Manifest))
+				out.hooks = append(out.hooks, hook)
 			}
-			keep(part{object, true}, sha256.Sum256([]byte(strings.TrimSpace(h.Manifest))))
+			keep(part{hook.Object, true}, sha256.Sum256([]byte(strings.TrimSpace(h.Manifest))))
 		} else {
 			skipped++
 		}

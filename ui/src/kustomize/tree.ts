@@ -25,7 +25,7 @@ export function nodesOf(items: readonly Kustomization[], open: ReadonlySet<strin
     const id = `${above}${between}${item.path}`, { name, above: folder } = names.get(item.path)!, standing = standings.get(item.path), room = ROOM - name.length - 2 * chainOf(above).length - (standing ? 3 : 0), chain = chainOf(above);
     const uses = wanted ? [] : item.uses.flatMap(({ path }) => { const used = known.get(path); return used && path !== item.path && !chain.includes(path) ? [used] : []; });
     return {
-      id, label: name, path: item.path, visual: { fallback: glyphs[item.role] }, detail: !own ? roleWords[item.role] : folder && room > 5 ? endOf(folder, room, '/') : undefined, count: own && item.role !== 'overlay' && item.usedBy.length ? item.usedBy.length : undefined,
+      id, label: name, path: item.path, visual: { fallback: glyphs[item.role] }, detail: !own ? roleWords[item.role] : folder && room > 5 ? endOf(folder, room) : undefined, count: own && item.role !== 'overlay' && item.usedBy.length ? item.usedBy.length : undefined,
       status: standing && standingFaces[standing], children: deep && uses.length ? uses.map(used => node(used, id, false, open.has(id))) : undefined,
     };
   };

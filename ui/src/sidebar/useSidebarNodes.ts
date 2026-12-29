@@ -8,6 +8,7 @@ import { sidebarNodes } from '../kinds';
 import { isLandingPage } from '../landing/entry';
 import { rowsOf } from '../landing/model';
 import { navigatorOf } from '../landing/navigator';
+import { useHandOver } from '../landing/organization/colors';
 import { useFolders } from '../landing/organization/folders';
 import { useIdentities } from '../landing/organization/identities';
 import { useRecent } from '../landing/organization/recent';
@@ -31,7 +32,7 @@ const nothingChosen: SidebarContextV1['route']['params'] = {};
  * connection, as the lists read them): a host that predates the choice says nothing, which is every namespace.
  *
  * On a page of the landing, which is read in no connection, the sidebar is the navigator (`landing/navigator.ts`): the plugin's home, the state filters of the page of all the connections and the connections themselves,
- * drawn from the connections, what the person pinned, opened lately and gave a color (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
+ * drawn from the connections, what the person pinned, opened lately and filed (`landing/organization/`) and the parameters of the page on screen (`route.params`). Nothing is counted there: no connection is read.
  */
 export function useSidebarNodes({ plugin, route, connections, open, scope: selection }: SidebarContextV1): readonly SidebarNodeV1[] | undefined {
   const own = isLandingPage(route.page), landing = own || isPluginPage(route.page);
@@ -51,12 +52,13 @@ export function useSidebarNodes({ plugin, route, connections, open, scope: selec
   const view = useSyncExternalStore(connections.subscribe, connections.getSnapshot);
   // The search and the filters of a page of Helm are not those of the list of the connections.
   const params = own ? route.params : nothingChosen;
-  // What the person pinned, filed, opened, saved as a view and gave a color or tags is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
+  // What the person pinned, filed, opened, saved as a view and tagged is for the navigator: a page of a connection subscribes to none of it, so that a change made in another window draws nothing there.
   const pins = useOrganization(plugin, landing)?.pins;
   const folders = useFolders(plugin, landing)?.folders;
   const saved = useViews(plugin, landing)?.views;
   const opened = useRecent(plugin, landing);
-  const identities = useIdentities(plugin, landing)?.known;
+  const written = useIdentities(plugin, landing), identities = written?.known;
+  useHandOver(plugin, connections, `${route.page} ${route.connection ?? ''}`, written);
   const resources = useMemo(() => {
     if (!known) return undefined;
     const nodes = apart ? sidebarNodes(counts, served) : [...sidebarNodes(counts, served), helmGroup(releases, release)];

@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost, PageTileProvider, type LinkTarget } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, PageTileProvider, ThemeProvider, type LinkTarget } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type HostRecord } from '@omniviewdev/runtime/ui/v2';
@@ -58,7 +58,7 @@ const row = (type: string, id: string, body: object, namespace?: string): HostRe
 const tell = (key: string, ...rows: readonly HostRecord[]) => act(async () => { fake.rows[key] = rows; fake.version += 1; for (const listener of fake.listeners) listener(); });
 
 type Place = { readonly page: string; readonly params: Readonly<Record<string, string>> };
-const pages = helmPages(() => undefined, () => undefined, () => null) as Readonly<Record<string, { readonly scope?: string; readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
+const pages = helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null) as Readonly<Record<string, { readonly scope?: string; readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
 /** One tab of the host: a link and a page that is asked for take the place of the page that is there. */
 function openTab(first: Place) {
   let at = first;
@@ -73,7 +73,7 @@ function openTab(first: Place) {
   const draw = () => {
     const { page, params } = at, { Body, scope } = pages[page], ofPlugin = scope === 'plugin';
     fake.scope = scope;
-    return <LinkProvider handler={{ hrefOf: () => '#', onOpen: go, resources: { hrefOf: () => '#', onOpen: resource => { go({ resource } as unknown as LinkTarget); } } }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays.push(word); }}><Body key={page} context={{ plugin: 'kubernetes', connections, route: { page, params, ...(ofPlugin ? {} : { connection: 'work' }) }, openPage: go, setParams: (next: Place['params']) => { at = { page, params: next }; drawn.rerender(draw()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider>;
+    return <ThemeProvider themeId="void"><LinkProvider handler={{ hrefOf: () => '#', onOpen: go, resources: { hrefOf: () => '#', onOpen: resource => { go({ resource } as unknown as LinkTarget); } } }}><MenuHost><PageTileProvider tile={undefined} onQualifier={word => { tabSays.push(word); }}><Body key={page} context={{ plugin: 'kubernetes', connections, route: { page, params, ...(ofPlugin ? {} : { connection: 'work' }) }, openPage: go, setParams: (next: Place['params']) => { at = { page, params: next }; drawn.rerender(draw()); } } as unknown as CustomPageContextV1} /></PageTileProvider></MenuHost></LinkProvider></ThemeProvider>;
   };
   const drawn = render(draw());
   return { go: async (next: Place) => { act(() => { go(next); }); await settle(); }, at: () => at };

@@ -1,10 +1,11 @@
-import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, ThemeProvider, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
 import type { ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+
 
 import checkoutAnswer from './answers/checkout.json';
 import mixedAnswer from './answers/mixed';
@@ -15,7 +16,7 @@ import type { ObjectTaskProps } from './host';
 import { factsOf, rowOf } from './record';
 import type { ReleaseBinding } from './releases';
 import { snapshotOf, useNow } from './source';
-import { act, endLast } from './testing';
+import { act, endLast, textIn } from './testing';
 import { absent, denied, known, noPods, text, unknown, type ChangeSet, type ChangedObject, type Known, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './views/facts';
 import { History } from './views/history';
 import { ManifestSheet } from './views/manifest';
@@ -58,7 +59,7 @@ vi.mock('./host', async original => ({
   useRecordOpen: () => undefined, useServerVersion: () => 'v1.34.0',
 }));
 const tasks: ObjectTaskProps[] = [];
-const { 'helm-releases': releases, 'helm-release': release } = helmPages(({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, () => undefined, () => null, task => { tasks.push(task); return null; });
+const { 'helm-releases': releases, 'helm-release': release } = helmPages(() => ({ objectTarget: ({ kind, name, namespace }) => kind === 'Deployment' || kind === 'Pod' ? { page: kind.toLowerCase(), params: { namespace: namespace!, name } } : undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, task => { tasks.push(task); return null; });
 
 const failed = checkoutAnswer.detail, storefront = storefrontAnswer.detail;
 const now = '2026-12-23T19:10:00.000Z';
@@ -89,10 +90,10 @@ beforeEach(async () => {
 afterEach(leave);
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined, resources: { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined } };
 function show(view: ReactNode): string {
-  act(() => { root!.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
+  act(() => { root!.render(<ThemeProvider themeId="void"><LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider></ThemeProvider>); });
   return said();
 }
-const said = () => (document.body.textContent ?? '').replaceAll('\u00a0', ' ');
+const said = () => textIn(document.body);
 /** What a page draws no word for: names, tips and descriptions. */
 const heard = () => document.body.innerHTML;
 const times = (whole: string, part: string) => whole.split(part).length - 1;
@@ -125,13 +126,13 @@ describe('a release', () => {
   });
 
   it('counts the Pod of a hook to no Pods of the release, and says that a test did not run', () => {
-    const facts = factsFrom({ ...storefront, hooks: [{ kind: 'Pod', name: 'web-test-x1', events: ['test'] }, { kind: 'Job', name: 'load', events: ['post-upgrade'] }] });
+    const facts = factsFrom({ ...storefront, operation: 'upgrade', finished: true, hooks: [{ kind: 'Pod', name: 'web-test-x1', events: ['test'], stages: { test: 'notRun' } }, { kind: 'Job', name: 'load', events: ['post-upgrade'], stages: { 'post-upgrade': 'notRun' } }] });
     const page = overview({ ...facts, pods: known(noPods), members: [...facts.members, pod] });
     const listed = [...document.querySelectorAll('[aria-label="Pods"] tbody tr')].map(row => row.textContent);
     expect(listed).toHaveLength(1);
     expect(listed[0]).toContain('checkout-1');
-    expect(page).toContain('web-test-x1 · Not run');
-    expect(page).toContain('load · No record');
+    expect(page).toContain('0 of 2 hooks ran');
+    expect(page).toContain('1 not runtest');
     expect(topology({ ...facts, path: known([]) }, 'path')).not.toContain('web-test-x1');
   });
 
@@ -212,6 +213,12 @@ describe('a release', () => {
     expect(heard()).toContain('Values withheld: 3');
   });
 
+  it("says once how many resources a release has", () => {
+    const facts = factsFrom(storefront);
+    const page = show(<ReleaseFrame facts={facts} act={way} params={{}} tab="resources"><Resources facts={facts} act={way} params={{}} /></ReleaseFrame>);
+    expect(page.split(`${facts.members.length} resources`)).toHaveLength(2);
+  });
+
   it('says the reason that was given, not one of its own', () => {
     expect(overview(factsFrom(storefront, { health: unknown('The cluster did not answer') }))).toContain('Unknown');
     expect(heard()).toContain('The cluster did not answer');
@@ -288,7 +295,7 @@ describe('a release', () => {
 
   it('names a problem in the topology that the banner names, and what gave no answer', () => {
     const facts = (answer: { readonly detail: Record<string, unknown>; readonly live: unknown }) => factsOf(rowOf(answer.detail, { key: 'a' })!, answer.detail, { connection, now, reading: { state: 'live', at: now }, live: known(answer.live) });
-    expect(topology(facts(checkoutAnswer), 'ownership')).toContain('3 resources, 1 problem');
+    expect(topology(facts(checkoutAnswer), 'ownership')).toContain('Problems 1');
     const page = topology(facts(mixedAnswer), 'ownership');
     for (const word of ['Missing', 'No access', 'Kind not served', 'No answer', 'Other release']) expect(page).toContain(word);
   });
@@ -296,7 +303,7 @@ describe('a release', () => {
   it('keeps a value that is masked out of a difference with the cluster', () => {
     const facts = factsFrom(storefront);
     const page = overview({ ...facts, drift: [{ object: facts.members[0]!.id, path: 'spec.replicas', stored: { masked: true }, live: text('5') }] });
-    expect(page).toMatch(/replicas changedR/);
+    expect(page).toMatch(/replicas changed/);
   });
 
   it('gives the focus to the tab that a control in the page opened', () => {
@@ -354,7 +361,7 @@ const answering = ({ detail, live, compare, manifests }: Recorded) => (binding: 
   return found ? { state: { phase: 'ready' }, data: jsonToValue(found as never) as never } : { state: { phase: 'not-found' } };
 };
 const namespacesIn = (binding: unknown) => { const [scope] = (binding as ReleaseBinding).scope; return scope.match === 'oneOf' ? scope.values : 'any'; };
-const answers = (by: (namespaces: readonly string[] | 'any') => Answer) => { host.answer = binding => by(namespacesIn(binding)); };
+const answers = (by: (namespaces: readonly string[] | 'any') => Answer) => { host.answer = binding => isRead(binding) ? { state: { phase: 'loading' } } : by(namespacesIn(binding)); };
 
 describe('the list', () => {
   const rows = [stored('shop', 'storefront'), stored('shop', 'checkout', failed)];
@@ -436,6 +443,34 @@ describe('the list', () => {
     expect(page).not.toContain('No Helm releases');
   });
 
+  it('keeps the link of a count, and the focus on it, when the order of the rows changes where it leads', () => {
+    const two = (upgraded: string, rolled: string) => answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'up', { status: 'pending-upgrade', updated: upgraded }), stored('shop', 'back', { status: 'pending-rollback', updated: rolled })] }));
+    two('2026-12-20T10:00:00Z', '2026-12-20T09:00:00Z');
+    pageOf(releases, {});
+    const link = () => [...document.querySelectorAll('header a')].find(item => item.textContent === '2 stuck') as HTMLAnchorElement;
+    const first = link(), href = first.href;
+    first.focus();
+    two('2026-12-20T08:00:00Z', '2026-12-20T09:00:00Z');
+    pageOf(releases, {});
+    expect(link().href).not.toBe(href);
+    expect(link()).toBe(first);
+    expect(document.activeElement).toBe(first);
+  });
+
+  it('still says what did not answer while the page is out of date', async () => {
+    // One namespace can be read, and then the read of it fails: the rows stay, and are old.
+    let failing = false;
+    const oneNamespace = () => answers(asked => asked === 'any' ? { state: { phase: 'denied' } }
+      : failing ? { state: { phase: 'failed', error: { code: 'UNAVAILABLE', class: 'transient' as never, message: 'gone' } }, data: rows } : { state: { phase: 'ready' }, data: rows });
+    oneNamespace();
+    pageOf(releases, {});
+    failing = true;
+    oneNamespace();
+    pageOf(releases, {});
+    press('Partial coverage');
+    expect(said()).toContain('Needs list secrets');
+  });
+
   it('names what did not answer, and the right that is missing', async () => {
     answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: rows }));
     const page = pageOf(releases, { read: 'shop,payments' });
@@ -459,7 +494,8 @@ describe('the list', () => {
   it('counts what failed and what was not read, and says once that nobody looked at the workloads', () => {
     answers(() => ({ state: { phase: 'ready' }, data: [...rows, stored('shop', 'later', { payload: 'pending' })] }));
     const page = pageOf(releases, {});
-    expect(page).toContain('3 releases · 1 failed');
+    expect(page).toContain('1 failed');
+    expect(times(page, '3 releases')).toBe(1);
     expect(page).toContain('1 loading');
     expect(times(page, 'Health unknown')).toBe(1);
     expect(page).toContain('Live');
@@ -667,7 +703,8 @@ describe('the list', () => {
       const page = pageOf(releases, params);
       expect(names()).toEqual(['front', 'back', 'third', 'new']);
       expect(page).toContain('Removed');
-      expect(page).toContain('3 releases · 2 failed');
+      expect(page).toContain('2 failed');
+      expect(times(page, '3 releases')).toBe(1);
       expect(page).toContain('1 new');
       over('pointerout', document.querySelector('tbody td')!, document.body);
       expect(names()).toEqual(['new', 'third', 'back']);
@@ -740,7 +777,7 @@ describe('the page of a release', () => {
     expect(release).toMatchObject({ definition: { identity: { name: 'name', facets: ['namespace'] }, list: { page: 'helm-releases' } } });
     host.answer = binding => ({ state: { phase: 'ready' }, data: [stored('shop', (binding as ReleaseBinding).scope[1].match === 'oneOf' ? (binding as { scope: readonly { values: readonly string[] }[] }).scope[1]!.values[0]! : '')] });
     pageOf(release, { ...at, tab: 'topology' });
-    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes('Service'))!.click(); });
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treegrid"] tbody tr')].find(item => item.textContent?.includes('Service'))!.focus(); });
     pageOf(release, address);
     const selected = () => document.querySelector('[aria-label="Selected resource"]')!.textContent;
     expect(selected()).toContain('Service');
@@ -768,7 +805,7 @@ describe('the page of a release', () => {
     expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
     told({ uid: 'another' });
     expect(panel()).toMatch(new RegExp(`^${web.name}Deleted`));
-    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(item => item.textContent?.includes(`Deployment ${web.name}`))!.click(); });
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="treegrid"] tbody tr')].find(item => item.textContent?.startsWith(`Deployment${web.name}`))!.focus(); });
     expect(panel()).not.toContain('Deleted');
   });
 
@@ -868,11 +905,12 @@ describe('the page of a release', () => {
     expect(pageOf(release, { namespace: 'shop', name: 'pull-broken' })).toContain('Release pull-broken not foundLast seen r1 Deployed');
   });
 
-  it('compares two revisions only on the history, shows what moved and covers what is masked', () => {
+  it('names on the overview the places that the newest revision changed, and compares any two on the history', () => {
     host.answer = answering(checkoutAnswer);
     const of = { namespace: 'shop', name: 'checkout' };
-    pageOf(release, of);
-    expect(host.asked.some(isRead)).toBe(false);
+    expect(pageOf(release, of)).toContain('spec.template.spec.containers[web].image');
+    expect(host.asked.filter(isRead).map(item => (item as { action: string }).action)).toEqual(expect.arrayContaining(['helm.release.compare']));
+    expect(host.asked.filter(isRead).some(item => (item as { action: string }).action !== 'helm.release.compare')).toBe(false);
     const page = pageOf(release, { ...of, tab: 'history' });
     expect(page).toContain('containers[web].imageregistry.k8s.io/pause:3.10registry.invalid/missing:1');
     expect(page).toContain('Valueimage');
@@ -994,7 +1032,7 @@ describe('the text of one object', () => {
   it('stays the text of its revision when a newer one comes', () => {
     host.answer = answering(storefrontAnswer);
     pageOf(release, sheet({ object: '/ConfigMap//storefront-cfg', at: 'r4' }));
-    const asked = host.asked.filter(isRead).map(item => (valueToJSON((item as ReadBinding).params!) as { revision: number }).revision);
+    const asked = host.asked.filter(isRead).filter(item => (item as ReadBinding).action === 'helm.release.manifest').map(item => (valueToJSON((item as ReadBinding).params!) as { revision: number }).revision);
     expect(new Set(asked)).toEqual(new Set([4]));
   });
 });
@@ -1045,7 +1083,7 @@ describe('the live state', () => {
     expect(calm).toContain('2 workloads unknown');
     const lost = facts.members.find(({ ref }) => ref.kind === 'ConfigMap')!;
     const page = overview({ ...facts, health: known({ word: 'Ready', ready: 1, desired: 1, title: 'All ready', failing: [] }), members: facts.members.map(item => item === lost ? { ...item, live: { state: 'absent', expected: true } } : item) } as ReleaseFacts);
-    expect(page).toContain(`Missing: ConfigMap ${lost.ref.name}`);
+    expect(page).toContain(`MissingConfigMap ${lost.ref.name}`);
   });
   it('says how many Pods there are when not every one is listed, and which could not be read', () => {
     const facts: ReleaseFacts = { ...base(), pods: known({ total: 2000, ready: 1990, more: 1999, gap: denied('list pods in shop') }) };
@@ -1062,7 +1100,7 @@ describe('the live state', () => {
 
 describe('what a revision changed', () => {
   const changed = (...fields: readonly unknown[]) => ({
-    ...failed, history: failed.history.map((item, index) => index ? item : { ...item, change: { ...item.change, objects: [{ change: 'differs', hook: false, apiVersion: 'apps/v1', kind: 'Deployment', name: 'web', namespace: '', fields }] } }),
+    ...failed, history: failed.history.map((item, index) => index ? item : { ...item, status: 'deployed', operation: 'upgrade', finished: true, change: { ...item.change, objects: [{ change: 'differs', hook: false, apiVersion: 'apps/v1', kind: 'Deployment', name: 'web', namespace: '', fields }] } }),
   });
   const image = (from?: string, to?: string) => ({ path: 'spec.template.spec.containers[web].image', change: 'differs', hidden: from === undefined, from, to });
   it('is told old and new for an image and the replicas, on the overview and in the history alike', () => {
@@ -1091,13 +1129,13 @@ describe('what a revision changed', () => {
 describe('the objects of a release', () => {
   it('have the glyph that the window has for their kind, in the list, the tree and the graph', () => {
     const facts = base();
-    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectVisual: ({ kind }) => `type:${kind}` }, members: [...facts.members, pod], path: known([]) };
+    const drawn: ReleaseFacts = { ...facts, connection: { ...connection, objectGlyph: ({ group, kind }) => ({ type: `type:${group}/${kind}`, fallback: 'box' }) }, members: [...facts.members, pod], path: known([]) };
     const asked = new Set<string>();
     const source = { get(key: string) { asked.add(key); return undefined; }, subscribe: () => () => undefined };
     const keys = (view: ReactNode) => { asked.clear(); show(<VisualSourceProvider source={source}>{view}</VisualSourceProvider>); return [...asked]; };
-    expect(keys(<Resources facts={drawn} act={way} params={{}} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment', 'type:Pod']));
-    expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'ownership' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment', 'type:Pod']));
-    expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'path' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:Service', 'type:Deployment']));
+    expect(keys(<Resources facts={drawn} act={way} params={{}} />)).toEqual(expect.arrayContaining(['type:/Service', 'type:apps/Deployment', 'type:/Pod']));
+    expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'ownership' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:/Service', 'type:apps/Deployment', 'type:/Pod']));
+    expect(keys(<Topology facts={drawn} act={way} params={{ lens: 'path' }} opened={{}} onOpened={() => undefined} />)).toEqual(expect.arrayContaining(['type:/Service', 'type:apps/Deployment']));
   });
   it('stay the one that is looked at from tab to tab, and so does a connection with the field that says it', () => {
     const facts = base(), service = facts.members.find(({ ref }) => ref.kind === 'Service')!, id = 'networking.k8s.io/Ingress/edge/front';
@@ -1357,6 +1395,17 @@ it('copies with the source that an upgrade would take, where nobody stored the o
   expect(way).not.toContain('99.0.0');
 });
 
+it('keeps the columns that a person chose for the resources of a release with those of the page, and waits for them', () => {
+  host.answer = (binding: unknown) => { const { representation } = binding as ReleaseBinding; return { state: { phase: 'ready' }, data: representation === 'helm.release.detail' ? [stored('shop', 'storefront', storefront)] : representation === 'helm.release.live' ? [stored('shop', 'storefront', storefrontAnswer.live)] : [] }; };
+  const asked: string[] = [], writer = () => () => undefined, snapshot = { layout: { order: ['resource', 'state', 'issue', 'source'], hidden: ['source'] }, writable: true };
+  const draw = (waiting: boolean) => { show(<release.Body key={`${waiting}`} context={{ plugin: 'kubernetes', route: { connection: 'work', params: { namespace: 'shop', name: 'storefront', tab: 'resources' } }, setParams() {}, openPage() {}, columns: { subscribe: () => () => undefined, snapshot: (scope: string) => { asked.push(scope); return snapshot; }, waiting: () => waiting, unreadable: () => false, writer } } as never} />); return [...document.querySelectorAll('[role="columnheader"], th')].map(head => head.textContent); };
+  expect(draw(true)).toEqual([]);
+  const heads = draw(false);
+  expect(heads).toContain('Resource');
+  expect(heads).not.toContain('Evidence');
+  expect(new Set(asked)).toEqual(new Set(['page:helm-release']));
+});
+
 describe('a release whose cluster is lost', () => {
   const page = (tab: string, freshness: 'live' | 'stale') => {
     host.answer = answeringOf(freshness);
@@ -1388,7 +1437,7 @@ describe('a release whose cluster is lost', () => {
     const old: Member['live'] = { state: 'stale', since: now, value: { state: { role: 'error', label: 'Error' } } }, facts = factsFrom(storefront);
     const page = topology({ ...facts, pods: known(noPods), members: [...facts.members, { ...pod, live: old }] }, 'placement');
     expect(page).toContain('Was Error');
-    expect(page).toContain('1 problem when last seen');
+    expect(page).toContain('Problems 1');
   });
   it('shows the Pods behind an address and the claims as they were', () => {
     const ways = [{ id: '1', address: 'web:80', to: 'ClusterIP', state: { role: 'healthy' as const, label: '2/2' } }], items = [{ ref: { group: '', kind: 'PersistentVolumeClaim', name: 'data' }, state: { role: 'healthy' as const, label: 'Bound' } }];

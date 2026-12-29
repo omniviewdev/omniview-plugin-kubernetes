@@ -1,5 +1,5 @@
 import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
-import { Button, ConfirmDialog, Disclosure, Field, FormActions, IconButton, ListRows, Notice, SegmentedControl, Select, Sheet, Stack, SwatchPicker, Text, TextInput, ValuePicker, type SegmentedOption, type SelectOption, type ValuePickerOption } from '@omniviewdev/kit';
+import { Button, ConfirmDialog, Disclosure, Field, FormActions, IconButton, ListRows, Notice, SegmentedControl, Select, Sheet, Stack, SwatchPicker, Text, TextInput, ValuePicker, type IdentityRef, type SegmentedOption, type SelectOption, type ValuePickerOption } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import { isObject } from '../../kinds/object';
@@ -21,7 +21,7 @@ const SHOWN = 256;
 /** Why a locked sheet cannot be changed: the sentence of the store is in the notice at the top, once. */
 const LOCKED = 'Cannot be changed';
 
-type Listed = { readonly id: string; readonly title: string; readonly meta?: string };
+type Listed = { readonly id: string; readonly title: string; readonly identity: IdentityRef | undefined; readonly meta?: string };
 
 /** A group of the preview: its name with the count of everything in it, and the first of its rows. */
 function Group({ title, label, rows }: { readonly title: string; readonly label: string; readonly rows: readonly Listed[] }) {
@@ -78,7 +78,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
   // Where what is stored turned unreadable while the sheet is open the draft stays, and nothing can be changed or saved.
   const reason = folders.sentence === undefined ? undefined : LOCKED;
   const blocked = reason ?? (cleaned(name) === '' ? 'Enter a name.' : rules.some((item) => ruleOf(item, true)?.value === '') ? 'Give every rule a value.' : dirty ? undefined : 'No changes');
-  const options = rows.map((row): ValuePickerOption => ({ value: row.key, label: row.name, description: row.description }));
+  const options = rows.map((row): ValuePickerOption => ({ value: row.key, label: row.name, description: row.description, identity: row.identity }));
   const edit = (next: readonly unknown[]): void => { setFailure(undefined); setRules(next); };
   const change = (at: number, next: Readonly<Record<string, string>>): void => { edit(rules.map((item, other) => (other === at && isObject(item) ? { ...item, ...next } : item))); };
   // The values a rule can be given: the closed ones of its fact, or the ones the connections state now; and the one it has already, so that it can always be seen.
@@ -185,8 +185,8 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
           <Disclosure title="Matching preview" defaultOpen>
             <Stack gap={8}>
               {matching.length === 0 && unknown.length === 0 ? <Text tone="muted">No matches</Text> : null}
-              {matching.length === 0 ? null : <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
-              {unknown.length === 0 ? null : <Group title="Not known" label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name }))} />}
+              {matching.length === 0 ? null : <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, identity: row.identity, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
+              {unknown.length === 0 ? null : <Group title="Not known" label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name, identity: row.identity }))} />}
             </Stack>
           </Disclosure>
           <Field label="Color" layout="stacked" disabledReason={reason}>

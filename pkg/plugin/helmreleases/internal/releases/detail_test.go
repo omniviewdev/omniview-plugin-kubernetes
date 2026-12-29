@@ -170,6 +170,66 @@ data: {leak: ` + strings.Repeat("x", manifests.MaxDocument) + `}
 	}
 }
 
+func TestDescribeSaysTheGroupOfAHookByItsOwnManifest(t *testing.T) {
+	hook := func(name, manifest string) map[string]any {
+		return map[string]any{"name": name, "kind": "Role", "manifest": manifest, "events": []any{"pre-install"}}
+	}
+	hooks := []any{
+		hook("read", "apiVersion: rbac.authorization.k8s.io/v1\nkind: Role\nmetadata: {name: read, namespace: ops}\n"),
+		hook("broken", "{[unterminated"),
+		hook("other", "apiVersion: v1\nkind: Secret\nmetadata: {name: other}\n"),
+	}
+	reader := serve(t, stored(t, 1, map[string]any{"hooks": hooks}))
+	got, err := reader.Describe(t.Context(), "payments", "checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var heads []string
+	for _, h := range got.Hooks {
+		heads = append(heads, h.Name+" "+h.APIVersion+" "+h.Namespace)
+	}
+	if want := []string{"read rbac.authorization.k8s.io/v1 ops", "broken  ", "other  "}; !slices.Equal(heads, want) {
+		t.Fatalf("%q", heads)
+	}
+}
+
+func TestOneDenseHookTakesNoGroupFromTheNext(t *testing.T) {
+	hooks := []any{
+		map[string]any{"name": "dense", "kind": "Job", "manifest": "a: [" + strings.Repeat(",", 1<<20+1) + "]"},
+		map[string]any{"name": "next", "kind": "Job", "manifest": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: next}\n"},
+	}
+	reader := serve(t, stored(t, 1, map[string]any{"hooks": hooks}))
+	got, err := reader.Describe(t.Context(), "payments", "checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Hooks) != 2 || got.Hooks[1].APIVersion != "batch/v1" {
+		t.Fatalf("%+v", got.Hooks)
+	}
+}
+
+func TestDenseHooksShareATotal(t *testing.T) {
+	dense := "a: [" + strings.Repeat(",", 1<<20+1) + "]"
+	for _, c := range []struct {
+		dense int
+		want  string
+	}{{3, "batch/v1"}, {4, ""}} {
+		var hooks []any
+		for i := range c.dense {
+			hooks = append(hooks, map[string]any{"name": fmt.Sprint("dense", i), "kind": "Job", "manifest": dense})
+		}
+		hooks = append(hooks, map[string]any{"name": "next", "kind": "Job", "manifest": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: next}\n"})
+		reader := serve(t, stored(t, 1, map[string]any{"hooks": hooks}))
+		got, err := reader.Describe(t.Context(), "payments", "checkout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Hooks) != c.dense+1 || got.Hooks[c.dense].APIVersion != c.want {
+			t.Fatalf("after %d dense hooks: %+v", c.dense, got.Hooks)
+		}
+	}
+}
+
 func TestDescribeBoundsOneRecord(t *testing.T) {
 	var many strings.Builder
 	for i := range manifests.MaxObjects + 3 {

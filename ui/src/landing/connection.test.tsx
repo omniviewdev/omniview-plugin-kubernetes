@@ -76,8 +76,12 @@ describe('the settings of one connection', () => {
     const openPage = vi.fn();
     const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
     const host = mount(viewOf(north(), connectionOf('south', 'disconnected')), { id: 'north' }, { openPage, extensions: { menu } });
-    expect(title()).toHaveTextContent('Connection settings north');
+    expect(title()).toHaveTextContent(/^north$/);
     expect(screen.getAllByText('Connected').length).toBeGreaterThan(0);
+    // The host's tile of it stands in the header and in its crumb, and its editor is one press away.
+    expect([...document.querySelectorAll('[data-ov-part="avatar"]')].map((tile) => tile.getAttribute('data-ov-size'))).toEqual(['16', '40']);
+    fireEvent.click(button('Edit identity…'));
+    expect(host.editIdentity).toHaveBeenCalledExactlyOnceWith('north');
     expect(facts()).toMatchObject({ 'Display name': 'north', Cluster: 'north-cluster', 'API server': 'https://10.0.0.1:6443', Kubeconfig: '/home/me/.kube/config', Kubernetes: 'v1.31.4' });
     expect(facts()).not.toHaveProperty('User');
     // One notion of each: the row's (`rowsOf`), where the cluster's live facts (a kind cluster, another region) say others.
@@ -86,18 +90,18 @@ describe('the settings of one connection', () => {
     expect(facts()).toMatchObject({ Platform: 'EKS', Region: 'us-east-1' });
     // The crumbs name the connection, and the first leads to the plugin's home.
     const crumbs = () => within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((crumb) => crumb.textContent);
-    expect(crumbs()).toEqual(['Kubernetes', 'north', 'Connection settings']);
+    expect(crumbs()).toEqual(['Kubernetes', 'north']);
     fireEvent.click(button('Kubernetes'));
     expect(openPage).toHaveBeenCalledExactlyOnceWith({ page: 'landing' });
-    fireEvent.click(button('More actions for Connection settings'), { detail: 1 });
+    fireEvent.click(button('More actions for north'), { detail: 1 });
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     act(() => {
       host.set(viewOf(north('connected', { name: 'North prod' }), connectionOf('south', 'disconnected')));
     });
-    expect(title()).toHaveTextContent('Connection settings North prod');
+    expect(title()).toHaveTextContent(/^North prod$/);
     expect(facts()['Display name']).toBe('North prod');
-    expect(crumbs()).toEqual(['Kubernetes', 'North prod', 'Connection settings']);
+    expect(crumbs()).toEqual(['Kubernetes', 'North prod']);
     // No contributor is asked for a menu on this page, so none is given a fact of it; nothing is logged.
     expect(menu).not.toHaveBeenCalled();
     expect(logged.flatMap((spy) => spy.mock.calls)).toEqual([]);
@@ -157,7 +161,7 @@ describe('the settings of one connection', () => {
     fireEvent.click(button('Check connection'));
     expect(await screen.findByText('Check passed.')).toBeInTheDocument();
     fireEvent.click(button('Disconnect'));
-    fireEvent.click(button('More actions for Connection settings'), { detail: 1 });
+    fireEvent.click(button('More actions for north'), { detail: 1 });
     fireEvent.click(screen.getByRole('menuitem', { name: 'Remove connection…' }));
     for (const verb of [open, check, disconnect, remove]) {
       expect(verb).toHaveBeenCalledTimes(1);
@@ -251,36 +255,28 @@ describe('the settings of one connection', () => {
     expect(disk.stored()).toMatchObject({ folders: [{ id: 'f1', members: [] }, { id: 'f2', members: [] }] });
   });
 
-  it('edits the name, tags and environment in the menu\'s own sheet, and what it saves is what the page shows: the tag and the environment in their rows, and the name sent to the host\'s `rename`', async () => {
+  it('edits the tags and environment in the menu\'s own sheet, and what it saves is what the page shows: the tag and the environment in their rows', async () => {
     const { 'identities.v1': disk } = holds();
-    const host = mount(viewOf(north()), { id: 'north' }, {}, true);
+    mount(viewOf(north()));
     await settle();
     expect(facts().Environment).toBe('—');
     fireEvent.click(button('Edit…'));
     await settle();
-    const sheet = screen.getByRole('dialog', { name: 'Name and tags' });
+    const sheet = screen.getByRole('dialog', { name: 'Tags and note' });
     const tags = within(sheet).getByRole('textbox', { name: 'Tags' });
     fireEvent.change(tags, { target: { value: 'prod' } });
     fireEvent.keyDown(tags, { key: 'Enter' });
-    fireEvent.change(within(sheet).getByRole('textbox', { name: 'Display name' }), { target: { value: 'North prod' } });
     fireEvent.change(within(sheet).getByRole('combobox', { name: 'Environment' }), { target: { value: 'production' } });
     fireEvent.click(within(sheet).getByRole('button', { name: 'Save' }));
     await settle();
-    expect(host.rename).toHaveBeenCalledExactlyOnceWith('north', 'North prod');
     expect(disk.stored()).toEqual({ version: 1, entries: { north: { tags: ['prod'], environment: 'production' } } });
     expect(facts().Environment).toBe('Production');
     expect(screen.getByText('prod')).toBeInTheDocument();
   });
 
-  it('draws only the controls the host can back: no Organization card where it keeps no saved data and cannot rename, the name and tags alone where it can only rename, and the tags and note without the name where it cannot rename', async () => {
+  it('draws only the controls the host can back: no Organization card where it keeps no saved data', async () => {
     mount(viewOf(north()));
     expect(screen.queryByRole('heading', { name: 'Organization' })).toBeNull();
-    cleanup();
-    mount(viewOf(north()), { id: 'north' }, {}, true);
-    expect(screen.getByRole('heading', { name: 'Organization' })).toBeInTheDocument();
-    expect(screen.getByText('Name and tags')).toBeInTheDocument();
-    expect(screen.queryByRole('switch')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Folders/ })).toBeNull();
     cleanup();
     holds();
     mount(viewOf(north()));

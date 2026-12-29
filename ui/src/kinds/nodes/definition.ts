@@ -83,6 +83,16 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
   page: 'nodes',
   tile: { icon: 'server', tone: 'blue' },
   model: { row: nodeRow, rows: nodeRows, searchText: nodeSearchText, record: nodeRecord },
+  reads: [
+    '/spec/unschedulable',
+    '/status/conditions/*/type',
+    '/status/conditions/*/status',
+    '/status/addresses',
+    '/status/allocatable/cpu',
+    '/status/allocatable/memory',
+    '/status/nodeInfo/kubeletVersion',
+    '/status/nodeInfo/osImage',
+  ],
   metrics: { before: 'version', references: (row, resource) => nodeReferences(nodeRecord(row), resource) },
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),

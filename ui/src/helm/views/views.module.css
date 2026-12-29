@@ -4,7 +4,7 @@
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    gap: var(--ov-spacing-12);
+    gap: var(--ov-spacing-8);
     min-inline-size: 0;
     min-block-size: 0;
   }
@@ -14,7 +14,7 @@
     display: flex;
     flex: 1 1 0;
     flex-direction: column;
-    gap: var(--ov-spacing-12);
+    gap: var(--ov-spacing-8);
     min-inline-size: 0;
     min-block-size: 320px;
   }
@@ -48,15 +48,9 @@
 
   .panel {
     flex: 0 0 340px;
-    margin-block-end: var(--ov-spacing-12);
     border: 1px solid var(--ov-border-subtle);
     border-radius: var(--ov-radius-popup);
     overflow: hidden;
-  }
-
-  /* The bar of a refresh beside its count. */
-  .progress {
-    inline-size: 160px;
   }
 
   .panel[hidden] {
@@ -120,10 +114,18 @@
     border-radius: var(--ov-radius-control);
   }
 
+  .split[data-alone] {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .view,
   .inspector {
     min-inline-size: 0;
     min-block-size: 0;
+  }
+
+  /* The box of a table that fills the view. */
+  .whole {
+    block-size: 100%;
   }
 
   .inspector {
@@ -159,12 +161,6 @@
     padding: var(--ov-spacing-8) var(--ov-spacing-12);
   }
 
-  /* Every state starts on one line, so the column can be scanned down. */
-  .state {
-    display: block;
-    inline-size: 184px;
-  }
-
   /* A name, a path or a value as it is stored. */
   .code {
     font-family: var(--ov-font-code);
@@ -194,6 +190,228 @@
   }
 
   /* Glyphs with a count, and the word beside them. */
+  /* An object in columns of its own: its glyph and its kind, then its name. */
+  .kind {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+    min-inline-size: 0;
+  }
+  .kind > :first-child {
+    flex: none;
+  }
+  .cut {
+    overflow: hidden;
+    min-inline-size: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .cutLine {
+    display: block;
+  }
+  /* The age stands beside the text and not in it: a text that changes closes its tip. Where there is no room for the age it goes to a second line, which is not seen. */
+  .issue {
+    display: flex;
+    overflow: hidden;
+    flex-wrap: wrap;
+    block-size: var(--ov-lh-16);
+    white-space: pre;
+  }
+  .issue > * {
+    line-height: var(--ov-lh-16);
+  }
+  .issue > :first-child {
+    max-inline-size: 100%;
+    white-space: nowrap;
+  }
+  .named {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+  .named[data-strong] {
+    font-weight: 600;
+  }
+  /* A box to measure by, so that what stands beside a name knows how much the name leaves it. */
+  .measured {
+    container-type: inline-size;
+  }
+  /* The namespace gives way first, down to a few characters: the column keeps the room of eight more and an ellipsis for the name. */
+  .place {
+    display: flex;
+    flex: none;
+    max-inline-size: max(3.6em, calc(100cqi - var(--ov-spacing-4) - var(--ahead) - var(--shown)));
+  }
+  .named {
+    --shown: var(--whole);
+  }
+  .named:has([data-ov-cut]) {
+    --shown: var(--rest);
+  }
+  /* The same in a line, where a name has no shared start. */
+  .away {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+  .where {
+    display: flex;
+    flex: 0 99999 auto; /* With less a name gives a part of a pixel too, and shows an ellipsis for it. */
+    min-inline-size: 3.6em;
+  }
+  /* In a narrow list, which is `bounds`, a long kind leaves the name its room too. */
+  .bounds {
+    container-type: inline-size;
+  }
+  .away [data-ov-part='kind'] {
+    overflow: hidden;
+    max-inline-size: calc(100cqi - 52px - 10.6em);
+    text-overflow: ellipsis;
+  }
+  /* A kind stands whole until the name after it has eight characters and an ellipsis left, or all of a shorter one. */
+  .measured [data-ov-part='kind'] {
+    overflow: hidden;
+    max-inline-size: calc(100cqi - 24px - min(7em, var(--shown)));
+    text-overflow: ellipsis;
+  }
+  .named:has(> .place) [data-ov-part='kind'] {
+    max-inline-size: calc(100cqi - 24px - var(--ov-spacing-4) - 3.6em - min(7em, var(--shown)));
+  }
+  .found {
+    display: flex;
+    min-inline-size: 0;
+  }
+  /* What a row above says already goes first, so that the match stays in sight. */
+  .foundStem {
+    overflow: hidden;
+    flex: 0 1000 auto;
+    min-inline-size: 0;
+    color: var(--ov-fg-muted);
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+  .foundName {
+    overflow: hidden;
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    text-overflow: ellipsis;
+    white-space: pre;
+  }
+  .find {
+    inline-size: 240px;
+  }
+  /* Eight rows and the header, however many there are. */
+  .happened {
+    --_row: max(var(--ov-row-height), calc(var(--ov-lh-16) + 2 * var(--ov-row-pad)));
+
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    block-size: calc(var(--ov-table-header-height) + 8 * var(--_row) + 1px);
+    border-block-start: 1px solid var(--ov-border-subtle);
+  }
+  .moment,
+  .read {
+    font-variant-numeric: tabular-nums;
+  }
+  .read {
+    display: inline-flex;
+    justify-content: flex-end;
+    min-inline-size: 56px;
+    min-block-size: var(--ov-lh-16);
+  }
+  .lead {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 16px;
+    color: var(--ov-fg-muted);
+  }
+  .lead[data-tone='warning'] {
+    color: var(--ov-warning-fg);
+  }
+  .lead[data-tone='error'] {
+    color: var(--ov-error-fg);
+  }
+  .lead[data-tone='success'] {
+    color: var(--ov-success-fg);
+  }
+  .diamond {
+    display: inline-grid;
+    place-items: center;
+    inline-size: 16px;
+    color: var(--ov-fg);
+  }
+  .diamond::before {
+    inline-size: 7px;
+    block-size: 7px;
+    background: currentcolor;
+    content: '';
+    transform: rotate(45deg);
+  }
+  .diamond[data-tone='error'] {
+    color: var(--ov-error-fg);
+  }
+  .strip {
+    padding: var(--ov-spacing-8) var(--ov-spacing-12);
+  }
+  .strip:not(:last-child) {
+    border-block-end: 1px solid var(--ov-border-subtle);
+  }
+  .lines {
+    display: grid;
+    grid-template-columns: 16px fit-content(40%) minmax(0, 1fr) minmax(0, 1.25fr);
+    column-gap: var(--ov-spacing-12);
+    margin: 0;
+    padding: var(--ov-spacing-4) var(--ov-spacing-12);
+    list-style: none;
+  }
+  /* With a namespace beside a name, the kinds leave it more. */
+  .lines:has(.place) {
+    grid-template-columns: 16px fit-content(30%) minmax(calc(10.6em + var(--ov-spacing-4)), 1fr) minmax(0, 1.25fr);
+  }
+  .lines > li {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    min-block-size: 24px;
+  }
+  .sign {
+    display: inline-flex;
+    color: var(--ov-icon);
+  }
+  .sign[data-tone='link'] {
+    color: var(--ov-link);
+  }
+  .what {
+    min-inline-size: 0;
+    white-space: nowrap;
+  }
+  .told {
+    min-inline-size: 0;
+  }
+  .told[data-wide] {
+    grid-column: 3 / -1;
+    overflow-wrap: anywhere;
+  }
+  .places {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+    min-inline-size: 0;
+  }
+  .stage {
+    display: flex;
+    justify-content: center;
+  }
+  .stage[data-strong] {
+    color: var(--ov-fg);
+    font-weight: 600;
+  }
+  .stage:is([data-mark='not run'], [data-mark='unknown']) {
+    color: var(--ov-fg-secondary);
+  }
   .mark {
     display: inline-flex;
     align-items: center;
@@ -508,6 +726,15 @@
     align-items: center;
     column-gap: var(--ov-spacing-4);
     min-inline-size: 0;
+  }
+
+  /* A cluster: its tile and its name. */
+  .clusterName {
+    display: flex;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    align-items: center;
+    gap: var(--ov-spacing-6);
   }
 
   .clip {
@@ -829,19 +1056,19 @@
     gap: var(--ov-spacing-8);
   }
 
-  /* Two names in one line: each is cut in its own middle. */
-  .pair {
+  /* What a row is about: the kind and one name, or both names with each cut in its own middle. */
+  .about {
     display: flex;
-    min-width: 0;
+    align-items: center;
+    min-inline-size: 0;
+    gap: var(--ov-spacing-6);
   }
 
-  .pair > * {
-    min-width: 0;
-  }
-
-  .pair > span:not([data-ov-clip]) {
-    flex: none;
-    white-space: pre;
+  /* A cell gives what is straight in it a line of one em, which cuts a "g" where the text is cut. */
+  .about > *,
+  .kind > *,
+  .named > * {
+    line-height: var(--ov-lh-16);
   }
 
   .opens [role='region'] {

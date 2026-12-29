@@ -58,21 +58,19 @@ describe('the facts line of the home page', () => {
 });
 
 describe('the action a connection is offered first', () => {
-  it('is Open for one that can be used and for one that has not been started, the sign-in (the one filled button) for one that needs it, and a retry for one that was refused, whose certificate is not trusted, does not answer or did not start; the button is busy while the host is doing something to the connection', () => {
-    const offered = STATES.map((state) => [state, primaryOf({ state, busy: undefined })] as const);
+  it('is Open for one that can be used and for one that has not been started, the sign-in (the one filled button) for one that needs it, and a retry for one that was refused, whose certificate is not trusted, does not answer or did not start', () => {
+    const offered = STATES.map((state) => [state, primaryOf({ state })] as const);
 
     expect(offered).toEqual([
-      ['connected', { label: 'Open', prominent: false, busy: false }],
-      ['connecting', { label: 'Open', prominent: false, busy: true }],
-      ['disconnected', { label: 'Open', prominent: false, busy: false }],
-      ['unauthorized', { label: 'Sign in', prominent: true, busy: false }],
-      ['forbidden', { label: 'Retry', prominent: false, busy: false }],
-      ['certificate', { label: 'Retry', prominent: false, busy: false }],
-      ['unreachable', { label: 'Retry', prominent: false, busy: false }],
-      ['failed', { label: 'Retry', prominent: false, busy: false }],
+      ['connected', { label: 'Open', prominent: false }],
+      ['connecting', { label: 'Open', prominent: false }],
+      ['disconnected', { label: 'Open', prominent: false }],
+      ['unauthorized', { label: 'Sign in', prominent: true }],
+      ['forbidden', { label: 'Retry', prominent: false }],
+      ['certificate', { label: 'Retry', prominent: false }],
+      ['unreachable', { label: 'Retry', prominent: false }],
+      ['failed', { label: 'Retry', prominent: false }],
     ]);
-    expect(primaryOf({ state: 'connected', busy: 'checking' })).toEqual({ label: 'Open', prominent: false, busy: true });
-    expect(primaryOf({ state: 'certificate', busy: 'connecting' })).toEqual({ label: 'Retry', prominent: false, busy: true });
   });
 });
 
@@ -172,11 +170,11 @@ describe('what the person wrote of the connections', () => {
   const rows = rowsOf([connectionOf('alpha', 'connected', { description: 'EKS · us-east-1' }), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
   const found = (query: string) => narrowed(rows, all, query).map(({ key, why }) => [key, why]);
 
-  it('makes the rows from what the person wrote, by key: the tags in their order, the note and the color; none where a connection has none, and what no connection has is no row', () => {
-    expect(rows.map(({ key, tags, note, color }) => [key, tags, note, color])).toEqual([
-      ['alpha', ['Prod', 'team-payments'], 'Payments production', 'purple'],
-      ['bravo', ['eu'], undefined, undefined],
-      ['charlie', [], undefined, undefined],
+  it('makes the rows from what the person wrote, by key: the tags in their order and the note; none where a connection has none, and what no connection has is no row', () => {
+    expect(rows.map(({ key, tags, note, identity }) => [key, tags, note, identity?.visual])).toEqual([
+      ['alpha', ['Prod', 'team-payments'], 'Payments production', 'conn:kubernetes/alpha'],
+      ['bravo', ['eu'], undefined, 'conn:kubernetes/bravo'],
+      ['charlie', [], undefined, 'conn:kubernetes/charlie'],
     ]);
   });
 

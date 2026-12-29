@@ -70,7 +70,7 @@ export const graspIn = (clusters: readonly Pick<Cluster, 'state' | 'login' | 'ol
 export type FleetRow = ReleaseRow & Pick<Reading, 'identity' | 'identified'> & {
   /** The Kubernetes of its cluster. */
   readonly kube?: string | undefined;
-  readonly cluster: string; readonly clusterLabel: string;
+  readonly cluster: string; readonly clusterLabel: string; /** What stands for the cluster beside its name. */ readonly tile: ConnectionV1['identity'];
   /** When its cluster was last read, where nobody follows it now. */
   readonly since?: string | undefined;
   /** Its cluster stopped answering, which is not the same as one that a person disconnected. */
@@ -79,7 +79,7 @@ export type FleetRow = ReleaseRow & Pick<Reading, 'identity' | 'identified'> & {
   readonly search: string; readonly rank: number; readonly time: number;
 };
 const rowIn = (row: ReleaseRow, cluster: Cluster, old: boolean): FleetRow => { const { id, label, at } = cluster; return {
-  ...row, key: `${id}/${row.key}`, cluster: id, clusterLabel: label, kube: cluster.kube, identity: cluster.identity, identified: cluster.identified, since: old ? at : undefined, lost: old && standOf(cluster) === 'lost',
+  ...row, key: `${id}/${row.key}`, cluster: id, clusterLabel: label, tile: cluster.connection.identity, kube: cluster.kube, identity: cluster.identity, identified: cluster.identified, since: old ? at : undefined, lost: old && standOf(cluster) === 'lost',
   search: [row.name, row.namespace, row.installedIn, label, row.status, rev(row.revision), chartOf(row), row.app, row.note].join(' ').toLowerCase(),
   // Of two that need the same look, the one that is known to need it now comes first.
   rank: attentionRank(standing(row)) * 2 + (old ? 1 : 0), time: row.updated ? Date.parse(row.updated) : 0,

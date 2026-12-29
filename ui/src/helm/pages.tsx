@@ -9,7 +9,7 @@ import { ClusterSheet } from './charts/clusters';
 import { installTarget, registryOf } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
-import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
+import type { IsNamespaced, ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
 import { useTypeOver } from './connected';
 import { copyParams } from './copying';
 import { installIn } from './fleet/links';
@@ -104,15 +104,16 @@ export function Releases(props: ReleaseProps) {
 }
 
 const nothing: readonly never[] = [], nothingMore = {};
-export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo; readonly isNamespaced: IsNamespaced };
 /** One press on an object that is not done yet. */
 type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
 export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {
-  const { context, objectTarget, objectVisual, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
+  const { context, objectTarget, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
+  const { waiting, layout } = useLayout(context, `page:${RELEASE_PAGE}`);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
-  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
+  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, props);
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
@@ -140,7 +141,9 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const arrived = tab === 'history' && first && newest !== undefined && newest > first ? { number: newest, show() { setFirst(newest); setParams(written({ ...given, to: undefined, from: undefined })); } } : undefined;
 
   // A question is asked by the page that shows its answer, once, and it is about records that do not change any more.
-  const pair = facts && tab === 'history' ? pairOf(facts, params, true) : undefined;
+  // The overview names the places that the newest revision changed.
+  const own = facts && tab === 'overview' ? valueOf(facts.head.change) : undefined, stored = own?.objects && valueOf(own.objects), differs = stored && stored.differs + (stored.hooks?.differs ?? 0);
+  const pair = facts && tab === 'history' ? pairOf(facts, params, true) : facts && differs ? pairOf(facts, {}, false) : undefined;
   const from = pair?.from?.number, to = pair?.shown.number;
   const compared = useAsked(useMemo(() => subject && from && to ? compareOf(plugin, subject, from, to) : undefined, [plugin, subject, from, to]), `list secrets in ${namespace}`,
     useCallback((answer: unknown) => from && to ? comparisonOf(answer, { namespace, name }, from, to) : undefined, [namespace, name, from, to]));
@@ -225,14 +228,14 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   };
   return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
-    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} compared={differs ? compared : undefined} /> : tab === 'resources' ? !waiting && <Resources facts={facts} act={act} params={params} looked={looked} layout={layout} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: () => { check.again(); life?.again(); }, first: live.first }} life={life} />}
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}
   {copying && id && context.connections && <ClusterSheet title={`Copy ${name}`} connections={context.connections} close={() => { setCopying(false); }}
     to={cluster => installIn(plugin, cluster, name, written({ ...(source ? installTarget(source).params : {}), ...copyParams({ cluster: id, namespace, name }), ran: [chart, version].filter(Boolean).join(' ') || undefined }))} />}</>;
 }
-/** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
+/** The page of an object, unless the cluster said that it is not there. A hook's object is not read, and Helm can have deleted it, so nobody can say that it is. */
 function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
 }

@@ -2,6 +2,7 @@ import { LoadingBody } from '@omniviewdev/kit';
 import type { CustomPageContextV1, CustomPageV1, SetParamsOptionsV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo } from 'react';
 
+import type { ObjectsHook } from '../contribution';
 import { isEnvironment, useIdentities } from '../host';
 import { useLayout } from '../pages';
 import { ALL_RELEASES_PAGE, COMPARE_PAGE, UPDATES_PAGE, VERSIONS_PAGE } from '../releases';
@@ -57,7 +58,7 @@ function UpdatesPage({ context }: PageProps) {
   return <>{page.fleet.readers}{!waiting && holds.waiting && <LoadingBody label="Chart updates" columns={2} />}{!waiting && !holds.waiting && <Updates {...page} {...sources} holds={holds} layout={layout} />}</>;
 }
 
-function ComparePage({ context }: PageProps) {
+function ComparePage({ context, useObjects }: PageProps & { readonly useObjects: ObjectsHook }) {
   const page = usePage(context), { plugin, params, fleet: { clusters } } = page, key = JSON.stringify([placeIn(params, 'one'), placeIn(params, 'other')]);
   // Only the two releases are asked how they are, and not all of two clusters.
   const two = useMemo(() => (JSON.parse(key) as readonly (ReturnType<typeof placeIn> | null)[]).flatMap((place, _, all) => {
@@ -65,16 +66,16 @@ function ComparePage({ context }: PageProps) {
     const of = (field: 'namespace' | 'name') => [...new Set(all.flatMap(other => other && other.cluster === place?.cluster ? [other[field]] : []))].join(', ');
     return cluster ? [{ ...cluster, only: of('namespace'), names: of('name') }] : [];
   }).filter((cluster, at, all) => all.findIndex(({ id }) => id === cluster.id) === at), [clusters, key]);
-  const health = useHealthCheck(plugin, two, true);
-  return <>{page.fleet.readers}{health.readers}<Compare {...page} health={health} /></>;
+  const health = useHealthCheck(plugin, two, true), { objectGlyph } = useObjects(plugin, undefined);
+  return <>{page.fleet.readers}{health.readers}<Compare {...page} health={health} objectGlyph={objectGlyph} /></>;
 }
 
 /** The pages of all clusters by their ids. They are read in no connection, so that no cluster is chosen for the person and none is connected. */
-export const fleetPages = {
+export const fleetPages = (useObjects: ObjectsHook) => ({
   [ALL_RELEASES_PAGE]: { kind: 'custom', scope: 'plugin', title: 'All Helm releases', icon: 'package', layout: 'pane', Body: AllReleasesPage },
   [VERSIONS_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Chart versions', icon: 'list-ordered', layout: 'pane', Body: VersionsPage },
-  [COMPARE_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Compare releases', icon: 'git-compare', layout: 'pane', Body: ComparePage,
+  [COMPARE_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Compare releases', icon: 'git-compare', layout: 'pane', Body: ({ context }: PageProps) => <ComparePage context={context} useObjects={useObjects} />,
     // Two tabs of it are told apart by their pair, which the page keeps in its address.
     definition: { kind: 'Comparison', tile: { icon: 'git-compare', tone: 'blue' }, identity: { name: 'pair' }, list: { page: ALL_RELEASES_PAGE, label: 'All Helm releases' } } },
   [UPDATES_PAGE]: { kind: 'custom', scope: 'plugin', title: 'Chart updates', icon: 'arrow-up', layout: 'pane', Body: UpdatesPage },
-} as const satisfies Readonly<Record<string, CustomPageV1>>;
+}) as const satisfies Readonly<Record<string, CustomPageV1>>;

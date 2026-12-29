@@ -30,6 +30,8 @@ const (
 	maxAliased = 16 << 20
 	// Separators in the documents of one manifest. Each value needs one, and costs far more memory than its text.
 	maxSeparators = 1 << 20
+	// Separators of all the manifests that one Parser reads one after another (NextManifest).
+	maxSpent = 4 * maxSeparators
 	// The cost of a value beside its text.
 	nodeCost = 16
 	// Lists inside of lists. Kubernetes has no use for a second one.
@@ -39,7 +41,7 @@ const (
 var errBudget = errors.New("the document is too large when it is read")
 
 // Parser reads documents of a record. Its budget is shared by all of them.
-type Parser struct{ aliased, separators, containers int }
+type Parser struct{ aliased, separators, spent, containers int }
 
 func separatorsIn(document []byte) (n int) {
 	for _, c := range document {
@@ -55,12 +57,19 @@ func separatorsIn(document []byte) (n int) {
 // the document: that takes far more memory than its text.
 func Dense(document []byte) bool { return separatorsIn(document) > maxSeparators/2 }
 
+// NextManifest gives the next manifest its own separators, while all of them together have a few times as many. What
+// aliases add stays shared.
+func (p *Parser) NextManifest() {
+	p.spent += min(p.separators, maxSeparators)
+	p.separators = 0
+}
+
 // Renew gives it its whole budget again.
 func (p *Parser) Renew() { *p = Parser{} }
 
 // parse answers nil for a document that holds nothing.
 func (p *Parser) parse(document []byte) (any, error) {
-	if p.separators += separatorsIn(document); p.separators > maxSeparators {
+	if p.separators += separatorsIn(document); p.separators > maxSeparators || p.spent+p.separators > maxSpent {
 		return nil, errBudget
 	}
 	if bytes.IndexByte(document, '&') >= 0 && bytes.IndexByte(document, '*') >= 0 {
@@ -132,6 +141,8 @@ type Entry struct {
 	Header string
 	// Use is of what use a Secret is, by its type and the names of its keys: see useOf.
 	Use string
+	// Keep says that Helm leaves the object in the cluster when a chart drops it.
+	Keep bool
 }
 
 // Read answers every object of a document, how many things in it name no object, and whether the budget, and
@@ -359,7 +370,7 @@ func (m *Documents) Each(manifest string, visit func(Entry)) (skipped int, cut b
 			above := headerOf(document)
 			for i := range seen.entries {
 				e := &seen.entries[i]
-				e.Main, e.Header, e.Use = m.mainOf(e.Object, e.Fields), above, useOf(e)
+				e.Main, e.Header, e.Use, e.Keep = m.mainOf(e.Object, e.Fields), above, useOf(e), isKept(e.Fields)
 				if m.Templates && e.RunsPods() {
 					e.Template = printOf(templateOf(e.Fields))
 				}
@@ -471,4 +482,11 @@ func List(names []string) []any {
 		out[i] = name
 	}
 	return out
+}
+
+func isKept(fields map[string]any) bool {
+	metadata, _ := fields["metadata"].(map[string]any)
+	marks, _ := metadata["annotations"].(map[string]any)
+	policy, _ := marks["helm.sh/resource-policy"].(string)
+	return policy == "keep" // In an upgrade Helm wants this very word.
 }

@@ -2,10 +2,11 @@ import { Badge, Button, Disclosure, ListRows, Meter, Notice, PageHeader, Section
 import type { ReactNode } from 'react';
 
 import { useBegun } from '../press';
-import { nameOf, type ChangeFacts, type ReleaseAct } from './facts';
-import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, titleIn, unsentWhy, type Check, type Room, type RoomOf, type Standing, type Warning } from './operations';
+import { nameOf, type ChangeFacts, type Connection, type ReleaseAct, type ReleaseName } from './facts';
+import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, unsentWhy, type Check, type Room, type RoomOf, type Standing, type Warning } from './operations';
 import { CopyRequest } from './parts';
 import { busyWord, isRunning } from './standing';
+import { Refs } from './refs';
 import styles from './views.module.css';
 import { accessRequest, age, plural } from './words';
 
@@ -33,7 +34,7 @@ type HeaderProps = { readonly title: string; readonly crumb: string; readonly ic
   readonly qualifier?: string | undefined;
   readonly primary?: PageHeaderCommand | undefined; readonly danger?: PageHeaderCommand | undefined; readonly secondary?: readonly PageHeaderCommand[] | undefined };
 export const ChangeHeader = ({ title, crumb, icon, facts: { release, connection, visual }, act, state, lines, qualifier, primary, danger, secondary }: HeaderProps) =>
-  <PageHeader title={title} qualifier={qualifier} tile={{ icon, tone: 'blue', visual, marked: icon === 'trash' ? 'danger' : 'accent' }} state={state} facts={[{ text: release.namespace ? `${connection.label} / ${release.namespace}` : connection.label }, ...lines]} commands={{ primary, danger, secondary }}
+  <PageHeader title={title} qualifier={qualifier} tile={{ icon, tone: 'blue', visual, marked: icon === 'trash' ? 'danger' : 'accent' }} state={state} facts={[{ text: release.namespace ? `${connection.label} / ${release.namespace}` : connection.label, identity: connection.identity }, ...lines]} commands={{ primary, danger, secondary }}
     path={[{ label: 'Helm releases', onSelect: act.openReleases }, ...(act.openRelease ? [{ label: release.name, onSelect: act.openRelease }] : []), { label: crumb }]} />;
 /** What stands in the way, what came of the last try, and what another plan says differently, each in one line. `noun`: `rollback`. */
 export function PlanNotices({ noun, facts, act, standing, instead, told = [], loss, about, children }: { readonly noun: string; readonly facts: ChangeFacts; readonly act: ChangeAct; readonly standing: Standing<{ readonly id: string; readonly basis: string; /** What a person chose. A plan that they had made with another choice is no news to them. */ readonly options?: object | undefined; readonly expires: string; readonly checks: readonly Check[] }>;
@@ -91,10 +92,10 @@ export const RoomCard = ({ room: { nodes, read, cpu, memory, storage }, now }: {
 </Stack></SectionCard>;
 
 /** What needs a look, one line each. What passed is a number until a person opens it. */
-export function ChecksCard({ checks, warnings = [], about }: { readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined }) {
+export function ChecksCard({ connection, home, checks, warnings = [], about }: { readonly connection: Connection; readonly home: ReleaseName; readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined }) {
   const rows = byWeight(checks), open = rows.filter(({ state }) => state !== 'pass'), passed = rows.filter(({ state }) => state === 'pass');
   const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : check.missing?.length ? 'Missing' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
-  const notes = warnings.map(({ id, title, text, objects }) => ({ id: `warning:${id}`, title, detail: about?.(id) ?? (some(objects.map(titleIn), 2) || undefined), icon: <Badge status="attention" label="Warning" focusable={false} />, tip: text }));
+  const notes = warnings.map(({ id, title, text, objects }) => ({ id: `warning:${id}`, title, detail: about?.(id) ?? (objects.length > 0 && <Refs connection={connection} ids={objects} home={home} />), icon: <Badge status="attention" label="Warning" focusable={false} />, tip: text }));
   return <SectionCard title="Checks"><Stack>
     <ListRows label="Checks to look at" rows={[...open.map(row), ...notes]} />
     {passed.length > 0 && <Disclosure title={`${passed.length} passed`}><ListRows label="Checks that passed" rows={passed.map(row)} /></Disclosure>}

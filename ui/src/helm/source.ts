@@ -1,3 +1,4 @@
+import type { IdentityRef } from '@omniviewdev/kit';
 import { detailStateOf, useBinding, useConnectionReadiness, valueToJSON, type BindingProjection, type ConnectionReadinessPhase, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -178,7 +179,7 @@ function useLeft(live: boolean, key: string): string | undefined {
 }
 
 /** The connection that a page reads: its key, and its name for a person. `home`: the namespace of its context. */
-export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean; /** What to say where the list has no connection for this page. */ readonly unchosen?: string | undefined };
+export type PageConnection = { readonly id: string | undefined; readonly label: string; readonly identity?: IdentityRef | undefined; readonly home?: string | undefined; /** The connections of the plugin are on their way. */ readonly pending: boolean; /** What to say where the list has no connection for this page. */ readonly unchosen?: string | undefined };
 type Asking = {
   readonly fields?: BindingProjection;
   /** The namespaces to read when every namespace is refused. Without them it is the one of the context, as with Helm. */
@@ -197,7 +198,7 @@ export function useReach(plugin: string, connection: string | undefined, enabled
   return { readiness, press, reach: starting ? 'there' as const : reachOf(phase) };
 }
 /** Reads releases, and says how far to trust them. */
-export function useRows(plugin: string, { id: connection, label, pending, unchosen }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
+export function useRows(plugin: string, { id: connection, label, identity, pending, unchosen }: PageConnection, wide: ReleaseBinding | undefined, { fields, instead }: Asking = {}) {
   const { readiness, press, reach } = useReach(plugin, connection, !!wide), { phase } = readiness;
   const configured: unknown = readiness.connection?.data.namespace;
   const home = typeof configured === 'string' ? configured : '';
@@ -233,9 +234,9 @@ export function useRows(plugin: string, { id: connection, label, pending, unchos
   const watch = binding && wide && follows(wide) && !follows(binding) ? `watch secrets in ${placesOf(binding)}` : undefined;
   const reading = useMemo(() => readingOf(snapshot, { now: latest, at, lost, live, needs: watch }), [snapshot, latest, at, lost, live, watch]);
   const id = connection ?? '';
-  const identity = useMemo((): Connection => ({ id, label, releaseVisual: RELEASE_VISUAL }), [id, label]);
+  const named = useMemo((): Connection => ({ id, label, identity, releaseVisual: RELEASE_VISUAL }), [id, label, identity]);
   return {
-    records, binding, snapshot, narrow, now: latest, reading, needs, connection: identity, reach,
+    records, binding, snapshot, narrow, now: latest, reading, needs, connection: named, reach,
     refresh: binding ? refresh : undefined,
     refreshing: asking || (snapshot.rows.length > 0 && state.phase === 'loading'),
   };

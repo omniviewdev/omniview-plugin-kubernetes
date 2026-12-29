@@ -55,6 +55,6 @@ export const recovery = (more: Fields = {}) => ({
 /** The release itself, as `helm.release.detail` answers it. The newest revision comes first. */
 export const detail = (...history: readonly (readonly [number, string])[]) => detailOf(release, ...history);
 export const detailOf = (metadata: typeof release, ...history: readonly (readonly [number, string])[]) => {
-  const items = history.map(([revision, status]) => ({ ...mark(revision, status, '2.7.0'), description: `Revision ${revision}` }));
+  const items = history.map(([revision, status]) => ({ ...mark(revision, status, '2.7.0'), finished: status === 'deployed' || status === 'superseded' || status === 'uninstalled', operation: status === 'uninstalled' ? 'delete' : revision === 1 ? 'install' : 'upgrade', description: `Revision ${revision}` }));
   return { metadata, ...items[0], storage: 'secret', objects: [{ apiVersion: 'apps/v1', kind: 'Deployment', name: 'checkout' }], hooks: [], history: items };
 };

@@ -5,9 +5,11 @@ import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { untiled } from '../tiles.testing';
+
 import { chartPages as pagesOf } from '.';
 
-const chartPages = pagesOf(() => undefined);
+const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }));
 
 // What a person reads and can do on the two pages about charts. The host is a double: it keeps what it was asked, and a test tells it what to answer.
 
@@ -42,7 +44,7 @@ vi.mock('../host', async original => ({ ...await original<typeof import('../host
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
 let asked: Asked[] = [], routes: string[] = [];
-const connection = (key: string, state = 'connected') => ({ key, name: key, labels: {}, state, word: state === 'connected' ? 'Connected' : 'Disconnected', role: state === 'connected' ? 'healthy' : 'stopped' });
+const connection = (key: string, state = 'connected') => ({ key, name: key, identity: { visual: `conn:kubernetes/${key}`, name: key }, labels: {}, state, word: state === 'connected' ? 'Connected' : 'Disconnected', role: state === 'connected' ? 'healthy' : 'stopped' });
 /** The connections of the plugin. One that a person connects is connected. */
 let clusters = [connection('work')], refusing = '';
 const listeners = new Set<() => void>(), connect = vi.fn(async (key: string) => {
@@ -130,7 +132,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 it('searches with each key, and keeps the charts in sight until the next answer', async () => {
   answer({ 'helm.charts.search': ({ query }: Asked['input']) => catalog(query === 'red' ? [chart('redis', { installed: 2, update: true })] : [chart('web', { installed: 1 }), chart('old', { deprecated: true })]) });
   const page = await show('helm-charts', {});
-  expect(said()).toContain('10,000 charts');
+  expect(said()).toContain('2 charts');
   expect(said()).toMatch(/web.*Installed.*old.*Deprecated/);
   act(() => { fireEvent.change(search(), { target: { value: 'red' } }); });
   expect(said()).toContain('About web');
@@ -142,6 +144,16 @@ it('searches with each key, and keeps the charts in sight until the next answer'
   await settle();
   expect(page.opened).toEqual([{ page: 'helm-chart', params: { source: 'repo:lab', name: 'redis' } }]);
   expect(document.querySelectorAll('img')).toHaveLength(0);
+});
+
+it('counts what matches a search, and says of how many', async () => {
+  answer({ 'helm.charts.search': ({ query }: Asked['input']) => catalog([chart('redis')], query ? { matched: 300, next: 200 } : {}) });
+  await show('helm-charts', {});
+  expect(said()).not.toContain('in your sources');
+  act(() => { fireEvent.change(search(), { target: { value: 'red' } }); });
+  await settle();
+  expect(said()).toContain('300 charts');
+  expect(said()).toContain('10,000 charts in your sources');
 });
 
 it('goes from the search into the results and back with the arrow keys', async () => {
@@ -428,7 +440,7 @@ it('reads charts with no connected cluster, connects none, and says that nobody 
   for (const list of [[], [connection('work', 'disconnected')]]) {
     among(...list);
     await show('helm-charts', {});
-    expect(said()).toContain('10,000 charts');
+    expect(said()).toContain('1 chart');
     expect(document.querySelector('[aria-label="Installed in"]')).toBeNull();
     cleanup();
     await show('helm-chart', web);
@@ -458,7 +470,7 @@ it('asks through the cluster that the address names and never another, chooses n
   routes = [];
   place.silent = true;
   await show('helm-charts', { cluster: 'work' });
-  expect(said()).toContain('10,000 charts');
+  expect(said()).toContain('1 chart');
   expect(new Set(routes)).toEqual(new Set(['']));
 });
 
@@ -1207,4 +1219,17 @@ describe('what is not read in the catalog', () => {
     expect(said()).toContain('Incomplete answer');
     expect(said()).not.toContain('No updates');
   });
+});
+
+const named = (key: string, name: string, state?: string) => ({ ...connection(key, state), name });
+it('draws the tile of a cluster beside its name: in the choice of a cluster and where one is installed in', async () => {
+  answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')]) });
+  among(named('work', 'Quorrum'), named('away', 'Quorrum-away', 'disconnected'));
+  await show('helm-charts', { cluster: 'work' });
+  fireEvent.click(button('Installed in'), { detail: 1 });
+  expect(untiled('Quorrum')).toEqual([]);
+  cleanup();
+  await show('helm-chart', web);
+  await press('Install…');
+  expect(untiled('Quorrum', document.querySelector('dialog')!)).toEqual([]);
 });
