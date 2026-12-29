@@ -135,6 +135,8 @@ export function placeOf({ ref, relation, space }: Member, { connection, release 
 }
 /** The same where it is known and not the one of the release. */
 export const awayOf = (member: Member, facts: Pick<ReleaseFacts, 'connection' | 'release'>) => { const place = placeOf(member, facts); return place === PLACE_UNKNOWN || place === homeOf(facts.release) ? undefined : place; };
+/** A text and the namespace of its object, for the width of a column. The spaces are about what a chip takes around its word. */
+export const withPlace = (text: string, ref: ObjectRef, home: ReleaseName | undefined) => { const namespace = home && awayIn(ref, home); return namespace ? `${text}     ${namespace}` : text; };
 /** What a namespace takes beside a name: the gap, the padding and the edges of its chip, and its letters. */
 export const placeRoom = (namespace: string | undefined, scale: number) => namespace ? 18 + wordRoom(namespace, scale) : 0;
 /**

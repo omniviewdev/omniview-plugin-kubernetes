@@ -55,7 +55,7 @@ export function Uninstalling({ facts, standing, act }: Props) {
       {plan ? <Stack gap={4}><Text>{goesAndStays(plan)}</Text>{notes.map(note => <Text key={note}>{note}</Text>)}{!review && added.length > 0 && <ListRows label="New in this plan" rows={added.map(id => ({ id, title: <RefIn connection={connection} id={id} />, meta: 'New' }))} />}</Stack> : !standing.refused && <LoadingBody label="Plan" columns={1} />}
       {/* A header says this of a review. */}
       {standing.sent?.state === 'over' && standing.sent.outcome.status === 'denied' && stop?.face && <Notice tone="info" live="status" title={`${stop.face.label} · ${stop.reason}`} />}
-      {plan && !other && !review && <Ticks connection={connection} bare standing={standing} act={act} />}
+      {plan && !other && !review && <Ticks connection={connection} home={release} bare standing={standing} act={act} />}
     </Stack>
   </Sheet>;
 }

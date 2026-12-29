@@ -3906,7 +3906,9 @@ describe('an uninstall', () => {
     });
 
     it('is off until the loss of data is ticked', async () => {
-      const go = fresh(gone.planClaimsGo), yes = fresh({ ...gone.planClaimsGo, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true, accept: [YES] }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute });
+      // Another release gave these claims. Here they are in the namespace of this one.
+      const claims = JSON.parse(JSON.stringify(gone.planClaimsGo).replaceAll(gone.planClaimsGo.release.namespace, gone.plan.release.namespace)) as typeof gone.planClaimsGo;
+      const go = fresh(claims), yes = fresh({ ...claims, ready: true, options: { ...gone.planClaimsGo.options, deletesData: true, accept: [YES] }, checks: gone.planClaimsGo.checks.map(item => item.id === 'deletesData' ? { ...item, state: 'pass', blocks: false } : item), execute: gone.plan.execute });
       const here = { release: gone.plan.release, head: gone.plan.head, expires: gone.plan.expires };
       await open({ ...go, ...here }, [{ ...yes, ...here }]);
       expect(isOff('Uninstall')).toBe(true);
@@ -4058,7 +4060,7 @@ describe('an uninstall', () => {
 
   it('lists apart what stays and what belongs to something else, neither of them as deleted', async () => {
     const [object] = gone.plan.objects, keep = { ...object!, id: '/PersistentVolumeClaim//data', kind: 'PersistentVolumeClaim', name: 'data', action: 'keep', after: 'manifest', reason: 'The chart keeps it.' };
-    await review({ ...gone.planOthers, objects: [...gone.planOthers.objects, keep], warnings: [...gone.planOthers.warnings, ...gone.planClaimsStay.warnings] } as unknown as typeof gone.plan);
+    await review({ ...gone.planOthers, objects: [...gone.planOthers.objects, keep], warnings: [...gone.planOthers.warnings, ...gone.planClaimsStay.warnings.map(warning => ({ ...warning, objects: warning.objects.map(id => id.replace(gone.planClaimsStay.release.namespace, gone.planOthers.release.namespace)) }))] } as unknown as typeof gone.plan);
     expect(rowsIn('Kept')).toEqual(['PersistentVolumeClaim data', 'PersistentVolumeClaim data-db-0', 'PersistentVolumeClaim data-db-1']);
     expect(rowsIn('Not ours')).toEqual(['ConfigMap web-config']);
     expect(marks('Deleted: ')).toEqual([undefined]);
