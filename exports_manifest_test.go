@@ -94,13 +94,13 @@ func TestOnlyNamedTypesAreLent(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// The lists name fields inside the items of a list, which needs host 0.37.1: an older one leaves the whole list out, and says nothing. So no release is offered to an older one.
-func TestNoReleaseIsOfferedToAHostOlderThan0371(t *testing.T) {
+// The lists name fields inside the items of a list, which needs host 0.38.0: an older one leaves the whole list out, and says nothing. So no release is offered to an older one.
+func TestNoReleaseIsOfferedToAHostOlderThan0380(t *testing.T) {
 	workflow, err := os.ReadFile(".github/workflows/release.yml")
 	require.NoError(t, err)
 	lowest := regexp.MustCompile(`(?m)^\s*min-ide-version: "([^"]+)"`).FindSubmatch(workflow)
 	require.NotNil(t, lowest)
-	require.True(t, version.MustParseSemantic(string(lowest[1])).AtLeast(version.MustParseSemantic("0.37.1")), "min-ide-version %s", lowest[1])
+	require.True(t, version.MustParseSemantic(string(lowest[1])).AtLeast(version.MustParseSemantic("0.38.0")), "min-ide-version %s", lowest[1])
 }
 
 // The way back to Omniview 0.36.0 goes through this manifest: 0.36.0 validates the installed plugin.yaml before it
