@@ -322,6 +322,16 @@ it('compares two only when both are chosen, and can swap them', async () => {
   expect(of('kustomize.compare')).toHaveLength(2);
 });
 
+it('says what a choice is beside a base and a cluster alone, and not again on every overlay', async () => {
+  clusters = { connections: [cluster('a')] };
+  await show({ folder: 'f1', view: 'compare', path: 'gone' });
+  const offered = others().map(item => item.textContent);
+  expect(offered.filter(words => words.includes('Overlay'))).toEqual([]);
+  expect(offered.find(words => words.startsWith('base'))).toContain('Bases');
+  expect(offered.find(words => words.includes('kind-a'))).toContain('Cluster');
+  expect(offered.some(words => words.trim() === 'prod')).toBe(true);
+});
+
 it('says each field with both values, and an object that nobody knows apart', async () => {
   answers['kustomize.compare'] = { problems: [], change: differs };
   await show(compare);

@@ -13,7 +13,7 @@ import { LiveComparison } from './live';
 import { YamlOfBoth } from './objects';
 import { Problems } from './problems';
 import { absentWord } from './says';
-import { choicesOf, namesOf } from './words';
+import { choicesOf, groupWords, namesOf } from './words';
 
 const unsaid = <Text tone="muted">–</Text>;
 /** What one of the two has. */
@@ -68,7 +68,7 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
   const paths = choicesOf(comparable, top);
   /** What the first is compared with: another kustomization, or a cluster behind its tile. */
   const others: readonly RichSelectOption[] = [
-    ...paths.map(({ value: path, label, group }) => ({ value: path, label, description: group, disabledReason: path === from ? 'Compared already' : undefined })),
+    ...paths.map(({ value: path, label, group }) => ({ value: path, label, description: group === groupWords.overlay ? undefined : group, disabledReason: path === from ? 'Compared already' : undefined })),
     ...clusters.filter(item => item.state === 'connected' || item === cluster).map(({ key, name, identity }) => ({ value: CLUSTER + key, label: name, description: 'Cluster', identity })),
   ];
   const sidesOf = ({ file }: Problem) => [from, to].filter(path => path !== undefined).filter(path => reaches(items, path, file)), sideOf = (problem: Problem) => sidesOf(problem).map(nameOf).join(', ') || undefined;
