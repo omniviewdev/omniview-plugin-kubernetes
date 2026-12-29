@@ -47,6 +47,7 @@ export const deploymentDefinition: KindDefinition<DeploymentRow> = {
     record: deploymentRecord,
   },
   reads: [
+    '/spec/selector',
     '/spec/replicas',
     '/spec/paused',
     '/spec/strategy/type',

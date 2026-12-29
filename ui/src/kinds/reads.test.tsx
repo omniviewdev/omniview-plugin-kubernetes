@@ -189,6 +189,20 @@ describe.each(PAGED_KINDS.map((kind) => [kind.kind, kind] as const))('the list o
   });
 });
 
+/** The kinds whose Logs finds its pods by the workload's selector. The plugin takes it, with the UID, from the data that the session sends where the person may not get the workload, and that data is the row's object. */
+const SELECTING = ['deployments', 'statefulsets', 'daemonsets', 'replicasets', 'jobs'];
+
+describe.each(PAGED_KINDS.filter((kind) => SELECTING.includes(kind.identity.resource)).map((kind) => [kind.kind, kind] as const))('what the Logs of a row of %s sends', (_, kind) => {
+  it('has the UID and the selector of the object', () => {
+    const objects = objectsOf(kind.identity.resource) as ReadonlyArray<Captured & { readonly spec?: { readonly selector?: unknown } }>;
+    expect(objects.some((object) => object.spec?.selector !== undefined)).toBe(true);
+    for (const object of objects) {
+      const sent = cut(object, listReads(kind)) as typeof object;
+      expect([sent.metadata.uid, sent.spec?.selector]).toEqual([object.metadata.uid, object.spec?.selector]);
+    }
+  });
+});
+
 /** All that a person can come to from the row's own items: each item, and what the press of it asks of the host or shows. */
 async function menuOf(kind: KindDefinition<KindRow>, record: HostRecord): Promise<unknown> {
   const said: unknown[] = [];

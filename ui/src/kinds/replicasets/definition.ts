@@ -35,6 +35,7 @@ export const replicaSetDefinition: KindDefinition<ReplicaSetRow> = {
   tile: { icon: 'copy', tone: 'blue' },
   model: { row: replicaSetRow, rows: replicaSetRows, searchText: replicaSetSearchText, record: replicaSetRecord },
   reads: [
+    '/spec/selector',
     '/metadata/ownerReferences/*/controller',
     '/metadata/ownerReferences/*/kind',
     '/metadata/ownerReferences/*/name',

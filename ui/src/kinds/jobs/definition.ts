@@ -107,6 +107,7 @@ export const jobDefinition: KindDefinition<JobRow> = {
   tile: { icon: 'clipboard-check', tone: 'blue' },
   model: { row: jobRow, rows: jobRows, searchText: jobSearchText, record: jobRecord },
   reads: [
+    '/spec/selector',
     '/spec/completions',
     '/spec/parallelism',
     '/spec/completionMode',
