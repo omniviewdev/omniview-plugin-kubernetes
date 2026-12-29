@@ -3,6 +3,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, homeOf, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
+import { useTextScale } from './collection';
 import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, podTail, releaseAmongOthers, rolloutOf, stateOf, wordRoom } from './objects';
 import { NoContents, Word } from './parts';
 import { Kind } from './refs';
@@ -131,9 +132,9 @@ function roomIn(rows: readonly Owned[]): Room {
 }
 /** The gap, the padding and the edges of the namespace beside a name. */
 const CHIP = 18;
-const columnsOf = (stem: string, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
+const columnsOf = (stem: string, scale: number, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: room.lead, text: () => room.kind, cell: ({ kind, visual }) => <Kind visual={visual}><Highlight text={kind} matcher={matcher} /></Kind> },
-  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace) : 0 }], keepEnd: ({ member }) => member && isPod(member.ref) ? podTail() : 0,
+  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace, scale) : 0 }], keepEnd: ({ member }) => member && isPod(member.ref) ? podTail() : 0,
     cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <span className={styles.named} data-strong={member ? undefined : ''}>
       {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : undefined}>{name}</MiddleEllipsis>}
       {namespace && <Chip size="small" tip="Namespace">{namespace}</Chip>}</span> },
@@ -214,7 +215,7 @@ export function Ownership({ facts, outline: { matcher, found, any, query, kinds 
   const { rows, groups } = some ?? all, { room } = all;
   const open = useMemo(() => openIn(groups, members, opened, selected, any), [groups, members, opened, selected, any]);
   const nest = useMemo((): DataTableNest<Owned> => ({ children: childrenOf, open, onOpenChange: next => { onOpened({ ...opened, ...openedIn(groups, open, next) }); } }), [open, opened, onOpened, groups]);
-  const columns = useMemo(() => columnsOf(`${release.name}-`, room, matcher), [release.name, room, matcher]);
+  const scale = useTextScale(), columns = useMemo(() => columnsOf(`${release.name}-`, scale, room, matcher), [release.name, scale, room, matcher]);
   if (!members.length) return <NoContents title="Ownership" facts={facts} />;
   if (!rows.length) return query || kinds.length ? <EmptyState icon="search-x" title="No match" /> : <EmptyState icon="circle-check" title="No problems" hint={coverageLine(facts) || undefined} />;
   return <DataTable label={`Ownership of ${release.name}`} rows={rows} columns={columns} getRowKey={keyOf} nest={nest} rowsAreImmutable current={selected}

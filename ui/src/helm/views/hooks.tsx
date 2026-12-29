@@ -1,7 +1,7 @@
 import { Button, DataTable, Icon, MiddleEllipsis, Status, Text, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import { useWidth } from './collection';
+import { useTextScale, useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
 import { glyphOf, wordRoom } from './objects';
 import { Clock } from './parts';
@@ -25,7 +25,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
   const { connection, release, head, members, record, pending } = facts, { number } = head;
   const { hooks, all: stages, before, after, mark, first } = useMemo(() => stagesOf({ members, head, record, pending }), [members, head, record, pending]);
   const starts = useMemo(() => new Set(hooks.filter((hook, index) => index > 0 && first(hook) !== first(hooks[index - 1]))), [hooks, first]);
-  const [frame, width] = useWidth(), [whole, showWhole] = useState(false), pressed = useRef(false);
+  const [frame, width] = useWidth(), [whole, showWhole] = useState(false), pressed = useRef(false), scale = useTextScale();
   // The button moves with the columns, and a browser drops the focus of what moves.
   useLayoutEffect(() => { if (pressed.current) frame.current?.querySelector<HTMLElement>('[data-stages] button')?.focus(); pressed.current = false; }, [whole, frame]);
   const all = useMemo((): readonly DataTableColumn<HookMember>[] => {
@@ -33,7 +33,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
     const dayOf = (from: string) => { const said = head.at === undefined ? '' : absolute(from, head.at); return said.includes(',') ? said.slice(0, said.indexOf(',')) : ''; }, dated = hooks.some(({ hook: { from } }) => from !== undefined && dayOf(from) !== '');
     const isOwn = (stage: string) => stage === before || stage === after;
     return [
-      { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => 48 + wordRoom(ref.kind)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
+      { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => 48 + wordRoom(ref.kind, scale)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
       { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: ({ ref }) => ref.name, cell: ({ ref }) => <MiddleEllipsis>{ref.name}</MiddleEllipsis> },
       ...(hooks.some(({ hook }) => hook.weight !== 0) ? [{ id: 'weight', header: 'Weight', fit: 'fixed', width: 66, align: 'end', cell: ({ hook: { weight } }) => weight ? `${weight}`.replace('-', '−') : <Text tone="muted">0</Text> } satisfies DataTableColumn<HookMember>] : []),
       ...stages.map((stage): DataTableColumn<HookMember> => ({ id: `at:${stage}`, header: stage, fit: 'fixed', width: roomOf(stage, isOwn(stage)), head: <span className={styles.stage} data-strong={isOwn(stage) || undefined}>{stage}</span>,
@@ -42,7 +42,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
       { id: 'started', header: 'Started', fit: 'fixed', width: dated ? 150 : 76, cell: ({ hook: { from } }) => !from ? null : dated ? <time dateTime={from} {...tip(utc(from))}>{[dayOf(from), clock(from, true)].filter(Boolean).join(', ')}</time> : <Clock at={from} /> },
       { id: 'took', header: 'Took', fit: 'fixed', width: 58, align: 'end', cell: ({ hook: { from, to } }) => from && to ? took(from, to) : null },
     ];
-  }, [connection, release.name, hooks, stages, before, after, mark, number, head.at, pending]);
+  }, [connection, release.name, hooks, stages, before, after, mark, number, head.at, pending, scale]);
   // The stages of other operations did not come in this one, so they give way together where there is no room for all. A button shows them, after the result, which has to stay in view.
   const columns = useMemo(() => {
     const isOther = (id: string) => id.startsWith('at:') && ![`at:${before}`, `at:${after}`, 'at:test'].includes(id);

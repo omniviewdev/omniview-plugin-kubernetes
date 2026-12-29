@@ -114,4 +114,4 @@ export function rootOf(member: Member, members: ReadonlyMap<string, Member>): Me
 /** Widths of the letters at 13 px, each rounded up: a table that is told too little cuts a name off. */
 const LETTERS: readonly (readonly [RegExp, number])[] = [[/[Iijl]/, 3.5], [/[frt]/, 4.9], [/[acekvxyzs]/, 7.6], [/[bdghnopqu.-]/, 8.1], [/[ABEFJKLPRSTVXYZ\d]/, 8.8], [/[CDGHNOQU]/, 9.95], [/w/, 10.6], [/[Mm]/, 11.6]];
 /** The room a kind or a namespace is drawn in, never less. */
-export const wordRoom = (word: string) => Math.ceil([...word].reduce((sum, letter) => sum + (LETTERS.find(([of]) => of.test(letter))?.[1] ?? 12.4), 0));
+export const wordRoom = (word: string, scale: number) => Math.ceil([...word].reduce((sum, letter) => sum + (LETTERS.find(([of]) => of.test(letter))?.[1] ?? 12.4), 0) * scale);

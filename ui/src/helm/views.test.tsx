@@ -1,4 +1,4 @@
-import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, ThemeProvider, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { jsonToValue, valueToJSON, type DataState, type HostRecord, type ReadBinding } from '@omniviewdev/runtime/ui/v2';
@@ -90,7 +90,7 @@ beforeEach(async () => {
 afterEach(leave);
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined, resources: { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined } };
 function show(view: ReactNode): string {
-  act(() => { root!.render(<LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider>); });
+  act(() => { root!.render(<ThemeProvider themeId="void"><LinkProvider handler={links}><MenuHost>{view}</MenuHost></LinkProvider></ThemeProvider>); });
   return said();
 }
 const said = () => textIn(document.body);

@@ -1,5 +1,5 @@
 import type * as kit from '@omniviewdev/kit';
-import { LinkProvider, MenuHost, VisualSourceProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, ThemeProvider, VisualSourceProvider } from '@omniviewdev/kit';
 import type { CustomPageContextV1, StopRunResultV1, StopRunTargetV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { tellBody } from '@omniviewdev/runtime/ui/testing';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome, type DataState, type HostRecord, type Value } from '@omniviewdev/runtime/ui/v2';
@@ -109,7 +109,7 @@ async function show(page: keyof typeof pages, more: Record<string, string> = {})
   };
   goneTo();
   const { Body } = pages[page];
-  const view = () => <VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider>;
+  const view = () => <ThemeProvider themeId="void"><VisualSourceProvider source={visuals}><LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', connections, route: { page, connection: 'work', params }, openPage: (target: (typeof opened)[number]) => { opened.push(target); }, setParams: (next: typeof params) => { params = next; drawn?.rerender(view()); }, ...(fake.stopRun && { stopRun: fake.stopRun }) } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider></VisualSourceProvider></ThemeProvider>;
   let drawn: ReturnType<typeof render> | undefined = undefined;
   drawn = render(view());
   // A page can change its address as soon as it is drawn.

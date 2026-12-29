@@ -1,4 +1,4 @@
-import { LinkProvider } from '@omniviewdev/kit';
+import { LinkProvider, ThemeProvider } from '@omniviewdev/kit';
 import { act as reactAct, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -21,7 +21,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const now = '2026-12-23T20:00:00Z', links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
 const act = { copy: async () => undefined, openReleases() {}, openTab() {}, setParams() {}, link: { tab: (tab: string) => ({ page: 'helm-release', params: { tab } }), object: ({ ref }: { readonly ref: { readonly kind: string; readonly name: string } }) => ({ page: ref.kind, params: { name: ref.name } }) } } as unknown as ReleaseAct;
 const factsIn = (name: keyof typeof failures): ReleaseFacts => { const answer = failures[name]; return factsOf(rowOf(answer, { key: 'a' })!, answer, { connection: { id: 'work', label: 'work', releaseVisual: 'type:release' }, now, reading: { state: 'live', at: now } }); };
-const show = (view: React.ReactNode) => { cleanup(); return render(<LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider>); };
+const show = (view: React.ReactNode) => { cleanup(); return render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider></ThemeProvider>); };
 const stepsOf = (name: keyof typeof failures) => { show(<ChangeCard facts={factsIn(name)} act={act} />); return [...document.querySelectorAll('ol[aria-label^="What"] > li')].map(item => item.textContent.replaceAll('\u00a0', ' ')); };
 
 it.each([

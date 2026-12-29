@@ -18,10 +18,10 @@ export const bySeverity = (members: readonly Member[]) => members.map((member, i
 /** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
 export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
 
-export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: string): DataTableColumn<Member> => ({
+export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: string, scale: number): DataTableColumn<Member> => ({
   id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem, sortKey: member => titleOf(member.ref), 
   // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
-  text: member => [{ text: member.ref.name, extra: wordRoom(member.ref.kind) }],
+  text: member => [{ text: member.ref.name, extra: wordRoom(member.ref.kind, scale) }],
   cell: member => <ResourceRef kind={member.ref.kind} name={member.ref.name} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} />,
 });

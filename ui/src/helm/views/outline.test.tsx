@@ -1,4 +1,4 @@
-import { LinkProvider } from '@omniviewdev/kit';
+import { LinkProvider, ThemeProvider } from '@omniviewdev/kit';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -36,7 +36,7 @@ const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpe
 const act = (more: Partial<ReleaseAct> = {}) => ({ copy: async () => undefined, openReleases() {}, openTab: vi.fn(), setParams: vi.fn(), link: { tab: (tab: string, params: Params) => ({ page: 'helm-release', params: { tab, ...params } }), object: ({ relation, ref }: Member) => relation === 'hook' ? undefined : { page: ref.kind, params: { name: ref.name } } }, ...more }) as unknown as ReleaseAct;
 function Page({ given = {}, of = facts, does = act() }: { readonly given?: Params; readonly of?: ReleaseFacts; readonly does?: ReleaseAct }) {
   const [params, set] = useState<Params>(given), [opened, open] = useState<Readonly<Record<string, boolean>>>({});
-  return <LinkProvider handler={{ ...links, resources: links }}><Topology facts={of} act={{ ...does, setParams: next => { set(last => ({ ...last, ...next })); } }} params={params} opened={opened} onOpened={open} /></LinkProvider>;
+  return <ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Topology facts={of} act={{ ...does, setParams: next => { set(last => ({ ...last, ...next })); } }} params={params} opened={opened} onOpened={open} /></LinkProvider></ThemeProvider>;
 }
 const table = (name: RegExp) => screen.getByRole(name.source.startsWith('Owner') ? 'treegrid' : 'region', { name });
 const rows = () => within(screen.getByRole('treegrid')).getAllByRole('row').slice(1).map(row => row.textContent);
@@ -103,7 +103,7 @@ it('draws a column for each stage of the hooks, and the weight only where one ha
   expect(heads()).toContain('Weight');
 });
 
-const shown = (view: React.ReactNode) => render(<LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider>);
+const shown = (view: React.ReactNode) => render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider></ThemeProvider>);
 const steps = () => screen.getAllByRole('listitem').map(item => item.textContent);
 it('tells the steps of an upgrade, each changed object with its place, and counts a hook once', () => {
   const change = base.head.change.state === 'known' ? base.head.change.value : undefined, places = [{ path: 'spec.template.metadata.annotations[checksum/secret]', change: 'differs' as const, from: { masked: true as const }, to: { masked: true as const } }];

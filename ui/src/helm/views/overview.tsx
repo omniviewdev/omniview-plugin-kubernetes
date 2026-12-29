@@ -6,7 +6,7 @@ import { Activity, drawsPods } from './activity';
 import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
 import { CredentialsCard } from './credentials';
 import { ChangeCard } from './changed';
-import { givingWay, useWidth } from './collection';
+import { givingWay, useTextScale, useWidth } from './collection';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type Asked, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, Unknown, Unread, When, Word } from './parts';
@@ -110,10 +110,10 @@ function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonly act: 
     return hasState(stored) ? stored : [...stored.filter(item => isWorkload(item.ref)), ...stored.filter(item => !isWorkload(item.ref))];
   }, [members]);
   const state = hasState(rows);
-  const columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection, `${facts.release.name}-`), ...(state ? [stateColumn(rows)] : []), ...(openManifest ? [{
+  const scale = useTextScale(), columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection, `${facts.release.name}-`, scale), ...(state ? [stateColumn(rows)] : []), ...(openManifest ? [{
     id: 'manifest', header: 'Manifest', fit: 'fixed', width: 40, hideHeader: true,
     cell: item => <IconButton icon="file-code" size="row" label={`Stored manifest of ${titleOf(item.ref)}`} onClick={() => { openManifest(item.id); }} />,
-  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, facts.release.name, openManifest, rows, state]);
+  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, facts.release.name, openManifest, rows, scale, state]);
   if (!members.length) return <NoContents title="Resources" facts={facts} />;
   return <SectionCard title="Resources" count={facts.coverage.manifest} meta={coverageLine(facts) || undefined} actions={<>{health.state === 'unknown' && !health.word && <Unknown word why={health.reason} />}<Button size="row" variant="ghost" onClick={() => { act.openTab('resources'); }}>All resources</Button></>}>
     <DataTable label="Resources in the manifest" rows={rows} columns={columns} getRowKey={item => item.id} maxHeight={240} />
