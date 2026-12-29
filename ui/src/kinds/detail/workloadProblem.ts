@@ -156,12 +156,15 @@ const refusal = (message: string | undefined): string | undefined => message?.sl
 
 type Read<T> = { readonly of: string; readonly read: (of: string, value: T) => void };
 
+/** Whole Pods: a Pod tells its problems by more than its list shows (`podProblems`). */
+const PODS = { type: podDefinition.type };
+
 /** The Pods of the namespace, or that they may not be listed. */
 type Pods = readonly HostRecord[] | 'denied';
 
 function PodsRead({ pluginID, connection, namespace, of, read }: Read<Pods> & { readonly pluginID: string; readonly connection: string; readonly namespace: string }) {
   const scope = useMemo(() => ({ kind: 'oneOf' as const, namespaces: [namespace] }), [namespace]);
-  const { target, collection } = useKindSource(podDefinition, { pluginID, connectionID: connection, scope });
+  const { target, collection } = useKindSource(PODS, { pluginID, connectionID: connection, scope });
   const { data, state } = collection;
   const denied = authorityIssue(target.error) === 'denied' || (state.phase === 'denied' && state.error?.code !== 'UNAUTHORIZED');
   // A list that is empty while it loads says nothing yet.

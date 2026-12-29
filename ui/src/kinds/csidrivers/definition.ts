@@ -24,6 +24,7 @@ export const csiDriverDefinition: KindDefinition<CSIDriverRow> = {
   // The mock's glyph is Lucide `circuit-board`, which the kit's registry lacks.
   tile: GENERIC_TILE,
   model: { row: csiDriverRow, rows: csiDriverRows, searchText: csiDriverSearchText, record: csiDriverRecord },
+  reads: ['/spec/attachRequired', '/spec/podInfoOnMount', '/spec/storageCapacity', '/spec/requiresRepublish', '/spec/fsGroupPolicy', '/spec/volumeLifecycleModes', '/spec/tokenRequests/*/audience'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('attach', 'Attach required', 'fixed', 120, 'left', 'text'),

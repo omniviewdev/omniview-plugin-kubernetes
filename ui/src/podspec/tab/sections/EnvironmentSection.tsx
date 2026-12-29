@@ -25,6 +25,8 @@ const TIP_LIMIT = 2000;
 
 /** What the chip of an object takes beside its name and its key, in px: its edge, its glyph and the gap before the key. */
 const ORIGIN_CHIP = 36;
+/** How many characters of where a value is from a narrow table keeps room for, so that the name of the object stays readable. */
+const ORIGIN_KEPT = 12;
 /** What a covered value takes beside its mask and its size, in px: the Reveal button and the gaps before and after the mask. */
 const COVERED_REVEAL = 36;
 /** The mask and the size of a covered value, as far as the room of its column goes: the kit draws the two, and the column is measured by the text that is said here. Two spaces: the gap between them. */
@@ -160,6 +162,8 @@ function linesOf(rows: readonly EnvRow[]): readonly Line[] {
   return rows.flatMap((row): Line[] => [{ key: row.name, row }, ...row.shadowed.map((shadow, index): Line => ({ key: `${row.name}:${String(index)}`, row, shadow }))]);
 }
 
+const originText = (origin: EnvOrigin): string => (origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '');
+
 const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
 
 type ColumnsInput = {
@@ -225,8 +229,10 @@ function columnsOf({ resolve, namespace, onVariable, flash, covering }: ColumnsI
       fit: 'flex',
       text: (line) => {
         const origin = originOf(line);
-        return [{ text: origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '', font: 'mono', extra: origin.kind === 'object' ? ORIGIN_CHIP : 0 }];
+        return [{ text: originText(origin), font: 'mono', extra: origin.kind === 'object' ? ORIGIN_CHIP : 0 }];
       },
+      // The table scrolls sideways before the column is too narrow to say what a value is from.
+      keepEnd: (line) => Math.min(originText(originOf(line)).length, ORIGIN_KEPT),
       cell: (line) => <OriginView origin={originOf(line)} namespace={namespace} resolve={resolve} drift={line.shadow === undefined && line.row.drift} />,
     },
   ];

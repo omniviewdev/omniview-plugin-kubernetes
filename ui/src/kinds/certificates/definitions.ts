@@ -76,6 +76,19 @@ function requestDefinition(kind: RequestKind, { group, version, resource }: { re
     page: resource,
     tile: GENERIC_TILE,
     model,
+    reads: [
+      // Approve and Deny in a row's menu are of the version of the request that the row shows.
+      '/metadata/resourceVersion',
+      '/spec/signerName',
+      '/spec/issuerRef/name',
+      '/spec/issuerRef/kind',
+      '/spec/issuerRef/group',
+      '/spec/username',
+      '/status/certificate',
+      '/status/conditions/*/type',
+      '/status/conditions/*/status',
+      '/status/conditions/*/reason',
+    ],
     columns: [
       column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
       column('status', 'Status', 'fixed', 96, 'left', 'text'),

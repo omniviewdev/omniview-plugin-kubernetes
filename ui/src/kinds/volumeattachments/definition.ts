@@ -19,6 +19,7 @@ export const volumeAttachmentDefinition: KindDefinition<VolumeAttachmentRow> = {
   page: 'volumeattachments',
   tile: { icon: 'link', tone: 'blue' },
   model: { row: volumeAttachmentRow, rows: volumeAttachmentRows, searchText: volumeAttachmentSearchText, record: volumeAttachmentRecord },
+  reads: ['/spec/attacher', '/spec/source/persistentVolumeName', '/spec/nodeName', '/status/attached', '/status/attachError/message', '/status/detachError/message'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // Set widths: the table has no text to measure for them, and left to take what is left they shrink to their headers.

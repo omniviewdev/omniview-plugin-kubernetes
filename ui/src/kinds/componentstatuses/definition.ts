@@ -20,6 +20,7 @@ export const componentStatusDefinition: KindDefinition<ComponentStatusRow> = {
   page: 'componentstatuses',
   tile: { icon: 'heart-pulse', tone: 'blue' },
   model: { row: componentStatusRow, rows: componentStatusRows, searchText: componentStatusSearchText, record: componentStatusRecord },
+  reads: ['/conditions'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('status', 'Status', 'fixed', 121, 'left', 'text'),
