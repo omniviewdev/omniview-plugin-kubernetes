@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { useHolding } from '../held';
 import { listOf } from '../releases';
+import { untiled } from '../tiles.testing';
 
 import { forgetClusters } from './clusters';
 import { fleetPages } from './pages';
@@ -83,7 +84,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
 
 const release = (name: string, more: Row = {}): Row => ({ metadata: { name, namespace: 'shop' }, revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z', firstDeployed: '2026-12-01T08:00:00Z', payload: 'read', ...more });
 const words = { connected: 'Connected', disconnected: 'Disconnected', unauthorized: 'Needs sign-in', unreachable: 'Not responding' } as const;
-const connection = (key: string, state: keyof typeof words): ConnectionV1 => ({ key, name: key, labels: {}, state, word: words[state], role: state === 'connected' ? 'healthy' : 'attention' });
+const connection = (key: string, state: keyof typeof words): ConnectionV1 => ({ key, name: key, identity: { visual: `conn:kubernetes/${key}`, name: key }, labels: {}, state, word: words[state], role: state === 'connected' ? 'healthy' : 'attention' });
 function connectionsOf(...first: readonly ConnectionV1[]) {
   let view: ConnectionsViewV1 = { loaded: true, failed: false, connections: first };
   const listeners = new Set<() => void>(), connected: string[] = [], opened: string[] = [];
@@ -1031,5 +1032,38 @@ describe('a cluster that is not read', () => {
     host.rows.us = [];
     open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
     expect(said()).toContain('1 release known');
+  });
+});
+
+describe('the tile of a cluster', () => {
+  const both = () => connectionsOf(connection('Quorrum', 'connected'), connection('Quorrum-away', 'disconnected')).handle;
+  beforeEach(() => {
+    host.rows = { Quorrum: [release('checkout'), release('orders')] };
+    host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  });
+
+  it('stands beside its name in the list of all releases, and in the sheet that connects one', () => {
+    open('helm-all-releases', both());
+    expect(untiled('Quorrum')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '1 not connected' }));
+    expect(untiled('Quorrum', screen.getByRole('dialog'))).toEqual([]);
+  });
+
+  it('stands beside its name in the updates, and in the reviews that are opened together', async () => {
+    open('helm-updates', both());
+    await answers();
+    unfold('web');
+    expect(untiled('Quorrum')).toEqual([]);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select 2 releases of web' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open 2 reviews…' }));
+    expect(untiled('Quorrum')).toEqual([]);
+  });
+
+  it('stands beside its name where a release is chosen to compare, and where two are', async () => {
+    const page = open('helm-compare', both());
+    expect(untiled('Quorrum')).toEqual([]);
+    page.with({ cluster: 'Quorrum', namespace: 'shop', name: 'checkout', toCluster: 'Quorrum-away', toNamespace: 'shop', toName: 'checkout' });
+    await answers();
+    expect(untiled('Quorrum')).toEqual([]);
   });
 });

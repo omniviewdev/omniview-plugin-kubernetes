@@ -5,6 +5,8 @@ import { callAction, jsonToValue, valueToJSON } from '@omniviewdev/runtime/ui/v2
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { untiled } from '../tiles.testing';
+
 import { chartPages as pagesOf } from '.';
 
 const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }));
@@ -42,7 +44,7 @@ vi.mock('../host', async original => ({ ...await original<typeof import('../host
 const call = vi.mocked(callAction);
 type Asked = { readonly action: string; readonly input: Record<string, unknown> };
 let asked: Asked[] = [], routes: string[] = [];
-const connection = (key: string, state = 'connected') => ({ key, name: key, labels: {}, state, word: state === 'connected' ? 'Connected' : 'Disconnected', role: state === 'connected' ? 'healthy' : 'stopped' });
+const connection = (key: string, state = 'connected') => ({ key, name: key, identity: { visual: `conn:kubernetes/${key}`, name: key }, labels: {}, state, word: state === 'connected' ? 'Connected' : 'Disconnected', role: state === 'connected' ? 'healthy' : 'stopped' });
 /** The connections of the plugin. One that a person connects is connected. */
 let clusters = [connection('work')], refusing = '';
 const listeners = new Set<() => void>(), connect = vi.fn(async (key: string) => {
@@ -1207,4 +1209,17 @@ describe('what is not read in the catalog', () => {
     expect(said()).toContain('Incomplete answer');
     expect(said()).not.toContain('No updates');
   });
+});
+
+const named = (key: string, name: string, state?: string) => ({ ...connection(key, state), name });
+it('draws the tile of a cluster beside its name: in the choice of a cluster and where one is installed in', async () => {
+  answer({ ...chartAnswers, 'helm.charts.search': catalog([chart('web')]) });
+  among(named('work', 'Quorrum'), named('away', 'Quorrum-away', 'disconnected'));
+  await show('helm-charts', { cluster: 'work' });
+  fireEvent.click(button('Installed in'), { detail: 1 });
+  expect(untiled('Quorrum')).toEqual([]);
+  cleanup();
+  await show('helm-chart', web);
+  await press('Install…');
+  expect(untiled('Quorrum', document.querySelector('dialog')!)).toEqual([]);
 });

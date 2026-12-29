@@ -29,7 +29,7 @@ export const standWord = (cluster: Cluster, now: string) => { const stand = stan
 function lineOf(cluster: Cluster, now: string, connect: (id: string) => void): ListRow {
   const { id, label, state, rows, at, why, only, partial, connection } = cluster, busy = connection.busy !== undefined || connection.state === 'connecting', stand = standOf(cluster);
   return {
-    id, title: label, tip: at && when(at, now), meta: busy ? <Status role={connection.role}>{connection.word}</Status> : <Word face={{ ...faces[stand], label: standWord(cluster, now) }} />,
+    id, title: label, identity: connection.identity, tip: at && when(at, now), meta: busy ? <Status role={connection.role}>{connection.word}</Status> : <Word face={{ ...faces[stand], label: standWord(cluster, now) }} />,
     detail: [rows.length > 0 && plural(rows.length, 'release'), at && stand === 'notConnected' && `${age(at, now)} ago`, only && `${only} only`, partial && !only && 'Not every namespace', why].filter(Boolean).join(' · ') || undefined,
     ...(state === 'away' || stand === 'signIn' ? { aside: <Button size="row" disabledReason={busy ? connection.word : undefined} onClick={() => { connect(id); }}>Connect</Button> } : {}),
   };

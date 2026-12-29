@@ -1,8 +1,8 @@
-import { Button, DataTable, LoadingBody, Notice, SectionCard, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, DataTable, LoadingBody, Notice, SectionCard, Stack, Status, Text, type DataTableColumn, type IdentityRef } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { emptyWord } from './operations';
-import { Unknown, Word } from './parts';
+import { Named, Unknown, Word } from './parts';
 import styles from './views.module.css';
 import { amount, helmFace, rev, type HelmStatus } from './words';
 
@@ -21,7 +21,7 @@ const reasons: Record<CopyWhy, string> = { secret: 'Secret', address: 'Address',
 
 type Row = { readonly id: string; readonly label: string; readonly entries?: number | undefined; readonly unnamed: boolean; readonly why: string; readonly typed: boolean; readonly empty?: boolean | undefined; readonly stays: boolean };
 const entriesOf = ({ entries }: Row) => entries ? `: ${amount(entries)} ${entries === 1 ? 'entry' : 'entries'}` : '';
-export type CopySource = { readonly label: string; readonly away: boolean; readonly word: string | undefined; readonly busy: boolean; readonly connect: (() => void) | undefined };
+export type CopySource = { readonly label: string; readonly identity?: IdentityRef | undefined; readonly away: boolean; readonly word: string | undefined; readonly busy: boolean; readonly connect: (() => void) | undefined };
 export type CopiedProps = {
   readonly table: CopyTable | undefined; readonly reading: boolean; readonly refused: { readonly message: string } | undefined; readonly again: () => void;
   /** The cluster of the first release. */ readonly source: CopySource;
@@ -31,7 +31,7 @@ export type CopiedProps = {
   readonly decide: (path: string, stays: boolean) => void; readonly leaveUnnamed: (stays: boolean) => void; readonly leaveAll: () => void;
 };
 /** The values that are left out, each with a decision to make, and those that go over. */
-export function CopiedValues({ table, reading, refused, again, source: { label, away, word, busy, connect }, chart, version, leave, unnamed, open, reviewed = false, decide, leaveUnnamed, leaveAll }: CopiedProps) {
+export function CopiedValues({ table, reading, refused, again, source: { label, identity, away, word, busy, connect }, chart, version, leave, unnamed, open, reviewed = false, decide, leaveUnnamed, leaveAll }: CopiedProps) {
   const left = useMemo((): readonly Row[] => table ? [
     ...table.left.map(({ path, why, entries, typed, empty }) => ({ id: path, label: path, entries, unnamed: false, why: reasons[why], typed, empty, stays: leave.includes(path) })),
     ...(table.unnamed ? [{ id: '', label: 'Top level', entries: table.unnamed, unnamed: true, why: reasons.unknown, typed: false, stays: unnamed }] : []),
@@ -47,20 +47,21 @@ export function CopiedValues({ table, reading, refused, again, source: { label, 
     } });
     return { left: [path, what(true, 'Chart default')], copied: [path, what(false, 'Leave out')] };
   }, [decide, leaveUnnamed, reviewed]);
-  const meta = table && [`${table.from.name} ${rev(table.from.revision)}`, `${label} / ${table.from.namespace}`].join(' · ');
   const was = table?.from, ran = [was?.chart, was?.version].filter(Boolean).join(' '), other = Boolean(chart && was?.chart && chart !== was.chart), moved = other || Boolean(version && was?.version && version !== was.version);
-  if (away) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Text>{label}</Text><Status role="attention">{word ?? 'Not connected'}</Status>{connect && <Button size="row" disabledReason={busy ? word : undefined} onClick={connect}>Connect</Button>}</Stack></SectionCard>;
+  if (away) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Named identity={identity}>{label}</Named><Status role="attention">{word ?? 'Not connected'}</Status>{connect && <Button size="row" disabledReason={busy ? word : undefined} onClick={connect}>Connect</Button>}</Stack></SectionCard>;
   if (refused) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Status role="error">{refused.message}</Status><Button size="row" onClick={again}>Retry</Button></Stack></SectionCard>;
-  // One that is not deployed is said to be so, before anybody makes another one after it.
-  const stands = table && table.from.status !== 'Deployed' && <Stack direction="row" gap={8}><Text>{`${table.from.name} ${rev(table.from.revision)}`}</Text>{table.from.status ? <Word face={helmFace(table.from.status)} /> : <Unknown word />}</Stack>;
   if (!table) return <SectionCard title="Copied values"><LoadingBody label="Copied values" columns={3} /></SectionCard>;
   return <div aria-busy={reading || undefined}><Stack gap={16}>
-    {stands}
+    <Stack direction="row" align="center" gap={8}>
+      <Named identity={identity}>{`${table.from.name} ${rev(table.from.revision)} · ${label} / ${table.from.namespace}`}</Named>
+      {/* One that is not deployed is said to be so, before anybody makes another one after it. */}
+      {table.from.status !== 'Deployed' && (table.from.status ? <Word face={helmFace(table.from.status)} /> : <Unknown word />)}
+    </Stack>
     {moved && (other ? <Notice tone="warning" title={`Chart was ${ran}`} description={`New release: ${[chart, version].filter(Boolean).join(' ')}`} /> : <Text tone="muted">{`Chart was ${ran}`}</Text>)}
-    {left.length > 0 && <SectionCard title="Left out" count={left.length} meta={meta} actions={!reviewed && <Button size="row" disabledReason={open === 0 ? 'None open' : undefined} onClick={leaveAll}>All to chart default</Button>}>
+    {left.length > 0 && <SectionCard title="Left out" count={left.length} actions={!reviewed && <Button size="row" disabledReason={open === 0 ? 'None open' : undefined} onClick={leaveAll}>All to chart default</Button>}>
       <DataTable label="Left out" rows={left} columns={columns.left} getRowKey={row => row.id} lines={2} maxHeight={320} />
     </SectionCard>}
-    <SectionCard title="Copied values" count={copied.length} meta={left.length ? undefined : meta} pad={copied.length === 0}>
+    <SectionCard title="Copied values" count={copied.length} pad={copied.length === 0}>
       {copied.length ? <DataTable label="Copied values" rows={copied} columns={columns.copied} getRowKey={row => row.id} maxHeight={200} /> : <Text tone="muted">None</Text>}
     </SectionCard>
   </Stack></div>;

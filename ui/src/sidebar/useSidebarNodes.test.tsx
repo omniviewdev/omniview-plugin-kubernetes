@@ -1,4 +1,3 @@
-import { avatarColorOf } from '@omniviewdev/kit';
 import type { SidebarContextV1, SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
@@ -494,24 +493,26 @@ describe('useSidebarNodes: on a page of the landing', () => {
     expect(subscribed.map((spy) => spy.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
   });
 
-  it('draws a connection\'s row in the color the person gave its avatar (the tone the tile has on the pages), and in the hue of its name where they gave none or gave one this build does not know', async () => {
-    saved.identities = diskOf({ version: 1, entries: { alpha: { color: 'red', tags: ['prod'] }, beta: { color: 'magenta' }, away: { color: 'green' } } }).window();
-    const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
-    expect(result.current?.at(-1)?.children?.map((leaf) => leaf.tone)).toEqual([avatarColorOf('alpha'), avatarColorOf('beta'), avatarColorOf('gamma')]);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(result.current?.at(-1)?.children?.map((leaf) => [leaf.label, leaf.tone])).toEqual([['alpha', 'red'], ['beta', avatarColorOf('beta')], ['gamma', avatarColorOf('gamma')]]);
-  });
-
-  it('draws each connection\'s row as the host\'s visual store draws the connection (`conn:` key of the plugin it is installed under), whatever the color and the glyph that stand until it says', () => {
+  it('draws each connection as the host\'s tile of it, with a dot while it is connected, and with no look of its own', () => {
     const { result } = mount(context([], undefined, 'kubernetes', 'connections', {}, hostOf(viewOf(...MIX)).connections));
     const leaves = result.current?.at(-1)?.children ?? [];
-    expect(leaves.map((leaf) => [leaf.connection, leaf.visual, leaf.icon])).toEqual([
-      ['alpha', 'conn:kubernetes/alpha', 'server'],
-      ['beta', 'conn:kubernetes/beta', 'server'],
-      ['gamma', 'conn:kubernetes/gamma', 'server'],
-    ]);
+    expect(leaves.map((leaf) => [leaf.connection, leaf.identity?.visual, leaf.visual, leaf.tone])).toEqual(['alpha', 'beta', 'gamma'].map((key) => [key, `conn:kubernetes/${key}`, undefined, undefined]));
+    expect(leaves.map((leaf) => leaf.connected)).toEqual(MIX.map(({ state }) => state === 'connected'));
+  });
+
+  it('hands the host the colors an earlier version kept, on a page of a connection as on the landing, each once', async () => {
+    for (const at of [context([], undefined, 'kubernetes', 'connections'), context()]) {
+      const disk = diskOf({ version: 1, entries: { alpha: { color: 'red' } } });
+      saved.identities = disk.window();
+      const host = hostOf(viewOf(...MIX));
+      const { rerender } = mount({ ...at, connections: host.connections });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      rerender({ ...at, route: { ...at.route, page: 'landing' }, connections: host.connections });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(host.offerTone.mock.calls).toEqual([['alpha', 'red']]);
+      expect(disk.stored()).toEqual({ version: 1, entries: { alpha: { color: 'red', offered: 'red' } } });
+      cleanup();
+    }
   });
 });
 

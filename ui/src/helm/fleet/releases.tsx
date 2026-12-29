@@ -7,7 +7,7 @@ import { Collection, Totals, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import { healthFaceOf, healthOf, type Params } from '../views/facts';
 import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
-import { Age, Word } from '../views/parts';
+import { Age, Named, Word } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, face, healthRank, helmRank, standingFace, statusProps, when } from '../views/words';
 import { countWord } from '../grasp';
@@ -28,10 +28,10 @@ const releaseColumn = (plugin: string): DataTableColumn<FleetRow> => ({
   cell: row => <IdentityCell name={row.name} to={releaseIn(plugin, row.cluster, row)} lead={<ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />} />,
 });
 const agoOf = ({ since, lost }: FleetRow, now: string) => since && (lost ? `Lost contact ${age(since, now)}` : `${age(since, now)} ago`);
-export const clusterCell = (row: FleetRow, now: string) => row.since ? <span {...tip(when(row.since, now))}>{row.clusterLabel} <Text tone="muted">· {agoOf(row, now)}</Text></span> : row.clusterLabel;
+export const clusterCell = (row: FleetRow, now: string) => <Named identity={row.tile}>{row.since ? <span {...tip(when(row.since, now))}>{row.clusterLabel} <Text tone="muted">· {agoOf(row, now)}</Text></span> : row.clusterLabel}</Named>;
 export const clusterText = (row: FleetRow, now: string) => [row.clusterLabel, agoOf(row, now)].filter(Boolean).join(' · ');
-/** As wide as the longest name of a cluster, within reason: names often differ only at their ends. */
-const widthOf = (rows: readonly FleetRow[]) => Math.min(190, Math.max(100, 24 + 7 * rows.reduce((most, { clusterLabel }) => Math.max(most, clusterLabel.length), 0)));
+/** As wide as the longest name of a cluster behind its tile, within reason: names often differ only at their ends. */
+const widthOf = (rows: readonly FleetRow[]) => Math.min(212, Math.max(122, 46 + 7 * rows.reduce((most, { clusterLabel }) => Math.max(most, clusterLabel.length), 0)));
 const clusterColumn = (now: string, width: number): DataTableColumn<FleetRow> => ({
   id: 'cluster', header: 'Cluster', fit: 'fixed', width, required: true, sortKey: row => row.clusterLabel, text: row => clusterText(row, now), cell: row => clusterCell(row, now),
 });

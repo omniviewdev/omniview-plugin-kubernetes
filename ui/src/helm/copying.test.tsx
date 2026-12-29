@@ -254,7 +254,7 @@ it('drops what was decided once the first release has another revision', async (
 it('says how a release stands that is not deployed', async () => {
   openCopy({ 'helm.release.copy.plan': () => ({ ...table, from: { ...table.from, status: 'failed' } }) });
   await settle();
-  expect(said()).toContain('shop r7Failed');
+  expect(said()).toContain('shop r7 · stg-eu / payFailed');
   cleanup();
   openCopy();
   await settle();

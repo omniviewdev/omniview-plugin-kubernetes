@@ -1,4 +1,5 @@
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { connectionIdentity } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useMemo, useState } from 'react';
 
 import type { ObjectGlyph, ObjectLogo } from './contribution';
@@ -26,7 +27,7 @@ export const listTarget = (connection: string | undefined) => ({ page: RELEASES_
 export function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
   const { chosen, named, pending, unchosen } = useChosenConnection(plugin, route.connection);
   const id = chosen?.id, label = named ?? '', home = homeIn(chosen);
-  return useMemo(() => ({ id, label, home, pending, unchosen }), [id, label, home, pending, unchosen]);
+  return useMemo(() => ({ id, label, identity: id === undefined ? undefined : connectionIdentity({ plugin, key: id, name: label }), home, pending, unchosen }), [plugin, id, label, home, pending, unchosen]);
 }
 
 /** `counting`: the clock moves each second. `looks`: the page shows the objects in the cluster, so they are followed. */

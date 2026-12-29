@@ -172,11 +172,11 @@ describe('what the person wrote of the connections', () => {
   const rows = rowsOf([connectionOf('alpha', 'connected', { description: 'EKS · us-east-1' }), connectionOf('bravo', 'disconnected'), connectionOf('charlie', 'disconnected')], [], undefined, identities);
   const found = (query: string) => narrowed(rows, all, query).map(({ key, why }) => [key, why]);
 
-  it('makes the rows from what the person wrote, by key: the tags in their order, the note and the color; none where a connection has none, and what no connection has is no row', () => {
-    expect(rows.map(({ key, tags, note, color }) => [key, tags, note, color])).toEqual([
-      ['alpha', ['Prod', 'team-payments'], 'Payments production', 'purple'],
-      ['bravo', ['eu'], undefined, undefined],
-      ['charlie', [], undefined, undefined],
+  it('makes the rows from what the person wrote, by key: the tags in their order and the note; none where a connection has none, and what no connection has is no row', () => {
+    expect(rows.map(({ key, tags, note, identity }) => [key, tags, note, identity?.visual])).toEqual([
+      ['alpha', ['Prod', 'team-payments'], 'Payments production', 'conn:kubernetes/alpha'],
+      ['bravo', ['eu'], undefined, 'conn:kubernetes/bravo'],
+      ['charlie', [], undefined, 'conn:kubernetes/charlie'],
     ]);
   });
 

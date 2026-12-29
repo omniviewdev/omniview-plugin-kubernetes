@@ -4,7 +4,7 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, fill, holds, IDENTITY_LIMITS, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
+import { admit, change, cleaned, COLORS, documentOf, edit, EMPTY, fill, holds, IDENTITY_LIMITS, offered, operations, refusal, REFUSED, UNREADABLE, useIdentities, withTag, type IdentitiesV1, type Operation } from './identities';
 import { bytesOf, LIMITS } from './schema';
 import { diskOf, type Disk } from './testing';
 
@@ -168,6 +168,10 @@ describe('edit', () => {
         [edit('south', { tags: ['n'], note: 'n', color: null }), documentWith(entry(), { ...around, south: { tags: ['n'], note: 'n' } })],
         [edit('south', { color: null }), documentWith(entry(), { away: around.away, 'ünï€': around['ünï€'] })],
         [edit('fresh', { tags: ['n'], color: 'cyan' }), documentWith(entry(), { ...around, fresh: { tags: ['n'], color: 'cyan' } })],
+      ],
+      offered: [
+        [offered(new Map([['north', 'red'], ['south', 'blue'], ['away', 'red'], ['nobody', 'red']])), documentWith(entry({ offered: 'red' }), { ...around, south: { color: 'blue', offered: 'blue' } })],
+        [offered(new Map([['north', 'green']])), documentWith(entry())],
       ],
       fill: [
         [fill(new Map([['south', { tags: ['n'], note: 'n', color: 'red' }]])), documentWith(entry(), { ...around, south: { color: 'blue', tags: ['n'], note: 'n' } })],

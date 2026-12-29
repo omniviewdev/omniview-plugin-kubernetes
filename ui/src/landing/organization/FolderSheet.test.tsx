@@ -210,6 +210,7 @@ describe('the rules', () => {
   it('adds a rule, which starts from the first value the connections state, and previews who is in as the draft says (by hand, by the rule or both; one in by hand is listed once, and the ones the rule says nothing of are apart, as not known), and saves it as one added rule', async () => {
     const disk = await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, LABELLED);
     expect(list('Matching connections')).toEqual(['bravoManual']);
+    expect(screen.getByRole('list', { name: 'Matching connections' }).querySelectorAll('[data-ov-part="avatar"]')).toHaveLength(1);
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     expect(list('Matching connections')).toEqual(['bravoManual', 'charlieManual']);

@@ -1,5 +1,5 @@
 import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
-import { Button, ConfirmDialog, Disclosure, Field, FormActions, IconButton, ListRows, Notice, SegmentedControl, Select, Sheet, Stack, SwatchPicker, Text, TextInput, ValuePicker, type SegmentedOption, type SelectOption, type ValuePickerOption } from '@omniviewdev/kit';
+import { Button, ConfirmDialog, Disclosure, Field, FormActions, IconButton, ListRows, Notice, SegmentedControl, Select, Sheet, Stack, SwatchPicker, Text, TextInput, ValuePicker, type IdentityRef, type SegmentedOption, type SelectOption, type ValuePickerOption } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import { isObject } from '../../kinds/object';
@@ -21,7 +21,7 @@ const SHOWN = 256;
 /** Why a locked sheet cannot be changed: the sentence of the store is in the notice at the top, once. */
 const LOCKED = 'Cannot be changed';
 
-type Listed = { readonly id: string; readonly title: string; readonly meta?: string };
+type Listed = { readonly id: string; readonly title: string; readonly identity: IdentityRef | undefined; readonly meta?: string };
 
 /** A group of the preview: its name with the count of everything in it, and the first of its rows. */
 function Group({ title, label, rows }: { readonly title: string; readonly label: string; readonly rows: readonly Listed[] }) {
@@ -185,8 +185,8 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
           <Disclosure title="Matching preview" defaultOpen>
             <Stack gap={8}>
               {matching.length === 0 && unknown.length === 0 ? <Text tone="muted">No matches</Text> : null}
-              {matching.length === 0 ? null : <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
-              {unknown.length === 0 ? null : <Group title="Not known" label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name }))} />}
+              {matching.length === 0 ? null : <Group title="Matches" label="Matching connections" rows={matching.map(({ row, by, rule }) => ({ id: row.key, title: row.name, identity: row.identity, meta: by ? (rule === true ? 'Manual + automatic' : 'Manual') : 'Automatic' }))} />}
+              {unknown.length === 0 ? null : <Group title="Not known" label="Connections not known" rows={unknown.map(({ row }) => ({ id: row.key, title: row.name, identity: row.identity }))} />}
             </Stack>
           </Disclosure>
           <Field label="Color" layout="stacked" disabledReason={reason}>

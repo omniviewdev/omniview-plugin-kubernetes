@@ -104,6 +104,10 @@
     padding: var(--ov-spacing-8);
   }
 
+  .with {
+    inline-size: 220px;
+  }
+
   .pick {
     display: none;
   }

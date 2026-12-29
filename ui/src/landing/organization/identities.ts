@@ -8,7 +8,7 @@ import type { Environment } from './environments';
 import { bytesOf, LIMITS, readRecordDocument } from './schema';
 import { changeIn, SENTENCES, useStored, type Admission, type Kind } from './store';
 
-// What the person says of each connection that a kubeconfig cannot: tags, a note, the color of its avatar and the environment it is (`environments.ts`), under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
+// What the person says of each connection that a kubeconfig cannot: tags, a note and the environment it is (`environments.ts`), and the color it had before the host kept one (`colors.ts`), under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
 // plugin or logged. It keeps the rule of `schema.ts`: reading is shape (an entry too: one that cannot be read is carried as it was and never written over), writing is limits, and what is not known is carried at every depth.
 //
 //   { "version": 1, "entries": { "<connection key>": { "tags": ["prod", "team-payments"], "note": "…", "color": "purple", "environment": "production" } } }
@@ -18,23 +18,23 @@ export const IDENTITIES_KEY = 'identities.v1';
 
 const VERSION = 1;
 
-/** The colors of an avatar: the names of the kit's data palette (a test holds the list to it), never CSS. */
+/** The colors of a folder, and of a connection before the host kept its color: the names of the kit's data palette (a test holds the list to it), never CSS. */
 export const COLORS = ['blue', 'green', 'amber', 'red', 'purple', 'cyan', 'gray'] as const satisfies readonly DataColor[];
 
 export type Color = (typeof COLORS)[number];
 
 export const isColor = (value: unknown): value is Color => COLORS.some((color) => color === value);
 
-/** What chooses a color of an avatar or of a folder: each of `COLORS`, named. */
+/** What chooses the color of a folder: each of `COLORS`, named. */
 export const SWATCHES: readonly SwatchOption[] = COLORS.map((color) => ({ color, label: `${color.charAt(0).toUpperCase()}${color.slice(1)}` }));
 
 /** What binds a WRITER and never a reader (one that makes none of them larger than it was is allowed): the plan's and the mock's numbers. The size has no limit of its own: the host refuses a value over 512 KiB (`REFUSED.full`). */
 export const IDENTITY_LIMITS = { entries: 1_024, tags: 16, tag: 64, note: 512 } as const;
 
-/** What the editor of a connection's name and tags is called, and the row of the connection's page that opens it: it takes the name too where the host can rename. */
-export const sheetTitle = (renames: boolean): string => (renames ? 'Name and tags' : 'Tags and note');
+/** What the editor of a connection's tags, note and environment is called, and the row of the connection's page that opens it. */
+export const SHEET_TITLE = 'Tags and note';
 
-/** What one connection's entry says, as this build reads it: its tags in order, its note (none when empty), the color of its avatar (none: the kit's tint of its name) and the id of its environment as stored, whether this build knows it or not (none when not set). */
+/** What one connection's entry says, as this build reads it: its tags in order, its note (none when empty), the color an earlier version gave it and the id of its environment as stored, whether this build knows it or not (none when not set). */
 export type Identity = {
   readonly tags: readonly string[];
   readonly note: string | undefined;
@@ -242,8 +242,20 @@ export const fill =
     return next;
   };
 
+/** The colors the host was not offered yet (`colors.ts`), by connection. `offered` in an entry is the color that it was: another one, chosen in an earlier version since, is not that one. */
+export const unoffered = ({ identities, stored }: IdentitiesV1): ReadonlyMap<string, Color> =>
+  new Map([...identities].flatMap(([key, { color }]) => (color === undefined || (stored[key] as { readonly offered?: unknown }).offered === color ? [] : [[key, color] as const])));
+
+/** Marks the colors the host was offered, each where it is still the connection's. The color itself stays: an earlier version of the plugin reads it. */
+export const offered =
+  (colors: ReadonlyMap<string, Color>): Operation =>
+  (current) => {
+    const marked = [...unoffered(current)].filter(([key, color]) => colors.get(key) === color);
+    return marked.length === 0 ? current : make(current.carried, { ...current.stored, ...Object.fromEntries(marked.map(([key, color]) => [key, { ...(current.stored[key] as object), offered: color }])) });
+  };
+
 /** Every operation, by name: `identities.test.ts` makes each over a document full of what this build does not know, and fails when one is added here and not there. */
-export const operations = { edit, fill } as const;
+export const operations = { edit, fill, offered } as const;
 
 /** The tags with one more, as a writer keeps the text (`cleaned`): the list itself when there is nothing to add, else the sentence of why it cannot be added (there already, or one too many). The editor uses it for a tag typed. */
 export function withTag(tags: readonly string[], text: string): readonly string[] | string {

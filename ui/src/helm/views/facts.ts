@@ -1,5 +1,4 @@
-import type { IconName } from '@omniviewdev/kit';
-import type { LinkTarget } from '@omniviewdev/kit';
+import type { IconName, IdentityRef, LinkTarget } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
 import { amount, healthFace, lastSeen, managers, plural, type Face, type HealthFact, type HelmStatus, type HookStatus } from './words';
@@ -50,6 +49,8 @@ export type ObjectGlyph = (object: Pick<ObjectRef, 'group' | 'kind'>) => { reado
 /** Where the facts come from. Opaque: whose connection it is, and what it points to, is not a view's business. */
 export type Connection = {
   readonly id: string; readonly label: string;
+  /** What stands for it beside its name. */
+  readonly identity?: IdentityRef | undefined;
   /** The key of the look that every release has in the window's store. */
   readonly releaseVisual: string;
   /** How an object's kind looks. */

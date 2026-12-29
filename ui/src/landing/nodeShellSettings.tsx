@@ -1,4 +1,4 @@
-import { Button, ConfirmDialog, Field, FormActions, Notice, SectionCard, Stack, TextInput } from '@omniviewdev/kit';
+import { Button, ConfirmDialog, Field, FormActions, Notice, SectionCard, Stack, TextInput, type IdentityRef } from '@omniviewdev/kit';
 import type { ConnectionSettingsV1, ConnectionSettingV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useState } from 'react';
 
@@ -12,9 +12,9 @@ const text = (value: ConnectionSettingV1['value']) => (value === undefined ? '' 
 /** The setting's label without the card's title, which says it already: `Node shell image` is `Image`. */
 const labelOf = ({ label }: ConnectionSettingV1) => (label.startsWith(`${TITLE} `) ? label.charAt(TITLE.length + 1).toUpperCase() + label.slice(TITLE.length + 2) : label);
 
-type Props = { readonly accessor: ConnectionSettingsV1; readonly connection: string; readonly name: string; readonly openSettings: () => void };
+type Props = { readonly accessor: ConnectionSettingsV1; readonly connection: string; readonly identity: IdentityRef | undefined; readonly name: string; readonly openSettings: () => void };
 
-export function NodeShellSettings({ accessor, connection, name, openSettings }: Props) {
+export function NodeShellSettings({ accessor, connection, identity, name, openSettings }: Props) {
   const [answer, reload] = useConnectionSettings(accessor, connection);
   const [drafts, setDrafts] = useState<Partial<Record<string, string>>>({});
   const [refused, setRefused] = useState<Partial<Record<string, string>>>({});
@@ -87,7 +87,8 @@ export function NodeShellSettings({ accessor, connection, name, openSettings }: 
       </Stack>
       {asking === undefined ? null : (
         <ConfirmDialog
-          title={asking === 'clear' ? `Clear Node shell settings for ${name}?` : 'Reset Node shell settings for all connections?'}
+          title={asking === 'clear' ? 'Clear Node shell settings' : 'Reset Node shell settings for all connections?'}
+          subject={asking === 'clear' ? { name, identity } : undefined}
           message=""
           confirmLabel={asking === 'clear' ? 'Clear' : 'Reset'}
           tone="danger"

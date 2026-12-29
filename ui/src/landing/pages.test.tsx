@@ -390,6 +390,7 @@ describe('the menu of a connection', () => {
     expect(north.items.map((item) => [item.textContent, item.getAttribute('aria-disabled')])).toEqual([
       ['Open', null],
       ['Open in new tab', null],
+      ['Edit identity…', null],
       ['Connect', 'true'],
       ['Check connection', null],
       ['Disconnect…', null],
@@ -482,7 +483,7 @@ describe('the menu of a connection', () => {
     const north = menuOf('north');
     // The group of what opens the connection ends with it, and what other plugins add is last, behind a separator.
     const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
-    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', 'Connection settings', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
+    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', 'Connection settings', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
     open.mockResolvedValueOnce({ ok: false, reason: sentence });
     fireEvent.click(north.byName('Open in new window'));
     await act(async () => {
@@ -499,7 +500,7 @@ describe('the menu of a connection', () => {
     // A host that gives the page its other members and not `openPage` offers no window, and what other plugins add stays where it was.
     cleanup();
     mount(Home, view, {}, { settings: { open: vi.fn() }, extensions: { menu } });
-    expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+    expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Edit identity…', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
   });
 
   it('opens the connection\'s settings with its key, as a link would and not in a new tab, from Connection settings on the home page and on the page of all the connections alike, where the host gives the page `openPage`; the item is there for a connection the host is busy with', () => {
@@ -576,13 +577,13 @@ describe('what other plugins add to the menu of a connection', () => {
 
     // A connection that is connected: the facts of its cluster (the version without its build), and the page's items in the order they always had, then the contributor's.
     const north = openMenu('north');
-    expect(north).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+    expect(north).toEqual(['Open', 'Open in new tab', 'Edit identity…', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
     expect(menu).toHaveBeenCalledTimes(1);
     expect(lastAsk()).toEqual({
       outlet: { point: 'connection-actions', context: { state: 'connected', provider: 'aws', region: 'us-east-1', kubernetesVersion: 'v1.35.0', clusterCapabilities: ['argo', 'metrics'] } },
       key: 'north',
       about: 'north',
-      own: ['open', 'open-new', 'verbs', 'connect', 'check', 'disconnect', 'name', 'copy-name', 'remove-separator', 'remove'],
+      own: ['open', 'open-new', 'organize', 'identity', 'verbs', 'connect', 'check', 'disconnect', 'name', 'copy-name', 'remove-separator', 'remove'],
     });
 
     // One that was never connected: its state and the provider its labels state; its region label is a number, which is none. Its name (an email) is what its card says, so it is what a command chosen here says it was chosen for, and no fact.
@@ -972,7 +973,7 @@ describe('the person\'s pins', () => {
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
 
     openMenu('charlie');
-    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     await choose('charlie', 'Pin');
@@ -1201,7 +1202,7 @@ describe('the person\'s pins', () => {
     mount(Home, three());
     await settle();
     openMenu('bravo');
-    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
@@ -1333,56 +1334,50 @@ describe('the connections the person opened lately', () => {
   });
 });
 
-describe('the person\'s tags, notes and avatar colors', () => {
+describe('the person\'s tags and notes', () => {
   const four = () => ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'), connection('delta', 'unauthorized'));
   const hostHolds = (stored?: unknown): Disk => {
     const disk = diskOf(stored);
     world.identities = disk.window();
     return disk;
   };
-  const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and tags)$/ });
-  /** The tile of a connection's row: its fill, and the color of it. */
-  const tileOf = (name: string) => {
-    const row = rowsOf().find((candidate) => within(candidate).queryByRole('link', { name, exact: true }) !== null);
-    const tile = row?.querySelector('[data-ov-fill]');
-    return [tile?.getAttribute('data-ov-fill'), tile?.getAttribute('data-ov-color')];
-  };
+  const sheet = () => screen.getByRole('dialog', { name: 'Tags and note' });
+  /** The key that each tile on the page is drawn for, in order: the host's store says what it looks like. */
+  const tiles = () => [...document.querySelectorAll('[data-ov-part="avatar"]')].map((tile) => tile.getAttribute('data-ov-size'));
   const search = (text: string) => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: text } });
   };
 
-  it('has Edit tags… in the mock\'s place, after Pin and before the verbs; it opens the sheet for that connection, and the color saved there is the fill of its tile on the row, on the card and on the home page, while the others keep the tint of their names', async () => {
-    const disk = hostHolds();
+  it('has Edit tags… in the mock\'s place, after Pin and before the verbs; it opens the sheet for that connection, which holds no name and no color, and leaves a color an earlier version saved as it is', async () => {
+    const disk = hostHolds({ version: 1, entries: { charlie: { color: 'purple' } } });
     world.data = diskOf().window();
     world.folders = diskOf().window();
     mount(Home, four());
     await settle();
     openMenu('charlie');
-    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit identity…', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     await choose('charlie', 'Edit tags…');
     expect(within(sheet()).getByText('charlie')).toBeInTheDocument();
     expect(within(sheet()).queryByRole('textbox', { name: 'Display name' })).toBeNull();
+    expect(within(sheet()).queryByRole('radio')).toBeNull();
     fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Tags' }), { target: { value: 'prod' } });
     fireEvent.keyDown(within(sheet()).getByRole('textbox', { name: 'Tags' }), { key: 'Enter' });
-    fireEvent.click(within(sheet()).getByRole('radio', { name: 'Purple' }));
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
     await settle();
-    expect(disk.stored()).toEqual({ version: 1, entries: { charlie: { tags: ['prod'], color: 'purple' } } });
+    expect(disk.stored()).toEqual({ version: 1, entries: { charlie: { color: 'purple', tags: ['prod'] } } });
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(tileOf('charlie')).toEqual(['solid', 'purple']);
-    expect(tileOf('alpha')[0]).toBe('tint');
+  });
 
-    // The page of all the connections draws the same fill on the row and on the card; what is stored for a connection that is not listed is kept.
-    cleanup();
-    world.identities = diskOf({ version: 1, entries: { charlie: { tags: ['prod'], color: 'purple' }, away: { color: 'red' } } }).window();
-    mount(ConnectionsList, four());
+  it('draws the host\'s tile of each connection on its row and on its card, and Edit identity… opens the host\'s editor for that connection', async () => {
+    const { editIdentity } = mount(ConnectionsList, four());
     await settle();
-    expect(tileOf('charlie')).toEqual(['solid', 'purple']);
-    expect(document.querySelectorAll('[data-ov-fill="solid"]')).toHaveLength(1);
+    expect(tiles()).toEqual(['16', '16', '16', '16']);
+    await choose('charlie', 'Edit identity…');
+    expect(editIdentity).toHaveBeenCalledExactlyOnceWith('charlie');
     fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
-    expect([...document.querySelectorAll('[data-ov-fill="solid"]')].map((tile) => tile.getAttribute('data-ov-color'))).toEqual(['purple']);
+    expect(tiles()).toEqual(['20', '20', '20', '20']);
   });
 
   it('finds a connection by a tag or its note in the search of the page of all the connections, and says why in the second line of its row and of its card when nothing else of it holds the words; no tag is drawn otherwise', async () => {
@@ -1405,16 +1400,15 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(within(screen.getByRole('list', { name: 'Connections' })).getByText('Tag: prod')).toBeInTheDocument();
   });
 
-  it('draws none of it where the host has no `pluginData` (a host that predates it): no item in the menu, no color, no sentence', async () => {
+  it('draws none of it where the host has no `pluginData` (a host that predates it): no item in the menu, no sentence', async () => {
     mount(Home, four());
     await settle();
     openMenu('bravo');
-    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
-    expect(tileOf('bravo')[0]).toBe('tint');
+    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag and no color, makes the item unavailable with that sentence as its tip and writes nothing; an entry that cannot be read makes the item of its connection alone unavailable, with its own reason', async () => {
+  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag, makes the item unavailable with that sentence as its tip and writes nothing; an entry that cannot be read makes the item of its connection alone unavailable, with its own reason', async () => {
     for (const [stored, sentence] of [
       [{ version: 2, entries: { alpha: { color: 'red', tags: ['prod'] } } }, IDENTITIES_UNREADABLE.newer],
       [{ version: 1, entries: 'broken' }, IDENTITIES_UNREADABLE.malformed],
@@ -1423,7 +1417,6 @@ describe('the person\'s tags, notes and avatar colors', () => {
       mount(Home, four());
       await settle();
       expect(screen.getByText(sentence)).toBeInTheDocument();
-      expect(tileOf('alpha')[0]).toBe('tint');
       const edit = item('bravo', 'Edit tags…');
       expect(edit).toHaveAttribute('aria-disabled', 'true');
       expect(edit).toHaveAttribute('data-ov-tip', sentence);
@@ -1451,7 +1444,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(disk.writes()).toBe(0);
   });
 
-  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read (where the host can rename it opens all the same, the tags unavailable and the reason said, since the name needs none of it)', async () => {
+  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read', async () => {
     const inner = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
     let snapshot: runtime.PluginDataSnapshot = { phase: 'error', value: undefined, revision: '' };
     const listeners = new Set<() => void>();
@@ -1488,64 +1481,9 @@ describe('the person\'s tags, notes and avatar colors', () => {
     await choose('alpha', 'Edit tags…');
     expect(within(sheet()).getByRole('button', { name: 'Remove prod' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
-
-    cleanup();
-    snapshot = { phase: 'error', value: undefined, revision: '' };
-    mount(Home, four(), {}, {}, true);
-    await settle();
-    await choose('alpha', 'Edit name and tags…');
-    expect(within(sheet()).getByText(SENTENCES.unread)).toBeInTheDocument();
   });
 
-  it('has Edit name and tags… where the host can rename: the editor starts from the name the host says (not the one the page made to tell two of one name apart) and sends the typed name to the host, with the key of the connection', async () => {
-    hostHolds();
-    const { rename } = mount(ConnectionsList, ready(connection('a', 'connected', { name: 'prod', description: 'EKS · us-east-1' }), connection('b', 'disconnected', { name: 'prod', description: 'EKS · eu-west-1' })), {}, {}, true);
-    await settle();
-    await choose('prod · EKS · us-east-1', 'Edit name and tags…');
-    const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
-    expect(field).toHaveValue('prod');
-    fireEvent.change(field, { target: { value: 'zulu production' } });
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
-    await settle();
-    expect(rename).toHaveBeenCalledWith('a', 'zulu production');
-  });
-
-  it('shows the source\'s name as the name field\'s placeholder and offers Reset only while the connection is renamed (`sourceName` present); otherwise the placeholder is its own name and there is no Reset', async () => {
-    hostHolds();
-    const view = ready(connection('a', 'connected', { name: 'Alpha prod', sourceName: 'alpha' }), connection('b', 'connected', { name: 'bravo' }));
-    for (const [who, placeholder, reset] of [['Alpha prod', 'alpha', true], ['bravo', 'bravo', false]] as const) {
-      mount(ConnectionsList, view, {}, {}, true);
-      await settle();
-      await choose(who, 'Edit name and tags…');
-      const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
-      fireEvent.change(field, { target: { value: '' } });
-      expect(field).toHaveAttribute('placeholder', placeholder);
-      fireEvent.change(field, { target: { value: 'typed' } });
-      expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' }) !== null).toBe(reset);
-      cleanup();
-    }
-  });
-
-  it('lets a host that can rename rename a connection whose tags cannot be edited, on either page: with no saved data kept at all, or data of a later version, the item is there, the editor has the tags unavailable, and Save sends the name alone, writing nothing', async () => {
-    for (const Page of [Home, ConnectionsList]) {
-      for (const kept of [undefined, { version: 2, entries: {} }]) {
-        world.identities = undefined;
-        const disk = kept === undefined ? undefined : hostHolds(kept);
-        const { rename } = mount(Page, four(), {}, {}, true);
-        await settle();
-        await choose('alpha', 'Edit name and tags…');
-        expect(within(sheet()).getByRole('textbox', { name: 'Tags' })).toHaveAttribute('aria-disabled', 'true');
-        fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: 'Alpha' } });
-        fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
-        await settle();
-        expect(rename).toHaveBeenCalledWith('alpha', 'Alpha');
-        expect(disk?.writes() ?? 0).toBe(0);
-        cleanup();
-      }
-    }
-  });
-
-  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor (a name typed there goes to the host\'s rename and nowhere else), a save, a search, a folder\'s page and the saved views', async () => {
+  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save, a search, a folder\'s page and the saved views', async () => {
     const TAG = 'planted-tag-7f3a91';
     const NOTE = 'planted note c4d210 with words';
     const FOLDER = 'planted-folder-5be2c8';
@@ -1557,7 +1495,6 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const TOKENED = 'tokened-4be7a2';
     const TYPED_VIEW = 'typed-view-61e0a8';
     const RENAMED_VIEW = 'renamed-view-d4f07b';
-    const NAMED = 'planted-name-b83e5d';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1574,20 +1511,18 @@ describe('the person\'s tags, notes and avatar colors', () => {
       const shelf = diskOf({ version: 1, views: [{ id: 'v9', name: PLANTED_VIEW, search: SEARCHED }] });
       world.views = shelf.window();
       const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
-      const { rename } = mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } }, true);
+      mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } });
       await settle();
       search('planted-tag');
       expect(names()).toEqual(['north']);
-      await choose('north', 'Edit name and tags…');
+      await choose('north', 'Edit tags…');
       expect(within(sheet()).getByRole('textbox', { name: /^Note/ })).toHaveValue(NOTE);
       fireEvent.change(within(sheet()).getByRole('textbox', { name: /^Note/ }), { target: { value: `${NOTE} again` } });
-      fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: NAMED } });
       fireEvent.change(within(sheet()).getByRole('combobox', { name: 'Environment' }), { target: { value: 'testing' } });
       fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
       await settle();
       openMenu('north');
       expect(JSON.stringify(disk.stored())).toContain('again');
-      expect(rename).toHaveBeenCalledWith('north', NAMED);
       fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Folders' }));
       expect(screen.getByRole('menuitemcheckbox', { name: FOLDER })).toHaveAttribute('aria-checked', 'true');
       fireEvent.click(screen.getByRole('menuitemcheckbox', { name: FOLDER }));
@@ -1643,11 +1578,6 @@ describe('the person\'s tags, notes and avatar colors', () => {
       for (const planted of [TAG, 'c4d210', 'planted note', FOLDER, TYPED, RENAMED, RULE, PLANTED_VIEW, SEARCHED, TOKENED, TYPED_VIEW, RENAMED_VIEW, 'staging', 'testing']) {
         expect(handed).not.toContain(planted);
         expect(logged.join('\n')).not.toContain(planted);
-      }
-
-      // The name the person typed went to the host's `rename` and nowhere else: no fact or item given to a contributor, no console line and no document holds it.
-      for (const text of [handed, logged.join('\n'), JSON.stringify(disk.stored()), JSON.stringify(filed.stored()), JSON.stringify(shelf.stored())]) {
-        expect(text).not.toContain(NAMED);
       }
 
       // The look at what is logged does see an object: a document logged whole would have been caught.
@@ -2542,7 +2472,7 @@ describe('the quick view of a connection', () => {
     expect(held.record).toBeNull();
   });
 
-  it('is the first item of the menu of a row; More actions offers the page\'s own menu for that connection, the row\'s items, with the name and tags where the host renames', async () => {
+  it('is the first item of the menu of a row; More actions offers the page\'s own menu for that connection, the row\'s items', async () => {
     holds('data', { version: 1, pins: [] });
     holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: [] }] });
     holds('identities', { version: 1, entries: {} });
@@ -2552,7 +2482,7 @@ describe('the quick view of a connection', () => {
     openMenu('north');
     const row = shapeOfMenu();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit name and tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit identity…', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }), { detail: 1 });
     expect(shapeOfMenu()).toEqual(row);
   });

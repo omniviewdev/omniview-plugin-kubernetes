@@ -510,6 +510,15 @@
     min-inline-size: 0;
   }
 
+  /* A cluster: its tile and its name. */
+  .named {
+    display: flex;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    align-items: center;
+    gap: var(--ov-spacing-6);
+  }
+
   .clip {
     min-inline-size: 0;
     overflow: hidden;

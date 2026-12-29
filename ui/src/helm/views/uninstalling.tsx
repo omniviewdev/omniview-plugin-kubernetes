@@ -5,6 +5,7 @@ import { blockers, isActive, isOver, LOSS, lossIn, newIn, stopOf, titleIn, type 
 import { PlanNotices, type ChangeAct } from './planned';
 import { asksIn, isTick, Ticks, type TickAct } from './ticks';
 import { keptIn } from './uninstall';
+import { Named } from './parts';
 import { plural } from './words';
 
 const volumes = ['PersistentVolumeClaim', 'PersistentVolume'];
@@ -45,11 +46,12 @@ export function Uninstalling({ facts, standing, act }: Props) {
   const added = news && plan ? newIn(news.from, plan).map(({ id }) => titleIn(id)) : [];
   // What no tick can solve is said here, with its way out.
   const review = (more || added.length > MOST_NAMES) && plan && !other && !mine && !blockers(plan.checks).some(check => !isTick(check));
-  return <Sheet size="narrow" icon="trash" title={`${bare ? 'Delete history of' : 'Uninstall'} ${release.name}`} meta={`${connection.label} / ${release.namespace}`} onClose={act.close}
+  return <Sheet size="narrow" icon="trash" title={`${bare ? 'Delete history of' : 'Uninstall'} ${release.name}`} onClose={act.close}
     // oxlint-disable-next-line jsx-a11y/no-autofocus -- the question begins on the safe answer, as the kit says of `autoFocus`
     footer={<FormActions {...(review ? {} : { tone: 'danger' })} autoFocus="cancel" cancel={{ label: 'Cancel', onSelect: act.close }} secondary={review ? [] : [{ label: 'Details', onSelect: act.openDetails }]}
       primary={review ? { label: 'Review…', onSelect: act.openDetails } : { label: bare ? 'Delete history' : 'Uninstall', busy: standing.sent?.state === 'asked', disabledReason: other ? 'Another run in progress' : mine ? 'Plan already used' : stop?.reason, onSelect: act.start }} />}>
     <Stack gap={12}>
+      <Named identity={connection.identity}>{`${connection.label} / ${release.namespace}`}</Named>
       {other ? <Notice tone="warning" title="Another run in progress" /> : <PlanNotices noun="uninstall" facts={facts} act={act} standing={standing} told={plan?.checks.filter(isTick).map(({ id }) => id)} />}
       {plan ? <Stack gap={4}><Text>{goesAndStays(plan)}</Text>{notes.map(note => <Text key={note}>{note}</Text>)}{!review && added.length > 0 && <ListRows label="New in this plan" rows={added.map(name => ({ id: name, title: name, meta: 'New' }))} />}</Stack> : !standing.refused && <LoadingBody label="Plan" columns={1} />}
       {/* A header says this of a review. */}

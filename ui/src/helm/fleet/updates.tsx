@@ -9,6 +9,7 @@ import { SOURCES_PAGE } from '../sources/facts';
 import { Collection, Totals, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
+import { Named } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, plural } from '../views/words';
 import { countWord, emptyState, graspOf } from '../grasp';
@@ -62,7 +63,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
       ? <span className={styles.folded}><button type="button" className={styles.fold} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}><Icon name={line.group.open ? 'chevron-down' : 'chevron-right'} /><ResourceGlyph visual={line.visual} type={CHART_VISUAL} fallback="archive" size={20} tone="blue" decorative /><span>{line.chart ?? 'Unknown'}</span></button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
     { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions line={line} /> : line.version },
-    { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
+    { id: 'cluster', header: 'Releases', fit: 'fixed', width: 166, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
     { id: 'step', header: 'Step', fit: 'fixed', width: 124, required: true, cell: line => line.group && <Step word={line.verdict} /> },
     { id: 'source', header: 'Source', fit: 'flex', text: sourcesOf, cell: line => !line.group ? null : line.offers.length ? sourcesOf(line) : <MissingValue name="No source" /> },
     ...(open ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', text: line => line.group ? '' : line.namespace, cell: line => line.group ? null : line.namespace } satisfies DataTableColumn<UpdateLine>] : []),
@@ -121,7 +122,7 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
   const openAll = () => { for (const link of list.current?.querySelectorAll('a') ?? []) link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })); };
   return <InspectorPanel title="Reviews" icon="arrow-up" meta={plural(rows.length, 'release')} onClose={close}
     primary={{ label: `Open ${rows.length} in tabs`, onSelect: openAll, disabledReason: rows.length > TABS ? `${TABS} at most` : undefined }}>
-    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: `${row.name} · ${row.clusterLabel}`, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
+    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: <Stack direction="row" gap={8}><span>{row.name}</span><Named identity={row.tile}>{row.clusterLabel}</Named></Stack>, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
   </InspectorPanel>;
 }
 

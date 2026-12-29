@@ -55,7 +55,7 @@ export function useSource(connections: ConnectionsHostV1 | undefined, from: Plac
   if (!key) return undefined;
   const found = view?.connections.find(connection => connection.key === key), state = found?.state;
   return {
-    known: found !== undefined, label: found && view ? connectionName(found, view.connections) : 'Unknown cluster',
+    known: found !== undefined, identity: found?.identity, label: found && view ? connectionName(found, view.connections) : 'Unknown cluster',
     away: found ? state !== 'connected' : view?.loaded === true && !view.failed, word: found ? state === 'connected' ? undefined : found.word : 'Unknown connection', busy: found?.busy !== undefined || state === 'connecting',
     connect: found && connections ? () => { void connections.connect(key); } : undefined,
   };
