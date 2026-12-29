@@ -4,7 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { attentionFacts, Collection, type ColumnChoice, type Facet } from './collection';
 import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
-import { byAttention, chartOf, countReleases, GOING, isGoing, needsLook, NEEDS_LOOK, standing } from './listing';
+import { attentionValues, byAttention, chartOf, countReleases, GOING, healthValue, standing, STUCK } from './listing';
 import { releaseGlyph, releaseTile } from './objects';
 import { Age, Clock, Needs, Unknown, Word } from './parts';
 import { noUpgradeNow } from './standing';
@@ -48,10 +48,10 @@ const facetsOf = ({ rows, namespaces }: ReleaseListFacts, read: Read): readonly 
   { id: 'namespace', label: 'Namespace', read: row => row.namespace, known: namespaces.listed, more: namespaces.limited.map(({ name, access, needs }) => ({
     id: name, label: name, checked: false, note: access === 'by-name' ? 'By name only' : 'No access',
     disabledReason: access === 'by-name' ? 'Open Partial coverage to look one up' : `Needs ${needs}` })) },
-  ...(read.health ? [{ id: 'health', label: 'Health', read: (row: ReleaseRow) => healthOf(row.health).word }] : []),
+  ...(read.health ? [{ id: 'health', label: 'Health', read: healthValue }] : []),
   { id: 'status', label: 'Helm status', aliases: ['State', 'Phase'], read: row => row.status, known: helmStatuses.filter(word => word === 'Failed' || word === 'Deployed' || rows.some(row => row.status === word)) },
   ...(read.manager ? [{ id: 'manager', label: 'Marked by', read: (row: ReleaseRow) => managerWord(row.manager), aliases: ['Flux', 'Argo CD', 'owner'] }] : []),
-  { id: 'attention', label: 'Attention', read: row => needsLook(row) ? NEEDS_LOOK : isGoing(row) ? GOING : 'No known issue' },
+  { id: 'attention', label: 'Attention', read: attentionValues },
   { id: 'chart', label: 'Chart', aliases: ['Package'], read: stored(row => row.chart) },
   { id: 'version', label: 'Chart version', read: stored(row => row.version) },
   { id: 'app', label: 'App version', aliases: ['Application version'], read: stored(row => row.app) },
@@ -156,7 +156,6 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
   const count = countReleases(releases);
   const facets = useMemo(() => facetsOf(facts, read), [facts, read]);
   const since = reading?.state === 'stale' ? staleSince(reading.since, now) : undefined;
-  const pending = conditionOf(...new Set(releases.map(row => row.status).filter(isPending)));
   const partial = state.kind === 'denied' || namespaces.limited.length > 0 || namespaces.narrowed !== undefined || namespaces.gaps !== undefined;
   const { listed, gaps } = namespaces;
   const byName = namespaces.limited.filter(item => item.access === 'by-name').length, refused = namespaces.limited.length - byName;
@@ -173,7 +172,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
         ...(since ? [{ text: since, icon: 'history' as const }] : reading?.state === 'live' ? [{ text: 'Live' }] : reading?.state === 'read' ? [{ text: clock(reading.at), icon: 'clock' as const }] : []),
         ...attentionFacts([
           ...(read.health ? [{ count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }] : []), { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-          { count: count.stuck, label: 'stuck', to: where({ status: pending, attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+          { count: count.stuck, label: 'stuck', to: where({ attention: STUCK }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
           ...(read.health ? [{ count: count.unobserved, label: 'unknown', to: where({ health: 'Unknown' }) }] : []),
         ])]}
       commands={{

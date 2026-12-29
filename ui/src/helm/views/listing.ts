@@ -3,10 +3,13 @@ import { attentionRank, concernOf, isPending, isStuck, LOADING, QUIET_MS } from 
 
 export const chartOf = ({ chart, version }: ReleaseRow) => [chart, version].filter(Boolean).join(' ');
 
+/** The health of a row for a filter and for a count. What is being read is not unknown. */
+export const healthValue = ({ health }: Pick<ReleaseRow, 'health'>): string => health.state === 'unknown' && health.word === LOADING ? LOADING : healthOf(health).word;
+
 export function countReleases(rows: readonly ReleaseRow[]) {
   const count = (test: (row: ReleaseRow) => boolean) => rows.filter(test).length;
   return { total: rows.length, running: count(isGoing), stuck: count(row => row.stuck === true), failed: count(row => row.status === 'Failed'), unreadable: count(row => row.status === 'Unreadable'), awaited: count(row => row.awaited === true), unread: count(row => row.unread !== undefined && !row.awaited && row.status !== 'Unreadable'),
-    missing: count(row => healthOf(row.health).word === 'Missing'), degraded: count(row => healthOf(row.health).word === 'Degraded'), /* What is being read is not unknown. */ unobserved: count(({ health }) => healthOf(health).word === 'Unknown' && !(health.state === 'unknown' && health.word === LOADING)) };
+    missing: count(row => healthOf(row.health).word === 'Missing'), degraded: count(row => healthOf(row.health).word === 'Degraded'), unobserved: count(row => healthValue(row) === 'Unknown') };
 }
 
 export const standing = (row: ReleaseRow) => ({ status: row.status, health: healthOf(row.health), stuck: row.stuck });
@@ -29,7 +32,9 @@ export function nextStuck(rows: readonly ReleaseRow[], now: string): number | un
 
 /** A release that somebody should look at. One that nobody observed is not known to be one. */
 export const needsLook = (row: ReleaseRow) => ['degraded', 'held', 'failed', 'doubt', 'stuck'].includes(concernOf(standing(row)));
-export const NEEDS_LOOK = 'Needs attention';
+export const NEEDS_LOOK = 'Needs attention', STUCK = 'Stuck';
+/** What a filter by attention finds a row under. One that is stuck also needs a look, and an operation that needs a look is not always stuck. */
+export const attentionValues = (row: ReleaseRow): readonly string[] => [needsLook(row) ? NEEDS_LOOK : isGoing(row) ? GOING : 'No known issue', ...(row.stuck ? [STUCK] : [])];
 
 /** Attention first, then the newest. A row with no time is last among its own. */
 export const byAttention = (a: ReleaseRow, b: ReleaseRow) => attentionRank(standing(a)) - attentionRank(standing(b)) || (b.updated ?? '').localeCompare(a.updated ?? '');
