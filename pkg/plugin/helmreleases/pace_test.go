@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -87,5 +89,81 @@ func aLargeRelease(t *testing.T) {
 	time.Sleep(2 * liveRest)
 	if last := fmt.Sprintf(`"ready":%d`, 1000+60*second-1); !strings.Contains(out.says("objects"), last) {
 		t.Errorf("the last state did not come: %s", last)
+	}
+}
+
+// seen notes when a page says each revision.
+type seen struct {
+	page
+	mu sync.Mutex
+	at map[int]time.Time
+}
+
+func (s *seen) Changes(ctx context.Context, changes []resource.SourceChange, coverage *resource.SourceCoverage) error {
+	err := s.page.Changes(ctx, changes, coverage)
+	s.page.mu.Lock()
+	revision, _ := strconv.Atoi(fmt.Sprint(s.body["revision"]))
+	s.page.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.at[revision]; !ok {
+		s.at[revision] = time.Now()
+	}
+	return err
+}
+
+// A release that is upgraded in each second for five minutes. An open page stays a few seconds behind, and what it asks stays small.
+func TestAPageStaysNearAReleaseThatNeverRests(t *testing.T) {
+	const minutes, kept = 5, 10
+	for _, format := range []string{detailFormat.ID, liveFormat.ID} {
+		t.Run(format, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := kubetest.InMemory(t)
+				everyKind(server)
+				upgrade := func(revision int) {
+					if revision > 1 {
+						server.Put(helmtest.Release("payments", "checkout", revision-1, "superseded", nil))
+					}
+					server.Put(helmtest.Release("payments", "checkout", revision, "deployed", nil))
+					if revision > kept {
+						server.Delete("payments", fmt.Sprintf("sh.helm.release.v1.checkout.v%d", revision-kept))
+					}
+				}
+				for revision := range kept {
+					upgrade(revision + 1)
+				}
+				p := testProviderOn(t, server.Config)
+				ctx, target := start(t, p)
+				target.Scope = resource.QueryScope{oneOf("namespace", "payments"), oneOf("name", "checkout")}
+				target.Representation = format
+				out := &seen{at: map[int]time.Time{}}
+				follow(t, p, ctx, target, out)
+				time.Sleep(time.Minute)
+				stored, last := map[int]time.Time{}, kept
+				for range minutes * 60 {
+					last++
+					stored[last] = time.Now()
+					upgrade(last)
+					time.Sleep(time.Second)
+				}
+				time.Sleep(time.Minute)
+				out.mu.Lock()
+				defer out.mu.Unlock()
+				behind, reads := time.Duration(0), len(out.at)
+				for revision := kept + 1; revision <= last; revision++ {
+					told, ok := time.Time{}, false
+					for later := revision; later <= last && !ok; later++ {
+						told, ok = out.at[later]
+					}
+					if !ok {
+						t.Fatalf("r%d was never told", last)
+					}
+					behind = max(behind, told.Sub(stored[revision]))
+				}
+				if behind > quickRest+time.Second || reads > 14*minutes {
+					t.Errorf("%d reads in %d minutes, at most %s behind", reads, minutes, behind)
+				}
+			})
+		})
 	}
 }
