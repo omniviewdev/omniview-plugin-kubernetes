@@ -40,6 +40,19 @@
     flex: 0 1 auto;
   }
 
+  .line > .clipped {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .line > .beside {
+    overflow: hidden;
+    flex: 0 100 auto;
+    min-inline-size: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
   .named > :not(.open) {
     flex: none;
   }

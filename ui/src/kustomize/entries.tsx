@@ -21,10 +21,12 @@ export function useWayBack(open: KubeObject | undefined) {
   }, [key]);
   return within;
 }
-/** A short name stands whole, and a long one keeps both its ends. What is said behind it goes out of sight before that. */
-const roomOf = ({ kind, name }: KubeObject) => name.length <= 12 ? { flex: 'none' } : { minInlineSize: 124 + Math.ceil(kind.length * 7.5) };
+/** What is said beside a name. It gives way first, and shows that it does. */
+export const Beside = ({ children }: { readonly children: string }) => <span className={styles.beside} data-ov-clip=""><Text tone="muted">{children}</Text></span>;
+/** A short name stands whole, and a long one keeps both its ends. */
+const roomOf = ({ kind, name }: KubeObject, narrow: boolean) => name.length <= 12 ? { flex: 'none' } : { minInlineSize: 124 + (narrow ? 0 : Math.ceil(kind.length * 7.5)) };
 /** Where an object is said: its kind and name, and its namespace. */
-export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span className={styles.named} style={narrow ? undefined : roomOf(object)} data-object={objectKey(object)} {...tip(titleOf(object))}><ResourceGlyph {...visualOf(object)} size={16} label={object.kind} />{!narrow && <Text tone="muted">{object.kind}</Text>}<button type="button" className={styles.open} onClick={open}><MiddleEllipsis>{object.name}</MiddleEllipsis></button></span> : <ResourceRef kind={object.kind} name={object.name} {...visualOf(object)} />}{!narrow && object.namespace && <Text tone="muted">{object.namespace}</Text>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
+export const ObjectName = ({ object, open, narrow = false }: { readonly object: KubeObject; /** In a row that opens something, it is what a keyboard reaches. */ readonly open?: (() => void) | undefined; /** Beside an open object there is room for the end of a name and no more. */ readonly narrow?: boolean }) => <span className={styles.line}>{open ? <span className={styles.named} style={roomOf(object, narrow)} data-object={objectKey(object)} {...tip(titleOf(object))}><ResourceGlyph {...visualOf(object)} size={16} label={object.kind} />{!narrow && <Text tone="muted">{object.kind}</Text>}<button type="button" className={styles.open} onClick={open}><MiddleEllipsis>{object.name}</MiddleEllipsis></button></span> : <ResourceRef kind={object.kind} name={object.name} {...visualOf(object)} />}{!narrow && object.namespace && <Beside>{object.namespace}</Beside>}{!narrow && object.generated && <Chip size="small" tone="muted">Generated</Chip>}</span>;
 export const Value = ({ value }: { readonly value: string | undefined }) => value === undefined ? <Text tone="muted">–</Text> : <code className={styles.value}>{value || '""'}</code>;
 type Of = 'from' | 'to';
 /** A side that does not have the field, also where the value of the other one is not told. */

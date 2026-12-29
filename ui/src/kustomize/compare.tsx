@@ -13,7 +13,7 @@ import { LiveComparison } from './live';
 import { YamlOfBoth } from './objects';
 import { Problems } from './problems';
 import { absentWord } from './says';
-import { choicesOf, namesOf } from './words';
+import { choicesOf, namesOf, titleOf } from './words';
 
 const unsaid = <Text tone="muted">–</Text>;
 /** What one of the two has. */
@@ -25,10 +25,10 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
 }
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' || !field ? 'Only here' : fieldWidth(field, side);
 const columnsOf = (from: string, to: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Difference>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, lead: 52, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
+  { id: 'object', header: 'Object', fit: 'id', required: true, lead: 52, text: ({ object }) => narrow ? object.name : [titleOf(object), object.namespace].filter(Boolean).join('  '), cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
   { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: field?.path ?? '', font: 'mono' }], cell: ({ field, renamed, more }) => field ? <FieldPath path={field.path} /> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
-  { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
-  { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
+  { id: 'from', header: from, fit: 'flex', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
+  { id: 'to', header: to, fit: 'flex', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
 ];
 
 type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly found: ReturnType<typeof told>; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
