@@ -1,5 +1,9 @@
 # Kubernetes Plugin Guidelines
 
+## Branches
+
+Start from `main`, and open every pull request against `main`. `feature/ui-next` is a bot's copy of `main` for the test channel: never commit to it and never use it as a base.
+
 ## Component composition
 
 Prefer composition over resource-specific branches in shared components. Supply

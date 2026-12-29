@@ -1,6 +1,6 @@
 name: Bump the host packages
 
-# feature/ui-next pins the kit, the runtime and the Vite compiler to one exact published version. The app shares its own kit and runtime with the
+# The plugin pins the kit, the runtime and the Vite compiler to one exact published version. The app shares its own kit and runtime with the
 # plugin, so an old pin does not hold a fix back, but it hides a break: the plugin's checks stay green against an API that the host has removed.
 # Once a day this takes the newest published version and keeps ONE pull request with it, whose checks are the answer.
 #
@@ -19,7 +19,7 @@ permissions:
   pull-requests: write
 
 env:
-  BASE: feature/ui-next
+  BASE: main
   BRANCH: ci/host-packages
   DIST_TAG: feature-ui-next
 
