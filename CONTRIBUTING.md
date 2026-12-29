@@ -4,7 +4,9 @@ This page is for people who work on the plugin. What the plugin does for its use
 
 ## The UI
 
-The `ui/` project is the UI of the plugin on `feature/ui-next`; `main` keeps the old one until the two are merged. The native plugin and the UI ship together.
+The `ui/` project is the UI of the plugin. The native plugin and the UI ship together.
+
+**Branches.** Work starts from `main` and every pull request goes to `main`. `feature/ui-next` is a copy of `main` that `.github/workflows/mirror-ui-next.yaml` keeps: the test channel `feature-ui-next` is built from it. Nobody commits to it.
 
 **The bundle.** `ui/dist/assets/entry.js`, one SystemJS bundle that exports `contributionV1` (`ui/src/entry.ts`): the sidebar entry Workloads › Pods and the
 Pods list page with its data hook. It imports only `react`, `@omniviewdev/kit` and the runtime's curated `@omniviewdev/runtime/ui/v2`, all served by the
@@ -49,7 +51,7 @@ Import points from the package root. A contributor needs no approval (decision A
 `ui/fixtures/landing-contributor` is a fourth, for the connection points: a connection menu item of each action (an `info` item, a command that asks first and logs the facts it received, and an `openView` item to its sidebar entry that the landing never offers), a card in the Overview of a connected cluster that tells what it was given, and a sidebar entry listed only for `clusterCapabilities includes argo`; `node ui/fixtures/package.mjs landing-contributor <archive>` packages it.
 The canonical owner build generates `assets/extensions.v2.json` alongside `assets/entry.js`; it evaluates no contributor code.
 An alternate `PLUGIN_ID` still packages ordinary Kubernetes UI, but does not claim the canonical owner's extension points.
-The package is on npm: a push to `feature/ui-next` publishes `<version>-feature-ui-next.<run>.<attempt>` and a release publishes `<version>` as `latest`.
+The package is on npm: each change of `main` publishes `<version>-feature-ui-next.<run>.<attempt>` and a release publishes `<version>` as `latest`.
 Pin the exact version in the consuming project's `package.json`.
 
 **Where the Pods code came from.** `ui/src/pods/` is the Pods scaffolding the host kept in `ui-next/k8s/` and `ui-next/pods/` while the plugin had no new UI,
@@ -165,8 +167,7 @@ runtime setters and rejects the retired notification import before packaging.
 This targeted artifact check does not prove compatibility with every desktop
 API or replace an installed-host render smoke test.
 
-On `feature/ui-next` this guard goes with the old bundle: the build helper reads the new bundle's dependencies instead
-(see "The new UI on `feature/ui-next`").
+This guard went with the old bundle: the build helper reads the new bundle's dependencies instead (see "The UI").
 Before publishing, install the packaged plugin in the intended desktop release,
 open the cluster list, create and delete a folder, open cluster resources, and
 trigger a resource-link resolution error. Confirm notifications appear and
@@ -460,10 +461,10 @@ assistance is optional and loads only when the editor needs it.
 
 ## Frontend CI
 
-On `feature/ui-next` the `UI checks` job of `PR Validation` (`.github/workflows/pr.yml`) runs the plugin's own checks: frozen install, lint, tests, the
+The `UI checks` job of `PR Validation` (`.github/workflows/pr.yml`) runs the plugin's own checks: frozen install, lint, tests, the
 script tests, and the build, which type-checks and bundles with `omniviewBundleV1()`, which refuses a bundle the host would refuse. The host's `--kubernetes-checks`
-runner of `main` is not run here: it drives the old UI, which this branch no longer builds. The kit, the runtime and the point package come from npm at the
-versions `ui/pnpm-lock.yaml` pins (see "The new UI on `feature/ui-next`").
+runner is not run here: it drives the old UI, which this repository no longer builds. The kit, the runtime and the point package come from npm at the
+versions `ui/pnpm-lock.yaml` pins (see "The UI").
 
 ## Resource v2 boundary
 

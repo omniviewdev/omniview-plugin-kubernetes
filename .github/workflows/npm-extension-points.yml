@@ -6,8 +6,8 @@ name: Publish the extension points package
 # the GitHub environment `npm`, which is open to feature/ui-next, main and v* tags only, and the publish job runs in it.
 #
 # The package's version follows its own contract, not the plugin's or the host's: ui/extension-points/package.json says it,
-# and it moves when a point or a protocol does. A release publishes that version as `latest`, once; a push to
-# feature/ui-next publishes `<version>-feature-ui-next.<run>.<attempt>` under that dist-tag.
+# and it moves when a point or a protocol does. A release publishes that version as `latest`, once; each change of main,
+# through its copy feature/ui-next, publishes `<version>-feature-ui-next.<run>.<attempt>` under that dist-tag.
 
 on:
   workflow_call:

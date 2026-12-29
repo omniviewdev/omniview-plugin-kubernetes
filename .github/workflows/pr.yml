@@ -13,8 +13,8 @@ concurrency:
 permissions:
   contents: read
 
-# On feature/ui-next the plugin's ui/ is the new UI (decision A16 of omniviewdev/omniview). The host's `--kubernetes-checks` runner of `main` drives the
-# old UI, which this branch no longer builds, so the checks here are the plugin's own. They need nothing from the host but the published packages that
+# The plugin's ui/ is the new UI (decision A16 of omniviewdev/omniview). The host's `--kubernetes-checks` runner drives the
+# old UI, which this repository no longer builds, so the checks here are the plugin's own. They need nothing from the host but the published packages that
 # ui/pnpm-lock.yaml pins.
 jobs:
   ui:
