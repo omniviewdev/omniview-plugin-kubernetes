@@ -172,8 +172,8 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
       forget();
       setAsked(undefined);
     } catch (error: unknown) {
-      // The host's code `UNKNOWN` is also that of an error it could read no code from, which is its cause. Without an answer the cause is none, or what `fetch` throws for a lost connection.
-      const untold = error instanceof Error && error.name === 'PortForwardError' && 'code' in error && error.code === 'UNKNOWN' && (error.cause === undefined || error.cause instanceof TypeError);
+      // The host's code `UNKNOWN` is also that of an error it could read no code from, which is its cause. Without an answer the cause is none, or what `fetch` throws for a lost connection: a `TypeError` with no cause of its own, as the host tells it.
+      const untold = error instanceof Error && error.name === 'PortForwardError' && 'code' in error && error.code === 'UNKNOWN' && (error.cause === undefined || (error.cause instanceof TypeError && !('cause' in error.cause)));
       setAsked(refusedWith(wordsOf(error), untold));
     }
   }

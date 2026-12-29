@@ -273,6 +273,15 @@ describe('useForward: pressing an entry', () => {
       await next.promise.catch(() => undefined);
     });
     expect(screen.getByRole('alert')).toHaveTextContent('Port 8080 could not be forwarded. Restart the result.');
+    // A `TypeError` that has a cause of its own is one that the host worded, and no lost answer.
+    const worded = Promise.withResolvers<PortForwardSessionV1>();
+    forward.mockReturnValue(worded.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Start forward' }));
+    await act(async () => {
+      worded.reject(Object.assign(refusal('UNKNOWN', 'Read the result again.'), { cause: new TypeError('Read the result again.', { cause: 'stale' }) }));
+      await worded.promise.catch(() => undefined);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Port 8080 could not be forwarded. Read the result again.');
   });
 
   it('says its own words, and not the text of the rejection, for one that is not the host\'s typed error', async () => {
