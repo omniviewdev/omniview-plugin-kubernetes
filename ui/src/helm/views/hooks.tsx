@@ -3,9 +3,9 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useTextScale, useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
-import { glyphOf, NAME_END, wordRoom } from './objects';
+import { awayIn, glyphOf, NAME_END, placeRoom, wordRoom } from './objects';
 import { Clock } from './parts';
-import { awayIn, Kind, Placed, placeRoom } from './refs';
+import { Kind, Placed } from './refs';
 import { stagesOf, took, type Mark } from './stages';
 import { hookStatusIn } from './standing';
 import styles from './views.module.css';

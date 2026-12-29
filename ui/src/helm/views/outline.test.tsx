@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChangeCard, RevisionCard } from './changed';
 import { known, unknown, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { Contents } from './overview';
+import { Resources } from './resources';
 import { Topology } from './topology';
 
 beforeEach(() => {
@@ -146,4 +147,19 @@ it('tells objects of one name in several namespaces apart, in both cards of the 
   const hooks = members.filter(item => item.relation === 'hook').map((item, index) => index ? item : { ...item, ref: { ...item.ref, namespace: 'kube-system' } }) as readonly Member[];
   render(<Page given={{ lens: 'hooks' }} of={{ ...facts, members: hooks }} />);
   expect(within(screen.getByRole('region', { name: /Hooks/ })).getAllByText('kube-system')).toHaveLength(1);
+});
+
+it('says a cut issue whole in its tip, and a namespace beside a name and in the filter in place of a column', () => {
+  const failing = known({ state: { role: 'error' as const, label: 'ImagePullBackOff' }, problem: { title: 'Image not pulled: registry.example/shop:1' } });
+  const of = { ...facts, members: [{ ...thing('', 'Pod', 'shop-a', failing as Member['live']), relation: 'manifest' }, { ...thing('', 'ConfigMap', 'shop-coredns'), id: 'far', ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace: 'kube-system' } }] } as unknown as ReleaseFacts;
+  const draw = (params: Params) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Resources facts={of} act={act()} params={params} /></LinkProvider></ThemeProvider>); };
+  draw({});
+  expect(screen.getByText(/^Image not pulled/).hasAttribute('data-ov-clip')).toBe(true);
+  expect(screen.queryByRole('columnheader', { name: 'Namespace' })).toBeNull();
+  expect(chips()).toEqual(['Namespace kube-system']);
+  draw({ place: 'kube-system' });
+  expect(screen.queryByText(/^Image not pulled/)).toBeNull();
+  expect(chips()).toEqual(['Namespace kube-system']);
+  draw({ q: 'kube-system' });
+  expect(chips()).toEqual(['Namespace kube-system']);
 });

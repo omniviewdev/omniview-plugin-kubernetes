@@ -2,10 +2,10 @@ import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, type DataTa
 import { useMemo, useState } from 'react';
 
 import { useTextScale } from './collection';
-import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
-import { glyphOf, isPod, NAME_END, podTail, shownText, stateOf, stateRoom, stateWidth, stepOf, titleOf, verdictOf, wordRoom } from './objects';
+import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type ReleaseName, type Shown } from './facts';
+import { awayIn, glyphOf, isPod, NAME_END, placeRoom, podTail, shownText, stateOf, stateRoom, stateWidth, stepOf, titleOf, verdictOf, wordRoom } from './objects';
 import { Masked, Word } from './parts';
-import { Kind, Placed, placeRoom, Ref } from './refs';
+import { Kind, Placed, Ref } from './refs';
 import styles from './views.module.css';
 import { type Face } from './words';
 
@@ -20,12 +20,12 @@ export const bySeverity = (members: readonly Member[]) => members.map((member, i
 /** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
 export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
 
-/** `away`: says the namespace of an object that is elsewhere, where no column does. */
-export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: string, scale: number, away: (ref: ObjectRef) => string | undefined = () => undefined): DataTableColumn<Member> => ({
-  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem, sortKey: member => titleOf(member.ref), 
+export const resourceColumn = (act: ReleaseAct, connection: Connection, release: ReleaseName, scale: number): DataTableColumn<Member> => ({
+  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem: `${release.name}-`, sortKey: member => titleOf(member.ref), 
   // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
-  text: member => [{ text: member.ref.name, extra: wordRoom(member.ref.kind, scale) + placeRoom(away(member.ref), scale) }],
-  cell: member => <Placed name={member.ref.name} stem={stem} kind={member.ref.kind} said={titleOf(member.ref)} namespace={away(member.ref)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
+  // The second line is the same with a little more room: a column that is exactly as wide as its longest name shortens them all.
+  text: ({ ref }) => [0, 6].map(more => ({ text: ref.name, extra: wordRoom(ref.kind, scale) + placeRoom(awayIn(ref, release), scale) + more })),
+  cell: member => <Placed name={member.ref.name} stem={`${release.name}-`} kind={member.ref.kind} said={titleOf(member.ref)} namespace={awayIn(member.ref, release)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></Placed>,
 });
 

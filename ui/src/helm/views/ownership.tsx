@@ -4,9 +4,9 @@ import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { useTextScale } from './collection';
-import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
+import { awayIn, bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, placeRoom, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
 import { NoContents, Word } from './parts';
-import { awayIn, Kind, Placed, placeRoom } from './refs';
+import { Kind, Placed } from './refs';
 import { headFace } from './standing';
 import styles from './views.module.css';
 import { amount, attemptWord, face, hookFace, lastSeen, rev, type Face } from './words';
@@ -140,7 +140,7 @@ const columnsOf = (stem: string, scale: number, room: Room, matcher: Matcher | u
       {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : NAME_END}>{name}</MiddleEllipsis>}</Placed> },
   { id: 'state', header: 'State', fit: 'fixed', width: room.state, cell: ({ face: shown }) => shown && <Word face={shown} /> },
   { id: 'ready', header: 'Ready', fit: 'fixed', width: 62, align: 'end', cell: ({ ready }) => ready },
-  { id: 'detail', header: 'Detail', fit: 'flex', text: () => room.detail, cell: ({ detail }) => detail && <Text tone="muted">{detail}</Text> },
+  { id: 'detail', header: 'Detail', fit: 'flex', text: () => room.detail, cell: ({ detail }) => detail && <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip=""><Text tone="muted">{detail}</Text></span> },
 ];
 
 // ---- What is asked for ----

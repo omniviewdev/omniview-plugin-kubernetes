@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTextScale, useWidth } from './collection';
 import type { ReleaseAct, ReleaseFacts } from './facts';
 import { drawnOf, firstOf, happenedOf, isAsking, isReady, leads, notesOf, rangeFor, ranges, type Happened, type Life, type Range } from './living';
-import { glyphOf, NAME_END, releaseGlyph } from './objects';
+import { awayIn, glyphOf, NAME_END, placeRoom, releaseGlyph } from './objects';
 import { CopyRequest } from './parts';
-import { awayIn, Kind, Name, Placed, placeRoom, useLinks, type LinkOf } from './refs';
+import { Kind, Name, Placed, useLinks, type LinkOf } from './refs';
 import styles from './views.module.css';
 import { accessRequest, amount, clock, face, rev, utc } from './words';
 

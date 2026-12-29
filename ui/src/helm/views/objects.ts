@@ -1,4 +1,4 @@
-import { match, valueOf, type Connection, type Known, type LiveObject, type Member, type Neighbour, type ObjectRef, type ReleaseFacts, type Shown } from './facts';
+import { homeOf, match, valueOf, type Connection, type Known, type LiveObject, type Member, type Neighbour, type ObjectRef, type ReleaseFacts, type ReleaseName, type Shown } from './facts';
 import { age, hookFace, lastSeen, plural, rev, unanswered, unseen, type Face } from './words';
 
 /** The glyph of a release: its own, then that of its kind, then one that needs no store. */
@@ -116,16 +116,33 @@ export function rootOf(member: Member, members: ReadonlyMap<string, Member>): Me
 }
 
 /** Widths of the letters at 13 px, each rounded up: a table that is told too little cuts a name off. */
-const LETTERS: readonly (readonly [RegExp, number])[] = [[/[Iijl]/, 3.5], [/[frt]/, 4.9], [/[ /:,·]/, 5.2], [/[acekvxyzs]/, 7.6], [/[bdghnopqu.-]/, 8.1], [/[ABEFJKLPRSTVXYZ\d]/, 8.8], [/[CDGHNOQU]/, 9.95], [/w/, 10.6], [/[Mm]/, 11.6]];
+const LETTERS: readonly (readonly [RegExp, number])[] = [[/[Iijl]/, 3.5], [/[frt]/, 4.9], [/[ /:,·.]/, 5.2], [/-/, 6.1], [/s/, 6.9], [/[acekvxyz]/, 7.6], [/[hnou]/, 7.8], [/[bdgpq]/, 8.1], [/[ABEFJKLPRSTVXYZ\d]/, 8.8], [/[CDGHNOQU]/, 9.95], [/w/, 10.6], [/[Mm]/, 11.6]];
 /** The room a kind or a namespace is drawn in, never less. */
 export const wordRoom = (word: string, scale: number) => Math.ceil([...word].reduce((sum, letter) => sum + (LETTERS.find(([of]) => of.test(letter))?.[1] ?? 12.4), 0) * scale);
 
+/** The namespace of an object that is not in the one of the release. A chart can put objects of one name into several. */
+export const awayIn = ({ namespace }: ObjectRef, release: ReleaseName) => namespace !== undefined && namespace !== '' && namespace !== homeOf(release) ? namespace : undefined;
+/** What a namespace takes beside a name: the gap, the padding and the edges of its chip, and its letters. */
+export const placeRoom = (namespace: string | undefined, scale: number) => namespace ? 18 + wordRoom(namespace, scale) : 0;
+
 /** The insets of a cell, and a glyph with its gap. */
-const INSETS = 20, GLYPH = 20;
+export const INSETS = 20;
+const GLYPH = 20;
 /** The width of a column of states: the longest that is there, from the usual ones (`CrashLoopBackOff`, `ClusterIP · 2/2 ready`) up to a long one, which can be cut. What is only the last that was seen says "Was" in front. */
 export function stateRoom(members: readonly Member[], scale: number) {
   const longest = members.reduce((most, member) => { const { role, label } = stateOf(member); return Math.max(most, (role === 'info' ? 0 : GLYPH) + wordRoom(label.replace(/^Was /, ''), scale)); }, 0);
   return INSETS + Math.ceil(Math.min(176 * scale, Math.max(148 * scale, longest)));
 }
 /** The width of a column of evidence. An owner and its revision stand whole, and a long path or list of stages ends in its ellipsis. */
-export const evidenceRoom = (scale: number) => INSETS + Math.ceil(116 * scale);
+export const evidenceRoom = (scale: number) => INSETS + Math.ceil(102 * scale);
+
+/** The widest a table makes a column of names by itself, and the least of a column of issues. */
+const NAMES = 520, ISSUE = 72;
+/**
+ * What the column of issues asks for. An issue comes, goes and counts its age, and no column may move for that, so this knows the names and the width alone.
+ * Names that a table fits by itself leave it all that is free. Longer ones get their room by their share of `free`, and it gets what they leave.
+ */
+export function issueRoom(members: readonly Member[], release: ReleaseName, free: number, scale: number) {
+  const need = INSETS + 24 + members.reduce((most, { ref }) => Math.max(most, wordRoom(ref.kind, scale) + wordRoom(ref.name, scale) + placeRoom(awayIn(ref, release), scale)), 0);
+  return need <= NAMES ? NAMES : Math.round(Math.min(NAMES, Math.max(ISSUE, NAMES * free / need - NAMES)));
+}
