@@ -1,7 +1,9 @@
 import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, tip, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import { useMemo, useState } from 'react';
 
+import { useTextScale } from './collection';
 import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
-import { glyphOf, isPod, NAME_END, podTail, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf, wordRoom } from './objects';
+import { glyphOf, isPod, NAME_END, podTail, shownText, stateOf, stateRoom, stateWidth, stepOf, titleOf, verdictOf, wordRoom } from './objects';
 import { Masked, Word } from './parts';
 import { Kind, Ref } from './refs';
 import styles from './views.module.css';
@@ -26,8 +28,14 @@ export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: st
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></div>,
 });
 
-export const stateColumn = (members: readonly Member[]): DataTableColumn<Member> => ({
-  id: 'state', header: 'Status', fit: 'fixed', width: stateWidth(members, 196), sortKey: member => stateOf(member).label,
+/** The room of the states. It grows for a longer one and stays so, so that no column moves back and forth while objects change. */
+export function useStateRoom(members: readonly Member[]) {
+  const scale = useTextScale(), need = useMemo(() => stateRoom(members, scale), [members, scale]), [held, hold] = useState({ scale, room: need });
+  if (held.scale !== scale || held.room < need) hold({ scale, room: need });
+  return stateWidth(members, held.scale === scale ? Math.max(held.room, need) : need);
+}
+export const stateColumn = (width: number): DataTableColumn<Member> => ({
+  id: 'state', header: 'Status', fit: 'fixed', width, sortKey: member => stateOf(member).label,
   // Present, Minimum 2 or an address are facts without a verdict. A glyph on them would say nothing.
   cell: member => { const face = stateOf(member); return face.role === 'info' ? <MiddleEllipsis tail={0}>{face.label}</MiddleEllipsis> : <Word face={face} />; },
 });

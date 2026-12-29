@@ -114,6 +114,16 @@ export function rootOf(member: Member, members: ReadonlyMap<string, Member>): Me
 }
 
 /** Widths of the letters at 13 px, each rounded up: a table that is told too little cuts a name off. */
-const LETTERS: readonly (readonly [RegExp, number])[] = [[/[Iijl]/, 3.5], [/[frt]/, 4.9], [/[acekvxyzs]/, 7.6], [/[bdghnopqu.-]/, 8.1], [/[ABEFJKLPRSTVXYZ\d]/, 8.8], [/[CDGHNOQU]/, 9.95], [/w/, 10.6], [/[Mm]/, 11.6]];
+const LETTERS: readonly (readonly [RegExp, number])[] = [[/[Iijl]/, 3.5], [/[frt]/, 4.9], [/[ /:,·]/, 5.2], [/[acekvxyzs]/, 7.6], [/[bdghnopqu.-]/, 8.1], [/[ABEFJKLPRSTVXYZ\d]/, 8.8], [/[CDGHNOQU]/, 9.95], [/w/, 10.6], [/[Mm]/, 11.6]];
 /** The room a kind or a namespace is drawn in, never less. */
 export const wordRoom = (word: string, scale: number) => Math.ceil([...word].reduce((sum, letter) => sum + (LETTERS.find(([of]) => of.test(letter))?.[1] ?? 12.4), 0) * scale);
+
+/** The insets of a cell, and a glyph with its gap. */
+const INSETS = 20, GLYPH = 20;
+/** The width of a column of states: the longest that is there, from the usual ones (`CrashLoopBackOff`, `ClusterIP · 2/2 ready`) up to a long one, which can be cut. What is only the last that was seen says "Was" in front. */
+export function stateRoom(members: readonly Member[], scale: number) {
+  const longest = members.reduce((most, member) => { const { role, label } = stateOf(member); return Math.max(most, (role === 'info' ? 0 : GLYPH) + wordRoom(label.replace(/^Was /, ''), scale)); }, 0);
+  return INSETS + Math.ceil(Math.min(176 * scale, Math.max(148 * scale, longest)));
+}
+/** The width of a column of evidence. An owner and its revision stand whole, and a long path or list of stages ends in its ellipsis. */
+export const evidenceRoom = (scale: number) => INSETS + Math.ceil(116 * scale);

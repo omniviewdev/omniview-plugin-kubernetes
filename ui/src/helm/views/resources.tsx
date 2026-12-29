@@ -2,11 +2,11 @@ import { IconButton, Stack, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { Collection, Totals, useTextScale, type Facet } from './collection';
-import { bySeverity, hasState, resourceColumn, stateColumn } from './contents';
+import { bySeverity, hasState, resourceColumn, stateColumn, useStateRoom } from './contents';
 import { apiVersionOf, coverageLine, homeOf, isUnanswered, whyNot, type Member, type ReleaseViewProps } from './facts';
 import { MemberInspector } from './inspector';
 import type { Looked } from './looked';
-import { evidenceOf, isIssue, isPast, issueOf, stateOf, titleOf } from './objects';
+import { evidenceOf, evidenceRoom, isIssue, isPast, issueOf, stateOf, titleOf } from './objects';
 import { NoContents, Unknown } from './parts';
 import styles from './views.module.css';
 import { plural, relations } from './words';
@@ -26,16 +26,16 @@ export function Resources({ facts, act, params, looked }: ReleaseViewProps & { r
   const issues = rows.filter(isIssue).length;
   const state = hasState(members);
   const placed = members.some(({ ref }) => ref.namespace && ref.namespace !== homeOf(release));
-  const scale = useTextScale(), columns = useMemo((): readonly DataTableColumn<Member>[] => [
-    resourceColumn(act, facts.connection, `${facts.release.name}-`, scale), ...(state ? [stateColumn(members), { id: 'issue', header: 'Issue', fit: 'flex', text: item => issueOf(item, facts.now) ?? '', cell: item => issueOf(item, facts.now) ?? '' } satisfies DataTableColumn<Member>] : []),
+  const scale = useTextScale(), stateSpace = useStateRoom(members), columns = useMemo((): readonly DataTableColumn<Member>[] => [
+    resourceColumn(act, facts.connection, `${facts.release.name}-`, scale), ...(state ? [stateColumn(stateSpace), { id: 'issue', header: 'Issue', fit: 'flex', text: item => issueOf(item, facts.now) ?? '', cell: item => issueOf(item, facts.now) ?? '' } satisfies DataTableColumn<Member>] : []),
     ...(placed ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', sortKey: item => item.ref.namespace, text: item => item.ref.namespace ?? '', cell: item => item.ref.namespace ?? '' } satisfies DataTableColumn<Member>] : []),
     ...(state ? [] : [{ id: 'version', header: 'API version', fit: 'flex', text: item => apiVersionOf(item.ref), cell: item => apiVersionOf(item.ref) } satisfies DataTableColumn<Member>]),
     // The evidence beside it says the same, and the issue needs the room.
     { id: 'relation', header: 'Relation', fit: 'fixed', width: 150, defaultHidden: true, sortKey: item => relations[item.relation], cell: item => relations[item.relation] },
-    { id: 'source', header: 'Evidence', fit: 'fixed', width: 172, sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip="">{evidenceOf(item, facts)}</span> },
+    { id: 'source', header: 'Evidence', fit: 'fixed', width: evidenceRoom(scale), sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip="">{evidenceOf(item, facts)}</span> },
     { id: 'inspect', header: 'Inspect', fit: 'fixed', width: 40, hideHeader: true,
       cell: item => <IconButton size="row" label={`Inspect ${titleOf(item.ref)}`} icon="panel-right-open" onClick={() => { act.setParams({ on: item.id }); }} /> },
-  ], [act, facts, members, placed, scale, state]);
+  ], [act, facts, placed, scale, state, stateSpace]);
   if (!members.length) return <div><NoContents title="Resources" facts={facts} /></div>;
   const close = () => { act.setParams({ on: undefined }); };
   const text = (item: Member) => [item.ref.kind, item.ref.name, item.ref.namespace, stateOf(item).label, evidenceOf(item, facts), issueOf(item, facts.now)].join(' ');
