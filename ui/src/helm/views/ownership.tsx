@@ -4,7 +4,7 @@ import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } 
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, homeOf, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { useTextScale } from './collection';
-import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, podTail, releaseAmongOthers, rolloutOf, stateOf, wordRoom } from './objects';
+import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, podTail, releaseAmongOthers, rolloutOf, stateOf, wordRoom } from './objects';
 import { NoContents, Word } from './parts';
 import { Kind } from './refs';
 import { headFace } from './standing';
@@ -134,14 +134,14 @@ function roomIn(rows: readonly Owned[]): Room {
 /** The gap, the padding and the edges of the namespace beside a name. */
 const CHIP = 18;
 /** So many characters at the end of a name keep their room, and with a namespace beside it so many more. */
-const KEPT = 10, KEPT_PLACED = 17;
+const KEPT = 10, KEPT_PLACED = 18;
 /** The room of a name in the unit its cell is drawn in. */
 const ems = (name: string) => wordRoom(name, 1) / 13;
 const columnsOf = (stem: string, scale: number, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: room.lead, text: () => room.kind, cell: ({ kind, visual }) => <Kind visual={visual}><Highlight text={kind} matcher={matcher} /></Kind> },
   { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace, scale) : 0 }], keepEnd: () => room.placed ? KEPT_PLACED : KEPT,
     cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <div className={styles.measured}><span className={styles.named} data-strong={member ? undefined : ''}>
-      {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : undefined}>{name}</MiddleEllipsis>}
+      {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : NAME_END}>{name}</MiddleEllipsis>}
       {namespace && <span className={styles.place} style={{ '--whole': ems(name), '--rest': ems(own ? `…${name.slice(own.length)}` : name) } as CSSProperties}><Chip size="small" tip={`Namespace ${namespace}`}>{namespace}</Chip></span>}</span></div> },
   { id: 'state', header: 'State', fit: 'fixed', width: room.state, cell: ({ face: shown }) => shown && <Word face={shown} /> },
   { id: 'ready', header: 'Ready', fit: 'fixed', width: 62, align: 'end', cell: ({ ready }) => ready },

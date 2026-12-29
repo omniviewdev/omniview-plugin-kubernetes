@@ -88,6 +88,8 @@ export const stepOf = (ref: ObjectRef) => isWorkload(ref) ? 0 : network.includes
 
 /** Of a Pod only its end is its own. */
 export const podTail = () => 5;
+/** So much of the end of any other name stays where there is little room: a longer end would not fit whole. */
+export const NAME_END = 8;
 
 /** The state of a Pod in a table. One that runs now and was started again and again is not a quiet one. */
 export function podStatus(pod: Member): Face {

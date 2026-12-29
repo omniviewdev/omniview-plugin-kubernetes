@@ -1,7 +1,7 @@
 import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, tip, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
 
 import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
-import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf, wordRoom } from './objects';
+import { glyphOf, isPod, NAME_END, podTail, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf, wordRoom } from './objects';
 import { Masked, Word } from './parts';
 import { Kind, Ref } from './refs';
 import styles from './views.module.css';
@@ -22,7 +22,7 @@ export const resourceColumn = (act: ReleaseAct, connection: Connection, stem: st
   id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem, sortKey: member => titleOf(member.ref), 
   // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
   text: member => [{ text: member.ref.name, extra: wordRoom(member.ref.kind, scale) }],
-  cell: member => <div className={styles.measured} {...tip(titleOf(member.ref))}><ResourceRef kind={member.ref.kind} name={member.ref.name} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
+  cell: member => <div className={styles.measured} {...tip(titleOf(member.ref))}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
     state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></div>,
 });
 
