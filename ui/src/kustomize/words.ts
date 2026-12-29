@@ -14,13 +14,13 @@ export function namesOf(paths: readonly string[], top: string): ReadonlyMap<stri
     return [path, { name, above: name === path ? undefined : path.slice(0, -name.length - 1) }];
   }));
 }
-/** The end of a path of folders or of fields, which tells it from the others, in so many characters. A field in brackets stays whole. */
-export function endOf(path: string, most: number, between: '/' | '.'): string {
+/** The end of a path of folders, which tells it from the others, in so many characters. */
+export function endOf(path: string, most: number): string {
   if (path.length <= most) return path;
-  const parts = path.match(between === '/' ? /[^/]+/g : /(?:\[[^\]]*\]|[^.[\]])+/g) ?? [path];
+  const parts = path.match(/[^/]+/g) ?? [path];
   let end = parts.at(-1)!;
-  for (const part of parts.slice(0, -1).reverse()) { if (part.length + end.length + 2 > most) break; end = `${part}${between}${end}`; }
-  return `…${between === '/' ? '/' : ''}${end}`;
+  for (const part of parts.slice(0, -1).reverse()) { if (part.length + end.length + 2 > most) break; end = `${part}/${end}`; }
+  return `…/${end}`;
 }
 /** The end of the name of an object, which tells it from the others. */
 export const cutName = (name: string) => name.length > 24 ? `…${name.slice(-23)}` : name;

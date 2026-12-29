@@ -1,8 +1,11 @@
-import { MiddleEllipsis, MissingValue, ResourceRef, type DataTableColumn } from '@omniviewdev/kit';
+import { FieldPath, MiddleEllipsis, MissingValue, ResourceRef, Text, type DataTableColumn, type LinkTarget } from '@omniviewdev/kit';
+import { useMemo, useState } from 'react';
 
-import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type Shown } from './facts';
-import { glyphOf, shownText, stateOf, stepOf, stateWidth, titleOf, verdictOf } from './objects';
+import { useTextScale } from './collection';
+import { valueOf, type Connection, type Member, type ObjectRef, type ReleaseAct, type ReleaseFacts, type ReleaseName, type Shown } from './facts';
+import { awayOf, glyphOf, isPod, NAME_END, nameLines, podTail, shownText, stateOf, stateRoom, stateWidth, stepOf, titleOf, verdictOf, withPlace, wordRoom } from './objects';
 import { Masked, Word } from './parts';
+import { Kind, Placed, Ref } from './refs';
 import styles from './views.module.css';
 import { type Face } from './words';
 
@@ -17,22 +20,38 @@ export const bySeverity = (members: readonly Member[]) => members.map((member, i
 /** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
 export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
 
-export const resourceColumn = (act: ReleaseAct, connection: Connection): DataTableColumn<Member> => ({
-  id: 'resource', header: 'Resource', fit: 'id', lead: 24, sortKey: member => titleOf(member.ref), text: member => titleOf(member.ref),
-  cell: member => <ResourceRef kind={member.ref.kind} name={member.ref.name} {...glyphOf(connection, member.ref)} target={act.link.object?.(member)}
-    state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} />,
-});
+/** `labelled`: the namespace stands beside the name where it is not the one of the release. A column of its own says it too. */
+export function resourceColumn(act: ReleaseAct, facts: Pick<ReleaseFacts, 'connection' | 'release'>, scale: number, labelled = true): DataTableColumn<Member> {
+  const labelOf = (member: Member) => labelled ? awayOf(member, facts) : undefined;
+  return {
+    id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem: `${facts.release.name}-`, sortKey: member => titleOf(member.ref), 
+    // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
+    text: member => nameLines(member.ref.name, labelOf(member), scale, wordRoom(member.ref.kind, scale)),
+    cell: member => <Placed name={member.ref.name} stem={`${facts.release.name}-`} kind={member.ref.kind} said={titleOf(member.ref)} namespace={labelOf(member)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(facts.connection, member.ref)} target={act.link.object?.(member)}
+      state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></Placed>,
+  };
+}
 
-export const stateColumn = (members: readonly Member[]): DataTableColumn<Member> => ({
-  id: 'state', header: 'Status', fit: 'fixed', width: stateWidth(members, 196), sortKey: member => stateOf(member).label,
+/** The room of the states. It grows for a longer one and stays so, so that no column moves back and forth while objects change. */
+export function useStateRoom(members: readonly Member[]) {
+  const scale = useTextScale(), need = useMemo(() => stateRoom(members, scale), [members, scale]), [held, hold] = useState({ scale, room: need });
+  if (held.scale !== scale || held.room < need) hold({ scale, room: need });
+  return stateWidth(members, held.scale === scale ? Math.max(held.room, need) : need);
+}
+export const stateColumn = (width: number): DataTableColumn<Member> => ({
+  id: 'state', header: 'Status', fit: 'fixed', width, sortKey: member => stateOf(member).label,
   // Present, Minimum 2 or an address are facts without a verdict. A glyph on them would say nothing.
   cell: member => { const face = stateOf(member); return face.role === 'info' ? <MiddleEllipsis tail={0}>{face.label}</MiddleEllipsis> : <Word face={face} />; },
 });
 
-/** The object of a row of differences, and the place in it. */
-export const fieldColumn = <T extends { readonly label: string; readonly pair?: readonly [string, string, string] | undefined; readonly path: string }>(): DataTableColumn<T> => ({
-  id: 'field', header: 'Object and field', fit: 'id', text: ({ label, path }) => label.length > path.length ? label : path,
-  cell: ({ label, pair, path }) => <>{pair ? <div className={styles.pair}><span>{`${pair[0]} `}</span><MiddleEllipsis>{pair[1]}</MiddleEllipsis><span>{' / '}</span><MiddleEllipsis>{pair[2]}</MiddleEllipsis></div> : <div>{label}</div>}{path && <div className={styles.path}>{path.replace('spec.template.spec.', '')}</div>}</>,
+/** What a row of differences is about. `label`: the same in words, for a button and a screen reader. `pair`: an object that has another name on each side. `note`: what is said of the places that are not named. */
+export type Differing = { readonly label: string; readonly ref?: ObjectRef | undefined; readonly pair?: readonly [string, string] | undefined; readonly hook?: boolean | undefined; readonly path: string; readonly note?: string | undefined };
+/** The object of a row of differences, and the place in it. `home`: the release, where all are of one. */
+export const fieldColumn = <T extends Differing>(connection: Pick<Connection, 'objectGlyph'>, linkOf?: (row: T) => LinkTarget | undefined, home?: ReleaseName): DataTableColumn<T> => ({
+  id: 'field', header: 'Object and field', fit: 'id', lead: 22, text: ({ label, ref, path }) => { const said = ref ? withPlace(label, ref, home) : label; return said.length > path.length ? said : path; },
+  cell: row => { const { label, ref, pair, hook, path, note } = row; return <>
+    <div className={styles.about}>{!ref ? label : pair ? <><Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind><MiddleEllipsis>{pair[0]}</MiddleEllipsis><span>/</span><MiddleEllipsis>{pair[1]}</MiddleEllipsis></> : <Ref connection={connection} of={ref} to={linkOf?.(row)} home={home} />}{hook && <Text tone="muted">hook</Text>}</div>
+    {path ? <FieldPath path={path} /> : note && <Text variant="caption" tone="muted">{note}</Text>}</>; },
 });
 /** One side of such a row: a value, one that is withheld, none, or a word about the place. */
 export type Side = Shown | { readonly word: string } | undefined;

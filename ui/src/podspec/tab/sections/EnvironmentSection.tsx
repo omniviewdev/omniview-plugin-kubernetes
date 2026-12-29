@@ -1,7 +1,9 @@
-import { Chip, DataTable, Icon, Popover, QuickFilters, ResourceChip, SearchField, SectionCard, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
+import { Chip, DataTable, Icon, Popover, ResourceChip, SearchField, SectionCard, Select, tip, type DataTableColumn, type IconName } from '@omniviewdev/kit';
 import { useMemo, type ReactNode } from 'react';
 
 import type { Resolve } from '../../../kinds/definition';
+import { MASK } from '../../../kinds/detail/metadata';
+import { bytesText } from '../../../kinds/fields';
 import { filterEnv, sourceObjectOf, type EnvFilter, type EnvModel, type EnvOrigin, type EnvRow, type EnvShadow, type EnvSource, type EnvValue } from '../../env';
 import { useObjectVisual } from '../../objectVisual';
 import type { ReadSecret } from '../../reveal';
@@ -23,6 +25,12 @@ const TIP_LIMIT = 2000;
 
 /** What the chip of an object takes beside its name and its key, in px: its edge, its glyph and the gap before the key. */
 const ORIGIN_CHIP = 36;
+/** How many characters of where a value is from a narrow table keeps room for, so that the name of the object stays readable. */
+const ORIGIN_KEPT = 12;
+/** What a covered value takes beside its mask and its size, in px: the Reveal button and the gaps before and after the mask. */
+const COVERED_REVEAL = 36;
+/** The mask and the size of a covered value, as far as the room of its column goes: the kit draws the two, and the column is measured by the text that is said here. Two spaces: the gap between them. */
+const coveredText = (value: EnvValue): string | undefined => (value.kind !== 'masked' ? undefined : value.size === undefined ? MASK : `${MASK}  ${bytesText(value.size)}`);
 
 const originOf = ({ row, shadow }: Line): EnvOrigin => shadow?.origin ?? row.origin;
 const valueOf = ({ row, shadow }: Line): EnvValue => shadow?.value ?? row.value;
@@ -154,6 +162,8 @@ function linesOf(rows: readonly EnvRow[]): readonly Line[] {
   return rows.flatMap((row): Line[] => [{ key: row.name, row }, ...row.shadowed.map((shadow, index): Line => ({ key: `${row.name}:${String(index)}`, row, shadow }))]);
 }
 
+const originText = (origin: EnvOrigin): string => (origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '');
+
 const textOf = (value: EnvValue): string => (value.kind === 'text' ? value.segments.map((segment) => (segment.kind === 'text' ? segment.text : (segment.resolved ?? `$(${segment.name})`))).join('') : value.kind === 'resolved' || value.kind === 'path' ? value.text : '');
 
 type ColumnsInput = {
@@ -201,7 +211,12 @@ function columnsOf({ resolve, namespace, onVariable, flash, covering }: ColumnsI
       id: 'value',
       header: 'Value',
       fit: 'flex',
-      text: (line) => [{ text: textOf(valueOf(line)).split('\n', 1)[0] ?? '', font: 'mono' }],
+      text: (line) => {
+        const covered = coveredText(valueOf(line));
+        return [covered === undefined ? { text: textOf(valueOf(line)).split('\n', 1)[0] ?? '', font: 'mono' } : { text: covered, font: 'mono', extra: COVERED_REVEAL }];
+      },
+      // A covered value is kept whole: a narrow table takes the room from the other columns, or scrolls, and never cuts the size.
+      keepEnd: (line) => coveredText(valueOf(line))?.length ?? 0,
       cell: (line) => {
         const view = <ValueView name={line.row.name} value={valueOf(line)} origin={originOf(line)} onVariable={onVariable} covering={covering} overridden={line.shadow !== undefined} />;
         // A covered value is the cell's own child (see ValueView) and marks its own shadow (`data-shadowed`, `CoveredValue`).
@@ -214,8 +229,10 @@ function columnsOf({ resolve, namespace, onVariable, flash, covering }: ColumnsI
       fit: 'flex',
       text: (line) => {
         const origin = originOf(line);
-        return [{ text: origin.kind === 'object' ? `${origin.name} ${origin.key}` : origin.kind === 'field' ? origin.path : origin.kind === 'resource' ? origin.resource : '', font: 'mono', extra: origin.kind === 'object' ? ORIGIN_CHIP : 0 }];
+        return [{ text: originText(origin), font: 'mono', extra: origin.kind === 'object' ? ORIGIN_CHIP : 0 }];
       },
+      // The table scrolls sideways before the column is too narrow to say what a value is from.
+      keepEnd: (line) => Math.min(originText(originOf(line)).length, ORIGIN_KEPT),
       cell: (line) => <OriginView origin={originOf(line)} namespace={namespace} resolve={resolve} drift={line.shadow === undefined && line.row.drift} />,
     },
   ];
@@ -283,13 +300,15 @@ export function EnvironmentSection({
         <>
           <SearchField data-page-entry size="row" label="Search variables" value={filter.query} onValueChange={(query) => { onFilter({ source: filter.source, query }); }} {...(filter.query.trim() === '' ? {} : { count: `${String(filtered.rows.length)} of ${String(model.count)}` })} />
           {listed.length > 1 ? (
-            <QuickFilters
-              compact
+            <Select
               label="Source"
-              total={filtered.total}
-              filters={listed.map((source) => ({ id: source.id, label: source.label, count: source.count === undefined ? undefined : (filtered.counts.get(source.id) ?? 0), ...(source.tone === undefined ? {} : { tone: source.tone }) }))}
-              selected={filter.source}
-              onSelect={(source) => { onFilter({ ...filter, source }); }}
+              width="normal"
+              value={filter.source ?? ''}
+              options={[
+                { value: '', label: `All sources (${String(filtered.total)})` },
+                ...listed.map((source) => ({ value: source.id, label: source.count === undefined ? source.label : `${source.label} (${String(filtered.counts.get(source.id) ?? 0)})` })),
+              ]}
+              onValueChange={(source) => { onFilter({ ...filter, source: source === '' ? null : source }); }}
             />
           ) : null}
         </>

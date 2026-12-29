@@ -1,7 +1,7 @@
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState } from 'react';
 
-import type { ObjectVisual } from '../contribution';
+import type { ObjectsHook } from '../contribution';
 import { useChoices } from '../fleet/choices';
 import { installIn, releaseIn, reviewIn } from '../fleet/links';
 import { pairsOf, choiceId } from '../fleet/newer';
@@ -23,9 +23,9 @@ import { catalogTarget, contentsOf, plainContents, plainVersions, helmArguments,
 import { tabIn } from './shows';
 
 /** One chart of one source, in one version. */
-export function Chart({ context, objectVisual }: { readonly context: CustomPageContextV1; readonly objectVisual: ObjectVisual }) {
+export function Chart({ context, useObjects }: { readonly context: CustomPageContextV1; readonly useObjects: ObjectsHook }) {
   const { plugin, route: { params }, connections, setParams, openPage } = context, { source = '', name = '', mark } = params, of = useMemo(() => ({ source, name, ...(mark ? { mark } : {}) }), [source, name, mark]);
-  const compared = useCompared(context), { id, where } = compared, { here = false } = where, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), [allowed] = useMayAsk(plugin, charts, useMemo(() => [{ source, name }], [source, name]));
+  const compared = useCompared(context), { id, where } = compared, { objectGlyph } = useObjects(context.plugin, id), { here = false } = where, charts = useCharts(plugin, compared), now = useNow(), [installing, install] = useState(false), ofHub = isHub(source), [allowed] = useMayAsk(plugin, charts, useMemo(() => [{ source, name }], [source, name]));
   const { answer: asked, again: listAgain } = useAnswer(plugin, charts, 'helm.charts.versions', useMemo(() => source && name && allowed ? of : undefined, [source, name, of, allowed]), versionsOf, plainVersions);
   // The releases can be read after the chart. Then only what is installed is told anew.
   const told = useInstalled(plugin, charts, asked?.state === 'ready' ? [{ key: source, pick: { source, name }, versions: asked.value, turn: asked.turn }] : [])[source];
@@ -52,7 +52,7 @@ export function Chart({ context, objectVisual }: { readonly context: CustomPageC
   const from = { ...of, mark: mark ?? markOf(source, versions?.mark) };
   // Each tab has parameters of its own. Only the chart and its version go with them all.
   const at = (next: Params) => { setParams(written({ ...of, version: params.version, cluster: params.cluster, ...next })); };
-  return <><ChartView chart={{ ...of, ...where }} version={version} listing={allowed === undefined ? { state: 'reading' } : listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} objectVisual={objectVisual}
+  return <><ChartView chart={{ ...of, ...where }} version={version} listing={allowed === undefined ? { state: 'reading' } : listing} reading={reading} now={now} tab={tabIn(params.tab)} params={params} plugin={plugin} charts={charts} cluster={compared.name} identity={compared.identity} objectGlyph={objectGlyph}
     load={allowed !== false ? undefined : () => { allowChart(source, name); }}
     act={{
       listAgain, readAgain, stopReading, at, origin,

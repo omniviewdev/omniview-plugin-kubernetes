@@ -423,7 +423,7 @@ function useFakeBinding(binding: Binding | PluginGraphBinding | undefined) {
 
     return asked === undefined ? observe(key) : observeCounts(key, asked);
     // The key names the binding: a new object that says the same is no new binding.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [key]);
 
   if (asked !== undefined) {

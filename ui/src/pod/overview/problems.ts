@@ -1,5 +1,6 @@
 import type { Problem } from '../../kinds/detail/problemSection';
 import type { ContainerStatusDetail, PodDetail } from '../data/object';
+import { coveredText } from '../../podspec/command';
 
 // What is wrong with a Pod, from its status. A container that keeps stopping is told the same way while it waits to start again and while it briefly runs, so that the page does not change shape with every turn.
 
@@ -38,6 +39,50 @@ export type PodProblems = {
 };
 
 const lastLine = (text: string): string | undefined => text.split('\n').map((line) => line.trim()).filter((line) => line !== '').at(-1);
+
+/** The members of a structured log line that say what happened, and those that say why. */
+const SAID = ['msg', 'message'];
+const WHY = ['error', 'err'];
+
+/** A text of a JSON line whose `&` may stand as itself there: covered while it is escaped, as any other end of a credential is. Undefined where the mask took part of an escaped character. */
+function coveredIn(value: string): string | undefined {
+  const written = JSON.stringify(value).replaceAll('&', String.raw`\u0026`);
+  try {
+    return JSON.parse(`"${coveredText(written.slice(1, -1))}"`) as string;
+  } catch {
+    return undefined;
+  }
+}
+
+const textIn = (from: Readonly<Record<string, unknown>>, names: readonly string[]): string | undefined => {
+  const text = names.map((name) => from[name]).find((value): value is string => typeof value === 'string' && value.trim() !== '');
+  return text === undefined ? undefined : coveredIn(text);
+};
+
+/** What a line of JSON says, with why where it says that too. Any other text says itself. */
+export function saidIn(line: string): string {
+  if (!line.trimStart().startsWith('{')) {
+    return line;
+  }
+
+  let read: Readonly<Record<string, unknown>>;
+  try {
+    // Covered as it is written: a credential goes on over a character that stands there as `\u0027`, and would end at it once it is read.
+    read = JSON.parse(coveredText(line)) as Readonly<Record<string, unknown>>;
+  } catch {
+    return line;
+  }
+
+  const said = textIn(read, SAID);
+  const cause = WHY.map((name) => read[name]).find((value) => typeof value === 'object' && value !== null);
+  const why = textIn(read, WHY) ?? (cause === undefined ? undefined : textIn(cause as Readonly<Record<string, unknown>>, SAID));
+  if (said === undefined) {
+    return why ?? line;
+  }
+
+  // No colon: what follows one after the name of a credential is covered as its value.
+  return why === undefined || said.includes(why) ? said : `${said} \u00b7 ${why}`;
+}
 
 /** Notes a moment at which a rule that waits on the time comes due. */
 type Due = (at: number) => void;
@@ -95,7 +140,9 @@ function containerProblem(status: ContainerStatusDetail, serves: boolean, now: n
   const word = killed ? 'OOMKilled' : waiting?.reason ?? (restartCount >= LOOP_RESTARTS ? 'CrashLoopBackOff' : stopped?.reason ?? 'Error');
   // The message of a back-off says only that the kubelet waits.
   const note = stopped?.message || (waiting?.reason === 'CrashLoopBackOff' ? undefined : waiting?.message) || undefined;
-  const detail = note === undefined ? undefined : lastLine(note);
+  const whole = note === undefined ? undefined : saidIn(note);
+  const last = note === undefined ? undefined : lastLine(note);
+  const detail = whole !== note ? whole : last === undefined ? undefined : saidIn(last);
   const figures = [stopped?.exitCode === undefined ? undefined : `Exit ${String(stopped.exitCode)}`, restarted(restartCount)].filter((figure) => figure !== undefined);
   return {
     problem: { key: name, word, role: 'error', subject: name, ...(detail === undefined ? {} : { detail }), ...(figures.length === 0 ? {} : { meta: figures.join(' · ') }), ...(note === undefined ? {} : { note }) },

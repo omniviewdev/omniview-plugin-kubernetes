@@ -1,16 +1,15 @@
 import { Button, Checkbox, Disclosure, EmptyState, Field, KeyValue, Link, Notice, PageHeader, Pending, SectionCard, SectionGrid, Stack, Text, Toggle, type KeyValueRow, type PageHeaderCommands, type PageHeaderCrumb, ViewFrame } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import { connectionVisualKey } from '@omniviewdev/runtime/ui/v2';
 import { useMemo, useSyncExternalStore } from 'react';
 
 import { CONNECTION_PARAM, CONNECTION_TITLE, CONNECTIONS_PAGE, FAILED_WORDS, LANDING_PAGE, PLUGIN_TITLE, READING_WORDS } from './entry';
-import { membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
+import { EDIT_IDENTITY, membership, pinOf, settingsAction, settingsCommands, useConnectionActions, useRefresh } from './hooks';
 import { allowedOf, primaryOf, rowsOf, standingOf, toneOf } from './model';
 import { NodeShellSettings } from './nodeShellSettings';
 import { environmentWord } from './organization/environments';
 import { FolderDialog } from './organization/FolderDialogs';
 import { FOLDERS_KEY, useFolders } from './organization/folders';
-import { IDENTITIES_KEY, sheetTitle, useIdentities } from './organization/identities';
+import { IDENTITIES_KEY, SHEET_TITLE, useIdentities } from './organization/identities';
 import { IdentitySheet } from './organization/IdentitySheet';
 import { said } from './organization/rules';
 import { ORGANIZATION_KEY } from './organization/schema';
@@ -18,7 +17,7 @@ import { useAnswered, useOrganization } from './organization/store';
 import { AnswerNotice, FactValue, OrganizationNotice } from './parts';
 
 // The settings of one connection: the connection the route's `id` names, as the host lists it, in panels that share rows where the width holds them. Connection: what the kubeconfig states of the context, read-only. Cluster: the facts the table shows. Organization: the rows of the
-// connection's menu as controls (the name and tags, whose editor is the menu's own sheet and also sets the environment, which is said beside it; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `identify` as the menu's items. The header has the state,
+// connection's menu as controls (the tags and note, whose editor is the menu's own sheet and also sets the environment, which is said beside it; the folders, by hand or, read-only, by the rule that puts it in; the pin), made of the same `organize` and `tagging` as the menu's items. The header has the state,
 // the verbs the menu has and the host asks for. Node shell: the plugin's settings that one connection may override, where the host has the accessor for them (`nodeShellSettings.tsx`). What else the mock draws here that is a setting OF the connection (namespaces, refresh, the kubeconfig, authentication) is not drawn.
 
 /** What the kubeconfig states of the context, in the mock's words and order (the keys are `connection_labels.go`'s): a fact the connection does not state is left out, as the mock leaves it out. */
@@ -38,7 +37,7 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   const answered = useAnswered(plugin, KEYS);
   const pins = organization?.pins;
   const rows = useMemo(() => rowsOf(view.connections, pins, undefined, identities?.known, filing?.folders), [view.connections, pins, identities?.known, filing?.folders]);
-  const { open, run, organize, identify, answer, dismiss, editing, stopEditing, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
+  const { open, run, organize, tagging, answer, dismiss, editing, stopEditing, dialog, stopDialog } = useConnectionActions(context, rows, organization, identities, filing);
   const { refreshing, refresh } = useRefresh(connections);
   const key = route.params[CONNECTION_PARAM];
   const row = rows.find((candidate) => candidate.key === key);
@@ -73,15 +72,15 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
   const commands: PageHeaderCommands = {
     primary: connected
       ? { id: 'open', label: 'Open cluster', icon: 'arrow-right', disabledReason: allowed.open, onSelect: () => { open(row); } }
-      : { id: 'connect', label: first.label === 'Open' ? 'Connect' : first.label, icon: 'plug', busy: first.busy, disabledReason: allowed.connect, onSelect: () => { run('connect', row); } },
+      : { id: 'connect', label: first.label === 'Open' ? 'Connect' : first.label, icon: 'plug', disabledReason: allowed.connect, onSelect: () => { run('connect', row); } },
     // Where a certificate is not trusted the mock sends the person to the plugin's settings, and a retry alone will not help.
-    secondary: [...(connected ? [{ id: 'check', label: 'Check connection', icon: 'circle-check' as const, disabledReason: allowed.check, onSelect: () => { run('check', row); } }] : []), ...(row.state === 'certificate' ? (settingsCommands(settings).secondary ?? []) : [])],
+    secondary: [{ id: 'identity', label: EDIT_IDENTITY, icon: 'pencil', onSelect: () => { connections.editIdentity?.(row.key); } }, ...(connected ? [{ id: 'check', label: 'Check connection', icon: 'circle-check' as const, disabledReason: allowed.check, onSelect: () => { run('check', row); } }] : []), ...(row.state === 'certificate' ? (settingsCommands(settings).secondary ?? []) : [])],
     danger: connected ? { id: 'disconnect', label: 'Disconnect', icon: 'unplug', disabledReason: allowed.disconnect, onSelect: () => { run('disconnect', row); } } : undefined,
     menu: [{ id: 'remove', label: 'Remove connection…', icon: 'trash', destructive: true, disabled: allowed.remove, onSelect: () => { run('remove', row); } }],
   };
   const facts: readonly KeyValueRow[] = [{ label: 'Display name', value: row.name }, ...CONTEXT.flatMap(([label, name, mono]) => (labels[name] ? [{ label, value: labels[name], mono }] : []))];
 
-  const header = <PageHeader title={CONNECTION_TITLE} subtitle={row.name} path={[home, { label: row.name }, { label: CONNECTION_TITLE }]} tile={{ ...TILE, visual: connectionVisualKey(plugin, row.key) }} state={{ label: word, role }} commands={commands} />;
+  const header = <PageHeader title={row.name} path={[home, { label: row.name, identity: row.identity }]} identity={row.identity} state={{ label: word, role }} facts={[{ text: CONNECTION_TITLE }]} commands={commands} />;
   return (
     <ViewFrame label={`${CONNECTION_TITLE}: ${row.name}`} header={header}>
       <Stack gap={12}>
@@ -113,11 +112,11 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
             },
             {
               id: 'organization',
-              content: !answered || identify === undefined ? null : (
+              content: !answered || tagging === undefined ? null : (
                 <SectionCard title="Organization" pad>
                   <Stack gap={12}>
-                    <Field label={sheetTitle(connections.rename !== undefined)} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
-                      <Button size="compact" icon="pencil" disabledReason={identify.unavailable(row)} onClick={() => { void identify.edit(row); }}>Edit…</Button>
+                    <Field label={SHEET_TITLE} layout="row" help={row.tags === undefined || row.tags.length === 0 ? undefined : row.tags.join(', ')}>
+                      <Button size="compact" icon="pencil" disabledReason={tagging.unavailable(row)} onClick={() => { void tagging.edit(row); }}>Edit…</Button>
                     </Field>
                     <KeyValue rows={[{ label: 'Environment', value: environmentWord(row.environment) }]} />
                     {foldering === undefined ? null : (
@@ -147,11 +146,11 @@ export function ConnectionSettings({ context }: { readonly context: CustomPageCo
             },
             {
               id: 'node-shell',
-              content: settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} name={row.name} openSettings={settings.open} />,
+              content: settings?.connection === undefined ? null : <NodeShellSettings key={row.key} accessor={settings.connection} connection={row.key} identity={row.identity} name={row.name} openSettings={settings.open} />,
             },
           ]}
         />
-        {editing === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
+        {editing === undefined || identities === undefined ? null : <IdentitySheet target={editing} identities={identities} onClose={stopEditing} />}
         {dialog === undefined || filing === undefined ? null : <FolderDialog folders={filing} dialog={dialog} onClose={stopDialog} />}
       </Stack>
     </ViewFrame>

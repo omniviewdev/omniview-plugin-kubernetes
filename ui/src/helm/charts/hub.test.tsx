@@ -2,7 +2,7 @@ import type * as kit from '@omniviewdev/kit';
 import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, runAction, valueToJSON } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { reviewTarget } from '../fleet/links';
@@ -12,7 +12,7 @@ import { sourceOf } from '../wizard';
 import { OF_PLUGIN } from '../operate';
 import { chartPages as pagesOf } from '.';
 
-const chartPages = pagesOf(() => undefined);
+const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }));
 import { allowChart, useHub } from './hub';
 import { choiceIn } from './model';
 
@@ -62,6 +62,8 @@ const press = async (name: string) => { fireEvent.click(button(name)); await set
 const field = () => document.querySelector<HTMLInputElement>('input[type="search"]')!;
 const type = async (value: string) => { fireEvent.change(field(), { target: { value } }); await settle(); };
 const enter = async () => { fireEvent.keyDown(field(), { key: 'Enter' }); await settle(); };
+/** A choice of the Category picker of the toolbar. */
+const category = async (name: string) => { fireEvent.click(screen.getByRole('combobox', { name: 'Category' })); fireEvent.click(screen.getByRole('option', { name })); await settle(); };
 /** The entry of Artifact Hub in the results. */
 const send = () => press('Search Artifact Hub');
 const titles = (label: string) => [...document.querySelectorAll(`[aria-label="${label}"] a[href]`)].map(item => item.textContent);
@@ -229,9 +231,10 @@ it('keeps the own charts when Artifact Hub is paused, silent or answers nonsense
 it('browses a category page by page, in the orders that Artifact Hub has, and keeps it for the way back', async () => {
   answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': ({ offset, sort }) => ready([theirs(`${String(sort)}-${String(offset)}`), theirs('twice')], { total: 120, ...(offset ? {} : { next: 60 }) }) });
   const page = await show('helm-charts');
-  expect(said()).not.toMatch(/Databases \d/);
-  await press('Databases');
+  expect(said()).not.toContain('Databases');
+  await category('Databases');
   expect(toHub().map(({ input }) => input)).toEqual([{ category: 2, sort: 'stars', offset: 0 }]);
+  expect(page.params().cat).toBe('2');
   expect(said()).toContain('120 charts');
   expect(said()).not.toContain('About mine');
   await press('Show more');
@@ -241,6 +244,58 @@ it('browses a category page by page, in the orders that Artifact Hub has, and ke
   await show('helm-charts', params());
   expect(titles('Artifact Hub')).toEqual(['stars-0', 'twice', 'stars-60']);
   expect(toHub()).toHaveLength(2);
+});
+
+it('names Artifact Hub as the source of a category, searches within the category, and lets nothing take the category away unasked', async () => {
+  answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': ({ query }) => ready([theirs(typeof query === 'string' ? `found-${query}` : 'any')]) });
+  const page = await show('helm-charts');
+  const picked = (label: string) => screen.getByRole('combobox', { name: label }).textContent;
+  await category('Messaging');
+  expect(picked('Source')).toBe('Artifact Hub');
+  await type('redis');
+  expect([page.params().cat, picked('Category'), toHub().length]).toEqual(['8', 'Messaging', 1]);
+  await send();
+  expect(toHub().at(-1)!.input).toEqual({ category: 8, query: 'redis', sort: 'stars', offset: 0 });
+  expect([page.params().cat, titles('Artifact Hub')]).toEqual(['8', ['found-redis']]);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Show' }));
+  expect(screen.getByRole('option', { name: /^Installed/ }).getAttribute('aria-disabled')).toBe('true');
+});
+
+it('keeps a category and its search where the value that is shown is chosen again, and Enter asks again after a search that failed', async () => {
+  let down = false;
+  answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': ({ query }) => down ? undefined : ready([theirs(typeof query === 'string' ? `found-${query}` : 'any')]) });
+  const page = await show('helm-charts');
+  await category('Analytics');
+  down = true;
+  await type('queue'); await send();
+  down = false;
+  await enter();
+  expect(toHub()).toHaveLength(3);
+  expect(titles('Artifact Hub')).toEqual(['found-queue']);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Source' })); fireEvent.click(screen.getByRole('option', { name: 'Artifact Hub' })); await settle();
+  await category('Analytics');
+  expect([page.params().cat, page.params().hub, titles('Artifact Hub')]).toEqual(['9', 'queue', ['found-queue']]);
+});
+
+it('sends nothing for a letter typed on the closed Category picker, and offers the question to be pressed', async () => {
+  answer({ 'helm.charts.search': () => catalog([own('web')]), 'helm.charts.hub': () => ready([theirs('postgres')]) });
+  await show('helm-charts');
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Category' }), { key: 'm' });
+  await settle();
+  expect(screen.getByRole('combobox', { name: 'Category' }).textContent).toBe('Monitoring');
+  expect(toHub()).toEqual([]);
+  await press('Browse Artifact Hub');
+  expect(toHub()).toHaveLength(1);
+});
+
+it('browses all of Artifact Hub from the Category picker, leaves what narrows to the sources of this computer behind, and comes back with All categories', async () => {
+  answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': () => ready([theirs('any')]) });
+  const page = await show('helm-charts', { show: 'installed', source: 'repo:lab' });
+  await category('All Artifact Hub');
+  expect(page.params()).toEqual({ cat: 'all' });
+  expect(titles('Artifact Hub')).toEqual(['any']);
+  await category('All categories');
+  expect(page.params()).toEqual({});
 });
 
 it('ends what it keeps after five minutes, asks for nothing by itself then, and always asks on Read again', async () => {

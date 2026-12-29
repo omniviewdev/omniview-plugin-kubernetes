@@ -1,7 +1,7 @@
-import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type LinkTarget } from '@omniviewdev/kit';
+import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type IdentityRef, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import type { ObjectVisual } from '../contribution';
+import type { ObjectGlyph } from '../contribution';
 import { CHART_VISUAL, lookOf, useChartVisual, useTabWords } from '../look';
 import { hostOf, originOf, versionFault } from '../views/choice';
 import type { Params } from '../views/facts';
@@ -38,7 +38,7 @@ export type ChartAct = {
   /** The page of a release in its cluster. */ readonly release?: ((release: InstalledRelease) => LinkTarget) | undefined; /** The review of an upgrade of a release to the version on screen. */ readonly upgrade?: ((release: InstalledRelease) => LinkTarget) | undefined; readonly copyReference: () => Promise<void>;
 };
 type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
-  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; /** The cluster that the releases are of. */ readonly cluster: string | undefined; readonly params: Params; readonly objectVisual: ObjectVisual; readonly act: ChartAct;
+  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; /** The cluster that the releases are of. */ readonly cluster: string | undefined; readonly identity?: IdentityRef | undefined; readonly params: Params; readonly objectGlyph: ObjectGlyph; readonly act: ChartAct;
   /** Nobody asked for this chart since the window is open, as in a tab that was opened again. This asks. */
   readonly load?: (() => void) | undefined;
 };
@@ -63,7 +63,7 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
   </WorkspaceToolbar>;
 }
 
-export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, objectVisual, act, load }: ViewProps) {
+export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, identity, objectGlyph, act, load }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
   // A registry lists versions and says nothing of the chart, so there its package alone answers.
@@ -90,11 +90,11 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'values': return body(value => <Values asking={asking} contents={value} field={params.field} />);
       case 'templates': return body(value => <Files asking={asking} contents={value} file={params.file} open={file => { act.change({ file }); }} />);
       case 'dependencies': return body(value => <Dependencies contents={value} />);
-      case 'crds': return body(value => <Crds contents={value} chart={chart} version={version} />);
+      case 'crds': return body(value => <Crds objectGlyph={objectGlyph} contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
-      case 'versions': return <Versions asking={asking} listing={listing} from={params.from} now={now} act={act} />;
+      case 'versions': return <Versions objectGlyph={objectGlyph} asking={asking} listing={listing} from={params.from} now={now} act={act} />;
       default: return body(value => <Stack gap={16}>
-        {!value.library && <WhatYouGet asking={asking} objectVisual={objectVisual} />}
+        {!value.library && <WhatYouGet asking={asking} objectGlyph={objectGlyph} />}
         <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade} />
       </Stack>);
     }
@@ -104,7 +104,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
   return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
     <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue', type: CHART_VISUAL, visual, marked: true }} qualifier={words} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
-      facts={[...(chart.here && cluster ? [{ text: cluster, icon: 'server' as const }] : []), ...(versions?.hub ? [{ text: [versions.hub.publisher, versions.hub.official && 'Official'].filter(Boolean).join(' · '), icon: 'user' as const }, { text: [versions.hub.repository, versions.hub.host, versions.hub.verified && 'Verified publisher'].filter(Boolean).join(' · '), icon: versions.hub.verified ? 'badge-check' as const : 'globe' as const }] : [{ text: label, icon: isHub(source) ? 'globe' as const : 'database' as const }]), ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
+      facts={[...(chart.here && cluster ? [{ text: cluster, identity }] : []), ...(versions?.hub ? [{ text: [versions.hub.publisher, versions.hub.official && 'Official'].filter(Boolean).join(' · '), icon: 'user' as const }, { text: [versions.hub.repository, versions.hub.host, versions.hub.verified && 'Verified publisher'].filter(Boolean).join(' · '), icon: versions.hub.verified ? 'badge-check' as const : 'globe' as const }] : [{ text: label, icon: isHub(source) ? 'globe' as const : 'database' as const }]), ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
       commands={{ primary: { id: 'install', label: 'Install…', icon: 'plus', disabledReason: off, onSelect: act.install },
         menu: act.elsewhere && [{ id: 'elsewhere', label: 'Install in another cluster…', icon: 'server', disabled: off, onSelect: act.elsewhere }],
         // The Helm client cannot use an address with a masked part.

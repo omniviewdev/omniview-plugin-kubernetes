@@ -78,6 +78,7 @@ describe('the sheet', () => {
     expect(picker()).toHaveTextContent('1 selected');
     fireEvent.click(picker());
     expect(screen.getAllByRole('option').map((option) => [option.textContent, option.getAttribute('aria-selected')])).toEqual([['alpha', 'true'], ['bravo', 'false'], ['charlie', 'false']]);
+    expect(screen.getAllByRole('option').map((option) => option.querySelectorAll('[data-ov-part="avatar"]').length)).toEqual([1, 1, 1]);
     expect(within(within(sheet()).getByRole('list', { name: 'Unavailable connections' })).getByText('gone')).toBeInTheDocument();
     expect([radio('Red'), radio('Shield')].map((chosen) => chosen.getAttribute('aria-checked'))).toEqual(['true', 'true']);
     expect(save()).toHaveAttribute('aria-disabled', 'true');
@@ -210,6 +211,7 @@ describe('the rules', () => {
   it('adds a rule, which starts from the first value the connections state, and previews who is in as the draft says (by hand, by the rule or both; one in by hand is listed once, and the ones the rule says nothing of are apart, as not known), and saves it as one added rule', async () => {
     const disk = await open({ version: 1, folders: [ONE, PAYMENTS] }, () => undefined, LABELLED);
     expect(list('Matching connections')).toEqual(['bravoManual']);
+    expect(screen.getByRole('list', { name: 'Matching connections' }).querySelectorAll('[data-ov-part="avatar"]')).toHaveLength(1);
     fireEvent.click(picker());
     fireEvent.click(screen.getByRole('option', { name: 'charlie' }));
     expect(list('Matching connections')).toEqual(['bravoManual', 'charlieManual']);

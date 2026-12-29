@@ -192,6 +192,30 @@ const choose = async (name: string, label: string) => {
   await settle();
 };
 
+/** The filter bar of the page of all the connections, and what is in force in it: the Remove command of each of its chips. */
+const bar = () => screen.getByRole('group', { name: 'Filter connections' });
+const inBar = () => within(bar()).queryAllByRole('button', { name: /^Remove .+ filter$/ }).map((button) => button.getAttribute('aria-label'));
+/** The panel that Filter opens, with the section of a filter open; null when the page has no such filter. */
+const filterOf = (id: string): HTMLElement | null => {
+  if (screen.queryByRole('dialog', { name: 'Filter fields' }) === null) {
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Add filter' }));
+  }
+
+  const panel = screen.getByRole('dialog', { name: 'Filter fields' });
+  const section = panel.querySelector<HTMLButtonElement>(`button[data-ov-filter-section="${id}"]`);
+  if (section !== null && section.getAttribute('aria-expanded') !== 'true') {
+    fireEvent.click(section);
+  }
+
+  return section === null ? null : panel;
+};
+/** The values a filter offers, as their checkboxes. */
+const boxesOf = (id: string, label: string) => within(within(filterOf(id) as HTMLElement).getByRole('group', { name: label })).getAllByRole<HTMLInputElement>('checkbox');
+/** What each value of a filter says: its words and its count, and whether it is chosen. */
+const offered = (id: string, label: string) => boxesOf(id, label).map((box) => `${box.closest('label')?.textContent ?? ''}${box.checked ? ' *' : ''}`);
+const value = (id: string, label: string, word: string) => boxesOf(id, label).find((box) => box.closest('label')?.textContent?.startsWith(word)) as HTMLInputElement;
+const states = () => offered('state', 'State');
+
 /** The page drawn as cards: how the connections are drawn is the page's own choice, made on the page. */
 function mountCards(view: ConnectionsViewV1, params: Params = {}) {
   const mounted = mount(ConnectionsList, view, params);
@@ -366,6 +390,7 @@ describe('the menu of a connection', () => {
     expect(north.items.map((item) => [item.textContent, item.getAttribute('aria-disabled')])).toEqual([
       ['Open', null],
       ['Open in new tab', null],
+      ['Edit identity…', null],
       ['Connect', 'true'],
       ['Check connection', null],
       ['Disconnect…', null],
@@ -408,11 +433,11 @@ describe('the menu of a connection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();
 
-    // What the host is doing is drawn over the state's word, the first button is busy and does nothing and says the same word as its reason, and the menu offers nothing that the host would refuse in a sentence of its own.
+    // What the host is doing is drawn over the state's word, the first button does nothing and says the same word as its reason without a turning sign of its own, and the menu offers nothing that the host would refuse in a sentence of its own.
     const rows = rowsOf();
     expect(within(rows[2]).getAllByText('Checking…')).toHaveLength(2);
     const primary = within(rows[2]).getByRole('button', { name: 'Open' });
-    expect(primary).toHaveAttribute('aria-busy', 'true');
+    expect(primary).not.toHaveAttribute('aria-busy');
     expect(primary).toHaveAttribute('aria-disabled', 'true');
     expect(primary).toHaveAccessibleDescription('Checking…');
     open.mockClear();
@@ -458,7 +483,7 @@ describe('the menu of a connection', () => {
     const north = menuOf('north');
     // The group of what opens the connection ends with it, and what other plugins add is last, behind a separator.
     const shape = [...screen.getByRole('menu').querySelectorAll('[role="menuitem"], [role="separator"]')].map((entry) => (entry.getAttribute('role') === 'separator' ? '|' : entry.textContent));
-    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Connect', 'Check connection', 'Disconnect…', 'Connection settings', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
+    expect(shape).toEqual(['Open', 'Open in new tab', 'Open in new window', '|', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', 'Connection settings', '|', 'Copy name', '|', 'Remove connection…', '|', 'Tell the facts']);
     open.mockResolvedValueOnce({ ok: false, reason: sentence });
     fireEvent.click(north.byName('Open in new window'));
     await act(async () => {
@@ -475,7 +500,7 @@ describe('the menu of a connection', () => {
     // A host that gives the page its other members and not `openPage` offers no window, and what other plugins add stays where it was.
     cleanup();
     mount(Home, view, {}, { settings: { open: vi.fn() }, extensions: { menu } });
-    expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+    expect(menuOf('north').items.map((item) => item.textContent)).toEqual(['Open', 'Open in new tab', 'Edit identity…', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
   });
 
   it('opens the connection\'s settings with its key, as a link would and not in a new tab, from Connection settings on the home page and on the page of all the connections alike, where the host gives the page `openPage`; the item is there for a connection the host is busy with', () => {
@@ -488,6 +513,26 @@ describe('the menu of a connection', () => {
       cleanup();
     }
     expect(openPage.mock.calls).toEqual(Array.from({ length: 2 }, () => [{ page: 'connection-settings', params: { id: 'north-key' } }]));
+  });
+});
+
+describe('a start that a person takes back', () => {
+  it('offers Cancel in the place of Connect while the connection starts, where the host can take a start back', () => {
+    const { connections } = mount(Home, ready(connection('north', 'connecting', { word: 'Logging in' }), connection('south', 'disconnected')));
+    const labels = (name: string) => {
+      const shown = openMenu(name).map((entry) => entry.textContent);
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      return shown;
+    };
+    expect(labels('north')).toContain('Connect');
+    expect(labels('north')).not.toContain('Cancel');
+
+    const cancel = vi.fn(() => Promise.resolve());
+    Object.assign(connections, { cancel });
+    expect(labels('south')).not.toContain('Cancel');
+    expect(labels('north')).not.toContain('Connect');
+    fireEvent.click(item('north', 'Cancel'));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith('north');
   });
 });
 
@@ -532,13 +577,13 @@ describe('what other plugins add to the menu of a connection', () => {
 
     // A connection that is connected: the facts of its cluster (the version without its build), and the page's items in the order they always had, then the contributor's.
     const north = openMenu('north');
-    expect(north).toEqual(['Open', 'Open in new tab', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
+    expect(north).toEqual(['Open', 'Open in new tab', 'Edit identity…', 'Connect', 'Check connection', 'Disconnect…', 'Copy name', 'Remove connection…', 'Tell the facts']);
     expect(menu).toHaveBeenCalledTimes(1);
     expect(lastAsk()).toEqual({
       outlet: { point: 'connection-actions', context: { state: 'connected', provider: 'aws', region: 'us-east-1', kubernetesVersion: 'v1.35.0', clusterCapabilities: ['argo', 'metrics'] } },
       key: 'north',
       about: 'north',
-      own: ['open', 'open-new', 'verbs', 'connect', 'check', 'disconnect', 'name', 'copy-name', 'remove-separator', 'remove'],
+      own: ['open', 'open-new', 'organize', 'identity', 'verbs', 'connect', 'check', 'disconnect', 'name', 'copy-name', 'remove-separator', 'remove'],
     });
 
     // One that was never connected: its state and the provider its labels state; its region label is a number, which is none. Its name (an email) is what its card says, so it is what a command chosen here says it was chosen for, and no fact.
@@ -628,7 +673,7 @@ describe('the facts of a connection', () => {
 });
 
 describe('the page of all the connections', () => {
-  it('draws the connections as a table and as cards, counts them in the strip and in the footer, and narrows them by the state the route says and by a search: what is left is said as how many of how many, and a search that finds none says so', () => {
+  it('draws the connections as a table and as cards, counts them in the State filter and in the footer, and narrows them by the states the route says and by a search: what is left is said as how many of how many, and a search that finds none says so', () => {
     const view = ready(
       connection('north', 'connected', { description: 'Fixture · north' }),
       connection('south', 'unauthorized', { reason: 'The connection needs you to sign in.' }),
@@ -637,24 +682,21 @@ describe('the page of all the connections', () => {
     const { setParams } = mount(ConnectionsList, view);
 
     expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'All 3' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Connected 1' })).toBeInTheDocument();
-    const attention = screen.getByRole('button', { name: 'Needs attention 1' });
-    expect(attention).toBeInTheDocument();
     expect(footer()).toHaveTextContent('3 connections');
     expect(rowsOf()).toHaveLength(3);
+    expect(states()).toEqual(['Connected 1', 'Needs attention 1']);
 
-    // What the person chooses in the strip is a place of the page, a step of the tab's history (Back returns to the filter it left): the page asks the window for it, and the route the window gives is what narrows.
-    fireEvent.click(attention);
+    // What the person chooses in the State filter is a place of the page, a step of the tab's history (Back returns to what it left): the page asks the window for it, and the route the window gives is what narrows.
+    fireEvent.click(value('state', 'State', 'Needs attention'));
     expect(setParams.mock.calls).toEqual([[{ state: 'attention' }, { history: 'push' }]]);
-    expect(screen.getByRole('button', { name: 'Needs attention 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(value('state', 'State', 'Needs attention')).toBeChecked();
     const needingAttention = rowsOf();
     expect(needingAttention).toHaveLength(1);
     expect(within(needingAttention[0]).getByText('Needs sign-in')).toBeInTheDocument();
     expect(footer()).toHaveTextContent('1 of 3 connections');
 
-    // All is the place with no state.
-    fireEvent.click(screen.getByRole('button', { name: 'All 3' }));
+    // No value is the place with no state.
+    fireEvent.click(value('state', 'State', 'Needs attention'));
     expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
     expect(rowsOf()).toHaveLength(3);
 
@@ -687,7 +729,7 @@ describe('the page of all the connections', () => {
     expect(setParams).toHaveBeenLastCalledWith({});
   });
 
-  it('has a facet of the platform, and one of the region where most connections state one, each listing the values the connections have with how many; narrows by the values the route says; and heads the cards by platform when more than one is present, the connections that state none last', () => {
+  it('has a filter of the platform, and one of the region where most connections state one, each listing the values the connections have with how many; narrows by the values the route says; and heads the cards by platform when more than one is present, the connections that state none last', () => {
     const states = { 'kubernetes.platform': 'eks', 'cloud.provider': 'aws' };
     const view = ready(
       connection('alpha', 'connected', {}, { ...states, 'cloud.region': 'us-east-1' }),
@@ -698,27 +740,23 @@ describe('the page of all the connections', () => {
     );
     const { setParams, moveTo } = mount(ConnectionsList, view);
 
-    // Both facets say what narrows nothing; the platform's values are the ones the connections have, in the order of the words, with their counts.
-    expect(screen.getByRole('combobox', { name: 'Platform' })).toHaveTextContent('All platforms');
-    expect(screen.getByRole('combobox', { name: 'Region' })).toHaveTextContent('All regions');
-    fireEvent.click(screen.getByRole('combobox', { name: 'Platform' }));
-    const options = screen.getAllByRole('option');
-    expect(options).toEqual(['All platforms', 'EKS 2 connections', 'GKE 1 connection', 'kind 1 connection'].map((name) => screen.getByRole('option', { name })));
+    // The platform's values are the ones the connections have, in the order of the words, with their counts.
+    expect(offered('platform', 'Platform')).toEqual(['EKS 2', 'GKE 1', 'kind 1']);
 
-    // Choosing a value is a place of the page, and takes the page's own entry of the tab's history (the default of the call): a choice among values is no step back. The page there narrows, and its picker, which is open, stays.
-    fireEvent.click(screen.getByRole('option', { name: 'EKS 2 connections' }));
+    // Choosing a value is a place of the page, and takes the page's own entry of the tab's history (the default of the call): a choice among values is no step back. The page there narrows, and the panel stays open.
+    fireEvent.click(value('platform', 'Platform', 'EKS'));
     expect(setParams.mock.lastCall).toEqual([{ platform: 'EKS' }]);
     moveTo({ platform: 'EKS', region: 'us-east-2' });
     expect(rowsOf().map((row) => within(row).getAllByRole('link')[0]?.textContent)).toEqual(['bravo']);
     expect(footer()).toHaveTextContent('1 of 5 connections');
-    expect(screen.getByRole('combobox', { name: 'Platform' })).toHaveTextContent('1 selected');
-    expect(screen.getByRole('listbox', { name: 'Platform' })).toBeInTheDocument();
+    expect(inBar()).toEqual(['Remove Platform filter', 'Remove Region filter']);
+    expect(screen.getByRole('dialog', { name: 'Filter fields' })).toBeInTheDocument();
 
     // A region is a facet only where most connections state one: three of five do here, and none of two does.
     cleanup();
     mount(ConnectionsList, ready(connection('one', 'connected', {}, { 'kubernetes.platform': 'kind' }), connection('two', 'connected')));
-    expect(screen.getByRole('combobox', { name: 'Platform' })).toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Region' })).toBeNull();
+    expect(filterOf('platform')).not.toBeNull();
+    expect(filterOf('region')).toBeNull();
 
     // The cards are grouped by platform, each group headed by the platform's words (and a line that says how many it holds), and the connections that state none are the last group.
     cleanup();
@@ -791,36 +829,32 @@ describe('the filters in force on the page of all the connections', () => {
     fireEvent.click(screen.getByRole('button', { name: `Remove ${what}` }));
   };
 
-  it('says each filter in force as a chip of its own: the folder, the search, then each value of the platform and of the region; a chip takes off only its own, the way the control that set it does (the folder as a step of the history, a value or the search as the facet\'s picker does), and the focus stays in the row; with none in force there is no row', async () => {
+  it('says the folder and the search as chips of their own, and the platform and the region in the filter bar; each takes off only its own, the way what set it does (the folder as a step of the history, a filter or the search not), and the focus stays in the row; with neither a folder nor a search there is no row', async () => {
     filed();
     const { setParams } = mount(ConnectionsList, four(), { folder: 'f1', search: ' alpha ', platform: 'EKS,kind', region: 'us-east-1' });
     await settle();
-    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: alpha', 'Remove Platform: EKS', 'Remove Platform: kind', 'Remove Region: us-east-1']);
+    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: alpha']);
+    expect(inBar()).toEqual(['Remove Platform filter', 'Remove Region filter']);
     expect(names()).toEqual(['alpha']);
 
-    remove('Search: alpha');
+    const searched = screen.getByRole('button', { name: 'Remove Search: alpha' });
+    searched.focus();
+    fireEvent.click(searched);
     expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'EKS,kind', region: 'us-east-1' });
     expect(search()).toHaveValue('');
     expect(names()).toEqual(['alpha', 'delta']);
-
     // The window gives the page the route it asked for, and the row follows it.
-    const eks = screen.getByRole('button', { name: 'Remove Platform: EKS' });
-    eks.focus();
-    fireEvent.click(eks);
-    expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'kind', region: 'us-east-1' });
-    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Platform: kind', 'Remove Region: us-east-1']);
-    expect(names()).toEqual(['delta']);
-    expect(screen.getByRole('button', { name: 'Remove Platform: kind' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Remove Folder: Production' })).toHaveFocus();
 
-    remove('Region: us-east-1');
-    expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'kind' });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Region filter' }));
+    expect(setParams).toHaveBeenLastCalledWith({ folder: 'f1', platform: 'EKS,kind' });
     remove('Folder: Production');
-    expect(setParams).toHaveBeenLastCalledWith({ platform: 'kind' }, { history: 'push' });
-    expect(chips()).toEqual(['Remove Platform: kind']);
-
-    remove('Platform: kind');
-    expect(setParams).toHaveBeenLastCalledWith({});
+    expect(setParams).toHaveBeenLastCalledWith({ platform: 'EKS,kind' }, { history: 'push' });
     expect(applied()).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Platform filter' }));
+    expect(setParams).toHaveBeenLastCalledWith({});
+    expect(inBar()).toEqual([]);
     expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta']);
     fireEvent.change(search(), { target: { value: '   ' } });
     expect(applied()).toBeNull();
@@ -838,7 +872,7 @@ describe('the filters in force on the page of all the connections', () => {
     ));
     await settle();
     const type = (text: string) => { fireEvent.change(search(), { target: { value: text } }); };
-    expect(search()).toHaveAttribute('placeholder', 'Search, or platform:eks -tag:prod');
+    expect(search()).toHaveAttribute('placeholder', 'Search, or platform:eks');
 
     type('platform:eks  -region:us-east-1 fixture');
     expect(chips()).toEqual(['Remove Search: fixture', 'Remove Platform: eks', 'Remove Not region: us-east-1']);
@@ -870,17 +904,25 @@ describe('the filters in force on the page of all the connections', () => {
     expect(footer()?.textContent).toContain('foo: searched as text');
   });
 
-  it('has Clear filters, which takes the saved view, the folder, the search and the values of every facet off in one step of the history and leaves the state the strip chose, and then there is no row', async () => {
+  it('empties the fields by the Clear all of the panel and keeps the search', async () => {
+    const { setParams } = mount(ConnectionsList, four(), { search: 'alp', state: 'connected' });
+    await settle();
+    filterOf('state');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    expect(setParams).toHaveBeenLastCalledWith({ search: 'alp' });
+  });
+
+  it('has Clear filters, which takes the saved view, the folder, the search and the values of every filter off in one step of the history, and then there is no row', async () => {
     filed();
     const { setParams } = mount(ConnectionsList, four(), { state: 'connected', folder: 'f1', search: 'alpha', platform: 'EKS', region: 'us-east-1', environment: 'staging', presentation: 'cards', sort: 'status:descending', view: 'v1' });
     await settle();
     fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     // How the connections are drawn and in what order are no filters: they stay.
-    expect(setParams.mock.calls).toEqual([[{ state: 'connected', presentation: 'cards', sort: 'status:descending' }, { history: 'push' }]]);
+    expect(setParams.mock.calls).toEqual([[{ presentation: 'cards', sort: 'status:descending' }, { history: 'push' }]]);
     expect(search()).toHaveValue('');
     expect(applied()).toBeNull();
     expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Connected 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(inBar()).toEqual([]);
   });
 
   it('keeps what is typed in the search whatever the window does with the route: a call it ignores loses no letter, each call replaces the entry the tab is at (Back never steps back a letter), and the text is read back from the route only when something else moved it', () => {
@@ -898,17 +940,14 @@ describe('the filters in force on the page of all the connections', () => {
     expect(names()).toEqual(['bravo']);
   });
 
-  it('presses no chip of the strip while a folder is open, since the folder is not one of its filters, and All while only a search or the facets narrow the list; a state the person chose stays pressed inside a folder', async () => {
+  it('keeps a folder when a state is chosen in it: the State filter narrows the members of the folder', async () => {
     filed();
-    const pressed = () => within(screen.getByRole('group', { name: 'Connection state' })).getAllByRole('button').filter((chip) => chip.getAttribute('aria-pressed') === 'true').map((chip) => chip.textContent);
-    const { moveTo } = mount(ConnectionsList, four(), { platform: 'EKS', region: 'us-east-1' });
+    const { setParams } = mount(ConnectionsList, four(), { folder: 'f1' });
     await settle();
-    fireEvent.change(search(), { target: { value: 'alpha' } });
-    expect(pressed()).toEqual(['All 4']);
-    moveTo({ folder: 'f1' });
-    expect(pressed()).toEqual([]);
-    moveTo({ folder: 'f1', state: 'connected' });
-    expect(pressed()).toEqual(['Connected 1']);
+    fireEvent.click(value('state', 'State', 'Connected'));
+    expect(setParams.mock.calls).toEqual([[{ folder: 'f1', state: 'connected' }, { history: 'push' }]]);
+    expect(applied()).not.toBeNull();
+    expect(inBar()).toEqual(['Remove State filter']);
   });
 });
 
@@ -934,7 +973,7 @@ describe('the person\'s pins', () => {
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
 
     openMenu('charlie');
-    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     await choose('charlie', 'Pin');
@@ -1163,7 +1202,7 @@ describe('the person\'s pins', () => {
     mount(Home, three());
     await settle();
     openMenu('bravo');
-    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     expect(names()).toEqual(['alpha', 'bravo', 'charlie']);
     expect(screen.queryByRole('img', { name: 'Pinned' })).toBeNull();
     expect(screen.queryByRole('status')).toBeNull();
@@ -1200,9 +1239,6 @@ describe('the connections the person opened lately', () => {
     world.recent = recent.window();
     return { organization, recent };
   };
-  /** The chips of the strip, as the page draws them, in order. */
-  const chips = () => screen.getAllByRole('button', { name: /^(All|Connected|Needs attention|Pinned|Recent) \d+$/ }).map((chip) => chip.getAttribute('aria-label') ?? chip.textContent);
-
   it('lists the connections on the home page as the mock does: the pinned in the order they were pinned, then the ones opened lately, the most recent first, then by name; a connection that is pinned and was opened lately is listed once, under the pinned; and the page reads and never writes', async () => {
     const { organization, recent } = hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200], ['away', 400]]);
     mount(Home, five());
@@ -1222,7 +1258,7 @@ describe('the connections the person opened lately', () => {
     expect(names()).toEqual(['charlie', 'delta', 'echo', 'bravo', 'alpha']);
   });
 
-  it('follows what another window records with no reload: the connection opened there leads the home page and has the Recent chip, which did not exist before', async () => {
+  it('follows what another window records with no reload: the connection opened there leads the home page and has Recent among its states, which did not exist before', async () => {
     const { recent } = hostHolds([]);
     mount(Home, five());
     await settle();
@@ -1241,115 +1277,107 @@ describe('the connections the person opened lately', () => {
     world.recent = recent.window();
     mount(ConnectionsList, five());
     await settle();
-    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Recent 1']);
+    expect(states()).toEqual(['Connected 1', 'Needs attention 1', 'Recent 1']);
   });
 
-  it('has the chips Pinned and Recent on the page of all the connections only while they hold a connection, after Connected and Needs attention as the mock has them, each with its count; the counts are of every connection, whatever a search leaves', async () => {
+  it('has the states Pinned and Recent only while they hold a connection, after Connected and Needs attention as the mock has them, each with its count; the counts are of what the search leaves', async () => {
     hostHolds([]);
     mount(ConnectionsList, five());
     await settle();
-    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1']);
+    expect(states()).toEqual(['Connected 1', 'Needs attention 1']);
 
     cleanup();
     hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200], ['away', 400]]);
     mount(ConnectionsList, five());
     await settle();
-    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Pinned 1', 'Recent 3']);
+    expect(states()).toEqual(['Connected 1', 'Needs attention 1', 'Pinned 1', 'Recent 3']);
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'echo' } });
-    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Pinned 1', 'Recent 3']);
+    expect(states()).toEqual(['Connected 0', 'Needs attention 1', 'Pinned 0', 'Recent 1']);
   });
 
-  it('narrows to the pinned or the recent as the route says, keeps the page\'s order (by name), says the choice as a step of the tab\'s history, and goes back to every connection with All; the place is in the route, so a reload and Back return to it, and the page that is at it keeps its chip even when nothing is left to hold', async () => {
+  it('narrows to the pinned or the recent as the route says, keeps the page\'s order (by name), takes several states at once as any of them, says each choice as a step of the tab\'s history, and keeps a chosen state when nothing is left to hold', async () => {
     hostHolds(['delta'], [['bravo', 100], ['delta', 300], ['echo', 200]]);
     const { setParams } = mount(ConnectionsList, five());
     await settle();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Recent 3' }));
+    fireEvent.click(value('state', 'State', 'Recent'));
     expect(setParams.mock.calls).toEqual([[{ state: 'recent' }, { history: 'push' }]]);
-    expect(screen.getByRole('button', { name: 'Recent 3' })).toHaveAttribute('aria-pressed', 'true');
+    expect(value('state', 'State', 'Recent')).toBeChecked();
     expect(names()).toEqual(['bravo', 'delta', 'echo']);
     expect(footer()).toHaveTextContent('3 of 5 connections');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Pinned 1' }));
-    expect(setParams).toHaveBeenLastCalledWith({ state: 'pinned' }, { history: 'push' });
-    expect(names()).toEqual(['delta']);
-    // A facet chosen with the scope keeps it.
-    fireEvent.click(screen.getByRole('button', { name: 'All 5' }));
+    fireEvent.click(value('state', 'State', 'Connected'));
+    expect(setParams).toHaveBeenLastCalledWith({ state: 'connected,recent' }, { history: 'push' });
+    fireEvent.click(value('state', 'State', 'Recent'));
+    fireEvent.click(value('state', 'State', 'Connected'));
     expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
     expect(names()).toHaveLength(5);
 
-    // A place whose scope holds nothing (the last pin was taken off, or the route was typed): the chip is there and pressed, so what narrows the list can be seen and taken off; the list says nothing matches.
+    // A place whose state holds nothing (the last pin was taken off, or the route was typed): the value is there and chosen, so what narrows the list can be seen and taken off; the list says nothing matches.
     cleanup();
     hostHolds([], []);
     mount(ConnectionsList, five(), { state: 'pinned' });
     await settle();
-    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1', 'Pinned 0']);
-    expect(screen.getByRole('button', { name: 'Pinned 0' })).toHaveAttribute('aria-pressed', 'true');
+    expect(states()).toEqual(['Connected 1', 'Needs attention 1', 'Pinned 0 *']);
     expect(rowsOf()).toHaveLength(0);
     expect(footer()).toHaveTextContent('0 of 5 connections');
   });
 
-  it('draws none of it where the host has no `pluginData` (a host that predates it): no chip, the host\'s order on both pages', async () => {
+  it('draws none of it where the host has no `pluginData` (a host that predates it): no such state, the host\'s order on both pages', async () => {
     mount(Home, five());
     await settle();
     expect(names()).toEqual(['alpha', 'bravo', 'charlie', 'delta', 'echo']);
     cleanup();
     mount(ConnectionsList, five());
     await settle();
-    expect(chips()).toEqual(['All 5', 'Connected 1', 'Needs attention 1']);
+    expect(states()).toEqual(['Connected 1', 'Needs attention 1']);
   });
 });
 
-describe('the person\'s tags, notes and avatar colors', () => {
+describe('the person\'s tags and notes', () => {
   const four = () => ready(connection('alpha', 'disconnected'), connection('bravo', 'connected'), connection('charlie', 'disconnected'), connection('delta', 'unauthorized'));
   const hostHolds = (stored?: unknown): Disk => {
     const disk = diskOf(stored);
     world.identities = disk.window();
     return disk;
   };
-  const sheet = () => screen.getByRole('dialog', { name: /^(Tags and note|Name and tags)$/ });
-  /** The tile of a connection's row: its fill, and the color of it. */
-  const tileOf = (name: string) => {
-    const row = rowsOf().find((candidate) => within(candidate).queryByRole('link', { name, exact: true }) !== null);
-    const tile = row?.querySelector('[data-ov-fill]');
-    return [tile?.getAttribute('data-ov-fill'), tile?.getAttribute('data-ov-color')];
-  };
+  const sheet = () => screen.getByRole('dialog', { name: 'Tags and note' });
+  /** The key that each tile on the page is drawn for, in order: the host's store says what it looks like. */
+  const tiles = () => [...document.querySelectorAll('[data-ov-part="avatar"]')].map((tile) => tile.getAttribute('data-ov-size'));
   const search = (text: string) => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: text } });
   };
 
-  it('has Edit tags… in the mock\'s place, after Pin and before the verbs; it opens the sheet for that connection, and the color saved there is the fill of its tile on the row, on the card and on the home page, while the others keep the tint of their names', async () => {
-    const disk = hostHolds();
+  it('has Edit tags… in the mock\'s place, after Pin and before the verbs; it opens the sheet for that connection, which holds no name and no color, and leaves a color an earlier version saved as it is', async () => {
+    const disk = hostHolds({ version: 1, entries: { charlie: { color: 'purple' } } });
     world.data = diskOf().window();
     world.folders = diskOf().window();
     mount(Home, four());
     await settle();
     openMenu('charlie');
-    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(shapeOfMenu()).toEqual(['Connect and open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit identity…', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
 
     await choose('charlie', 'Edit tags…');
     expect(within(sheet()).getByText('charlie')).toBeInTheDocument();
     expect(within(sheet()).queryByRole('textbox', { name: 'Display name' })).toBeNull();
+    expect(within(sheet()).queryByRole('radio')).toBeNull();
     fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Tags' }), { target: { value: 'prod' } });
     fireEvent.keyDown(within(sheet()).getByRole('textbox', { name: 'Tags' }), { key: 'Enter' });
-    fireEvent.click(within(sheet()).getByRole('radio', { name: 'Purple' }));
     fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
     await settle();
-    expect(disk.stored()).toEqual({ version: 1, entries: { charlie: { tags: ['prod'], color: 'purple' } } });
+    expect(disk.stored()).toEqual({ version: 1, entries: { charlie: { color: 'purple', tags: ['prod'] } } });
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(tileOf('charlie')).toEqual(['solid', 'purple']);
-    expect(tileOf('alpha')[0]).toBe('tint');
+  });
 
-    // The page of all the connections draws the same fill on the row and on the card; what is stored for a connection that is not listed is kept.
-    cleanup();
-    world.identities = diskOf({ version: 1, entries: { charlie: { tags: ['prod'], color: 'purple' }, away: { color: 'red' } } }).window();
-    mount(ConnectionsList, four());
+  it('draws the host\'s tile of each connection on its row and on its card, and Edit identity… opens the host\'s editor for that connection', async () => {
+    const { editIdentity } = mount(ConnectionsList, four());
     await settle();
-    expect(tileOf('charlie')).toEqual(['solid', 'purple']);
-    expect(document.querySelectorAll('[data-ov-fill="solid"]')).toHaveLength(1);
+    expect(tiles()).toEqual(['16', '16', '16', '16']);
+    await choose('charlie', 'Edit identity…');
+    expect(editIdentity).toHaveBeenCalledExactlyOnceWith('charlie');
     fireEvent.click(screen.getByRole('radio', { name: 'Cards' }));
-    expect([...document.querySelectorAll('[data-ov-fill="solid"]')].map((tile) => tile.getAttribute('data-ov-color'))).toEqual(['purple']);
+    expect(tiles()).toEqual(['20', '20', '20', '20']);
   });
 
   it('finds a connection by a tag or its note in the search of the page of all the connections, and says why in the second line of its row and of its card when nothing else of it holds the words; no tag is drawn otherwise', async () => {
@@ -1372,16 +1400,15 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(within(screen.getByRole('list', { name: 'Connections' })).getByText('Tag: prod')).toBeInTheDocument();
   });
 
-  it('draws none of it where the host has no `pluginData` (a host that predates it): no item in the menu, no color, no sentence', async () => {
+  it('draws none of it where the host has no `pluginData` (a host that predates it): no item in the menu, no sentence', async () => {
     mount(Home, four());
     await settle();
     openMenu('bravo');
-    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
-    expect(tileOf('bravo')[0]).toBe('tint');
+    expect(shapeOfMenu()).toEqual(['Open', 'Open in new tab', '|', 'Edit identity…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag and no color, makes the item unavailable with that sentence as its tip and writes nothing; an entry that cannot be read makes the item of its connection alone unavailable, with its own reason', async () => {
+  it('says one sentence in a notice when what is saved is of a later version or is not the shape of this version, shows no tag, makes the item unavailable with that sentence as its tip and writes nothing; an entry that cannot be read makes the item of its connection alone unavailable, with its own reason', async () => {
     for (const [stored, sentence] of [
       [{ version: 2, entries: { alpha: { color: 'red', tags: ['prod'] } } }, IDENTITIES_UNREADABLE.newer],
       [{ version: 1, entries: 'broken' }, IDENTITIES_UNREADABLE.malformed],
@@ -1390,7 +1417,6 @@ describe('the person\'s tags, notes and avatar colors', () => {
       mount(Home, four());
       await settle();
       expect(screen.getByText(sentence)).toBeInTheDocument();
-      expect(tileOf('alpha')[0]).toBe('tint');
       const edit = item('bravo', 'Edit tags…');
       expect(edit).toHaveAttribute('aria-disabled', 'true');
       expect(edit).toHaveAttribute('data-ov-tip', sentence);
@@ -1418,7 +1444,7 @@ describe('the person\'s tags, notes and avatar colors', () => {
     expect(disk.writes()).toBe(0);
   });
 
-  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read (where the host can rename it opens all the same, the tags unavailable and the reason said, since the name needs none of it)', async () => {
+  it('reads the key again before it opens the editor when the host has not answered it, and says why in the notice of the page, as for a verb, when it still cannot: the editor never opens on what was not read', async () => {
     const inner = diskOf({ version: 1, entries: { alpha: { tags: ['prod'] } } }).window();
     let snapshot: runtime.PluginDataSnapshot = { phase: 'error', value: undefined, revision: '' };
     const listeners = new Set<() => void>();
@@ -1455,64 +1481,9 @@ describe('the person\'s tags, notes and avatar colors', () => {
     await choose('alpha', 'Edit tags…');
     expect(within(sheet()).getByRole('button', { name: 'Remove prod' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
-
-    cleanup();
-    snapshot = { phase: 'error', value: undefined, revision: '' };
-    mount(Home, four(), {}, {}, true);
-    await settle();
-    await choose('alpha', 'Edit name and tags…');
-    expect(within(sheet()).getByText(SENTENCES.unread)).toBeInTheDocument();
   });
 
-  it('has Edit name and tags… where the host can rename: the editor starts from the name the host says (not the one the page made to tell two of one name apart) and sends the typed name to the host, with the key of the connection', async () => {
-    hostHolds();
-    const { rename } = mount(ConnectionsList, ready(connection('a', 'connected', { name: 'prod', description: 'EKS · us-east-1' }), connection('b', 'disconnected', { name: 'prod', description: 'EKS · eu-west-1' })), {}, {}, true);
-    await settle();
-    await choose('prod · EKS · us-east-1', 'Edit name and tags…');
-    const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
-    expect(field).toHaveValue('prod');
-    fireEvent.change(field, { target: { value: 'zulu production' } });
-    fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
-    await settle();
-    expect(rename).toHaveBeenCalledWith('a', 'zulu production');
-  });
-
-  it('shows the source\'s name as the name field\'s placeholder and offers Reset only while the connection is renamed (`sourceName` present); otherwise the placeholder is its own name and there is no Reset', async () => {
-    hostHolds();
-    const view = ready(connection('a', 'connected', { name: 'Alpha prod', sourceName: 'alpha' }), connection('b', 'connected', { name: 'bravo' }));
-    for (const [who, placeholder, reset] of [['Alpha prod', 'alpha', true], ['bravo', 'bravo', false]] as const) {
-      mount(ConnectionsList, view, {}, {}, true);
-      await settle();
-      await choose(who, 'Edit name and tags…');
-      const field = within(sheet()).getByRole('textbox', { name: 'Display name' });
-      fireEvent.change(field, { target: { value: '' } });
-      expect(field).toHaveAttribute('placeholder', placeholder);
-      fireEvent.change(field, { target: { value: 'typed' } });
-      expect(within(sheet()).queryByRole('button', { name: 'Reset to original name' }) !== null).toBe(reset);
-      cleanup();
-    }
-  });
-
-  it('lets a host that can rename rename a connection whose tags cannot be edited, on either page: with no saved data kept at all, or data of a later version, the item is there, the editor has the tags unavailable, and Save sends the name alone, writing nothing', async () => {
-    for (const Page of [Home, ConnectionsList]) {
-      for (const kept of [undefined, { version: 2, entries: {} }]) {
-        world.identities = undefined;
-        const disk = kept === undefined ? undefined : hostHolds(kept);
-        const { rename } = mount(Page, four(), {}, {}, true);
-        await settle();
-        await choose('alpha', 'Edit name and tags…');
-        expect(within(sheet()).getByRole('textbox', { name: 'Tags' })).toHaveAttribute('aria-disabled', 'true');
-        fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: 'Alpha' } });
-        fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
-        await settle();
-        expect(rename).toHaveBeenCalledWith('alpha', 'Alpha');
-        expect(disk?.writes() ?? 0).toBe(0);
-        cleanup();
-      }
-    }
-  });
-
-  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor (a name typed there goes to the host\'s rename and nowhere else), a save, a search, a folder\'s page and the saved views', async () => {
+  it('gives nobody else any of it: no tag, note, folder or view name, no search the page holds, appears in the facts of the connection menu (the five keys of the point) or in the console, through the menu, the editor, a save, a search, a folder\'s page and the saved views', async () => {
     const TAG = 'planted-tag-7f3a91';
     const NOTE = 'planted note c4d210 with words';
     const FOLDER = 'planted-folder-5be2c8';
@@ -1524,7 +1495,6 @@ describe('the person\'s tags, notes and avatar colors', () => {
     const TOKENED = 'tokened-4be7a2';
     const TYPED_VIEW = 'typed-view-61e0a8';
     const RENAMED_VIEW = 'renamed-view-d4f07b';
-    const NAMED = 'planted-name-b83e5d';
     const logged: string[] = [];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
       vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
@@ -1541,20 +1511,18 @@ describe('the person\'s tags, notes and avatar colors', () => {
       const shelf = diskOf({ version: 1, views: [{ id: 'v9', name: PLANTED_VIEW, search: SEARCHED }] });
       world.views = shelf.window();
       const menu = vi.fn<NonNullable<CustomPageContextV1['extensions']>['menu']>((_outlet, _key, own) => own);
-      const { rename } = mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } }, true);
+      mount(ConnectionsList, ready(connection('north', 'connected', {}, { 'cloud.provider': 'aws', 'cloud.region': 'us-east-1' })), { folder: 'f1' }, { extensions: { menu } });
       await settle();
       search('planted-tag');
       expect(names()).toEqual(['north']);
-      await choose('north', 'Edit name and tags…');
+      await choose('north', 'Edit tags…');
       expect(within(sheet()).getByRole('textbox', { name: /^Note/ })).toHaveValue(NOTE);
       fireEvent.change(within(sheet()).getByRole('textbox', { name: /^Note/ }), { target: { value: `${NOTE} again` } });
-      fireEvent.change(within(sheet()).getByRole('textbox', { name: 'Display name' }), { target: { value: NAMED } });
       fireEvent.change(within(sheet()).getByRole('combobox', { name: 'Environment' }), { target: { value: 'testing' } });
       fireEvent.click(within(sheet()).getByRole('button', { name: 'Save' }));
       await settle();
       openMenu('north');
       expect(JSON.stringify(disk.stored())).toContain('again');
-      expect(rename).toHaveBeenCalledWith('north', NAMED);
       fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Folders' }));
       expect(screen.getByRole('menuitemcheckbox', { name: FOLDER })).toHaveAttribute('aria-checked', 'true');
       fireEvent.click(screen.getByRole('menuitemcheckbox', { name: FOLDER }));
@@ -1612,11 +1580,6 @@ describe('the person\'s tags, notes and avatar colors', () => {
         expect(logged.join('\n')).not.toContain(planted);
       }
 
-      // The name the person typed went to the host's `rename` and nowhere else: no fact or item given to a contributor, no console line and no document holds it.
-      for (const text of [handed, logged.join('\n'), JSON.stringify(disk.stored()), JSON.stringify(filed.stored()), JSON.stringify(shelf.stored())]) {
-        expect(text).not.toContain(NAMED);
-      }
-
       // The look at what is logged does see an object: a document logged whole would have been caught.
       console.error(disk.stored());
       expect(logged.join('\n')).toContain(TAG);
@@ -1650,19 +1613,17 @@ describe('the environment the person chose', () => {
     expect(cards.queryAllByText(/Production|Staging|Unavailable/)).toHaveLength(3);
   });
 
-  it('has a facet of the environment that lists the choices some connection has, in the order of the choices and with how many (an id of a later build is no choice), narrows by the values the route says and says them as a chip', async () => {
+  it('has a filter of the environment that lists the choices some connection has, in the order of the choices and with how many (an id of a later build is no choice), narrows by the values the route says and says them as a chip', async () => {
     world.identities = diskOf({ version: 1, entries: { alpha: { environment: 'staging' }, bravo: { environment: 'production' }, charlie: { environment: 'preproduction' } } }).window();
     const { setParams, moveTo } = mount(ConnectionsList, four());
     await settle();
-    const facet = () => screen.getByRole('combobox', { name: 'Environment' });
-    fireEvent.click(facet());
-    expect(screen.getAllByRole('option')).toEqual(['All environments', 'Production 1 connection', 'Staging 1 connection'].map((name) => screen.getByRole('option', { name })));
-    fireEvent.click(screen.getByRole('option', { name: 'Staging 1 connection' }));
+    expect(offered('environment', 'Environment')).toEqual(['Production 1', 'Staging 1']);
+    fireEvent.click(value('environment', 'Environment', 'Staging'));
     expect(setParams.mock.lastCall).toEqual([{ environment: 'staging' }]);
     moveTo({ environment: 'staging' });
-    expect(facet()).toHaveTextContent('1 selected');
     expect(names()).toEqual(['alpha']);
-    expect(screen.getByRole('button', { name: 'Remove Environment: staging' })).toBeInTheDocument();
+    expect(inBar()).toEqual(['Remove Environment filter']);
+    expect(bar()).toHaveTextContent('Staging');
   });
 });
 
@@ -1788,7 +1749,7 @@ describe('the person\'s folders', () => {
     expect(footer()).toHaveTextContent('2 of 3 connections');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Folder: Production' }));
     expect(setParams).toHaveBeenLastCalledWith({}, { history: 'push' });
-    fireEvent.click(screen.getByRole('button', { name: 'Connected 1' }));
+    fireEvent.click(value('state', 'State', 'Connected'));
     expect(setParams).toHaveBeenLastCalledWith({ state: 'connected' }, { history: 'push' });
 
     cleanup();
@@ -2008,12 +1969,12 @@ describe('the person\'s saved views', () => {
   it('applies what the route says of a view: the folder, the search, the platform, the state and the order are back with the view\'s chip, and the page is not modified; what the person changes by hand (the search, the order) marks it modified and changes nothing that is stored, and changing it back takes the mark off', async () => {
     const disk = hostHolds();
     mount(ConnectionsList, four(), tied);
-    expect(chips()).toEqual(['Remove View', 'Remove Folder', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    expect(chips()).toEqual(['Remove View', 'Remove Folder', 'Remove Search: fixture']);
     await settle();
-    expect(chips()).toEqual(['Remove View: EKS attention', 'Remove Folder: Production', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    expect(chips()).toEqual(['Remove View: EKS attention', 'Remove Folder: Production', 'Remove Search: fixture']);
     expect(names()).toEqual(['bravo']);
     expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveValue('fixture');
-    expect(screen.getByRole('button', { name: 'Needs attention 2' })).toHaveAttribute('aria-pressed', 'true');
+    expect(inBar()).toEqual(['Remove State filter', 'Remove Platform filter', 'Remove Region filter']);
     expect(screen.getByRole('columnheader', { name: /^Status/ })).toHaveAttribute('aria-sort', 'descending');
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'bravo' } });
@@ -2029,7 +1990,7 @@ describe('the person\'s saved views', () => {
     hostHolds({ version: 1, views: [{ id: 'v1', name: 'Odd', state: 'bogus', folder: 'gone', presentation: 'debug', sort: 'nope', platform: 'EKS' }, { id: 'v2', name: 'Cards', presentation: 'cards' }] });
     const { moveTo } = mount(ConnectionsList, four(), { ...paramsOf(placeOf({ state: 'bogus', folder: 'gone', presentation: 'debug', sort: 'nope', platform: 'EKS' })), view: 'v1' });
     await settle();
-    expect(chips()).toEqual(['Remove View: Odd', 'Remove Folder: Missing folder', 'Remove Platform: EKS']);
+    expect(chips()).toEqual(['Remove View: Odd', 'Remove Folder: Missing folder']);
     expect(names()).toEqual(['alpha', 'bravo']);
     expect(screen.getByRole('radio', { name: 'Table' })).toBeChecked();
     expect(screen.getByRole('columnheader', { name: /^Connection/ })).toHaveAttribute('aria-sort', 'ascending');
@@ -2042,12 +2003,13 @@ describe('the person\'s saved views', () => {
     hostHolds({ version: 1, views: [] });
     const { setParams } = mount(ConnectionsList, four(), { platform: 'EKS', view: 'gone' });
     await settle();
-    expect(chips()).toEqual(['Remove View: Missing view', 'Remove Platform: EKS']);
+    expect(chips()).toEqual(['Remove View: Missing view']);
     expect(overflow().map(([label]) => label)).toEqual(['Create folder…', 'Save view…']);
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: 'Remove View: Missing view' }));
     expect(setParams).toHaveBeenLastCalledWith({ platform: 'EKS' });
-    expect(chips()).toEqual(['Remove Platform: EKS']);
+    expect(applied()).toBeNull();
+    expect(inBar()).toEqual(['Remove Platform filter']);
     expect(names()).toEqual(['alpha', 'bravo']);
   });
 
@@ -2089,7 +2051,7 @@ describe('the person\'s saved views', () => {
     await settle();
     expect(setParams).toHaveBeenLastCalledWith(mine);
     expect(disk.stored()).toEqual({ version: 1, views: [{ id: 'v2', name: 'Other' }] });
-    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    expect(chips()).toEqual(['Remove Folder: Production', 'Remove Search: fixture']);
     expect(names()).toEqual(['bravo']);
     expect(overflow().map(([label]) => label)).toEqual(['Create folder…', 'Edit folder…', 'Save view…', 'Delete folder…']);
   });
@@ -2098,7 +2060,7 @@ describe('the person\'s saved views', () => {
     mount(ConnectionsList, four(), tied);
     await settle();
     expect(screen.queryByRole('button', { name: 'More actions for Connections' })).toBeNull();
-    expect(chips()).toEqual(['Remove Folder: Missing folder', 'Remove Search: fixture', 'Remove Platform: EKS', 'Remove Region: us-east-2']);
+    expect(chips()).toEqual(['Remove Folder: Missing folder', 'Remove Search: fixture']);
   });
 
   it('says one sentence in a notice when what is saved is of a later version, makes Save view… unavailable with it and offers Reset saved views…, which swaps an empty document and touches no other; an item that cannot be read is said as one unavailable view and kept by every change', async () => {
@@ -2450,11 +2412,11 @@ describe('the quick view of a connection', () => {
     await choice('north');
     expect(last()).toEqual({
       title: 'north',
-      icon: 'server',
+      identity: { visual: 'conn:kubernetes/north', name: 'north' },
       meta: 'EKS · us-east-1',
       status: { label: 'Connected', role: 'healthy' },
       rows: [{ label: 'Platform', value: 'EKS' }, { label: 'Kubernetes', value: 'v1.35.0' }, { label: 'Region', value: 'us-east-1' }, { label: 'Environment', value: 'Staging' }, { label: 'Last opened', value: '2026-11-17 02:08 UTC' }, { label: 'Pinned', value: 'Yes' }, { label: 'Folders', value: 'Fleet, EKS (by rule)' }, { label: 'Tags', value: ['prod', 'payments'] }, { label: 'Note', value: 'Owned by the platform team.' }, { label: 'Connection ID', value: 'north', mono: true, copy: true }],
-      primary: { label: 'Open', onSelect: expect.any(Function), busy: false },
+      primary: { label: 'Open', onSelect: expect.any(Function) },
       menu: { id: expect.any(String), key: 'north' },
       onClose: expect.any(Function),
     });
@@ -2490,7 +2452,8 @@ describe('the quick view of a connection', () => {
     expect(last()).toMatchObject({ title: 'north-prod', status: { role: 'attention' }, notice: { message: 'Sign in.' }, primary: { label: 'Sign in' }, menu: { key: 'north' } });
     expect(last()?.rows).toContainEqual({ label: 'Connection ID', value: 'north', mono: true, copy: true });
     act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', busy: 'checking' }), connection('south', 'disconnected'))); });
-    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'Checking…' } });
+    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { disabled: 'Checking…' } });
+    expect(last()?.primary).not.toHaveProperty('busy');
     act(() => { tags.plant({ version: 1, entries: { north: { tags: ['edge'] } } }); filed.plant({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }] }); });
     await settle();
     expect(last()?.rows).toEqual(expect.arrayContaining([{ label: 'Tags', value: ['edge'] }, { label: 'Folders', value: 'Fleet' }]));
@@ -2510,7 +2473,7 @@ describe('the quick view of a connection', () => {
     expect(held.record).toBeNull();
   });
 
-  it('is the first item of the menu of a row; More actions offers the page\'s own menu for that connection, the row\'s items, with the name and tags where the host renames', async () => {
+  it('is the first item of the menu of a row; More actions offers the page\'s own menu for that connection, the row\'s items', async () => {
     holds('data', { version: 1, pins: [] });
     holds('folders', { version: 1, folders: [{ id: 'f1', name: 'Fleet', members: [] }] });
     holds('identities', { version: 1, entries: {} });
@@ -2520,7 +2483,7 @@ describe('the quick view of a connection', () => {
     openMenu('north');
     const row = shapeOfMenu();
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
-    expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit name and tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
+    expect(row).toEqual(['Quick view', 'Open', 'Open in new tab', '|', 'Pin', 'Folders', 'Edit identity…', 'Edit tags…', '|', 'Connect', 'Check connection', 'Disconnect…', '|', 'Copy name', '|', 'Remove connection…']);
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }), { detail: 1 });
     expect(shapeOfMenu()).toEqual(row);
   });
@@ -2600,7 +2563,7 @@ describe('the columns of the table of all the connections', () => {
   it('offers the kit\'s Columns chooser at the end of the toolbar, with every column but the buttons: the connection is in it as the one that cannot be hidden; it is there for the table only, and not where the host keeps no choices', () => {
     mount(ConnectionsList, three(), {}, { columns: fakeColumns().host });
     expect(headers()).toEqual(DEFAULT);
-    expect(within(screen.getByRole('group', { name: 'Search, filter and view connections' })).getByRole('button', { name: 'Columns' })).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Filter connections' })).getByRole('button', { name: 'Columns' })).toBeInTheDocument();
     fireEvent.click(trigger());
     expect(listed()).toEqual(['name', ...CHOOSABLE]);
     expect(within(panel()).queryByRole('checkbox', { name: 'Connection' })).toBeNull();

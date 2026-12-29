@@ -111,7 +111,7 @@ export function ForwardSheet({ title, meta, local, onLocal, check, running, refu
     <Sheet size="narrow" icon="network" title={title} {...(meta === undefined ? {} : { meta })} onClose={onClose} footer={actions}>
       <Stack gap={12}>
         <Field label="Local port" message={message} lane>
-          {/* eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
+          {/* oxlint-disable-next-line jsx-a11y/no-autofocus -- the first field of a dialog takes the focus, as the kit says of `autoFocus` */}
           <TextInput value={local} onValueChange={typed} onCommit={start} allows={digits} maxLength={5} placeholder="Automatic" mono width="short" autoFocus />
         </Field>
         {failed === undefined ? null : <Notice tone="error" live="alert">{failed}</Notice>}

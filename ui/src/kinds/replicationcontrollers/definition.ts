@@ -24,6 +24,17 @@ export const replicationControllerDefinition: KindDefinition<ReplicationControll
   page: 'replicationcontrollers',
   tile: { icon: 'repeat', tone: 'blue' },
   model: { row: replicationControllerRow, rows: replicationControllerRows, searchText: replicationControllerSearchText, record: replicationControllerRecord },
+  reads: [
+    '/spec/replicas',
+    '/spec/selector',
+    '/spec/template/spec/containers/*/name',
+    '/spec/template/spec/containers/*/image',
+    '/status/replicas',
+    '/status/readyReplicas',
+    '/status/availableReplicas',
+    '/status/conditions/*/type',
+    '/status/conditions/*/status',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('status', 'Status', 'fixed', 150, 'left', 'text'),

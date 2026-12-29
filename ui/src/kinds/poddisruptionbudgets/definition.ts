@@ -50,6 +50,7 @@ export const podDisruptionBudgetDefinition: KindDefinition<PodDisruptionBudgetRo
     searchText: podDisruptionBudgetSearchText,
     record: podDisruptionBudgetRecord,
   },
+  reads: ['/status/disruptionsAllowed'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('allowed', 'Allowed disruptions', 'fixed', 141, 'right', 'number'),

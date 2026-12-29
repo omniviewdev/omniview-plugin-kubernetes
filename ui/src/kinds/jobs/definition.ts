@@ -106,6 +106,21 @@ export const jobDefinition: KindDefinition<JobRow> = {
   page: 'jobs',
   tile: { icon: 'clipboard-check', tone: 'blue' },
   model: { row: jobRow, rows: jobRows, searchText: jobSearchText, record: jobRecord },
+  reads: [
+    '/spec/selector',
+    '/spec/completions',
+    '/spec/parallelism',
+    '/spec/completionMode',
+    '/spec/suspend',
+    '/status/active',
+    '/status/succeeded',
+    '/status/failed',
+    '/status/terminating',
+    '/status/startTime',
+    '/status/completionTime',
+    '/status/conditions/*/type',
+    '/status/conditions/*/status',
+  ],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 107 px holds the longest word of a Job, `Suspended`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

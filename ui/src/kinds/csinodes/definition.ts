@@ -19,6 +19,7 @@ export const csiNodeDefinition: KindDefinition<CSINodeRow> = {
   page: 'csinodes',
   tile: { icon: 'memory-stick', tone: 'blue' },
   model: { row: csiNodeRow, rows: csiNodeRows, searchText: csiNodeSearchText, record: csiNodeRecord },
+  reads: ['/spec/drivers'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('drivers', 'Drivers', 'fixed', 72, 'right', 'number'),

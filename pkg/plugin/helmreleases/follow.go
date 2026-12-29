@@ -24,6 +24,8 @@ const (
 	maxRetry = 30 * time.Second
 	// Changes that a release page follows at once. One upgrade has three.
 	quickReads = 6
+	// The longest rest after more of them. A page is behind the cluster by no more than this.
+	quickRest = 5 * time.Second
 	// What the answers about one open release may cost: a large one waits longer before the next. A change after a
 	// rest is told at once, and what comes in between is told together.
 	liveBytes = 128 << 10 // for each second
@@ -185,11 +187,11 @@ func (f *following) follow(ctx context.Context) error {
 			}
 		}
 		if opened(f.format) && len(keys) != 0 {
-			// Each change reads records and objects. A release that changes all the time is read less and less often.
+			// Each change reads records and objects. A release that changes all the time is read once in each quickRest.
 			if quick++; time.Since(last) > maxRetry {
 				quick = 0
 			}
-			if rest := time.Until(last.Add(min(time.Second<<max(0, quick-quickReads), maxRetry))); quick > quickReads && rest > 0 {
+			if rest := time.Until(last.Add(min(time.Second<<min(max(0, quick-quickReads), 3), quickRest))); quick > quickReads && rest > 0 {
 				select {
 				case <-time.After(rest):
 				case <-ctx.Done():

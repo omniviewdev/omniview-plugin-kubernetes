@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, WorkspaceToolbar, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { CHARTS_PAGE, chartTarget } from '../charts/model';
@@ -6,9 +6,10 @@ import { Pressing } from '../charts/pressed';
 import { CHART_VISUAL } from '../look';
 import { UPDATES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
-import { Collection, Totals, type Facet } from '../views/collection';
+import { attentionFacts, Collection, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
+import { ClusterName } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, plural } from '../views/words';
 import { countWord, emptyState, graspOf } from '../grasp';
@@ -62,7 +63,7 @@ function columnsOf(plugin: string, now: string, fetched: ReadonlyMap<string, str
       ? <span className={styles.folded}><button type="button" className={styles.fold} aria-expanded={line.group.open} onClick={() => { toggle(line.key); }}><Icon name={line.group.open ? 'chevron-down' : 'chevron-right'} /><ResourceGlyph visual={line.visual} type={CHART_VISUAL} fallback="archive" size={20} tone="blue" decorative /><span>{line.chart ?? 'Unknown'}</span></button>{line.deprecated && <Badge icon="triangle-alert" tone="warning" label="Deprecated" />}</span>
       : <span className={styles.unfolded}><IdentityCell name={line.name} to={releaseIn(plugin, line.cluster, line)} lead={<ResourceGlyph {...releaseVisual} visual={line.visual} size={20} tone="blue" />} /></span> },
     { id: 'change', header: 'Version', fit: 'fixed', width: 112, cell: line => !line.version ? <MissingValue name="No version" reason={line.unread} /> : line.group ? <Versions line={line} /> : line.version },
-    { id: 'cluster', header: 'Releases', fit: 'fixed', width: 144, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
+    { id: 'cluster', header: 'Releases', fit: 'fixed', width: 166, required: true, text: line => line.group ? sizeOf(line.group) : clusterText(line, now), cell: line => line.group ? sizeOf(line.group) : clusterCell(line, now) },
     { id: 'step', header: 'Step', fit: 'fixed', width: 124, required: true, cell: line => line.group && <Step word={line.verdict} /> },
     { id: 'source', header: 'Source', fit: 'flex', text: sourcesOf, cell: line => !line.group ? null : line.offers.length ? sourcesOf(line) : <MissingValue name="No source" /> },
     ...(open ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', text: line => line.group ? '' : line.namespace, cell: line => line.group ? null : line.namespace } satisfies DataTableColumn<UpdateLine>] : []),
@@ -121,7 +122,7 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
   const openAll = () => { for (const link of list.current?.querySelectorAll('a') ?? []) link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })); };
   return <InspectorPanel title="Reviews" icon="arrow-up" meta={plural(rows.length, 'release')} onClose={close}
     primary={{ label: `Open ${rows.length} in tabs`, onSelect: openAll, disabledReason: rows.length > TABS ? `${TABS} at most` : undefined }}>
-    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: `${row.name} · ${row.clusterLabel}`, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
+    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: <Stack direction="row" gap={8}><span>{row.name}</span><ClusterName identity={row.tile}>{row.clusterLabel}</ClusterName></Stack>, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
   </InspectorPanel>;
 }
 
@@ -158,31 +159,31 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
   // A source without an index can have a newer one, and a cluster that did not answer can have a release.
   const grasp = graspOf([graspOfFleet(fleet), silent ? 'partly' : 'known', checking ? 'reading' : 'known']);
   const looked = state === 'ready' && usable.length > 0, oldest = usable.map(source => source.fetched).filter(at => at !== undefined).sort()[0];
+  const found = looked ? grasp : state === 'reading' || checking ? 'reading' : 'unread';
   const link = (conditions: Record<string, string>) => ({ page: UPDATES_PAGE, params: conditions });
   const newer = (['Major', 'Minor', 'Patch'] as const).map(word => ({ word, count: countOf(rows, row => row.verdict === word) })), updates = newer.reduce((sum, item) => sum + item.count, 0);
   const counted = (word: Verdict, label: string) => ({ count: countOf(rows, row => row.verdict === word), label, to: link({ step: word }) });
   return <div className={styles.page}>
-    <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : [])]}
-      commands={{ utility: fetchAll && { id: 'refresh', label: 'Refresh indexes', onSelect: fetchAll, busy: fetching } }} />
+    <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : []),
+      ...(sources.length ? [{ text: silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source'), ...(silent ? { icon: 'triangle-alert' as const } : {}), to: { page: SOURCES_PAGE } }] : []),
+      ...attentionFacts(looked ? [
+      ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
+      { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),
+      ] : [])]}
+      commands={{ secondary: control.commands, utility: fetchAll && { id: 'refresh', label: 'Refresh indexes', onSelect: fetchAll, busy: fetching } }} />
     {fault !== undefined && <Notice tone="warning" live="status" title={fault} />}
     <HoldNotice holds={holds} refused={notHeld} />
-    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>
-      {control.button}
-      {sources.length > 0 && <span className={styles.mark}>{silent > 0 && <Badge icon="triangle-alert" tone="warning" label="Index missing" />}<Link to={{ page: SOURCES_PAGE }}>{silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source')}</Link></span>}
-      {chosen.length > 0 && <Button size="compact" icon="arrow-up" onClick={() => { setPanel('reviews'); }}>{`Open ${plural(chosen.length, 'review')}…`}</Button>}
-    </Stack>}>
-      <Totals total={!looked ? '' : countWord(grasp, updates, 'update')} items={looked ? [
-        ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
-        { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),
-      ] : []} />
-    </WorkspaceToolbar>
     <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" lines={{ noun: 'group', plural: 'groups', count: found => arrange(found).filter(line => line.group).length }} searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}
       rows={looked ? rows : none} arrange={arrange} facets={facets} pinned={pinned} text={searched} yields={['namespace', 'age', 'source']} empty={empty} complete={isWhole(fleet) && !checking}
-      status={looked ? [current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ') : ''}
+      grasp={found}
+      status={[found === 'known' || (looked && updates > 0) ? countWord(grasp, updates, 'update') : found === 'reading' ? 'Updates loading…' : 'Updates not known', looked && current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ')}
       panel={first ? { label: 'Sources of a chart', close, content: <OffersPanel key={first.key} plugin={plugin} rows={[first, ...others]} now={now} sources={sources} fetched={fetched} choices={choices} close={close} /> }
         : panel === 'reviews' && chosen.length ? { label: 'Reviews', close, content: <ReviewsPanel plugin={plugin} rows={chosen} close={close} /> } : undefined}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, onRowActivate: (line, event) => { if (line.group) toggle(line.key); else pressLink(line, event); }, rowMenu: menu, rowsAreImmutable: true }}
-      end={layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />} />
+      end={<Stack direction="row" align="center" gap={8}>
+        {chosen.length > 0 && <Button size="compact" icon="arrow-up" onClick={() => { setPanel('reviews'); }}>{`Open ${plural(chosen.length, 'review')}…`}</Button>}
+        {layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
+      </Stack>} />
     {control.sheet}
   </div>;
 }

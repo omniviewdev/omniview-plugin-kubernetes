@@ -270,7 +270,7 @@ export function nodeRowMenu<TRow extends KindRow>(kind: KindDefinition<TRow>, li
 
 function Said({ title, text, onClose }: { readonly title: string; readonly text: string; readonly onClose: () => void }) {
   return (
-    // eslint-disable-next-line jsx-a11y-x/no-autofocus -- the only answer takes the focus, as the kit says of `autoFocus`
+    // oxlint-disable-next-line jsx-a11y/no-autofocus -- the only answer takes the focus, as the kit says of `autoFocus`
     <Sheet size="narrow" title={title} onClose={onClose} footer={<FormActions autoFocus="cancel" cancel={{ label: 'Close', onSelect: onClose }} />}>
       <Text>{text}</Text>
     </Sheet>

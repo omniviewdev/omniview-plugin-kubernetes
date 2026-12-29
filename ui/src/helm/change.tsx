@@ -10,8 +10,8 @@ import { isLoginGone, missingOf } from './snapshot';
 import { useNow, useRun, type Reach } from './source';
 import { copy, listTarget, useRelease, written } from './useRelease';
 import type { AskedText } from './views/compared';
-import { known, type Asked, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
-import { heardOf, isActive, isOver, movedBetween, NOTE_LIMIT, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
+import { homeOf, known, type Asked, type ObjectId, type Params, type ReleaseFacts, type StoredObject, type StoredText } from './views/facts';
+import { heardOf, isActive, isOver, movedBetween, NOTE_LIMIT, refIn, usual, type ChangePlan, type Check, type LiveRun, type Mark, type News, type Operation, type Options, type PlannedHook, type PlannedObject, type Run, type Sent, type Standing } from './views/operations';
 import { MissingRelease } from './views/release';
 import { rev } from './views/words';
 
@@ -23,13 +23,15 @@ export function useChange(props: ReleaseProps, counting = false, looks = true) {
   return useChangeOf(props, counting, looks);
 }
 /** The same for a dialog, which is no page that was opened. */
-export function useChangeOf({ context, objectVisual }: ReleaseProps, counting = false, looks = true) {
+export function useChangeOf({ context, objectTarget, objectGlyph, objectLogo, isNamespaced }: ReleaseProps, counting = false, looks = true) {
   const { plugin, route: { params }, openPage, setParams } = context;
   const { namespace = '', name = '' } = params;
-  const read = useRelease(context, objectVisual, counting, looks), { id, facts: stored, snapshot, needs, refresh, readAgain, reach } = read;
+  const read = useRelease(context, { objectGlyph, objectLogo, isNamespaced }, counting, looks), { id, facts: stored, snapshot, needs, refresh, readAgain, reach } = read;
   const followed = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach);
   const release = useMemo(() => ({ namespace, name }), [namespace, name]), { run } = followed, facts = useMemo(() => stored && heardOf(stored, run), [stored, run]);
   const act = {
+    // Where the page of an object of the release is, by its id.
+    linkOf: (object: ObjectId | undefined) => { const ref = object === undefined ? undefined : refIn(object); return ref && objectTarget({ ...ref, namespace: ref.namespace ?? homeOf(release) }); },
     copy, openReleases: () => { openPage?.(listTarget(id)); }, openRelease: () => { openPage?.({ page: RELEASE_PAGE, params: release }); },
     openRun: (plan?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...release, plan }) }); }, review: (to: number) => { openPage?.({ page: ROLLBACK_PAGE, params: { ...release, to: rev(to) } }); },
     upgrade: () => { openPage?.({ page: UPGRADE_PAGE, params: release }); }, openNotes: () => { openPage?.({ page: RELEASE_PAGE, params: { ...release, sheet: 'notes' } }); },

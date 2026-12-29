@@ -25,6 +25,7 @@ export const validatingAdmissionPolicyDefinition: KindDefinition<ValidatingAdmis
   page: 'validatingadmissionpolicies',
   tile: { icon: 'scale', tone: 'blue' },
   model: { row: validatingAdmissionPolicyRow, rows: validatingAdmissionPolicyRows, searchText: validatingAdmissionPolicySearchText, record: validatingAdmissionPolicyRecord },
+  reads: ['/spec/paramKind', '/spec/failurePolicy', '/spec/validations/*/expression', '/spec/validations/*/message', '/spec/matchConstraints/resourceRules'],
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('validations', 'Validations', 'fixed', 96, 'right', 'number'),

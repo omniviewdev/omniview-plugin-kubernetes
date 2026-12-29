@@ -1,4 +1,4 @@
-import type { DataColor, StatusRole } from '@omniviewdev/kit';
+import type { IdentityRef, StatusRole } from '@omniviewdev/kit';
 import type { ConnectionBusyV1, ConnectionStateV1, ConnectionV1 } from '@omniviewdev/runtime/ui/pages/v1';
 
 import { connectionName } from '../connection';
@@ -41,8 +41,8 @@ export type ConnectionRow = {
   /** What the person wrote of it (`organization/identities.ts`): its tags in their order, which the editor shows, and its note. The search reads both; nothing draws them. No tags at all (`undefined`) until the key is read, and while it cannot be: no rule then says a tag is there or is not. */
   readonly tags: readonly string[] | undefined;
   readonly note: string | undefined;
-  /** The color the person gave its avatar: the tile on the pages and the row of the sidebar wear it, until the host's visual store says another for the connection. Absent: the default, which is the hue of its name (`avatarColorOf`, the kit's). */
-  readonly color: DataColor | undefined;
+  /** What stands for it wherever it is named (`ConnectionV1.identity`): the host makes and keeps its letters, its color and its picture. */
+  readonly identity: IdentityRef | undefined;
   /** The environment the person chose for it (`organization/environments.ts`), as its id is stored, whether this build knows the id or not: its second line says it (the mock's `platform · environment`), and the column, the quick view, the rules and the search read it. None when it is not set, and until the key is read: no rule or search then says it is one or is not. */
   readonly environment?: string | undefined;
   /** The folders it is in, by id: the ones that hold it by hand and the ones whose rules all hold of it (`organization/rules.ts`), the union, computed here and never stored. */
@@ -58,16 +58,16 @@ const NEVER: ReadonlyMap<string, number> = new Map();
 
 /**
  * The rows for the host's connections, in the host's order (by name, then key). Each has the name the plugin's pages call it by, what its labels say of the cluster, whether the person pinned it (`pins`: their keys), when they
- * last opened it (`opened`: by key) and the tags, the color and the environment they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
+ * last opened it (`opened`: by key) and the tags and the environment they gave it (`identities`: by key), and the folders it is in (`folders`: by hand or by their rules). A pin, an open or a tag of a connection that is not listed, a kubeconfig that is away, is kept in what is saved and has no row.
  */
 export function rowsOf(connections: readonly ConnectionV1[], pins: readonly string[] = [], opened: ReadonlyMap<string, number> = NEVER, identities?: ReadonlyMap<string, Identity>, folders: readonly Folder[] = []): readonly ConnectionRow[] {
   const pinned = new Set(pins);
   return connections.map((connection) => {
     const { platform, region } = configFacts(connection);
-    const identity = identities?.get(connection.key);
+    const written = identities?.get(connection.key);
     const name = connectionName(connection, connections);
-    const tags = identities === undefined ? undefined : (identity?.tags ?? []);
-    const environment = identity?.environment;
+    const tags = identities === undefined ? undefined : (written?.tags ?? []);
+    const environment = written?.environment;
     const facts = factsOf({ platform, region, name, state: connection.state, tags, environment });
     const ruled = folders.filter((folder) => evaluate(facts, folder.rules) === true);
     return {
@@ -85,8 +85,8 @@ export function rowsOf(connections: readonly ConnectionV1[], pins: readonly stri
       pinned: pinned.has(connection.key),
       opened: opened.get(connection.key),
       tags,
-      note: identity?.note,
-      color: identity?.color,
+      note: written?.note,
+      identity: connection.identity,
       environment,
       folders: folders.filter((folder) => folder.members.has(connection.key) || ruled.includes(folder)).map((folder) => folder.id),
       automatic: ruled.map((folder) => folder.id),
@@ -129,10 +129,10 @@ export function summaryOf(rows: readonly Pick<ConnectionRow, 'state'>[]): readon
   ];
 }
 
-/** The states of the strip of quick filters, after All: two by where a connection stands, two by what the person did with it. */
+/** The values of the State filter: two by where a connection stands, two by what the person did with it. */
 export type Scope = 'connected' | 'attention' | 'pinned' | 'recent';
 
-/** Every scope, in the order the strip draws them (the mock's `renderConnections`). */
+/** Every scope, in the order the filter lists them (the mock's `renderConnections`). */
 export const SCOPES: readonly Scope[] = ['connected', 'attention', 'pinned', 'recent'];
 
 /** A connection needs attention when its start failed: it needs a sign-in, it is refused, its certificate is not trusted, it does not answer or it did not start. One that is stopped, or starting, is not a problem. */
@@ -140,11 +140,9 @@ export const needsAttention = (state: ConnectionStateV1): boolean => state === '
 
 type Standing = Pick<ConnectionRow, 'state' | 'pinned' | 'opened'>;
 
-/** Whether a row is one a filter holds. No filter, which is All, holds every row. */
-function inScope({ state, pinned, opened }: Standing, scope: Scope | null): boolean {
+/** Whether a row is one a value of the State filter holds. */
+function inScope({ state, pinned, opened }: Standing, scope: Scope): boolean {
   switch (scope) {
-    case null:
-      return true;
     case 'connected':
       return state === 'connected';
     case 'attention':
@@ -156,15 +154,15 @@ function inScope({ state, pinned, opened }: Standing, scope: Scope | null): bool
   }
 }
 
-/** How many of the rows each filter holds. The counts are of every row, whatever is searched for: the strip says how the connections stand, and the footer says how many of them the search leaves. */
+/** How many of the rows each value of the State filter holds. */
 export function scopeCounts(rows: readonly Standing[]): Readonly<Record<Scope, number>> {
   const count = (scope: Scope): number => rows.filter((row) => inScope(row, scope)).length;
   return { connected: count('connected'), attention: count('attention'), pinned: count('pinned'), recent: count('recent') };
 }
 
-/** What narrows the rows besides the search: the state filter, and the values of the facets (a connection is left when its fact is one of the values of each facet that has any). No filter is All. */
+/** What narrows the rows besides the search: the values of the filters (a connection is left when, of each filter that has any, it has one of them). No value of any filter is every connection. */
 export type Narrowing = {
-  readonly scope: Scope | null;
+  readonly states: readonly Scope[];
   readonly folder?: string | undefined;
   readonly platform: readonly string[];
   readonly region: readonly string[];
@@ -180,13 +178,13 @@ export type Narrowed = { readonly rows: readonly ConnectionRow[]; readonly unkno
 /**
  * The rows a filter, the facets and a search leave, in the order they were given, and how many the search left out only because it could not say. A search is its terms (`query.ts`): a token is a rule of a folder's kind, true, false or not known of a connection by the evaluator the folders use (`organization/rules.ts`), the positive tokens of one field being alternatives,
  * and a fact that is not known proves nothing, a negative token's too, so a row it leaves is counted and never listed; a word of free text is looked for, in any case, over what a row says of the connection (its name, the plugin's text for it and, for one that failed, why) and what the person wrote of it
- * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would. No filter is All.
+ * (its tags and its note). A row that is there only by what the person wrote says which (`why`), as nothing else of it would.
  */
-export function narrowed(rows: readonly ConnectionRow[], { scope, folder, platform, region, environment }: Narrowing, { groups, free }: Query): Narrowed {
+export function narrowed(rows: readonly ConnectionRow[], { states, folder, platform, region, environment }: Narrowing, { groups, free }: Query): Narrowed {
   const words = free.map(({ text }) => text.toLowerCase());
   let unknown = 0;
   const kept = rows.flatMap((row): readonly ConnectionRow[] => {
-    if (!inScope(row, scope) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region) || !among(environment, row.environment)) {
+    if ((states.length > 0 && !states.some((scope) => inScope(row, scope))) || (folder !== undefined && !row.folders.includes(folder)) || !among(platform, row.platform) || !among(region, row.region) || !among(environment, row.environment)) {
       return [];
     }
 
@@ -215,8 +213,6 @@ export type Primary = {
   readonly label: 'Open' | 'Sign in' | 'Retry';
   /** The one filled button of the list: the connection is waiting for the person to sign in. */
   readonly prominent: boolean;
-  /** The host is doing something to the connection, so what the button asks of it would be refused: it is drawn busy and does nothing until the host is done. */
-  readonly busy: boolean;
 };
 
 /**
@@ -224,22 +220,21 @@ export type Primary = {
  * is not connected (the host never leaves a page to start one) and opening it once it is: so a connection that can be used, or that has not been started, is opened; one that needs a sign-in is offered the sign-in,
  * which is the start again (the credentials are asked for again by the start); and one that was refused, whose certificate is not trusted, that did not answer or that did not start is offered a retry, which is the
  * start again as well, pressed by the person and never by the page: nothing here asks again by itself. While the host is doing something to the connection (a start of its own, a check, a disconnect, a removal) the
- * button is busy.
+ * button cannot be pressed (`allowedOf`). It draws no turning sign of its own: the state beside it (`standingOf`) has one, and one says it.
  */
-export function primaryOf({ state, busy }: Pick<ConnectionRow, 'state' | 'busy'>): Primary {
-  const working = busy !== undefined || state === 'connecting';
+export function primaryOf({ state }: Pick<ConnectionRow, 'state'>): Primary {
   switch (state) {
     case 'connected':
     case 'connecting':
     case 'disconnected':
-      return { label: 'Open', prominent: false, busy: working };
+      return { label: 'Open', prominent: false };
     case 'unauthorized':
-      return { label: 'Sign in', prominent: true, busy: working };
+      return { label: 'Sign in', prominent: true };
     case 'forbidden':
     case 'certificate':
     case 'unreachable':
     case 'failed':
-      return { label: 'Retry', prominent: false, busy: working };
+      return { label: 'Retry', prominent: false };
   }
 }
 

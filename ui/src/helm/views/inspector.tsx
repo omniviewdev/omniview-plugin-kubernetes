@@ -1,11 +1,13 @@
-import { Button, InspectorPanel, Stack, type InspectorPanelRow } from '@omniviewdev/kit';
+import { Button, InspectorPanel, KeyValue, Stack, Text, type KeyValueRow } from '@omniviewdev/kit';
 import type { ReactNode } from 'react';
 
 import { apiVersionOf, coverageLine, healthFaceOf, homeOf, managerWord, match, nameOf, valueOf, managerLine, strayLine, type Member, type Neighbour, type ReleaseAct, type ReleaseFacts } from './facts';
-import { evidenceOf, glyphOf, isPod, titleOf, stateOf, releaseAmongOthers } from './objects';
+import { awayOf, evidenceOf, glyphOf, isPod, stateOf, releaseAmongOthers } from './objects';
 import type { Lost } from './looked';
 import { CopyRequest, HookDetails } from './parts';
+import { linkTo, nodeRef, Ref } from './refs';
 import { chartLine, headFace } from './standing';
+import styles from './views.module.css';
 import { age, amount, clock, face, rev, when, writeRequest } from './words';
 
 const told = (events: readonly { readonly at: string; readonly reason: string; readonly message?: string | undefined }[]) =>
@@ -24,17 +26,17 @@ export function MemberInspector({ member, facts, act, lost, onClose, children, b
   const problem = value?.problem;
   const owner = member.relation === 'controller' ? facts.members.find(item => item.id === member.owner) : undefined;
   const hook = member.relation === 'hook' ? member.hook : undefined;
-  const { openManifest, openObject } = act;
-  const rows: InspectorPanelRow[] = [
+  const { openManifest, openObject } = act, away = awayOf(member, facts);
+  const rows: KeyValueRow[] = [
     ...(lost ? [{ label: 'Last state', value: state.label }] : []),
     ...(problem?.since ? [{ label: isPod(ref) ? 'Not ready for' : 'For', value: age(problem.since, now) }] : []),
     ...(state.role === 'info' && !lost ? [{ label: 'State', value: state.label }] : []),
     ...(value?.replicas ? [{ label: 'Ready', value: `${value.replicas.ready} of ${value.replicas.desired}` }] : []),
-    ...(owner ? [{ label: 'Owner', value: titleOf(owner.ref) }] : []), { label: 'Evidence', value: evidenceOf(member, facts) },
+    ...(owner ? [{ label: 'Owner', value: <Ref connection={connection} of={owner.ref} to={act.link.object?.(owner)} /> }] : []), { label: 'Evidence', value: evidenceOf(member, facts) },
     ...(member.relation === 'controller' && member.template ? [{ label: 'Template of', value: rev(member.template) }] : []),
     ...(ref.version === undefined ? [] : [{ label: 'API version', value: apiVersionOf(ref) }]),
-    ...(ref.namespace && ref.namespace !== homeOf(release) ? [{ label: 'Namespace', value: ref.namespace }] : []),
-    ...(value?.pod ? [{ label: 'Node', value: [value.pod.node, value.pod.zone].filter(Boolean).join(' · ') || undefined }, { label: 'Restarts', value: value.pod.restarts === undefined ? undefined : `${value.pod.restarts}` }] : []),
+    ...(away ? [{ label: 'Namespace', value: away }] : []),
+    ...(value?.pod ? [{ label: 'Node', value: value.pod.node && <span className={styles.facts}><Ref connection={connection} of={nodeRef(value.pod.node)} to={lost ? undefined : linkTo(act, nodeRef(value.pod.node))} />{value.pod.zone && <Text tone="muted">{value.pod.zone}</Text>}</span> }, { label: 'Restarts', value: value.pod.restarts === undefined ? undefined : `${value.pod.restarts}` }] : []),
     ...(value?.created ? [{ label: 'Created', value: when(value.created, now) }] : []),
     ...(value?.rollout ? [{ label: 'Rollout', value: value.rollout === 'current' ? 'Current' : 'Previous' }] : []),
     ...(value?.facts ?? []),
@@ -47,9 +49,10 @@ export function MemberInspector({ member, facts, act, lost, onClose, children, b
     : hook?.status === 'Failed' ? { tone: 'error' as const, title: hook.message ?? 'Failed', message: [hook.reason, hook.exitCode === undefined ? undefined : `exit code ${hook.exitCode}`, hook.attempts && `${hook.attempts} attempts`].filter(Boolean).join(' · ') }
     : problem ? { tone: state.role === 'error' ? 'error' as const : 'warning' as const, title: problem.title, message: problem.message ?? '' }
     : live.state === 'absent' && live.expected ? { tone: 'error' as const, title: 'Missing', message: `In the ${rev(facts.coverage.revision)} manifest` } : undefined;
-  return <InspectorPanel title={ref.name} visual={glyphOf(connection, ref)} meta={hook ? `${ref.kind} · Hook` : ref.kind} onClose={onClose} rows={rows} notice={notice}
+  return <InspectorPanel title={ref.name} visual={glyphOf(connection, ref)} meta={hook ? `${ref.kind} · Hook` : ref.kind} onClose={onClose} notice={notice}
     status={lost ? lostFace(lost) : state.role === 'info' ? undefined : state}
     primary={target && openObject && { label: `Open ${ref.kind}`, icon: 'arrow-right', onSelect: () => { openObject(member); } }}>
+    <KeyValue rows={rows} />
     {children ?? <Stack gap={12}>
       {member.relation === 'hook' ? <HookDetails member={member} now={now} /> : null}
       {((relation === 'manifest' && openManifest) || refused) && <Stack direction="row" gap={8}>

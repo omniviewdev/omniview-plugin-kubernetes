@@ -1,12 +1,13 @@
-import { Badge, DataTable, Icon, ListRows, ResourceRef, SectionCard, StackBar, Status, Text, type DataTableColumn, type ListRow, type StackBarPart } from '@omniviewdev/kit';
+import { Badge, DataTable, ListRows, ResourceRef, SectionCard, StackBar, Status, Text, type DataTableColumn, type ListRow, type StackBarPart } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { valueOf, type HookMember, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
-import { glyphOf, isPod, isWorkload, titleOf } from './objects';
+import { bareFace, glyphOf, isPod, isWorkload } from './objects';
 import { spent } from './operations';
 import { Word } from './parts';
 import { OpenRun } from './release';
 import { isRunning, sinceOf } from './standing';
+import { Ref } from './refs';
 import styles from './views.module.css';
 import { age, face, hookFace, rev, statusProps, workOf } from './words';
 
@@ -67,23 +68,23 @@ export function Activity({ facts, act }: { readonly facts: ReleaseFacts; readonl
   const moving = useMemo(() => movingIn(members), [members]), replacing = moving.filter(isReplacing);
   const alone = pending?.alone === true, title = running && alone ? `${head.status} ${rev(head.number)}` : running && work ? [work.doing, work.to, rev(head.number)].filter(Boolean).join(' ') : replacing.length ? `Rolling out ${rev(head.number)}` : 'Pods starting';
   // Only what ran in this operation. A record keeps the end of a hook from the last time.
-  const hooks = members.filter((item): item is HookMember => item.relation === 'hook' && item.hook.from !== undefined && (item.hook.status === 'Running' || (since !== undefined && Date.parse(item.hook.from) >= Date.parse(since))));
+  const hooks = members.filter((item): item is HookMember => item.relation === 'hook' && item.hook.from !== undefined && (item.hook.status === 'Running' || (since !== undefined && item.hook.own === true)));
   const columns = useMemo((): readonly DataTableColumn<Moving>[] => [
-    { id: 'name', header: 'Workload', fit: 'id', lead: 22, text: ({ workload }) => titleOf(workload.ref), cell: ({ workload }) => <ResourceRef kind={workload.ref.kind} name={workload.ref.name} target={act.link.object?.(workload)} {...glyphOf(connection, workload.ref)} /> },
+    { id: 'name', header: 'Workload', fit: 'id', lead: 22, text: ({ workload }) => workload.ref.name, cell: ({ workload }) => <ResourceRef kind={workload.ref.kind} name={workload.ref.name} target={act.link.object?.(workload)} {...glyphOf(connection, workload.ref)} /> },
     { id: 'bar', header: 'Pods', fit: 'fixed', width: 180, cell: item => <StackBar label={`Pods of ${item.workload.ref.name}`} size="micro" {...barOf(item)} /> },
     { id: 'ready', header: 'Ready', fit: 'fixed', width: 76, align: 'end', cell: ({ ready, desired }) => `${ready} of ${desired}` },
     { id: 'state', header: 'Status', fit: 'fixed', width: 150, cell: item => {
       const state = valueOf(item.workload.live)!.state, failing = (item.current?.pods ?? item.pods).find(pod => roleOf(pod) === 'error');
-      return <Word face={failing ? valueOf(failing.live)!.state : isReplacing(item) && state.role !== 'error' ? { role: 'progress', label: 'Rolling out', motion: 'auto' } : { ...state, label: state.label.replace(/\s\d+\/\d+$/, '') }} />;
+      return <Word face={failing ? valueOf(failing.live)!.state : isReplacing(item) && state.role !== 'error' ? { role: 'progress', label: 'Rolling out', motion: 'auto' } : bareFace(state)} />;
     } },
   ], [act, connection]);
   return <SectionCard title={title} meta={since && age(since, now)} actions={running && <OpenRun act={act} />}>
     {!hooks.length && !moving.length && <ListRows label={title} rows={[{ id: 'none', title: <Text tone="muted">Nothing to show yet</Text> }]} />}
     {hooks.length > 0 && <ListRows label="Hooks of this operation" rows={hooks.map(({ id, ref, hook: { status, events, from, to } }) => {
       // Helm writes that a hook runs when it begins. Without its client nobody wrote how that ended.
-      if (status === 'Running' && (alone || !running)) return { id, icon: <Icon name="workflow" />, title: titleOf(ref), detail: events, meta: <Text tone="muted">No result yet</Text> };
+      if (status === 'Running' && (alone || !running)) return { id, title: <Ref connection={connection} of={ref} to={act.link.object?.(hooks.find(item => item.id === id)!)} />, detail: events.join(', '), meta: <Text tone="muted">No result yet</Text> };
       const shown = status === 'Running' ? { ...face('progress', status), motion: 'auto' as const } : hookFace(status);
-      return { id, icon: <Icon name="workflow" />, title: titleOf(ref), detail: events, meta: <Status {...statusProps(shown)}>{to || status === 'Running' ? `${status} · ${spent(from!, to ?? now)}` : status}</Status> };
+      return { id, title: <Ref connection={connection} of={ref} to={act.link.object?.(hooks.find(item => item.id === id)!)} />, detail: events.join(', '), meta: <Status {...statusProps(shown)}>{to || status === 'Running' ? `${status} · ${spent(from!, to ?? now)}` : status}</Status> };
     })} />}
     {moving.length > 0 && <DataTable label="Workloads" rows={moving} columns={columns} getRowKey={({ workload }) => workload.id} maxHeight={256} />}
     {replacing.slice(0, SIDES).map(({ workload, current, previous }) => <section key={workload.id} className={styles.sides} aria-label={`Pods of ${workload.ref.name}`}>

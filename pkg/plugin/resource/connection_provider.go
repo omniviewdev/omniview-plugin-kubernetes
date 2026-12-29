@@ -38,8 +38,9 @@ import (
 	"github.com/omniviewdev/plugin-sdk/settings"
 )
 
-// profileLookEvery is how often a watch looks for a directory of the AWS profile files that is not there.
-const profileLookEvery = 10 * time.Second
+// lookEvery is how often a watch looks for a folder that it could not watch, or lost: that of a kubeconfig or of an AWS
+// profile file that is made later, or removed and made again.
+const lookEvery = 10 * time.Second
 
 type kubeConnectionProvider struct {
 	logger *zap.SugaredLogger
@@ -50,9 +51,8 @@ type kubeConnectionProvider struct {
 	build func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error)
 	// connected is told of every connection that starts. It may be nil.
 	connected ConnectedHook
-	// profileLook is how often a watch looks for a directory of the AWS profile files that is not there yet. Zero is
-	// profileLookEvery.
-	profileLook time.Duration
+	// look is how often a watch looks for a folder that it does not watch. Zero is lookEvery.
+	look time.Duration
 	// answerBy brings the end of a request forward, so that there is time to say why it has no answer. It is beforeTheCallerStops when it is nil.
 	answerBy func(context.Context) (context.Context, context.CancelFunc)
 	// stale holds a signal for the watch to read the kubeconfigs again (listStale).
@@ -496,13 +496,17 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 	type watchSet struct {
 		mu    sync.Mutex
 		paths []string
-		files map[string]struct{}
-		dirs  map[string]struct{}
+		// files and dirs are what is watched, each with what stood there when it was: nil for a file that was not there.
+		files map[string]fs.FileInfo
+		dirs  map[string]fs.FileInfo
+		// refused are the folders that could not be watched, which is warned of once.
+		refused map[string]struct{}
 	}
 	ws := &watchSet{
-		paths: kubeconfigs,
-		files: make(map[string]struct{}),
-		dirs:  make(map[string]struct{}),
+		paths:   kubeconfigs,
+		files:   make(map[string]fs.FileInfo),
+		dirs:    make(map[string]fs.FileInfo),
+		refused: make(map[string]struct{}),
 	}
 
 	configured := func() []string {
@@ -522,39 +526,95 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 
 		dir := filepath.Dir(expandedPath)
 		if _, ok := ws.dirs[dir]; !ok {
+			// Read ahead of the watch: a folder that is replaced in between is then taken for another at the next look.
+			there, _ := os.Stat(dir)
 			if err := w.Add(dir); err != nil {
-				connectionLogger().Warnw(ctx, "kubeconfig watch add failed", append([]any{"target", "dir", "cause", kubeconfigLoadCause(err)}, diag.ClassifyError(err, false).LogFields()...)...)
-			} else {
-				ws.dirs[dir] = struct{}{}
+				// A folder that is not there yet is looked for (look), and is no fault to warn of.
+				if _, warned := ws.refused[dir]; !warned && !errors.Is(err, fs.ErrNotExist) {
+					ws.refused[dir] = struct{}{}
+					connectionLogger().Warnw(ctx, "kubeconfig watch add failed", append([]any{"target", "dir", "cause", kubeconfigLoadCause(err)}, diag.ClassifyError(err, false).LogFields()...)...)
+				}
+				return
 			}
+			ws.dirs[dir] = there
+			delete(ws.refused, dir)
 		}
 
-		if _, ok := ws.files[expandedPath]; !ok {
-			if err := w.Add(expandedPath); err != nil {
+		if ws.files[expandedPath] == nil {
+			there, err := os.Stat(expandedPath)
+			if err == nil {
+				err = w.Add(expandedPath)
+			}
+			switch {
+			case err == nil:
+				ws.files[expandedPath] = there
+			case errors.Is(err, fs.ErrNotExist):
+				// It may come where the folder watch does not see it, as the target of a link does: it is looked for.
+				ws.files[expandedPath] = nil
+			default:
 				// the directory watch still reports changes to this file.
+				delete(ws.files, expandedPath)
 				connectionLogger().Debugw(ctx, "kubeconfig watch add failed", append([]any{"target", "file", "cause", kubeconfigLoadCause(err)}, diag.ClassifyError(err, false).LogFields()...)...)
-			} else {
-				ws.files[expandedPath] = struct{}{}
 			}
 		}
 	}
 
-	// watchProfiles watches the profile files whose directory is there, and says whether all of them are. One that is not
-	// (no ~/.aws before the first sign-in is set up) cannot be watched, and is no fault to warn of. A path that is there
-	// and is no regular file (AWS_CONFIG_FILE=/dev/null, which switches the file off) says nothing of a sign-in.
-	watchProfiles := func() bool {
-		all := true
+	// watchProfiles watches the profile files. A path that is there and is no regular file (AWS_CONFIG_FILE=/dev/null, which
+	// switches the file off) says nothing of a sign-in.
+	watchProfiles := func() {
 		for _, path := range profiles {
-			if _, err := os.Stat(filepath.Dir(path)); errors.Is(err, fs.ErrNotExist) {
-				all = false
-				continue
-			}
 			if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
 				continue
 			}
 			addWatch(path)
 		}
-		return all
+	}
+
+	// look watches what is to be watched and is not: a folder that was not there, or what was removed, renamed or replaced,
+	// a folder or a file. It says whether what the files say may have changed unseen: something watched is gone or another,
+	// or a folder is watched that was not.
+	look := func() bool {
+		held := w.WatchList()
+		ws.mu.Lock()
+		replaced := false
+		for _, set := range []map[string]fs.FileInfo{ws.dirs, ws.files} {
+			for path, watched := range set {
+				replaced = replaced || !stillWatched(path, watched, held)
+			}
+		}
+		if replaced {
+			// A watch stays on what stood there, and fsnotify keeps what it had open of it under the same names: a new
+			// watcher has neither.
+			if fresh, err := fsnotify.NewWatcher(); err != nil {
+				connectionLogger().Warnw(ctx, "kubeconfig watcher error", diag.ClassifyError(err, false).LogFields()...)
+				replaced = false
+			} else {
+				_ = w.Close()
+				w = fresh
+				clear(ws.dirs)
+				clear(ws.files)
+			}
+		}
+		before := len(ws.dirs)
+		ws.mu.Unlock()
+		unwatched := func(path string) bool {
+			expanded, _ := sdkutils.ExpandTilde(path)
+			ws.mu.Lock()
+			defer ws.mu.Unlock()
+			_, watched := ws.dirs[filepath.Dir(expanded)]
+			return !watched
+		}
+		for _, path := range configured() {
+			if unwatched(path) {
+				addWatch(path)
+			}
+		}
+		if slices.ContainsFunc(profiles, unwatched) {
+			watchProfiles()
+		}
+		ws.mu.Lock()
+		defer ws.mu.Unlock()
+		return replaced || len(ws.dirs) > before
 	}
 
 	// followSetting makes the watched set the configured set: new paths are watched, paths no longer configured are not.
@@ -592,13 +652,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		addWatch(p)
 	}
 
-	// A directory of the profiles that is made later is looked for until it is there.
-	var appears <-chan time.Time
-	var look *time.Ticker
-	if !watchProfiles() {
-		look = time.NewTicker(cmp.Or(p.profileLook, profileLookEvery))
-		appears = look.C
-	}
+	watchProfiles()
+	looks := time.NewTicker(cmp.Or(p.look, lookEvery))
 
 	pushRefresh := func() {
 		conns, err := p.loadConnectionsFromPaths(configured())
@@ -634,9 +689,7 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 		defer func() {
 			cancelSubscription()
 			_ = w.Close()
-			if look != nil {
-				look.Stop()
-			}
+			looks.Stop()
 			close(out)
 		}()
 
@@ -658,10 +711,8 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 			case <-stale:
 				pushRefresh()
 
-			case <-appears:
-				if watchProfiles() {
-					appears = nil
-					look.Stop()
+			case <-looks.C:
+				if look() {
 					trigger()
 				}
 
@@ -706,6 +757,25 @@ func (p *kubeConnectionProvider) WatchConnections(ctx context.Context) (<-chan [
 	}()
 
 	return out, nil
+}
+
+// stillWatched says that what was watched at path stands there still, under a watch of the list held. A nil watched is of
+// a file that was not there, and holds while it is not.
+func stillWatched(path string, watched fs.FileInfo, held []string) bool {
+	now, err := os.Stat(path)
+	if watched == nil {
+		return err != nil
+	}
+	// Neither the list nor the file says it alone: on macOS the list keeps the name of a link, whatever the link leads to
+	// by now, and a file that is made again may get the number of the removed one, whose watch has ended.
+	if err != nil || !os.SameFile(watched, now) {
+		return false
+	}
+	// The list may have it under another name only: on Linux what two names lead to has one watch.
+	return slices.Contains(held, path) || slices.ContainsFunc(held, func(name string) bool {
+		other, err := os.Stat(name)
+		return err == nil && os.SameFile(now, other)
+	})
 }
 
 // RefreshClient re-reads the kubeconfig and replaces all client components in-place.

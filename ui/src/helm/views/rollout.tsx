@@ -1,10 +1,11 @@
-import { Button, DataTable, Disclosure, Icon, LogView, MiddleEllipsis, ResourceGlyph, StackBar, Status, Text, tip, type DataTableColumn, type EventListEntry, type LogFeed } from '@omniviewdev/kit';
+import { Button, DataTable, Disclosure, Icon, LogView, ResourceGlyph, StackBar, Status, Text, tip, type DataTableColumn, type EventListEntry, type LogFeed } from '@omniviewdev/kit';
 import { useEffect, useState, type ReactNode } from 'react';
 
-import { homeOf, idOf, type Connection, type ReleaseName } from './facts';
+import { homeOf, idOf, type Connection, type ObjectRef, type ReleaseName } from './facts';
 import { glyphOf, titleOf } from './objects';
 import { brief, type LiveRun, type Rollout, type RolloutItem, type RolloutPod, type RolloutSide } from './operations';
 import { Clock } from './parts';
+import { Named, nodeRef, Ref, type LinkOf } from './refs';
 import styles from './views.module.css';
 import { age, clock, face, statusProps, utc, type Face } from './words';
 
@@ -40,6 +41,7 @@ export type PodEvidence = {
   readonly openLog?: { readonly onSelect: () => void; readonly disabledReason?: string | undefined } | undefined;
 };
 export type RolloutAct = {
+  readonly linkOf?: LinkOf | undefined;
   /** Opens the page of an object, where the plugin has one. */
   readonly openObject: (object: string) => (() => void) | undefined;
   readonly evidence: (question: PodQuestion, draw: (evidence: PodEvidence) => ReactNode) => ReactNode;
@@ -107,22 +109,24 @@ function rowsOf({ causes, items, total }: RolloutSide, open: ReadonlySet<string>
   };
 }
 
-const columns = (now: string, sided: boolean, nodes: boolean): readonly DataTableColumn<Row>[] => [
-  { id: 'name', header: 'Pod', fit: 'flex', text: ({ pod, group }) => pod?.name ?? `${group!.count} Pods`, cell: ({ pod, inside, group }) => pod ? <span className={styles.object} data-inside={inside || undefined}><MiddleEllipsis>{pod.name}</MiddleEllipsis></span>
+const podRef = (name: string): ObjectRef => ({ group: '', kind: 'Pod', name });
+const columns = (connection: Connection, now: string, sided: boolean, nodes: boolean): readonly DataTableColumn<Row>[] => [
+  { id: 'name', header: 'Pod', fit: 'flex', text: ({ pod, group }) => pod?.name ?? `${group!.count} Pods`, cell: ({ pod, inside, group }) => pod ? <span className={styles.object} data-inside={inside || undefined}><Named connection={connection} of={podRef(pod.name)} /></span>
     : <span className={styles.object}><Icon name={group.open ? 'chevron-down' : 'chevron-right'} />{`${group.count} Pods`}</span> },
   { id: 'state', header: 'State', fit: 'fixed', width: 148, cell: ({ pod, group }) => { const shown = pod ? podFace(pod) : face('error', group.reason); return <Status {...statusProps(shown)}>{shown.label}</Status>; } },
   { id: 'restarts', header: 'Restarts', fit: 'fixed', width: 68, align: 'end', cell: ({ pod }) => pod && String(pod.restarts) },
   { id: 'age', header: 'Age', fit: 'fixed', width: 60, align: 'end', cell: ({ pod }) => pod && (pod.created ? age(pod.created, now) : '—') },
-  ...(nodes ? [{ id: 'node', header: 'Node', fit: sided ? 'fixed' : 'flex', width: 88, text: ({ pod }) => pod?.node ?? '', cell: ({ pod }) => pod && (pod.node ? <MiddleEllipsis>{pod.node}</MiddleEllipsis> : '—') } satisfies DataTableColumn<Row>] : []),
+  ...(nodes ? [{ id: 'node', header: 'Node', fit: sided ? 'fixed' : 'flex', width: 108, text: ({ pod }) => pod?.node ?? '', cell: ({ pod }) => pod && (pod.node ? <Named connection={connection} of={nodeRef(pod.node)} /> : '—') } satisfies DataTableColumn<Row>] : []),
 ];
 
 type SideProps = {
+  readonly connection: Connection;
   readonly label: string; readonly side: RolloutSide; readonly now: string; readonly sided: boolean; readonly nodes: boolean;
   /** One of its Pods is open under it, and has to stay in sight. */
   readonly beside: boolean;
   readonly onOpen: (uid: string) => void; readonly openAll: (() => void) | undefined;
 };
-function Side({ label, side: given, now, sided, nodes, beside, onOpen, openAll }: SideProps) {
+function Side({ connection, label, side: given, now, sided, nodes, beside, onOpen, openAll }: SideProps) {
   // The bad ones come first in an answer. Under an open Pod no row moves for it.
   const uids = useKept(given.items.map(({ uid }) => uid), beside), reasons = useKept(given.causes.map(({ reason }) => reason), beside);
   const side = { ...given, items: uids.map(uid => given.items.find(pod => pod.uid === uid)!), causes: reasons.map(reason => given.causes.find(cause => cause.reason === reason)!) };
@@ -132,13 +136,13 @@ function Side({ label, side: given, now, sided, nodes, beside, onOpen, openAll }
   const more = !all && rowsOf(side, open, Infinity).left < left ? () => { showAll(true); } : openAll;
   return <section className={styles.rolled} aria-label={sided ? `${label} Pods` : 'Pods'}>
     {sided && <div className={styles.side}><Text>{label}</Text><span className={styles.facts}>{side.failing > 0 && <Status role="error">{`${side.failing} failing`}</Status>}<Text tone="muted">{`${side.ready}/${side.desired} ready`}</Text></span></div>}
-    {rows.length > 0 && <DataTable label={sided ? `${label} Pods of the workload` : 'Pods of the workload'} rows={rows} columns={columns(now, sided, nodes)} getRowKey={({ id }) => id} onRowActivate={activate} />}
+    {rows.length > 0 && <DataTable label={sided ? `${label} Pods of the workload` : 'Pods of the workload'} rows={rows} columns={columns(connection, now, sided, nodes)} getRowKey={({ id }) => id} onRowActivate={activate} />}
     {left > 0 && <div className={styles.inset}>{more ? <Button size="row" variant="ghost" onClick={more}>{rest}</Button> : <Text tone="muted">{rest}</Text>}</div>}
   </section>;
 }
 
 const logWords: Partial<Record<NonNullable<PodEvidence['logState']>, string>> = { denied: 'Log: no access', failed: 'Log: not available', empty: 'No output' };
-function Said({ question: { pod, namespace, previous, went }, evidence, openObject }: { readonly question: PodQuestion; readonly evidence: PodEvidence; readonly openObject: RolloutAct['openObject'] }) {
+function Said({ connection, linkOf, question: { pod, namespace, previous, went }, evidence, openObject }: { readonly connection: Connection; readonly linkOf: LinkOf | undefined; readonly question: PodQuestion; readonly evidence: PodEvidence; readonly openObject: RolloutAct['openObject'] }) {
   const { state, logState, events, denied, openLog } = evidence, gone = went || state === 'gone', kept = gone ? evidence.kept : undefined;
   const log = kept ? kept.feed : evidence.log, container = kept?.container ?? evidence.container ?? pod.container;
   const silence = kept ? kept.feed ? undefined : logWords.empty : gone ? undefined : state === 'denied' ? logWords.denied : state === 'failed' ? logWords.failed : logState && logWords[logState];
@@ -146,8 +150,8 @@ function Said({ question: { pod, namespace, previous, went }, evidence, openObje
   const shown = kept ? face('stopped', `Log at ${clock(kept.at, true)}`) : gone ? face('stopped', 'Gone') : pod.word === 'notReady' && events.some(({ reason }) => reason === 'Unhealthy') ? face('error', 'Probe failed') : podFace(pod);
   return <section className={styles.cause} aria-label={`Pod ${pod.name}`}>
     <div className={styles.row}>
-      <div className={styles.facts}><span {...tip(kept && utc(kept.at))}><Status {...statusProps(shown)}>{shown.label}</Status></span><Text>{pod.name}</Text>{container && <Text tone="muted">{`${container}${log && !kept && previous ? ', previous' : ''}`}</Text>}{kept && kept.pod !== pod.name && <Text tone="muted">{`Log of ${kept.pod}`}</Text>}
-        {pod.exitCode !== undefined && <Text tone="muted">{`Exit ${pod.exitCode}`}</Text>}{pod.why && <Text>{brief(pod.why)}</Text>}{pod.node && <Text tone="muted">{pod.node}</Text>}{!gone && (state === 'reading' || (logState === 'opening' && !log)) && <Status role="progress">Reading</Status>}{silence !== undefined && <Text tone="muted">{silence}</Text>}</div>
+      <div className={styles.facts}><span {...tip(kept && utc(kept.at))}><Status {...statusProps(shown)}>{shown.label}</Status></span><Ref connection={connection} of={podRef(pod.name)} />{container && <Text tone="muted">{`${container}${log && !kept && previous ? ', previous' : ''}`}</Text>}{kept && kept.pod !== pod.name && <Text tone="muted">{`Log of ${kept.pod}`}</Text>}
+        {pod.exitCode !== undefined && <Text tone="muted">{`Exit ${pod.exitCode}`}</Text>}{pod.why && <Text>{brief(pod.why)}</Text>}{pod.node && <Ref connection={connection} of={nodeRef(pod.node)} to={linkOf?.(idOf(nodeRef(pod.node)))} />}{!gone && (state === 'reading' || (logState === 'opening' && !log)) && <Status role="progress">Reading</Status>}{silence !== undefined && <Text tone="muted">{silence}</Text>}</div>
       <div className={styles.actions}>
         <Button size="compact" icon="scroll-text" disabledReason={gone ? 'Gone' : openLog ? openLog.disabledReason : 'Not read'} onClick={() => { openLog?.onSelect(); }}>Open log</Button>
         <Button size="compact" disabledReason={gone ? 'Gone' : openPod ? undefined : 'No page'} onClick={() => { openPod?.(); }}>Open Pod</Button>
@@ -165,9 +169,11 @@ function Said({ question: { pod, namespace, previous, went }, evidence, openObje
 const WATCHED = 4, SLOW = 10_000;
 /** Tells when a Pod does not only start slowly: its probe was refused, or it was warned about and ran for a while. */
 function Unready({ evidence: { events, runs }, now, onStuck }: { readonly evidence: PodEvidence; readonly now: string; readonly onStuck: () => void }) {
+  // The compiler passed this over while the hook-dependency suppression below was one it reads; it still must.
+  'use no memo';
   const stuck = events.some(({ reason }) => reason === 'Unhealthy') || (events.length > 0 && runs !== undefined && Date.parse(now) - Date.parse(runs) >= SLOW);
   // Once: what it found stays.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // oxlint-disable-next-line react/exhaustive-deps
   useEffect(() => { if (stuck) onStuck(); }, [stuck]);
   return null;
 }
@@ -208,12 +214,12 @@ export function RolloutView({ run, rollout: { items, needs, partial, more }, rel
     {ordered.map(item => {
       const { id, ref, hook, sided, current, previous } = item, open = chosen[id] ?? unfolded.includes(id), all = [...current.items, ...previous?.items ?? []], nodes = new Set(all.flatMap(({ node }) => node ?? [])).size > 1;
       const own = pods[id] ?? undefined, shown = itemFace(item, run, over);
-      const side = { now, sided, nodes, beside: own !== undefined, openAll: act.openObject(id), onOpen: (uid: string) => { const pod = all.find(one => one.uid === uid); hold({ ...pods, [id]: pod && own?.pod.uid !== uid ? openOf(pod, true) : null }); } };
+      const side = { connection, now, sided, nodes, beside: own !== undefined, openAll: act.openObject(id), onOpen: (uid: string) => { const pod = all.find(one => one.uid === uid); hold({ ...pods, [id]: pod && own?.pod.uid !== uid ? openOf(pod, true) : null }); } };
       const question = own && { run: run.id, object: id, went: own.went, namespace: ref.namespace ?? homeOf(release), pod: own.pod, previous: own.previous, once: over };
       return <Disclosure key={id} title={titleOf(ref)} meta={hook} open={open} onOpenChange={next => { choose(last => ({ ...last, [id]: next })); }} lead={<ResourceGlyph {...glyphOf(connection, ref)} decorative />}
         aside={<span className={styles.facts}>{!hook && <span className={styles.bar}><StackBar label={`Pods of ${ref.name}`} size="micro" max={current.desired} parts={[{ label: 'Ready', value: current.ready, tone: 'success' }, { label: 'Failing', value: Math.min(current.failing, Math.max(0, current.desired - current.ready)), tone: 'error' }]} /></span>}<Status {...statusProps(shown)}>{shown.label}</Status></span>}>
         <div className={previous ? styles.sides : undefined}><Side label="New" side={current} {...side} />{previous && <Side label="Old" side={previous} {...side} />}</div>
-        {question && act.evidence(question, evidence => <Said question={question} evidence={evidence} openObject={act.openObject} />)}
+        {question && act.evidence(question, evidence => <Said connection={connection} linkOf={act.linkOf} question={question} evidence={evidence} openObject={act.openObject} />)}
       </Disclosure>;
     })}
     {unready.map(question => act.evidence(question, evidence => <Unready evidence={evidence} now={now} onStuck={() => { setStuck(last => [...last, question.pod.uid]); }} />))}

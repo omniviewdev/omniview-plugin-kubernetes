@@ -1,4 +1,4 @@
-import { Button, Chip, DataTable, EmptyState, IconButton, LoadingBody, Notice, PageHeader, Select, Text, tip, ViewFrame, type DataTableColumn, type SelectOption } from '@omniviewdev/kit';
+import { Button, Chip, DataTable, EmptyState, FieldPath, IconButton, LoadingBody, Notice, PageHeader, RichSelect, Select, Text, ViewFrame, type DataTableColumn, type RichSelectOption } from '@omniviewdev/kit';
 import type { ConnectionsViewV1, CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 
@@ -6,14 +6,14 @@ import { Unknown } from '../helm';
 
 import { useAnswer } from './ask';
 import { textOf, told, type Difference } from './differences';
-import { Counts, FieldSide, fieldWidth, Front, ObjectName, short, Sign, useWayBack, Value } from './entries';
+import { Counts, FieldSide, fieldWidth, pathWidth, ObjectName, Sign, useWayBack, Value } from './entries';
 import { comparisonIn, KUSTOMIZE_PAGE, type Folder, type Kustomization, type Problem } from './facts';
 import styles from './kustomize.module.css';
 import { LiveComparison } from './live';
 import { YamlOfBoth } from './objects';
 import { Problems } from './problems';
 import { absentWord } from './says';
-import { choicesOf, namesOf } from './words';
+import { choicesOf, groupWords, namesOf, titleOf } from './words';
 
 const unsaid = <Text tone="muted">–</Text>;
 /** What one of the two has. */
@@ -25,10 +25,10 @@ function Side({ of: { sign, field, before, after }, side }: { readonly of: Diffe
 }
 const widthOf = ({ sign, field }: Difference, side: 'from' | 'to') => sign !== 'changed' || !field ? 'Only here' : fieldWidth(field, side);
 const columnsOf = (from: string, to: string, open: (key: string) => void, narrow: boolean): readonly DataTableColumn<Difference>[] => [
-  { id: 'object', header: 'Object', fit: 'flex', required: true, text: textOf, cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
-  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => [{ text: short(field?.path ?? ''), font: 'mono' }], cell: ({ field, renamed, more }) => field ? <code className={styles.path} {...tip(field.path)}><Front>{short(field.path)}</Front></code> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
-  { id: 'from', header: from, fit: 'id', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
-  { id: 'to', header: to, fit: 'id', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
+  { id: 'object', header: 'Object', fit: 'id', required: true, lead: 56, text: ({ object }) => narrow ? object.name : [titleOf(object), object.namespace].filter(Boolean).join('  '), cell: ({ key, first, sign, object }) => first && <span className={styles.line}>{sign === 'unknown' ? <Unknown why="Match unknown" /> : <Sign of={sign} />}<ObjectName object={object} open={() => { open(key); }} narrow={narrow} /></span> },
+  { id: 'field', header: 'Field', fit: 'flex', text: ({ field }) => field ? pathWidth(field) : 'New name', cell: ({ field, renamed, more }) => field ? <FieldPath path={field.path} /> : renamed ? <Chip size="small" tone="muted">New name</Chip> : more ? <Text tone="muted">{`+${more} fields`}</Text> : null },
+  { id: 'from', header: from, fit: 'flex', text: row => widthOf(row, 'from'), cell: row => <Side of={row} side="from" /> },
+  { id: 'to', header: to, fit: 'flex', text: row => widthOf(row, 'to'), cell: row => <Side of={row} side="to" /> },
 ];
 
 type DifferencesProps = { readonly plugin: string; readonly folder: string; readonly turn: number; readonly found: ReturnType<typeof told>; readonly from: string; readonly to: string; /** What the two are called. */ readonly title: string; readonly other: string };
@@ -65,14 +65,21 @@ export function Compare({ context: { plugin, route: { params }, setParams, openP
   const go = (path: string | undefined, other: string | undefined) => { setParams({ folder, view: 'compare', ...(path ? { path } : {}), ...(other ? { to: other } : {}) }, { history: 'push' }); };
   const inCluster = (path: string | undefined, key: string, home?: string) => { setParams({ folder, view: 'compare', ...(path ? { path } : {}), cluster: key, ...(home ? { home } : {}) }, { history: 'push' }); };
   const one = (path: string) => { setParams({ folder, path }, { history: 'push' }); };
-  const pick = (label: string, own: string | undefined, other: string | undefined, onPick: (path: string) => void, more: readonly SelectOption[] = []) => <Select label={label} value={own ?? ''} onValueChange={onPick} options={[...(own ? [] : [{ value: '', label: 'Choose…', disabled: true }]), ...choicesOf(comparable, top).map(choice => ({ ...choice, disabled: choice.value === other })), ...more]} />;
+  const paths = choicesOf(comparable, top);
+  /** What the first is compared with: another kustomization, or a cluster behind its tile. */
+  const others: readonly RichSelectOption[] = [
+    ...paths.map(({ value: path, label, group }) => ({ value: path, label, description: group === groupWords.overlay ? undefined : group, disabledReason: path === from ? 'Compared already' : undefined })),
+    ...clusters.filter(item => item.state === 'connected' || item === cluster).map(({ key, name, identity }) => ({ value: CLUSTER + key, label: name, description: 'Cluster', identity })),
+  ];
   const sidesOf = ({ file }: Problem) => [from, to].filter(path => path !== undefined).filter(path => reaches(items, path, file)), sideOf = (problem: Problem) => sidesOf(problem).map(nameOf).join(', ') || undefined;
   const again = <Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>;
   return <ViewFrame label="Compare" fill resetKey={folder} header={<PageHeader title="Compare" tile={{ icon: 'git-compare', tone: 'blue' }} path={[{ label: 'Kustomize', onSelect: () => { openPage?.({ page: KUSTOMIZE_PAGE, params: {} }); } }, { label: top, onSelect: () => { const path = to ?? from; setParams({ folder, ...(path ? { path } : {}) }, { history: 'push' }); } }, { label: 'Compare' }]}
     commands={{ secondary: [{ id: 'refresh', label: 'Refresh', icon: 'refresh', busy: reading && value !== undefined, onSelect: refresh }] }} />}>
     <div className={styles.compare}>
       <div className={styles.object}>
-        {pick('Compare', from, to, path => { if (params.cluster) inCluster(path, params.cluster, params.home); else go(path, to); })}<IconButton icon="git-compare" label="Swap" disabledReason={both ? undefined : 'Choose two overlays'} onClick={() => { go(to, from); }} />{pick('With', cluster ? CLUSTER + cluster.key : to, from, path => { if (path.startsWith(CLUSTER)) inCluster(from, path.slice(CLUSTER.length)); else go(from, path); }, clusters.filter(item => item.state === 'connected' || item === cluster).map(({ key, name }) => ({ value: CLUSTER + key, label: name, group: 'Clusters' })))}
+        <Select label="Compare" value={from ?? ''} onValueChange={path => { if (params.cluster) inCluster(path, params.cluster, params.home); else go(path, to); }} options={[...(from ? [] : [{ value: '', label: 'Choose…', disabled: true }]), ...paths.map(choice => ({ ...choice, disabled: choice.value === to }))]} />
+        <IconButton icon="git-compare" label="Swap" disabledReason={both ? undefined : 'Choose two overlays'} onClick={() => { go(to, from); }} />
+        <div className={styles.with}><RichSelect label="With" value={cluster ? CLUSTER + cluster.key : to ?? ''} placeholder="Choose…" options={others} onValueChange={path => { if (path.startsWith(CLUSTER)) inCluster(from, path.slice(CLUSTER.length)); else go(from, path); }} /></div>
         {found && <><Counts change={found.change} />{found.alike > 0 && <Text tone="muted">{`${found.alike.toLocaleString('en-US')} same but for namespace`}</Text>}<Text tone="muted">{`${found.change.same.toLocaleString('en-US')} same`}</Text></>}
         {held && value && <Text tone="muted">Stopped</Text>}
         {both && reading && <Button size="compact" icon="square" onClick={() => { stop(`${turn} ${pair}`); }}>Stop</Button>}

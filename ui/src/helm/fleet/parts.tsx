@@ -1,4 +1,4 @@
-import { Button, ListRows, Notice, Sheet, Stack, Status, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Button, ListRows, Notice, Sheet, Stack, Status, type DataViewState, type ListRow, type IconName } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import { emptyState } from '../grasp';
@@ -29,7 +29,7 @@ export const standWord = (cluster: Cluster, now: string) => { const stand = stan
 function lineOf(cluster: Cluster, now: string, connect: (id: string) => void): ListRow {
   const { id, label, state, rows, at, why, only, partial, connection } = cluster, busy = connection.busy !== undefined || connection.state === 'connecting', stand = standOf(cluster);
   return {
-    id, title: label, tip: at && when(at, now), meta: busy ? <Status role={connection.role}>{connection.word}</Status> : <Word face={{ ...faces[stand], label: standWord(cluster, now) }} />,
+    id, title: label, identity: connection.identity, tip: at && when(at, now), meta: busy ? <Status role={connection.role}>{connection.word}</Status> : <Word face={{ ...faces[stand], label: standWord(cluster, now) }} />,
     detail: [rows.length > 0 && plural(rows.length, 'release'), at && stand === 'notConnected' && `${age(at, now)} ago`, only && `${only} only`, partial && !only && 'Not every namespace', why].filter(Boolean).join(' · ') || undefined,
     ...(state === 'away' || stand === 'signIn' ? { aside: <Button size="row" disabledReason={busy ? connection.word : undefined} onClick={() => { connect(id); }}>Connect</Button> } : {}),
   };
@@ -60,9 +60,12 @@ export function useClusters(fleet: Fleet) {
   const missing = gaps.flatMap(stand => { const count = clusters.filter(cluster => standOf(cluster) === stand).length; return count ? [`${count} ${faces[stand].label.toLowerCase()}`] : []; });
   const bad = clusters.some(cluster => !['live', 'reading', 'notConnected'].includes(standOf(cluster)));
   const show = () => { setOpen(true); };
+  const label = missing.join(' · ') || 'Clusters', icon: IconName = bad ? 'triangle-alert' : 'server';
   return {
     show, connected: clusters.filter(({ state }) => state !== 'away').length,
-    button: clusters.length > 0 && <Button variant="ghost" size="compact" icon={bad ? 'triangle-alert' : 'server'} onClick={show}>{missing.join(' · ') || 'Clusters'}</Button>,
+    button: clusters.length > 0 && <Button variant="ghost" size="compact" icon={icon} onClick={show}>{label}</Button>,
+    /** The same, as a command of a page's header. */
+    commands: clusters.length > 0 ? [{ id: 'clusters', label, icon, onSelect: show }] : [],
     sheet: open && <ClustersSheet fleet={fleet} close={() => { setOpen(false); }} />,
   };
 }

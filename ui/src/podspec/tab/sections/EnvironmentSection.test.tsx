@@ -65,6 +65,30 @@ const rowOf = (name: string): HTMLElement => {
   return found;
 };
 
+describe('the room of the columns in a narrow table', () => {
+  /** The drawn widths of one row of text and one of a Secret's key, in a table of `width` px. */
+  const widthsIn = (width: number): number[] => {
+    // jsdom measures no text: eight px a character, in every face.
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) })) as never);
+    const region = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function narrow(this: HTMLElement) { return this.getAttribute('role') === 'region' ? width : 0; });
+    draw(modelOf({ env: [{ name: 'MODE', value: 'on' }, { name: 'TOKEN', valueFrom: { secretKeyRef: { name: 'app-db', key: 'password' } } }] }, LAB));
+    const widths = Array.from(table().querySelectorAll('col'), (col) => parseFloat(col.style.getPropertyValue('--_width')));
+    canvas.mockRestore();
+    region.mockRestore();
+    return widths;
+  };
+
+  it('holds the Reveal, mask and size of a covered value where every other value is short', () => {
+    // Reveal 24, a gap of 4, the mask's eight dots, a gap of 8, the size in its smaller face, and the cell's insets of 10.
+    expect(widthsIn(420)[1]).toBeGreaterThanOrEqual(24 + 4 + 8 * 8 + 8 + 4 * 6 + 20);
+  });
+
+  it('keeps the name of the object a value is from readable, and scrolls sideways rather than cut it away', () => {
+    // Twelve characters beside an ellipsis, a start of 24, and the cell's insets of 10.
+    expect(widthsIn(300)[2]).toBeGreaterThanOrEqual(12 * 8 + 8 + 24 + 20);
+  });
+});
+
 describe('the rows of the environment', () => {
   const model = envModel({ container: api, spec: POD.spec, pod: POD, objects: LAB });
 
@@ -243,45 +267,37 @@ describe('the filter', () => {
     expect(rows().map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['REGION']);
   });
 
-  const face = (name: RegExp | string) => screen.getByRole('button', { name });
-  const entries = () => within(screen.getByRole('menu')).getAllByRole('menuitemradio');
-  const choose = (from: RegExp | string, entry: string) => {
-    fireEvent.click(face(from), { detail: 1 });
-    fireEvent.click(screen.getByRole('menuitemradio', { name: entry }));
-  };
+  const select = () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Source' });
+  const words = () => [...select().options].map((option) => option.text);
 
-  it('is on the heading line of the section, in the lane with its title and its count: the search field and one button for the filter, and no strip of chips above the table', () => {
+  it('is on the heading line of the section, in the lane with its title and its count: the search field and one choice of source, and no strip of chips above the table', () => {
     draw(model);
     const lane = screen.getByRole('heading', { name: 'Environment' }).closest('[data-ov-part="lane"]') as HTMLElement;
     expect(within(lane).getByRole('searchbox', { name: 'Search variables' })).toBeInTheDocument();
-    expect(within(lane).getByRole('button', { name: `Source: All ${String(model.count)}` })).toBeInTheDocument();
+    expect(within(lane).getByRole('combobox', { name: 'Source' })).toBeInTheDocument();
     expect(lane.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(model.count));
     expect(screen.queryByRole('group', { name: 'Source' })).not.toBeInTheDocument();
   });
 
-  it('has a filter for each source where there is more than one, with how many rows each has, and All, in the menu of its button', () => {
+  it('offers each source where there is more than one, with how many rows each has, and all of them first', () => {
     draw(model);
-    fireEvent.click(face(/^Source: All/), { detail: 1 });
-    expect(entries()[0]).toHaveAttribute('aria-label', 'All');
-    expect(entries()[0]?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(model.count));
+    expect(words()[0]).toBe(`All sources (${String(model.count)})`);
     const source = model.sources[0]!;
-    const entry = entries().find((candidate) => candidate.getAttribute('aria-label') === source.label);
-    expect(entry?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent(String(source.count));
+    expect(words()).toContain(`${source.label} (${String(source.count)})`);
   });
 
-  it('narrows the rows to a source when its filter is chosen, says that a filter is in force on the face of the button, and back when All is', () => {
+  it('narrows the rows to the source that is chosen, and shows all again for all sources', () => {
     draw(model);
-    choose(/^Source: All/, 'app-db');
+    const source = model.sources.find((candidate) => candidate.label === 'app-db')!;
+    fireEvent.change(select(), { target: { value: source.id } });
     expect(rows().map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DB_PASSWORD', 'DB_USER']);
-    expect(face(/^Source: app-db/)).toHaveAttribute('data-ov-narrowing', 'true');
-    choose(/^Source: app-db/, 'All');
+    fireEvent.change(select(), { target: { value: '' } });
     expect(rows().length).toBeGreaterThan(2);
-    expect(face(/^Source: All/)).not.toHaveAttribute('data-ov-narrowing');
   });
 
   it('has no filter for the sources where there is one, and the search field still', () => {
     draw(modelOf({ env: [{ name: 'A', value: '1' }] }));
-    expect(screen.queryByRole('button', { name: /^Source:/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Source' })).not.toBeInTheDocument();
     expect(screen.getByRole('searchbox')).toBeInTheDocument();
   });
 
@@ -295,9 +311,9 @@ describe('the filter', () => {
 
   it('keeps in the rows of a source the rows it gave a definition that was overridden: the ConfigMap of three variables shows three, and says three', () => {
     draw(model);
-    fireEvent.click(face(/^Source: All/), { detail: 1 });
-    expect(entries().find((entry) => entry.getAttribute('aria-label') === 'app-config')?.querySelector('[data-ov-part="count-box"]')).toHaveTextContent('3');
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'app-config' }));
+    const configured = model.sources.find((source) => source.label === 'app-config')!;
+    expect(words()).toContain('app-config (3)');
+    fireEvent.change(select(), { target: { value: configured.id } });
     const winners = rows().filter((row) => row.querySelector('[data-shadowed]') === null);
     expect(winners.map((row) => row.querySelector('[data-env]')?.getAttribute('data-env'))).toEqual(['DATABASE_URL', 'LOG_LEVEL', 'REGION']);
   });

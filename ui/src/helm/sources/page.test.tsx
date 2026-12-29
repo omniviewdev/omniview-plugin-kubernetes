@@ -1,7 +1,7 @@
 import { LinkProvider, MenuHost } from '@omniviewdev/kit';
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { callAction, jsonToValue, runAction, valueToJSON, type ActionOutcome } from '@omniviewdev/runtime/ui/v2';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { helmPages } from '../contribution';
@@ -18,7 +18,7 @@ const facts = (name: string, more: object = {}) => ({
   login: { state: 'none', plain: false, place: '', helper: '', store: 'Plain text in repositories.yaml', storePlain: true, shared: 0 }, tls: { insecure: false, plainHttp: false, ca: false, clientCertificate: false, allHosts: false }, imitates: '', revision: 'r1', ...more,
 });
 const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(20); });
-const { Body } = helmPages(() => undefined, () => undefined, () => null, () => null)['helm-sources'];
+const { Body } = helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, () => null)['helm-sources'];
 async function show(params: Record<string, string> = {}) {
   let now = params;
   const view = () => <LinkProvider handler={{ hrefOf: () => '#', onOpen: () => undefined }}><MenuHost><Body context={{ plugin: 'kubernetes', route: { page: 'helm-sources', params: now }, openPage: () => undefined, setParams: (next: typeof now) => { now = next; drawn.rerender(view()); } } as unknown as CustomPageContextV1} /></MenuHost></LinkProvider>;
@@ -67,7 +67,8 @@ const quiet = (params: Record<string, string>) => {
 
 it('says how each source stands, what warns, and asks no server for it', async () => {
   await show();
-  expect(said()).toContain('4 sources · 1 failing · 1 need a login');
+  for (const name of ['1 failing', '1 need a login']) expect(screen.getByRole('link', { name })).toBeTruthy();
+  expect(said().match(/4 sources/g)).toHaveLength(1);
   for (const word of ['Up to date', 'Certificate not trusted', 'Login needed']) expect(said()).toContain(word);
   const marks = [...document.querySelectorAll('[role="img"]')].map(item => item.getAttribute('aria-label'));
   expect(marks).toContain('Certificate not verified');

@@ -8,10 +8,15 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
 import { useHolding } from '../held';
 import { listOf } from '../releases';
+import { untiled } from '../tiles.testing';
+
+import { textIn } from '../testing';
 
 import { forgetClusters } from './clusters';
-import { fleetPages } from './pages';
+import { fleetPages as fleetPagesOf } from './pages';
 import { useNewer, useOwnHolds } from './ownNewer';
+
+const fleetPages = fleetPagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' }), objectLogo: () => undefined }));
 
 // What a person reads of all clusters, and above all what the pages do not do: connect one.
 
@@ -83,7 +88,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
 
 const release = (name: string, more: Row = {}): Row => ({ metadata: { name, namespace: 'shop' }, revision: 3, status: 'deployed', chart: 'web', chartVersion: '1.0.0', appVersion: '7', updated: '2026-12-24T10:00:00Z', firstDeployed: '2026-12-01T08:00:00Z', payload: 'read', ...more });
 const words = { connected: 'Connected', disconnected: 'Disconnected', unauthorized: 'Needs sign-in', unreachable: 'Not responding' } as const;
-const connection = (key: string, state: keyof typeof words): ConnectionV1 => ({ key, name: key, labels: {}, state, word: words[state], role: state === 'connected' ? 'healthy' : 'attention' });
+const connection = (key: string, state: keyof typeof words): ConnectionV1 => ({ key, name: key, identity: { visual: `conn:kubernetes/${key}`, name: key }, labels: {}, state, word: words[state], role: state === 'connected' ? 'healthy' : 'attention' });
 function connectionsOf(...first: readonly ConnectionV1[]) {
   let view: ConnectionsViewV1 = { loaded: true, failed: false, connections: first };
   const listeners = new Set<() => void>(), connected: string[] = [], opened: string[] = [];
@@ -107,7 +112,7 @@ function open(page: keyof typeof fleetPages, connections: ConnectionsHostV1, par
   settle();
   return { ...drawn, setParams, with(next: Record<string, string>) { drawn.rerender(view(next)); settle(); } };
 }
-const said = () => (document.body.textContent ?? '').replaceAll('\u00a0', ' ');
+const said = () => textIn(document.body);
 const lines = () => screen.getAllByRole('row').slice(1).map(line => (line.textContent ?? '').replaceAll('\u00a0', ' '));
 const unfold = (name: string, at = 0) => { fireEvent.click(screen.getAllByRole('button', { name })[at]); };
 const releasesAsked = () => host.asked.filter(({ type }) => type === 'helm:releases');
@@ -127,6 +132,14 @@ beforeEach(() => {
   followed.length = 0;
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it('names the way to the chart versions before the counts, so that it is the last to fold', async () => {
+  open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
+  await answers();
+  const links = [...document.querySelectorAll('header a')].map(item => item.textContent);
+  expect(links[0]).toBe('Chart versions');
+  expect(links.length).toBeGreaterThan(1);
+});
 
 it('reads the clusters that are connected and no other, and connects one only when a person says so', async () => {
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'), connection('dev', 'disconnected'), connection('old', 'unauthorized'));
@@ -289,7 +302,8 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
   const page = open('helm-updates', connections.handle);
   await answers();
-  expect(said()).toContain('0 updates · 2 source?');
+  expect(said()).toContain('2 source?');
+  expect(said()).toContain('0 updates');
   unfold('web');
   expect(screen.queryByRole('link', { name: /Review upgrade of/ })).toBeNull();
   expect(screen.queryByRole('checkbox', { name: /^Select/ })).toBeNull();
@@ -303,7 +317,9 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   await answers();
   expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', at: 3, first: '2026-12-01T08:00:00.000Z' } } } });
   expect(JSON.stringify(host.saved)).not.toContain('two.test');
-  expect(said()).toContain('1 update · 1 major · 1 source?');
+  expect(screen.getByRole('link', { name: '1 major' })).toBeTruthy();
+  expect(screen.getByRole('link', { name: '1 source?' })).toBeTruthy();
+  expect(said()).toContain('1 update');
   page.unmount();
 
   // Another day.
@@ -318,7 +334,8 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   host.sources = [one, { ...two, mark: 'another' }];
   open('helm-updates', connections.handle);
   await answers();
-  expect(said()).toContain('0 updates · 2 source?');
+  expect(said()).toContain('2 source?');
+  expect(said()).toContain('0 updates');
   unfold('web');
   expect(screen.queryByRole('link', { name: /Review upgrade of/ })).toBeNull();
   fireEvent.click(within(screen.getAllByRole('row')[2]).getByRole('button', { name: 'Choose source' }));
@@ -835,7 +852,7 @@ it('puts two releases of two clusters side by side, by a ticket that the first o
   expect(screen.getAllByRole('columnheader', { name: 'Object and field' })).toHaveLength(1);
   expect(lines().filter(line => line === 'Own names 1')).toHaveLength(1);
   expect(document.activeElement?.textContent).toBe('Own names 1');
-  expect(said()).toMatch(/Own names 1.*Service stg-web \/ prod-web.*metadata\.name.*stg-web.*prod-web/);
+  expect(said()).toMatch(/Own names 1.*Service.*stg-web.*prod-web.*metadata\.name.*stg-web.*prod-web/);
   expect(said()).not.toContain('Same');
   expect(connections.connected).toEqual([]);
 });
@@ -1020,7 +1037,7 @@ describe('a cluster that is not read', () => {
       const { handle } = connectionsOf(), view = { ...handle.getSnapshot(), ...stands };
       open(page, { ...handle, getSnapshot: () => view } as ConnectionsHostV1);
       expect(said()).not.toMatch(/0 releases(?! loaded)/);
-      expect(said()).toContain(stands.loaded ? 'Not known' : 'Loading…');
+      expect(said()).toContain(!stands.loaded ? 'Loading…' : stands.failed ? 'Connections not read' : page === 'helm-versions' ? 'Not known' : 'No clusters');
       cleanup();
     }
     open('helm-all-releases', connectionsOf(connection('dev', 'disconnected')).handle);
@@ -1030,6 +1047,39 @@ describe('a cluster that is not read', () => {
     host.phase.us = { phase: 'stale' };
     host.rows.us = [];
     open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
-    expect(said()).toContain('1 release known');
+    expect(said()).toContain('1 release loaded');
+  });
+});
+
+describe('the tile of a cluster', () => {
+  const both = () => connectionsOf(connection('Quorrum', 'connected'), connection('Quorrum-away', 'disconnected')).handle;
+  beforeEach(() => {
+    host.rows = { Quorrum: [release('checkout'), release('orders')] };
+    host.sources = [{ ...lab, installed: found('1.1.0', 'minor') }];
+  });
+
+  it('stands beside its name in the list of all releases, and in the sheet that connects one', () => {
+    open('helm-all-releases', both());
+    expect(untiled('Quorrum')).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '1 not connected' }));
+    expect(untiled('Quorrum', screen.getByRole('dialog'))).toEqual([]);
+  });
+
+  it('stands beside its name in the updates, and in the reviews that are opened together', async () => {
+    open('helm-updates', both());
+    await answers();
+    unfold('web');
+    expect(untiled('Quorrum')).toEqual([]);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select 2 releases of web' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open 2 reviews…' }));
+    expect(untiled('Quorrum')).toEqual([]);
+  });
+
+  it('stands beside its name where a release is chosen to compare, and where two are', async () => {
+    const page = open('helm-compare', both());
+    expect(untiled('Quorrum')).toEqual([]);
+    page.with({ cluster: 'Quorrum', namespace: 'shop', name: 'checkout', toCluster: 'Quorrum-away', toNamespace: 'shop', toName: 'checkout' });
+    await answers();
+    expect(untiled('Quorrum')).toEqual([]);
   });
 });

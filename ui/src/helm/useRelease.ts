@@ -1,7 +1,8 @@
 import type { CustomPageContextV1 } from '@omniviewdev/runtime/ui/pages/v1';
+import { connectionIdentity } from '@omniviewdev/runtime/ui/v2';
 import { useCallback, useMemo, useState } from 'react';
 
-import type { ObjectVisual } from './contribution';
+import type { IsNamespaced, ObjectGlyph, ObjectLogo } from './contribution';
 import { homeIn, useChosenConnection } from './host';
 import { momentsOf } from './live';
 import { factsOf, storedTextOf } from './record';
@@ -26,11 +27,11 @@ export const listTarget = (connection: string | undefined) => ({ page: RELEASES_
 export function usePageConnection({ plugin, route }: CustomPageContextV1): PageConnection {
   const { chosen, named, pending, unchosen } = useChosenConnection(plugin, route.connection);
   const id = chosen?.id, label = named ?? '', home = homeIn(chosen);
-  return useMemo(() => ({ id, label, home, pending, unchosen }), [id, label, home, pending, unchosen]);
+  return useMemo(() => ({ id, label, identity: id === undefined ? undefined : connectionIdentity({ plugin, key: id, name: label }), home, pending, unchosen }), [plugin, id, label, home, pending, unchosen]);
 }
 
 /** `counting`: the clock moves each second. `looks`: the page shows the objects in the cluster, so they are followed. */
-export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVisual, counting = false, looks = true) {
+export function useRelease(context: CustomPageContextV1, { objectGlyph, objectLogo, isNamespaced }: { readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo; readonly isNamespaced: IsNamespaced }, counting = false, looks = true) {
   const { plugin, route: { params: { namespace = '', name = '' } } } = context;
   const connected = usePageConnection(context);
   const { id } = connected;
@@ -47,8 +48,8 @@ export function useRelease(context: CustomPageContextV1, objectVisual: ObjectVis
   if (record && subject?.key !== record.key) setSubject(record);
   const authority = subject?.record.reference.address.authority;
   const connection = useMemo(() => ({
-    ...connectedTo, objectVisual, logo: authority ? (ref: ObjectRef) => isWorkload(ref) ? objectVisual(ref, { authority, namespace: ref.namespace ?? namespace, name: ref.name }) : undefined : undefined,
-  }), [connectedTo, objectVisual, authority, namespace]);
+    ...connectedTo, objectGlyph, isNamespaced, logo: authority ? (ref: ObjectRef) => isWorkload(ref) ? objectLogo(ref, { authority, namespace: ref.namespace ?? namespace, name: ref.name }) : undefined : undefined,
+  }), [connectedTo, objectGlyph, isNamespaced, objectLogo, authority, namespace]);
   const answer = valueOf(live);
   const now = useNow(useMemo(() => newestOf([read, ...momentsOf(answer)]), [read, answer]), counting);
   const facts = useMemo(() => row && factsOf(row, body, { connection, now, reading, live, followed }), [row, body, connection, now, reading, live, followed]);

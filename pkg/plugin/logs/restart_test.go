@@ -47,13 +47,17 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "and the waiting pod is not promoted into it")
 
 	// The back-off goes on: the source keeps trying and keeps its slot. The watch may be late, so a try asks the Pod who has the name, once: the tries that
-	// follow bring nothing new and are not made until the back-off of that is over.
-	calls := len(r.api.calls())
+	// follow bring nothing new and are not made until the back-off of that is over. Only the reads of the Pod are counted: a watch of the catalog may still be
+	// on its way here.
+	podReads := func() int {
+		return len(slices.DeleteFunc(r.api.calls(), func(call string) bool { return call != "get pods" }))
+	}
 	for range 8 {
 		r.h.Advance(30 * time.Second)
 		r.h.WaitState(id, logsv2.StateReconnecting)
 	}
-	assert.LessOrEqual(t, len(r.api.calls()), calls+1)
+	r.advances("a try to ask the Pod", func() bool { return podReads() > 0 })
+	assert.Equal(t, 1, podReads())
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting))
 
 	// The kubelet starts the new container: a new log and a new ID, and the status says why the old one ended.
@@ -69,7 +73,7 @@ func TestAContainerThatRestartsAtTheLimitKeepsItsSlotAndTheWaitingPodIsNotPromot
 	assert.Equal(t, logsv2.StateWaiting, r.h.State(waiting), "the waiting pod never took the slot")
 	assert.Empty(t, r.reads("web-2"), "and was never opened")
 	// The pod is read by the streams, to know whose log the name stands for, and a bounded number of times.
-	assert.LessOrEqual(t, len(slices.DeleteFunc(r.api.calls(), func(call string) bool { return call != "get pods" })), 6)
+	assert.LessOrEqual(t, podReads(), 6)
 }
 
 func TestAContainerOfACompletedJobPodEndsAndFreesItsSlot(t *testing.T) {

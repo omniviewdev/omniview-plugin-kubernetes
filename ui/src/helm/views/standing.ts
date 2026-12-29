@@ -1,5 +1,5 @@
-import { valueOf, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
-import { clock, helmFace, isPending, QUIET_MS, rev, runningWord, staleSince, standingFace } from './words';
+import { valueOf, type HookMember, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
+import { clock, helmFace, isHookTrouble, isPending, QUIET_MS, rev, runningWord, staleSince, standingFace, type HookStatus } from './words';
 
 export const chartLine = ({ chart, version }: Revision) => [chart, version].filter(Boolean).join(' ') || undefined;
 
@@ -34,8 +34,8 @@ export function blockedBy({ pending, head, members }: ReleaseFacts) {
   return needs ? { needs, text: `Blocked: needs ${needs}` } : undefined;
 }
 
-/** The hooks of a revision. Helm writes that one runs when it begins, so without the client that began it nobody knows whether it still does. */
-export const hooksOf = ({ pending, head }: Pick<ReleaseFacts, 'pending' | 'head'>, revision: Revision) => (revision.hooks ?? []).map(hook => revision.number === head.number && hook.status === 'Running' && (pending?.alone || pending?.stuck) ? { ...hook, status: 'Unknown' as const } : hook);
+/** How a hook of the newest revision stands. Helm writes that one runs when it begins, so without the client that began it nobody knows whether it still does. */
+export const hookStatusIn = ({ pending }: Pick<ReleaseFacts, 'pending'>, { hook: { status } }: HookMember): HookStatus => status === 'Running' && (pending?.alone || pending?.stuck) ? 'Unknown' : status;
 
 export const isUnfinished = ({ pending }: ReleaseFacts) => pending?.stuck === true;
 
@@ -47,3 +47,6 @@ export const noUpgradeNow = (row: Pick<Revision, 'status' | 'unread'> & { readon
 
 /** What a write needs. A view without writes has nothing to block. */
 export const canWrite = ({ rollback, upgrade }: ReleaseAct) => rollback !== undefined || upgrade !== undefined;
+
+/** A hook of the newest revision that failed, or that Helm did not wait for to the end, where a page tells of one alone. */
+export const failedHookIn = (facts: ReleaseFacts) => facts.members.find((item): item is HookMember => item.relation === 'hook' && isHookTrouble(item.hook.status));

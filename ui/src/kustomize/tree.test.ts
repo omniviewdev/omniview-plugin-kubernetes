@@ -19,10 +19,8 @@ describe('the name of a kustomization', () => {
     const name = 'a-very-long-name-of-an-overlay-that-fills-it', [group] = nodesOf([one(`some/where/deep/${name}`, 'overlay'), one('examples/springboot/overlays/dev', 'overlay')], new Set([':overlay']), '');
     expect(group.children?.map(({ label, detail }) => [label, detail])).toEqual([[name, undefined], ['dev', '…/springboot/overlays']]);
   });
-  it('and a field path lose their front, and a name in brackets stays whole', () => {
-    expect(endOf('spec.template.spec.containers[a.b/c].resources.limits.cpu', 40, '.')).toBe('…containers[a.b/c].resources.limits.cpu');
-    expect(endOf('spec.replicas', 44, '.')).toBe('spec.replicas');
-    expect(endOf('a/b/c/dddd', 8, '/')).toBe('…/c/dddd');
+  it('has a path that loses its front', () => {
+    expect(endOf('a/b/c/dddd', 8)).toBe('…/c/dddd');
   });
 });
 

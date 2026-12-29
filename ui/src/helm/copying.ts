@@ -55,7 +55,7 @@ export function useSource(connections: ConnectionsHostV1 | undefined, from: Plac
   if (!key) return undefined;
   const found = view?.connections.find(connection => connection.key === key), state = found?.state;
   return {
-    known: found !== undefined, label: found && view ? connectionName(found, view.connections) : 'Unknown cluster',
+    known: found !== undefined, identity: found?.identity, label: found && view ? connectionName(found, view.connections) : 'Unknown cluster',
     away: found ? state !== 'connected' : view?.loaded === true && !view.failed, word: found ? state === 'connected' ? undefined : found.word : 'Unknown connection', busy: found?.busy !== undefined || state === 'connecting',
     connect: found && connections ? () => { void connections.connect(key); } : undefined,
   };
@@ -73,7 +73,7 @@ function useTicket(plugin: string, from: Place | undefined, to: string | undefin
     if (!from || to === undefined) return;
     const late = window.setTimeout(() => { hold(last => last?.of === of ? last : { of, at: Date.now(), refused: { code: 'UNAVAILABLE', message: 'No answer' } }); }, LATE);
     return () => { window.clearTimeout(late); };
-  }, [of]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [of]); // oxlint-disable-line react/exhaustive-deps
   useEffect(() => {
     if (!subject || to === undefined) return;
     const controller = new AbortController(), { signal } = controller, tell = (lent: Pick<Lent, 'ticket' | 'refused'>) => { if (!signal.aborted) hold({ of, at: Date.now(), ...lent }); };
@@ -95,7 +95,7 @@ export function useCopying(plugin: string, from: Place | undefined, to: string |
   // Sorting the values asks nothing of the cluster, so any namespace does for it.
   const { subject, refused: unreached } = useTypeIn(plugin, from && chosen ? to : undefined, 'default');
   const planning = usePlan(plugin, subject, PLAN_COPY, useMemo(() => ticket && chosen ? { copy: ticket, ...sourceOf(chosen), values: text } : undefined, [ticket, chosen, text]),
-    useCallback((answer: Value) => from && copyTableOf(answer, from), [from?.cluster, from?.namespace, from?.name])); // eslint-disable-line react-hooks/exhaustive-deps
+    useCallback((answer: Value) => from && copyTableOf(answer, from), [from?.cluster, from?.namespace, from?.name])); // oxlint-disable-line react/exhaustive-deps
   // It is read again after the letter is drawn, as a text can be long.
   const seen = useDeferredValue(written), { plan: checked, making } = planning, table = useMemo(() => checked && seen !== text ? withText(checked, seen) : checked, [checked, seen, text]), [decidedFor, setDecidedFor] = useState(begun?.record), record = table && `${table.from.uid} ${table.from.revision}`;
   // Another revision can have other values, so nothing that was decided for the former one holds.

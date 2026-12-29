@@ -37,12 +37,12 @@ const valuesOf = (body: unknown) => fileTextOf(body, 'values.yaml');
 /** How long a name rests before a plan is made for it. */
 const PAUSE = 400;
 /** A new release: a chart, its name, its namespace and its values, and the review of what it makes. The address can name a chart, so a list of charts can lead here. */
-export function Install({ context, objectVisual }: ReleaseProps) {
+export function Install({ context, objectGlyph }: ReleaseProps) {
   useRecordOpen(context);
   const { plugin, route: { params, connection: where }, openPage, setParams, scope: selection } = context, { again, namespace: given = '' } = params;
   const [draft] = useState(() => again ? draftOf(where, { namespace: given, name: again }) : undefined);
-  const { id, label, home, reach, missing } = useCarried(context), clock = useNow();
-  const connection = useMemo(() => ({ id: id ?? '', label, releaseVisual: RELEASE_VISUAL, objectVisual }), [id, label, objectVisual]);
+  const { id, label, identity, home, reach, missing } = useCarried(context), clock = useNow();
+  const connection = useMemo(() => ({ id: id ?? '', label, identity, releaseVisual: RELEASE_VISUAL, objectGlyph }), [id, label, identity, objectGlyph]);
   // A draft is a whole choice, and its digest is that of its chart alone, as with an address.
   const typed = useTyped('install', draft), { picked, pick } = typed, started = draft ?? typed.run, choice = started ? withPicked(started.choice, picked) : choiceIn(params, picked);
   const sources = useSources(plugin, choice.source === 'hub' ? undefined : id, choice), { target } = sources;
@@ -75,7 +75,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
   const planning = unreached ? { ...made, making: false, refused: unreached } : copying?.reading ? { ...made, making: true } : copying && !taken ? { ...made, making: false } : made, { plan, refused, making } = planning;
   // A ticket is good for ten minutes, and a plan is made again after that. Then the first release is asked for another one, once.
   const isOld = copying?.isOld, lendAgain = copying?.again, over = refused?.code === 'CONFLICT';
-  useEffect(() => { if (over && isOld?.()) lendAgain?.(); }, [over]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (over && isOld?.()) lendAgain?.(); }, [over]); // oxlint-disable-line react/exhaustive-deps
   const { run } = useRun(useMemo(() => asking ? runOfRelease(plugin, id, about) : undefined, [asking, plugin, id, about]), reach);
   const openRun = (planned?: string) => { openPage?.({ page: RUN_PAGE, params: written({ ...about, plan: planned }) }); };
   const { standing, ...own } = useReview({ plugin, planning, subject, facts: undefined, run, reach, clock, openRun, taken: typed.forget, input, timeout: limitIn(params), noted: params.note ?? '', about: step === 'review' ? `${namespace}/${name}` : undefined, follows: goesOn });
@@ -126,7 +126,7 @@ export function Install({ context, objectVisual }: ReleaseProps) {
         </div>
         : <>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
-          <Names release={release} change={next => { typed.rename(next, proposed); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
+          <Names release={release} change={next => { typed.rename(next, proposed); }} plan={settled && !making && (!from || taken) ? plan : undefined} options={options} choose={choose} run={run} openRun={act.openRun} openTaken={act.openTaken} recoverTaken={act.recoverTaken} />
           {copying && source && <CopiedValues {...copying} source={source} chart={plan?.chart?.name ?? nameIn(chartNamed(choice))} version={version} />}
           <ValuesStep release={release} standing={planning} text={text} write={write} current={checked === text} check={() => { check(planning.again); }} next={() => { open('review'); }} help={help}
             beside={beside && chosen && <Defaults file={beside} uri={`helm-chart:/${chosen.repository}/${chosen.chart}/${chosen.version}/values.yaml`} />} />

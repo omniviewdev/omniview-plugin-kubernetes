@@ -6,6 +6,7 @@ import checkout from './answers/checkout.json';
 import mixed from './answers/mixed';
 import broken from './answers/pull-broken.json';
 import retired from './answers/retired.json';
+import storefront from './answers/storefront.json';
 import { comparisonOf, factsOf, rowOf, storedTextOf } from './record';
 import { compareOf, listOf, manifestOf, projection, RELEASE_TYPE, RELEASE_VISUAL, releaseOf, releasesOf } from './releases';
 import { readingOf } from './snapshot';
@@ -143,17 +144,12 @@ describe('a stored release', () => {
     expect(coverageLine(read)).toBe('');
   });
 
-  it.each([
-    ['resource Job/shop/load not ready. status: Failed, message: Job Failed. failed: 1/1', 'Failed'],
-    ['1 error occurred: * job load failed: BackoffLimitExceeded', 'Failed'],
-    ['warning: Hook pre-upgrade shop/templates/load.yaml failed: jobs.batch is forbidden', 'Failed'],
-    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext canceled', 'Unknown'],
-    ['resource Job/shop/load not ready. status: InProgress, message: Job in progress\ncontext deadline exceeded', 'Unknown'],
-    ['timed out waiting for the condition', 'Unknown'],
-    ['Details withheld.', 'Unknown'],
-  ])('calls a hook failed only where Helm saw it fail, and not where Helm only gave up on it: %s', (why, status) => {
-    const read = facts({ status: 'failed', description: `Upgrade "web" failed: pre-upgrade hooks failed: ${why}`, hooks: [{ kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z' }] });
-    expect(read.members[0]).toMatchObject({ hook: { status, to: status === 'Failed' ? '2026-12-23T19:00:05.000Z' : undefined } });
+  it('calls a hook failed where Helm wrote that of its run, but not one that Helm only stopped waiting for', () => {
+    const hook = { kind: 'Job', name: 'load', phase: 'Failed', events: ['pre-upgrade'], started: '2026-12-23T19:00:00Z', completed: '2026-12-23T19:00:05Z', ran: true }, of = (more: object) => facts({ status: 'failed', updated: '2026-12-23T18:59:00Z', hooks: [{ ...hook, ...more }] }).members[0];
+    expect(of({})).toMatchObject({ hook: { status: 'Failed', to: '2026-12-23T19:00:05.000Z', own: true } });
+    expect(of({ waited: true })).toMatchObject({ hook: { status: 'Wait ended' } });
+    // Nothing of an operation that is over still runs.
+    expect(of({ phase: 'Running' })).toMatchObject({ hook: { status: 'Unknown' } });
   });
 
   it('names the revision whose manifest it lists, not the one that Helm deployed last', () => {
@@ -221,7 +217,15 @@ describe('the live state', () => {
       .toEqual({ config: 'Missing', deployment: 'No access', rollout: 'Kind not served', job: 'Not found', ingress: 'No answer', secret: 'Deleting', claim: 'Other release', service: 'Present' });
     expect(read.health).toEqual({ state: 'denied', needs: 'get deployments.apps/checkout in shop' });
     expect(coverageLine(read)).toBe('1 missing · 1 no access · 2 unknown');
-    expect(issueOf(named(read, 'PersistentVolumeClaim checkout-data'), now)).toBe('Owned by shop/storefront');
+    expect(issueOf(named(read, 'PersistentVolumeClaim checkout-data'), now)?.text).toBe('Owned by shop/storefront');
+  });
+
+  it('takes the namespace of an object from the cluster, which knows its kind, and from no answer that knows it not', () => {
+    const { objects } = storefront.live, wide = { ...objects[0]!, namespace: '' };
+    const space = (first: object) => named(seen({ ...storefront, live: { ...storefront.live, objects: [first, ...objects.slice(1)] } } as unknown as Answer), `${objects[0]!.kind} ${objects[0]!.name}`).space;
+    expect(space(objects[0]!)).toBe('shop');
+    expect(['observed', 'absent', 'denied'].map(state => space({ ...wide, state }))).toEqual(['', '', '']);
+    expect(['notServed', 'unknown', 'unauthenticated'].map(state => space({ ...wide, state }))).toEqual([undefined, undefined, undefined]);
   });
 
   it('expects nothing of a release that was uninstalled', () => {
