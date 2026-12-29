@@ -182,7 +182,7 @@ export function drawnOf(facts: ReleaseFacts, life: Life, happened: readonly Happ
       for (const { from: begins, to: ends } of recorded.gaps) if (ends > from) spans.push(gap('Not recorded', Math.max(begins, from), Math.min(ends, now)));
       return { ...row, spans: spans.sort((a, b) => a.from - b.from) };
     }),
-    { id: 'outside', label: 'Changed outside', lead: leads.outside, pending: reading, marks: marksOf('outside'), value: reading ? undefined : notes[0] ?? (outside?.writes.every(({ cluster }) => cluster) ? 'No trace' : undefined) },
+    { id: 'outside', label: 'Changed outside', lead: leads.outside, pending: reading, marks: marksOf('outside'), value: reading ? undefined : notes[0] ?? (outside?.writes.every(({ cluster }) => cluster) ? 'No trace' : undefined), valueTip: reading || notes[0] ? undefined : 'Upgrades erase traces' },
     { id: 'cluster', label: 'Cluster', lead: leads.cluster, pending: reading, marks: marksOf('cluster') },
   ];
   return { domain: [place(from), place(now)], format, rows, marks, more: Math.max(0, workloads.length - MOST) };

@@ -27,7 +27,7 @@ export function Resources({ facts, act, params, looked }: ReleaseViewProps & { r
   const state = hasState(members);
   const placed = members.some(({ ref }) => ref.namespace && ref.namespace !== homeOf(release));
   const columns = useMemo((): readonly DataTableColumn<Member>[] => [
-    resourceColumn(act, facts.connection), ...(state ? [stateColumn(members), { id: 'issue', header: 'Issue', fit: 'flex', text: item => issueOf(item, facts.now) ?? '', cell: item => issueOf(item, facts.now) ?? '' } satisfies DataTableColumn<Member>] : []),
+    resourceColumn(act, facts.connection, `${facts.release.name}-`), ...(state ? [stateColumn(members), { id: 'issue', header: 'Issue', fit: 'flex', text: item => issueOf(item, facts.now) ?? '', cell: item => issueOf(item, facts.now) ?? '' } satisfies DataTableColumn<Member>] : []),
     ...(placed ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', sortKey: item => item.ref.namespace, text: item => item.ref.namespace ?? '', cell: item => item.ref.namespace ?? '' } satisfies DataTableColumn<Member>] : []),
     ...(state ? [] : [{ id: 'version', header: 'API version', fit: 'flex', text: item => apiVersionOf(item.ref), cell: item => apiVersionOf(item.ref) } satisfies DataTableColumn<Member>]),
     // The evidence beside it says the same, and the issue needs the room.

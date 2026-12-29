@@ -106,7 +106,7 @@ export type PlannedHook = {
 };
 /** Something that the rollback leaves as it is, although a person could expect otherwise. */
 export type Left =
-  | { readonly kind: 'hook'; readonly name: string; readonly revision: number; readonly event?: string | undefined; readonly phase?: string | undefined; readonly started?: string | undefined }
+  | { readonly kind: 'hook'; readonly name: string; readonly id?: ObjectId | undefined; readonly revision: number; readonly event?: string | undefined; readonly phase?: string | undefined; readonly started?: string | undefined }
   | { readonly kind: 'data' | 'kept'; readonly name: string; readonly id?: ObjectId | undefined };
 /** What the plans of all changes have in common. An install has nothing before it. */
 type Changing = Planned & {
@@ -478,10 +478,10 @@ export function lossIn(plan: Pick<Planned, 'checks'> & { readonly operation: Ope
   return { objects: check.objects.filter(id => !later.includes(id) || plan.objects.some(object => object.id === id && object.action === 'delete')), later, sure: check.state !== 'unknown' };
 }
 /** What a rollback leaves as it is. Data that it deletes does not stay. */
-export function leftIn(plan: RollbackPlan): readonly { readonly title: string; readonly meta: string }[] {
+export function leftIn(plan: RollbackPlan): readonly { readonly name: string; readonly object?: ObjectRef | undefined; readonly meta: string }[] {
   const loss = lossIn(plan);
   return plan.left.filter(item => !(item.kind === 'data' && loss?.sure && item.id !== undefined && loss.objects.includes(item.id)))
-    .map(item => ({ title: item.name.replace('/', ' '), meta: item.kind === 'hook' ? `Ran for ${rev(item.revision)}` : item.kind === 'data' ? 'Data' : 'Kept by policy' }));
+    .map(item => ({ name: item.name.replace('/', ' '), object: item.id ? refIn(item.id) : undefined, meta: item.kind === 'hook' ? `Ran for ${rev(item.revision)}` : item.kind === 'data' ? 'Data' : 'Kept by policy' }));
 }
 /** The checks that a person accepted in this plan. */
 export const acceptedIn = ({ checks, options }: Pick<Planned, 'checks'> & { readonly options: Options }) => checks.filter(({ accept }) => accept !== undefined && options.accept?.includes(accept));

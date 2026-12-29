@@ -83,7 +83,7 @@ describe('the life of a release', () => {
     expect(rowsOf(factsOf(), life).slice(-2)).toMatchObject([{ label: 'Changed outside', marks: [{ label: expect.stringContaining('Omniview') }] }, { label: 'Cluster', marks: [{ tone: 'muted' }] }]);
     expect(happened.map(({ what }) => what)).toEqual(['1 of 3 ready', 'r7', 'Omniview', 'Cluster', 'r6']);
     const only = lifeOf({ outside: outsideIn({ ...answer, writes: writes.slice(1) }, 7)! });
-    expect(rowsOf(factsOf(), only).at(-2)).toMatchObject({ value: 'No trace' });
+    expect(rowsOf(factsOf(), only).at(-2)).toMatchObject({ value: 'No trace', valueTip: 'Upgrades erase traces' });
   });
 
   it('takes the time of a revision from the cluster, and not from the clock of who ran Helm', () => {

@@ -123,6 +123,11 @@
     min-block-size: 0;
   }
 
+  /* The box of a table that fills the view. */
+  .whole {
+    block-size: 100%;
+  }
+
   .inspector {
     border-inline-start: 1px solid var(--ov-border-subtle);
   }
@@ -155,8 +160,6 @@
   .effects {
     padding: var(--ov-spacing-8) var(--ov-spacing-12);
   }
-
-  /* Every state starts on one line, so the column can be scanned down. */
 
   /* A name, a path or a value as it is stored. */
   .code {

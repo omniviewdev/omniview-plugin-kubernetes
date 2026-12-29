@@ -163,7 +163,7 @@ export function Review({ to, ...given }: ReviewProps<RollbackPlan> & { readonly 
   return <ChangeReview {...given} about={id => id === 'added' ? added || undefined : undefined} charts={older && newer && older !== newer ? `${older} → ${newer}` : older} words={repairs ? { noun: 'rollback', title: `Repair ${release.name}`, crumb: 'Repair', icon: 'undo', start: 'Repair', between: `Live → ${rev(to)}`, ...(plan ? { step: `${rev(to)} again as ${rev(plan.result)}` } : {}) }
     : { noun: 'rollback', title: `Roll back ${release.name} to ${rev(to)}`, crumb: 'Rollback', icon: 'undo', start: 'Roll back' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'removeCreated', label: 'Delete created objects' }]}>
-    {plan && stays.length > 0 && <SectionCard title="Not rolled back" count={stays.length + plan.moreLeft}><ListRows label="Not rolled back" rows={[...stays.map((item, index) => ({ id: `${index}`, ...item })), ...(plan.moreLeft ? [{ id: 'more', title: <Text tone="muted">{`+${plan.moreLeft} more`}</Text> }] : [])]} /></SectionCard>}
+    {plan && stays.length > 0 && <SectionCard title="Not rolled back" count={stays.length + plan.moreLeft}><ListRows label="Not rolled back" rows={[...stays.map(({ name, object, meta }, index) => ({ id: `${index}`, title: object ? <Ref connection={given.facts.connection} of={object} /> : name, meta })), ...(plan.moreLeft ? [{ id: 'more', title: <Text tone="muted">{`+${plan.moreLeft} more`}</Text> }] : [])]} /></SectionCard>}
   </ChangeReview>;
 }
 /** The address names no revision to go back to. */

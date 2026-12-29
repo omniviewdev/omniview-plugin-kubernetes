@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { known, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
-import { LifeCard } from './life';
+import { LifeCard, widthsIn } from './life';
 import type { Life } from './living';
 
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
@@ -83,4 +83,10 @@ it('shows the Pods of a workload that nobody sees now as they were', () => {
   rerender(<LifeCard life={life()} facts={{ ...facts, members: [member] }} act={act()} />);
   expect(document.body.textContent).toContain('Was 3/3');
   expect(isGreen()).toBe(false);
+});
+
+it('keeps room for what changed at each width of the page, and lets the other columns give way', () => {
+  const change = (table: number) => { const { by, kind, name } = widthsIn(table); return table - 132 - 48 - by - kind - name; };
+  for (let table = 830; table <= 1400; table += 10) expect(change(table)).toBeGreaterThanOrEqual(260);
+  expect(widthsIn(undefined)).toEqual(widthsIn(1400));
 });

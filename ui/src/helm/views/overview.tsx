@@ -76,19 +76,19 @@ function PodTable({ pods, columns, usage, mixed }: { readonly pods: readonly Mem
 }
 /** The Pods that were found, or what is known of there being none. While nobody looked, the resources that Helm stored stand alone. */
 function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
-  const { members, now, health, pods: looked, usage, connection } = facts;
+  const { members, now, health, pods: looked, usage, connection, release } = facts;
   const pods = useMemo(() => bySeverity(members.filter(runsPod)), [members]);
   const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
   // A Pod that says the name of its workload needs no column for it.
   const placed = pods.some(pod => !pod.ref.name.startsWith(rootOf(pod, byId).ref.name));
   const templated = pods.some(pod => templateOf(pod, byId));
   const columns = useMemo((): readonly DataTableColumn<Member>[] => [
-    { id: 'name', header: 'Pod', fit: 'id', lead: 22, text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <Named connection={connection} of={pod.ref} to={act.link.object?.(pod)} tail={podTail()} /> },
+    { id: 'name', header: 'Pod', fit: 'id', lead: 22, stem: `${release.name}-`, text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <Named connection={connection} of={pod.ref} to={act.link.object?.(pod)} tail={podTail()} /> },
     ...(placed ? [{ id: 'workload', header: 'Workload', fit: 'fixed', width: 112, text: pod => rootOf(pod, byId).ref.name, cell: pod => { const root = rootOf(pod, byId); return <Named connection={connection} of={root.ref} to={act.link.object?.(root)} />; } } satisfies DataTableColumn<Member>] : []),
     { id: 'status', header: 'Status', fit: 'fixed', width: stateWidth(pods, podWidth(pods)), cell: pod => <Word face={podStatus(pod)} /> },
     ...(templated ? [{ id: 'revision', header: 'Rev.', fit: 'fixed', width: 56, cell: pod => { const template = templateOf(pod, byId); return template ? rev(template) : ''; } } satisfies DataTableColumn<Member>] : []),
     { id: 'age', header: 'Age', fit: 'fixed', width: 66, align: 'end', cell: pod => { const at = valueOf(pod.live)?.created; return at ? <Age at={at} now={now} /> : ''; } },
-  ], [act, connection, byId, now, placed, pods, templated]);
+  ], [act, connection, release.name, byId, now, placed, pods, templated]);
   const mixed = new Set(pods.map(pod => templateOf(pod, byId))).size > 1;
   const read = valueOf(looked);
   if (pods.length) return <SectionCard title="Pods" count={read?.total ?? pods.length} meta={[usage && usageLine(usage, read?.total ?? pods.length), read?.more && !usage?.together ? `${amount(pods.length)} listed` : '', read?.ended ? `${amount(read.ended)} ended` : ''].filter(Boolean).join(' · ') || undefined}
@@ -110,10 +110,10 @@ function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonly act: 
     return hasState(stored) ? stored : [...stored.filter(item => isWorkload(item.ref)), ...stored.filter(item => !isWorkload(item.ref))];
   }, [members]);
   const state = hasState(rows);
-  const columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection), ...(state ? [stateColumn(rows)] : []), ...(openManifest ? [{
+  const columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection, `${facts.release.name}-`), ...(state ? [stateColumn(rows)] : []), ...(openManifest ? [{
     id: 'manifest', header: 'Manifest', fit: 'fixed', width: 40, hideHeader: true,
     cell: item => <IconButton icon="file-code" size="row" label={`Stored manifest of ${titleOf(item.ref)}`} onClick={() => { openManifest(item.id); }} />,
-  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, openManifest, rows, state]);
+  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, facts.release.name, openManifest, rows, state]);
   if (!members.length) return <NoContents title="Resources" facts={facts} />;
   return <SectionCard title="Resources" count={facts.coverage.manifest} meta={coverageLine(facts) || undefined} actions={<>{health.state === 'unknown' && !health.word && <Unknown word why={health.reason} />}<Button size="row" variant="ghost" onClick={() => { act.openTab('resources'); }}>All resources</Button></>}>
     <DataTable label="Resources in the manifest" rows={rows} columns={columns} getRowKey={item => item.id} maxHeight={240} />

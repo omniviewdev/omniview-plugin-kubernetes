@@ -70,7 +70,7 @@ function hookOf(fields: Fields): PlannedHook | undefined {
 function leftOf(fields: Fields): Left | undefined {
   const kind = oneOf(fields.kind, 'hook', 'data', 'kept'), name = textOf(fields.name);
   if (!kind || !name) return undefined;
-  return kind === 'hook' ? { kind, name, revision: count(fields.revision), event: textOf(fields.event), phase: textOf(fields.phase), started: instant(fields.started) } : { kind, name, id: textOf(fields.id) };
+  return kind === 'hook' ? { kind, name, id: textOf(fields.id), revision: count(fields.revision), event: textOf(fields.event), phase: textOf(fields.phase), started: instant(fields.started) } : { kind, name, id: textOf(fields.id) };
 }
 
 /** What a plan gives back to start it, exactly as it came: the backend compares it word by word. */

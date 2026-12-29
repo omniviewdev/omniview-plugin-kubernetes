@@ -32,17 +32,25 @@ function Change({ what, detail, fields = [], more = 0, revision }: Happened) {
   return <span className={styles.cut} data-ov-clip="">{revision ? <strong>{what}</strong> : what}{detail && <Text tone="muted">{` ${detail}`}</Text>}</span>;
 }
 
-function columnsOf({ connection, release, visual, deployed, head }: Pick<ReleaseFacts, 'connection' | 'release' | 'visual' | 'deployed' | 'head'>, { setParams, compareLive, link }: ReleaseAct, linkOf: LinkOf, narrow: boolean): readonly DataTableColumn<Happened>[] {
+/** What each column has where there is room, and the least of it. What changed is what the table is for, so it keeps its room and these give way. */
+const WHEN = 132, OPEN = 48, CHANGE = 260, most = { by: 196, kind: 246, name: 204 }, least = { by: 104, kind: 130, name: 150 };
+type Widths = { readonly [column in keyof typeof most]: number };
+export function widthsIn(table: number | undefined): Widths {
+  const sum = (of: Widths) => of.by + of.kind + of.name, part = table === undefined ? 1 : Math.min(1, Math.max(0, (table - WHEN - OPEN - CHANGE - sum(least)) / (sum(most) - sum(least))));
+  const at = (column: keyof Widths) => Math.floor(least[column] + (most[column] - least[column]) * part);
+  return { by: at('by'), kind: at('kind'), name: at('name') };
+}
+function columnsOf({ connection, release, visual, deployed, head }: Pick<ReleaseFacts, 'connection' | 'release' | 'visual' | 'deployed' | 'head'>, { setParams, compareLive, link }: ReleaseAct, linkOf: LinkOf, { by: byWidth, kind: kindWidth, name: nameWidth }: Widths): readonly DataTableColumn<Happened>[] {
   const against = rev((deployed ?? head).number), look = releaseGlyph(connection, visual), stem = `${release.name}-`;
   // Widths of their own and none of the text, so that the answers move no column.
   return [
-    { id: 'at', header: 'When', fit: 'fixed', width: 132, cell: ({ at }) => <When at={at} /> },
-    { id: 'by', header: 'By', fit: 'fixed', width: narrow ? 104 : 196, cell: ({ row, tone, by = 'Cluster' }) => <span className={styles.kind}><Sign row={row} tone={tone} /><span className={styles.cut} data-ov-clip="">{by}</span></span> },
-    { id: 'kind', header: 'Kind', fit: 'fixed', width: narrow ? 130 : 246, cell: ({ ref }) => <Kind visual={ref ? glyphOf(connection, ref) : look}>{ref?.kind ?? 'Release'}</Kind> },
-    { id: 'name', header: 'Name', fit: 'fixed', width: narrow ? 150 : 204, stem,
+    { id: 'at', header: 'When', fit: 'fixed', width: WHEN, cell: ({ at }) => <When at={at} /> },
+    { id: 'by', header: 'By', fit: 'fixed', width: byWidth, cell: ({ row, tone, by = 'Cluster' }) => <span className={styles.kind}><Sign row={row} tone={tone} /><span className={styles.cut} data-ov-clip="">{by}</span></span> },
+    { id: 'kind', header: 'Kind', fit: 'fixed', width: kindWidth, cell: ({ ref }) => <Kind visual={ref ? glyphOf(connection, ref) : look}>{ref?.kind ?? 'Release'}</Kind> },
+    { id: 'name', header: 'Name', fit: 'fixed', width: nameWidth, stem, text: ({ ref }) => ref?.name ?? release.name,
       cell: ({ ref, object, revision }) => <Name to={revision ? link.tab('history', { to: rev(revision) }) : linkOf(object)}>{ref?.name ?? release.name}</Name> },
     { id: 'change', header: 'Change', fit: 'id', cell: row => <Change {...row} /> },
-    { id: 'open', header: 'Open', hideHeader: true, fit: 'fixed', width: 48, align: 'end', cell: ({ write, revision }) =>
+    { id: 'open', header: 'Open', hideHeader: true, fit: 'fixed', width: OPEN, align: 'end', cell: ({ write, revision }) =>
       write && compareLive ? <IconButton size="row" icon="file-diff" label={`Compare with ${against}`} onClick={() => { compareLive(write); }} />
         : revision ? <IconButton size="row" icon="arrow-down" label={`Show ${rev(revision)}`} onClick={() => { setParams({ to: rev(revision), from: undefined }); }} /> : null },
   ];
@@ -73,7 +81,7 @@ export function LifeCard({ life, facts, act }: { readonly life: Life; readonly f
   const ready = useMemo(() => isReady(facts), [facts]);
   const [chosen, choose] = useState<string>();
   const held = pending ? undefined : happened.find(({ id }) => id === chosen) ?? firstOf(happened, now - ranges.find(({ value }) => value === range)!.size, ready);
-  const linkOf = useLinks(facts, act), narrow = width !== undefined && width < 920, columns = useMemo(() => columnsOf({ connection, release, visual, deployed, head }, act, linkOf, narrow), [connection, release, visual, deployed, head, act, linkOf, narrow]);
+  const linkOf = useLinks(facts, act), columns = useMemo(() => columnsOf({ connection, release, visual, deployed, head }, act, linkOf, widthsIn(width === undefined ? undefined : width + 24)), [connection, release, visual, deployed, head, act, linkOf, width]);
   const { outside } = life, needs = outside.state === 'known' ? outside.value.needs : [], read = outside.state === 'known' ? outside.value.read : undefined;
   const meta = [...notesOf(life).slice(1), drawn.more > 0 && `+${amount(drawn.more)} workloads`].filter(Boolean).join(' · ');
   return <SectionCard title="Life" status={ready ? face('healthy', 'All ready') : undefined} meta={meta || undefined} actions={<>
