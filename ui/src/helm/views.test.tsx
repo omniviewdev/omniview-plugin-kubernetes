@@ -213,6 +213,12 @@ describe('a release', () => {
     expect(heard()).toContain('Values withheld: 3');
   });
 
+  it("says once how many resources a release has", () => {
+    const facts = factsFrom(storefront);
+    const page = show(<ReleaseFrame facts={facts} act={way} params={{}} tab="resources"><Resources facts={facts} act={way} params={{}} /></ReleaseFrame>);
+    expect(page.split(`${facts.members.length} resources`)).toHaveLength(2);
+  });
+
   it('says the reason that was given, not one of its own', () => {
     expect(overview(factsFrom(storefront, { health: unknown('The cluster did not answer') }))).toContain('Unknown');
     expect(heard()).toContain('The cluster did not answer');
@@ -437,6 +443,34 @@ describe('the list', () => {
     expect(page).not.toContain('No Helm releases');
   });
 
+  it('keeps the link of a count, and the focus on it, when the order of the rows changes where it leads', () => {
+    const two = (upgraded: string, rolled: string) => answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'up', { status: 'pending-upgrade', updated: upgraded }), stored('shop', 'back', { status: 'pending-rollback', updated: rolled })] }));
+    two('2026-12-20T10:00:00Z', '2026-12-20T09:00:00Z');
+    pageOf(releases, {});
+    const link = () => [...document.querySelectorAll('header a')].find(item => item.textContent === '2 stuck') as HTMLAnchorElement;
+    const first = link(), href = first.href;
+    first.focus();
+    two('2026-12-20T08:00:00Z', '2026-12-20T09:00:00Z');
+    pageOf(releases, {});
+    expect(link().href).not.toBe(href);
+    expect(link()).toBe(first);
+    expect(document.activeElement).toBe(first);
+  });
+
+  it('still says what did not answer while the page is out of date', async () => {
+    // One namespace can be read, and then the read of it fails: the rows stay, and are old.
+    let failing = false;
+    const oneNamespace = () => answers(asked => asked === 'any' ? { state: { phase: 'denied' } }
+      : failing ? { state: { phase: 'failed', error: { code: 'UNAVAILABLE', class: 'transient' as never, message: 'gone' } }, data: rows } : { state: { phase: 'ready' }, data: rows });
+    oneNamespace();
+    pageOf(releases, {});
+    failing = true;
+    oneNamespace();
+    pageOf(releases, {});
+    press('Partial coverage');
+    expect(said()).toContain('Needs list secrets');
+  });
+
   it('names what did not answer, and the right that is missing', async () => {
     answers(() => ({ state: { phase: 'ready', coverage: 'partial' }, data: rows }));
     const page = pageOf(releases, { read: 'shop,payments' });
@@ -460,7 +494,8 @@ describe('the list', () => {
   it('counts what failed and what was not read, and says once that nobody looked at the workloads', () => {
     answers(() => ({ state: { phase: 'ready' }, data: [...rows, stored('shop', 'later', { payload: 'pending' })] }));
     const page = pageOf(releases, {});
-    expect(page).toContain('3 releases · 1 failed');
+    expect(page).toContain('1 failed');
+    expect(times(page, '3 releases')).toBe(1);
     expect(page).toContain('1 loading');
     expect(times(page, 'Health unknown')).toBe(1);
     expect(page).toContain('Live');
@@ -668,7 +703,8 @@ describe('the list', () => {
       const page = pageOf(releases, params);
       expect(names()).toEqual(['front', 'back', 'third', 'new']);
       expect(page).toContain('Removed');
-      expect(page).toContain('3 releases · 2 failed');
+      expect(page).toContain('2 failed');
+      expect(times(page, '3 releases')).toBe(1);
       expect(page).toContain('1 new');
       over('pointerout', document.querySelector('tbody td')!, document.body);
       expect(names()).toEqual(['new', 'third', 'back']);

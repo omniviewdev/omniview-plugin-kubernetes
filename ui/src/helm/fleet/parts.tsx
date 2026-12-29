@@ -1,4 +1,4 @@
-import { Button, ListRows, Notice, Sheet, Stack, Status, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Button, ListRows, Notice, Sheet, Stack, Status, type DataViewState, type ListRow, type IconName } from '@omniviewdev/kit';
 import { useState } from 'react';
 
 import { emptyState } from '../grasp';
@@ -60,9 +60,12 @@ export function useClusters(fleet: Fleet) {
   const missing = gaps.flatMap(stand => { const count = clusters.filter(cluster => standOf(cluster) === stand).length; return count ? [`${count} ${faces[stand].label.toLowerCase()}`] : []; });
   const bad = clusters.some(cluster => !['live', 'reading', 'notConnected'].includes(standOf(cluster)));
   const show = () => { setOpen(true); };
+  const label = missing.join(' · ') || 'Clusters', icon: IconName = bad ? 'triangle-alert' : 'server';
   return {
     show, connected: clusters.filter(({ state }) => state !== 'away').length,
-    button: clusters.length > 0 && <Button variant="ghost" size="compact" icon={bad ? 'triangle-alert' : 'server'} onClick={show}>{missing.join(' · ') || 'Clusters'}</Button>,
+    button: clusters.length > 0 && <Button variant="ghost" size="compact" icon={icon} onClick={show}>{label}</Button>,
+    /** The same, as a command of a page's header. */
+    commands: clusters.length > 0 ? [{ id: 'clusters', label, icon, onSelect: show }] : [],
     sheet: open && <ClustersSheet fleet={fleet} close={() => { setOpen(false); }} />,
   };
 }

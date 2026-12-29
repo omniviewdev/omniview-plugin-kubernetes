@@ -278,7 +278,7 @@ export function ConnectionsList({ context }: { readonly context: CustomPageConte
             />
           );
         }}
-        summary={view.loaded ? `${shown.length.toLocaleString('en-US')} of ${countText(rows.length)}` : undefined}
+        summary={view.loaded && shown.length !== rows.length ? `${shown.length.toLocaleString('en-US')} of ${countText(rows.length)}` : undefined}
         end={
           <>
             <SegmentedControl<Presentation> label="Connection presentation" options={PRESENTATIONS} value={presentation} onValueChange={(next) => { setParams(paramsOf({ ...place, presentation: next })); }} />

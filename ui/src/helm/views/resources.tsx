@@ -1,7 +1,7 @@
-import { ColumnChooser, IconButton, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { ColumnChooser, IconButton, Link, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
-import { Collection, isDrawn, takenBy, Totals, useTextScale, useWidth, type ColumnChoice, type Facet } from './collection';
+import { Collection, isDrawn, takenBy, useTextScale, useWidth, type ColumnChoice, type Facet } from './collection';
 import { bySeverity, hasState, resourceColumn, stateColumn, useStateRoom } from './contents';
 import { apiVersionOf, coverageLine, isUnanswered, whyNot, type Member, type ReleaseFacts, type ReleaseViewProps } from './facts';
 import { MemberInspector } from './inspector';
@@ -9,7 +9,7 @@ import type { Looked } from './looked';
 import { awayOf, evidenceOf, evidenceRoom, INSETS, isIssue, isPast, issueOf, issueRoom, placeOf, stateOf, titleOf } from './objects';
 import { NoContents, Unknown } from './parts';
 import styles from './views.module.css';
-import { plural, relations } from './words';
+import { amount, relations } from './words';
 
 const facets = (facts: ReleaseFacts, placed: boolean): readonly Facet<Member>[] => [
   ...(hasState(facts.members) ? [{ id: 'attention', label: 'Attention', read: (member: Member) => isIssue(member) ? 'Needs attention' : 'No known issue' }] : []),
@@ -45,14 +45,15 @@ export function Resources({ facts, act, params, looked, layout }: ReleaseViewPro
   if (!members.length) return <div ref={frame}><NoContents title="Resources" facts={facts} /></div>;
   const close = () => { act.setParams({ on: undefined }); };
   const text = (item: Member) => { const issue = issueOf(item, facts.now); return [item.ref.kind, item.ref.name, placeOf(item, facts), stateOf(item).label, evidenceOf(item, facts), issue?.text, issue?.age].join(' '); };
-  return <div ref={frame} className={styles.fill}><Stack direction="row" align="center" gap={8}>
-    <Totals total={plural(rows.length, 'resource')} items={[{ count: state ? issues : 0, label: isPast(rows) ? 'needed attention' : issues === 1 ? 'needs attention' : 'need attention', to: act.link.tab('resources', { attention: 'Needs attention' }) }]} />
-    {!state && (health.state !== 'unknown' || !health.word) && <Unknown word why={isUnanswered(health) ? whyNot(health) : 'The state in the cluster is not read'} />}
-  </Stack>
+  return <div ref={frame} className={styles.fill}>
     <Collection label="Release resources" noun="resource" plural="resources" searchLabel="Search resources by kind, name or evidence" params={params} setParams={act.setParams} complete
       rows={rows} facets={facets(facts, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'namespace', 'source', 'version']} instead={column ? { without: 'namespace', columns: labelled } : undefined}
       status={coverageLine(facts)}
-      end={layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
+      end={<Stack direction="row" align="center" gap={8}>
+        {state && issues > 0 && <Link to={act.link.tab('resources', { attention: 'Needs attention' })}>{`${amount(issues)} ${isPast(rows) ? 'needed attention' : issues === 1 ? 'needs attention' : 'need attention'}`}</Link>}
+        {!state && (health.state !== 'unknown' || !health.word) && <Unknown word why={isUnanswered(health) ? whyNot(health) : 'The state in the cluster is not read'} />}
+        {layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
+      </Stack>}
       panel={current && { label: 'Resource details', close, content: <MemberInspector key={lost} member={current} lost={seen && lost} facts={facts} act={act} onClose={close} /> }}
       table={{ columns, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, getRowKey: item => item.id, onRowActivate: item => { act.setParams({ on: item.id }); }, onRowFocus: item => { if (item && current && item !== current) act.setParams({ on: item.id }); }, rowsAreImmutable: true }} />
   </div>;
