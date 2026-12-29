@@ -684,6 +684,7 @@ describe('the list', () => {
     press('Actions for shop/later');
     act(() => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Preview'))!.click(); });
     const preview = document.querySelector('[aria-label="Release preview"]')!.textContent!;
+    expect(document.querySelector('[aria-label="Release preview"] [data-ov-part="avatar"]')?.parentElement?.textContent).toBe('work');
     expect(preview).toContain('UnknownThe record is not read yet');
     expect(preview).not.toMatch(/web|1\.0\.0|Updated/);
   });

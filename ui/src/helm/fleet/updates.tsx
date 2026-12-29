@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, KeyValue, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { CHARTS_PAGE, chartTarget } from '../charts/model';
@@ -99,9 +99,10 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
       aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ id }) => id === offer.source)); }}>{`Use ${offer.label}`}</Button>,
     };
   };
-  return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} visual={{ visual: first.visual, ...(one ? releaseVisual : { type: CHART_VISUAL, fallback: 'archive' }) }} meta={one ? `${first.clusterLabel} / ${first.namespace}` : plural(rows.length, 'release')} onClose={close}
+  return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} visual={{ visual: first.visual, ...(one ? releaseVisual : { type: CHART_VISUAL, fallback: 'archive' }) }} meta={one ? first.namespace : plural(rows.length, 'release')} onClose={close}
     rows={[{ label: 'Chart', value: first.chart }, { label: 'Installed', value: first.version }, { label: 'App version', value: first.app }]}>
     <Stack gap={12}>
+      {one && <KeyValue rows={[{ label: 'Cluster', value: <ClusterName identity={first.tile}>{first.clusterLabel}</ClusterName> }]} />}
       {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
       <ListRows label="Sources" rows={first.offers.map(line)} />
       <Stack direction="row" align="center" gap={8}>

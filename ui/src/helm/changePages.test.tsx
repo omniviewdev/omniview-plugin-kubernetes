@@ -2995,7 +2995,9 @@ describe('an upgrade and an install', () => {
       expect(said()).toContain('Pre-upgrade');
       expect(said()).not.toContain('rollback');
       question();
-      await stops('Stop upgrade…');
+      await press('Stop upgrade…');
+      expect(document.querySelector('dialog [data-ov-part="avatar"]')?.parentElement?.textContent).toBe('work');
+      await press('Stop');
       expect(sentTo(start)).toEqual([{ action: 'helm.run.stop', type: 'helm:runs', input: { run: 'RUN-ONE' } }]);
     });
 

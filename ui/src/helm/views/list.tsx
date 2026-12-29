@@ -6,7 +6,7 @@ import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { attentionValues, byAttention, chartOf, countReleases, GOING, healthValue, standing, STUCK } from './listing';
 import { releaseGlyph, releaseTile } from './objects';
-import { Age, Clock, Needs, Unknown, Word } from './parts';
+import { Age, Clock, ClusterName, Needs, Unknown, Word } from './parts';
 import { noUpgradeNow } from './standing';
 import styles from './views.module.css';
 import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRank, helmStatuses, isPending, plural, removedFace, rev, runningWord, staleSince, standingFace, statusProps, when } from './words';
@@ -111,8 +111,10 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
     ...(row.unread || (row.health.state !== 'absent' && isUnanswered(row.health)) ? [{ label: 'Unknown', value: row.unread ?? whyNot(row.health as Unanswered) }] : []),
     ...(read.manager ? [{ label: 'Marked by', value: managerLine(row.manager) ?? managerWord(row.manager) }] : []),
   ];
-  return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={`${connection.label} / ${row.namespace}`} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} notice={notice} onClose={close}
-    primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }} rows={rows} />;
+  return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={row.namespace} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} notice={notice} onClose={close}
+    primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }} rows={rows}>
+    <KeyValue rows={[{ label: 'Cluster', value: <ClusterName identity={connection.identity}>{connection.label}</ClusterName> }]} />
+  </InspectorPanel>;
 }
 
 type ReleaseListProps = {

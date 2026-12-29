@@ -6,7 +6,7 @@ import { useBegun } from '../press';
 import { valueOf, type ChangeFacts } from './facts';
 import { isWorkload } from './objects';
 import { appliedIn, brief, didNothing, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, pastCause, pastFace, refIn, restOf, revStep, runFace, some, spent, stepFace, storedOf, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type PastRun, type Run, type RunStep, type Sent, type StoredRun } from './operations';
-import { Needs, Unknown } from './parts';
+import { ClusterName, Needs, Unknown } from './parts';
 import { ChangeHeader, type ChangeAct } from './planned';
 import { RefIn } from './refs';
 import { notReadyIn, triesIn, type RolloutAct } from './rollout';
@@ -130,7 +130,8 @@ function StopRun({ run, sent, now, away = false, act, connection, release }: { r
   return <>
     {asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger" busy={busy}
       disabledReason={busy ? undefined : sent?.state === 'asked' || stop.requested || done ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (act.stopInHost) act.stopInHost(own); else own(); }}>{leaves || act.stopInHost ? `Stop ${operation}…` : `Stop ${operation}`}</Button>
-    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
+    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: release.namespace }} message={leaves}
+      details={<ClusterName identity={connection.identity}>{connection.label}</ClusterName>}
       onCancel={() => { ask(false); }} onConfirm={end} />}
   </>;
 }
