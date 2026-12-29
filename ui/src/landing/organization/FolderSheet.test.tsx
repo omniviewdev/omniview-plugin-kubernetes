@@ -78,6 +78,7 @@ describe('the sheet', () => {
     expect(picker()).toHaveTextContent('1 selected');
     fireEvent.click(picker());
     expect(screen.getAllByRole('option').map((option) => [option.textContent, option.getAttribute('aria-selected')])).toEqual([['alpha', 'true'], ['bravo', 'false'], ['charlie', 'false']]);
+    expect(screen.getAllByRole('option').map((option) => option.querySelectorAll('[data-ov-part="avatar"]').length)).toEqual([1, 1, 1]);
     expect(within(within(sheet()).getByRole('list', { name: 'Unavailable connections' })).getByText('gone')).toBeInTheDocument();
     expect([radio('Red'), radio('Shield')].map((chosen) => chosen.getAttribute('aria-checked'))).toEqual(['true', 'true']);
     expect(save()).toHaveAttribute('aria-disabled', 'true');

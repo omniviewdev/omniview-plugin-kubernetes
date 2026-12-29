@@ -2412,7 +2412,7 @@ describe('the quick view of a connection', () => {
     await choice('north');
     expect(last()).toEqual({
       title: 'north',
-      icon: 'server',
+      identity: { visual: 'conn:kubernetes/north', name: 'north' },
       meta: 'EKS · us-east-1',
       status: { label: 'Connected', role: 'healthy' },
       rows: [{ label: 'Platform', value: 'EKS' }, { label: 'Kubernetes', value: 'v1.35.0' }, { label: 'Region', value: 'us-east-1' }, { label: 'Environment', value: 'Staging' }, { label: 'Last opened', value: '2026-11-17 02:08 UTC' }, { label: 'Pinned', value: 'Yes' }, { label: 'Folders', value: 'Fleet, EKS (by rule)' }, { label: 'Tags', value: ['prod', 'payments'] }, { label: 'Note', value: 'Owned by the platform team.' }, { label: 'Connection ID', value: 'north', mono: true, copy: true }],

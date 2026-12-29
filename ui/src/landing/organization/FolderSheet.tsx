@@ -78,7 +78,7 @@ export function FolderSheet({ folder, folders, rows, onClose }: FolderSheetProps
   // Where what is stored turned unreadable while the sheet is open the draft stays, and nothing can be changed or saved.
   const reason = folders.sentence === undefined ? undefined : LOCKED;
   const blocked = reason ?? (cleaned(name) === '' ? 'Enter a name.' : rules.some((item) => ruleOf(item, true)?.value === '') ? 'Give every rule a value.' : dirty ? undefined : 'No changes');
-  const options = rows.map((row): ValuePickerOption => ({ value: row.key, label: row.name, description: row.description }));
+  const options = rows.map((row): ValuePickerOption => ({ value: row.key, label: row.name, description: row.description, identity: row.identity }));
   const edit = (next: readonly unknown[]): void => { setFailure(undefined); setRules(next); };
   const change = (at: number, next: Readonly<Record<string, string>>): void => { edit(rules.map((item, other) => (other === at && isObject(item) ? { ...item, ...next } : item))); };
   // The values a rule can be given: the closed ones of its fact, or the ones the connections state now; and the one it has already, so that it can always be seen.
