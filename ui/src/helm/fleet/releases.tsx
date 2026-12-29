@@ -1,15 +1,16 @@
-import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, type DataTableColumn, type DataTableLayout } from '@omniviewdev/kit';
-import { useMemo, type ReactNode } from 'react';
+import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout } from '@omniviewdev/kit';
+import { useMemo } from 'react';
 
 import { CHARTS_PAGE } from '../charts/model';
 import { ALL_RELEASES_PAGE, RELEASE_VISUAL, VERSIONS_PAGE } from '../releases';
-import { AttentionLinks, Collection, type Facet } from '../views/collection';
+import { Collection, Totals, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import { healthFaceOf, healthOf, type Params } from '../views/facts';
 import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
 import { Age, Word } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, face, healthRank, helmRank, standingFace, statusProps, when } from '../views/words';
+import { countWord } from '../grasp';
 
 import type { Fleet } from './clusters';
 import { releaseIn } from './links';
@@ -73,7 +74,7 @@ const facetsOf = (health: boolean): readonly Facet<FleetRow>[] => [
 const pinned = ['cluster', 'attention', 'status', 'chart'];
 const keyOf = (row: FleetRow) => row.key, searched = (row: FleetRow) => row.search;
 
-function ReleaseTable({ plugin, fleet, rows, params, setParams, layout, empty, lead }: ListProps & { readonly empty: ReturnType<typeof emptyOf>; readonly lead: ReactNode }) {
+function ReleaseTable({ plugin, fleet, rows, params, setParams, layout, empty }: ListProps & { readonly empty: ReturnType<typeof emptyOf> }) {
   const { now } = fleet, by = groupingIn(params.group), health = rows.some(({ health }) => health.state !== 'unknown' && health.state !== 'absent');
   const ordered = useMemo(() => by ? grouped(rows, by) : rows, [rows, by]);
   const facets = useMemo(() => facetsOf(health), [health]);
@@ -96,11 +97,10 @@ function ReleaseTable({ plugin, fleet, rows, params, setParams, layout, empty, l
   const awaited = useMemo(() => rows.reduce((sum, row) => sum + Number(row.awaited === true), 0), [rows]);
   // Another grouping is another order, which begins at its top.
   return <Collection<FleetRow> key={by ?? 'none'} label="All Helm releases" noun="release" plural="releases" searchLabel="Search releases by name, cluster, namespace, chart or message" params={params} setParams={setParams}
-    rows={ordered} facets={facets} pinned={pinned} text={searched} yields={['app', 'updated', 'namespace']} empty={empty} complete={isWhole(fleet)} grasp={graspOfFleet(fleet)}
+    rows={ordered} facets={facets} pinned={pinned} text={searched} yields={['app', 'updated', 'namespace']} empty={empty} complete={isWhole(fleet)}
     status={awaited > 0 ? `${amount(awaited)} loading` : ''}
     table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, groupStart: by && (row => starts.has(row.key)), onRowActivate: pressLink, rowMenu: menu, rowsAreImmutable: true }}
     end={<Stack direction="row" align="center" gap={8}>
-      {lead}
       {params.sort && !by && <Button variant="ghost" size="compact" onClick={() => { setParams({ sort: undefined }); }}>Attention first</Button>}
       <SegmentedControl label="Group by" value={by ?? 'none'} onValueChange={next => { setParams({ group: next === 'none' ? undefined : next, sort: undefined }); }}
         options={[{ value: 'none', label: 'No groups' }, { value: 'cluster', label: 'Cluster' }, { value: 'chart', label: 'Chart' }, { value: 'namespace', label: 'Namespace' }]} />
@@ -118,14 +118,13 @@ export function AllReleases(props: ListProps) {
   const where = (conditions: Params) => ({ page: ALL_RELEASES_PAGE, params: Object.fromEntries(Object.entries(conditions).filter((entry): entry is [string, string] => !!entry[1])) });
   return <div className={styles.page}>
     <PageHeader title="All Helm releases" tile={tile} facts={factsOf(fleet)} />
-    <ReleaseTable {...props} empty={empty} lead={<>
-      <AttentionLinks items={[
-          { count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }, { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-          { count: count.stuck, label: 'stuck', to: where({ attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
-        ]} />
-      {control.button}
-      <Views page={ALL_RELEASES_PAGE} />
-    </>} />
+    <WorkspaceToolbar label="Totals" end={<Stack direction="row" align="center" gap={8}>{control.button}<Views page={ALL_RELEASES_PAGE} /></Stack>}>
+      <Totals total={countWord(graspOfFleet(fleet), count.total, 'release')} items={[
+        { count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }, { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
+        { count: count.stuck, label: 'stuck', to: where({ attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+      ]} />
+    </WorkspaceToolbar>
+    <ReleaseTable {...props} empty={empty} />
     {control.sheet}
   </div>;
 }

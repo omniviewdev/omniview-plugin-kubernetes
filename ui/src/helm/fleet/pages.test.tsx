@@ -293,8 +293,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   const connections = connectionsOf(connection('eu', 'connected'), connection('us', 'connected'));
   const page = open('helm-updates', connections.handle);
   await answers();
-  expect(said()).toContain('2 source?');
-  expect(said()).toContain('0 updates');
+  expect(said()).toContain('0 updates · 2 source?');
   unfold('web');
   expect(screen.queryByRole('link', { name: /Review upgrade of/ })).toBeNull();
   expect(screen.queryByRole('checkbox', { name: /^Select/ })).toBeNull();
@@ -308,8 +307,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   await answers();
   expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', at: 3, first: '2026-12-01T08:00:00.000Z' } } } });
   expect(JSON.stringify(host.saved)).not.toContain('two.test');
-  expect(said()).toContain('1 major · 1 source?');
-  expect(said()).toContain('1 update');
+  expect(said()).toContain('1 update · 1 major · 1 source?');
   page.unmount();
 
   // Another day.
@@ -324,8 +322,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   host.sources = [one, { ...two, mark: 'another' }];
   open('helm-updates', connections.handle);
   await answers();
-  expect(said()).toContain('2 source?');
-  expect(said()).toContain('0 updates');
+  expect(said()).toContain('0 updates · 2 source?');
   unfold('web');
   expect(screen.queryByRole('link', { name: /Review upgrade of/ })).toBeNull();
   fireEvent.click(within(screen.getAllByRole('row')[2]).getByRole('button', { name: 'Choose source' }));
@@ -1027,7 +1024,7 @@ describe('a cluster that is not read', () => {
       const { handle } = connectionsOf(), view = { ...handle.getSnapshot(), ...stands };
       open(page, { ...handle, getSnapshot: () => view } as ConnectionsHostV1);
       expect(said()).not.toMatch(/0 releases(?! loaded)/);
-      expect(said()).toContain(!stands.loaded ? 'Loading…' : stands.failed ? 'Connections not read' : page === 'helm-versions' ? 'Not known' : 'No clusters');
+      expect(said()).toContain(stands.loaded ? 'Not known' : 'Loading…');
       cleanup();
     }
     open('helm-all-releases', connectionsOf(connection('dev', 'disconnected')).handle);
@@ -1037,6 +1034,6 @@ describe('a cluster that is not read', () => {
     host.phase.us = { phase: 'stale' };
     host.rows.us = [];
     open('helm-all-releases', connectionsOf(connection('eu', 'connected'), connection('us', 'connected')).handle);
-    expect(said()).toContain('1 release loaded');
+    expect(said()).toContain('1 release known');
   });
 });

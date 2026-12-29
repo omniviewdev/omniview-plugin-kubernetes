@@ -91,7 +91,7 @@ export function Versions({ asking, objectGlyph, listing, from, now, act }: Versi
   return <div className={styles.whole}>
     <Stack direction="row" align="center" gap={12}><div className={styles.search}><SearchField label="Find a version" placeholder="Find a version" value={query} onValueChange={setQuery} /></div>
       {versions.partial && <Status role="attention">List incomplete</Status>}
-      {versions.total > items.length && <Text tone="muted">{`${amount(items.length)} newest`}</Text>}</Stack>
+      {versions.total > items.length && <Text tone="muted">{`${amount(items.length)} newest of ${amount(versions.total)}`}</Text>}</Stack>
     <div className={styles.body}>{rows.length ? <DataTable label="Versions" rows={rows} columns={columns} getRowKey={item => item.version} rowsAreImmutable /> : <EmptyState compact icon="search-x" title={term ? 'No matching version' : 'No versions'} />}</div>
   </div>;
 }

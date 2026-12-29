@@ -19,7 +19,7 @@ const parts: readonly DataTableColumn<Dependency>[] = [
   { id: 'repository', header: 'Repository', fit: 'flex', text: ({ repository }) => repository ?? '', cell: ({ repository }) => repository ?? <MissingValue name="No repository" /> },
 ];
 export const Dependencies = ({ contents }: Pick<Of, 'contents'>) => contents.dependencies.length
-  ? <SectionCard title="Dependencies" meta={extra(contents, 'dependencies')}><DataTable label="Dependencies" rows={contents.dependencies} columns={parts} getRowKey={({ id }) => id} maxHeight={640} /></SectionCard>
+  ? <SectionCard title="Dependencies" count={contents.dependencies.length} meta={extra(contents, 'dependencies')}><DataTable label="Dependencies" rows={contents.dependencies} columns={parts} getRowKey={({ id }) => id} maxHeight={640} /></SectionCard>
   : <EmptyState icon="archive" title="No dependencies" />;
 
 export function Crds({ contents, chart, version, objectGlyph }: Of) {
@@ -29,7 +29,7 @@ export function Crds({ contents, chart, version, objectGlyph }: Of) {
     { id: 'versions', header: 'Versions', fit: 'fixed', width: 160, cell: ({ versions }) => versions.join(', ') },
     { id: 'path', header: 'File', fit: 'flex', text: ({ path }) => path, cell: ({ path }) => path },
   ], [chart, version, objectGlyph]);
-  return contents.crds.length ? <SectionCard title="Custom resource definitions" meta={extra(contents, 'crds')}><DataTable label="Custom resource definitions" rows={contents.crds} columns={columns} getRowKey={({ id }) => id} maxHeight={640} /></SectionCard>
+  return contents.crds.length ? <SectionCard title="Custom resource definitions" count={contents.crds.length} meta={extra(contents, 'crds')}><DataTable label="Custom resource definitions" rows={contents.crds} columns={columns} getRowKey={({ id }) => id} maxHeight={640} /></SectionCard>
     : <EmptyState icon="braces" title="No CRDs" />;
 }
 
@@ -39,6 +39,6 @@ export function Images({ contents, chart, version }: Omit<Of, 'objectGlyph'>) {
     { id: 'image', header: 'Image', fit: 'id', text: ({ image }) => image, cell: ({ image }) => <code className={styles.mono}>{image}</code> },
     { id: 'path', header: 'Value', fit: 'flex', text: ({ path }) => path, cell: ({ path }) => <Link to={chartTarget({ ...chart, version }, { tab: 'values', field: path })}>{path}</Link> },
   ], [chart, version]);
-  return contents.images.length ? <Stack><SectionCard title="Images" meta={['From default values', extra(contents, 'images')].filter(Boolean).join(' · ')}><DataTable label="Images" rows={contents.images} columns={columns} getRowKey={({ image, path }) => `${path} ${image}`} maxHeight={640} /></SectionCard></Stack>
+  return contents.images.length ? <Stack><SectionCard title="Images" count={contents.images.length} meta={['From default values', extra(contents, 'images')].filter(Boolean).join(' · ')}><DataTable label="Images" rows={contents.images} columns={columns} getRowKey={({ image, path }) => `${path} ${image}`} maxHeight={640} /></SectionCard></Stack>
     : <EmptyState icon="container" title="None in default values" />;
 }

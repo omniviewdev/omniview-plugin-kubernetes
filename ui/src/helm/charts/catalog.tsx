@@ -2,7 +2,7 @@ import { Button, Chip, CollectionFooter, createMatcher, DataTable, EmptyState, F
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChartMark } from '../look';
-import { type Grasp } from '../grasp';
+import { countWord, type Grasp } from '../grasp';
 import { originOf } from '../views/choice';
 import type { Params } from '../views/facts';
 import { Age } from '../views/parts';
@@ -154,7 +154,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
   const status = shelf || (listed && term && !unsent) ? <HubState hub={hub} retry={retry} /> : null;
   return <div ref={root} className={styles.page}>
     <PageHeader title={shelf ? shelf.label : 'Chart catalog'} tile={{ icon: shelf ? 'globe' : 'archive', tone: 'blue' }} path={shelf ? [{ label: 'Chart catalog', onSelect: clear }, { label: shelf.label }] : undefined}
-      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }] : page ? [{ text: plural(sources.length, 'source') }] : [])]}
+      facts={[...(where.here && compared.name ? [{ text: compared.name, icon: 'server' as const }] : []), ...(shelf ? [{ text: HUB_NAME, icon: 'globe' as const }, ...(found ? [{ text: plural(found.total, 'chart') }] : [])] : page ? [{ text: countWord(readOf(sources), page.total, 'chart') }, { text: plural(sources.length, 'source') }] : [])]}
       commands={{ secondary: [{ id: 'sources', label: 'Sources', icon: 'database', onSelect: () => { openSources(); } }], utility: { id: 'refresh', label: 'Read again', busy: searching || hub.asking, onSelect: () => { again(); hub.renew(); } } }} />
     {faults.length + coming.length > 0 && <div className={styles.faults}>{coming.slice(0, 3).map(({ id, label }) => <Status key={id} role="progress">{`Reading ${label}`}</Status>)}{coming.length > 3 && <Text tone="muted">{`+${coming.length - 3} more`}</Text>}
       {faults.slice(0, 3).map(({ id, label, state }) => <span key={id} className={styles.chips}><Chip size="small" tone="muted" icon="database">{label}</Chip><Status role="attention">{wordsOf(state)}</Status></span>)}

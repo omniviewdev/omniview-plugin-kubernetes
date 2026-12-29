@@ -67,8 +67,7 @@ const quiet = (params: Record<string, string>) => {
 
 it('says how each source stands, what warns, and asks no server for it', async () => {
   await show();
-  expect(said()).toContain('1 failing · 1 need a login');
-  expect(said().match(/4 sources/g)).toHaveLength(1);
+  expect(said()).toContain('4 sources · 1 failing · 1 need a login');
   for (const word of ['Up to date', 'Certificate not trusted', 'Login needed']) expect(said()).toContain(word);
   const marks = [...document.querySelectorAll('[role="img"]')].map(item => item.getAttribute('aria-label'));
   expect(marks).toContain('Certificate not verified');
