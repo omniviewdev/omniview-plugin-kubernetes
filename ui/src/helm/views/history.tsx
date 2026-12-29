@@ -1,4 +1,4 @@
-import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
+import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Text, tip, type DataTableColumn } from '@omniviewdev/kit';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { RevisionCard } from './changed';
@@ -18,12 +18,17 @@ import { busyWord, headFace } from './standing';
 import styles from './views.module.css';
 import { amount, differences, helmFace, helmRank, makerWord, rev } from './words';
 
-const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
-const line = (row: Revision) => [failure(row), changeText(row), row.comment].filter(Boolean).join(' · ');
-/** What a revision changed, and before it why it failed. */
-const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine revision={row} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
+const sentence = /^(?:Release|Upgrade|Rollback|Uninstall)(?: "[^"]*")? failed: /;
+/** What Helm says of one that failed. A refused rollback is called superseded later. */
+const failure = ({ status, finished, note }: Revision) => status === 'Failed' || (!finished && note && sentence.test(note)) ? note : undefined;
+/** Without its beginning, which the status says. */
+const reason = (row: Revision) => failure(row)?.replace(sentence, '');
+const line = (row: Revision) => [changeText(row), reason(row), row.comment].filter(Boolean).join(' · ');
+/** What a revision changed, and after it why it failed. The tip has the whole of it. */
+const Line = ({ row, neighbour }: { readonly row: Revision; readonly neighbour: number | undefined }) => row.unread ? <Unknown why={row.unread} />
+  : <span className={`${styles.cut} ${styles.cutLine}`} {...(failure(row) ? tip(failure(row)) : { 'data-ov-clip': '' })}><ChangeLine revision={row} neighbour={neighbour} />{reason(row) && ` · ${reason(row)!}`}{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</span>;
 const changedColumns = (connection: Connection, linkOf: LinkOf): readonly DataTableColumn<ChangedObject>[] => [
-  { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
+  { id: 'change', header: 'Change', fit: 'fixed', width: 100, cell: row => differences[row.change] },
   { id: 'kind', header: 'Kind', fit: 'flex', lead: 22, text: row => row.ref.kind, cell: row => <span className={styles.about}><Kind visual={glyphOf(connection, row.ref)}>{row.ref.kind}</Kind>{row.hook && <Text tone="muted">hook</Text>}</span> },
   { id: 'name', header: 'Name', fit: 'id', text: row => row.ref.name, cell: row => <Name to={linkOf(row.id)}>{row.ref.name}</Name> },
 ];
@@ -35,13 +40,13 @@ function ChangedObjects({ label, objects, connection, linkOf }: { readonly label
 }
 
 function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, shown: Revision): readonly DataTableColumn<Revision>[] {
-  const { deployed, head, now } = facts, busy = busyWord(facts);
+  const { deployed, head, now, revisions: { items } } = facts, busy = busyWord(facts), before = (row: Revision) => items[items.indexOf(row) + 1]?.number;
   return [
     { id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, text: row => rev(row.number), sortKind: 'number', sortKey: row => row.number,
       cell: row => <IdentityCell name={rev(row.number)} to={link.tab('history', { to: rev(row.number) })} marks={row === shown ? [{ icon: 'eye', label: 'Shown below' }] : undefined} /> },
     { id: 'status', header: 'Helm status', fit: 'fixed', width: 146, sortKind: 'number', sortKey: row => helmRank(row.status),
       cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={row === head ? headFace(facts) : helmFace(row.status)} /> },
-    { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} /> },
+    { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} neighbour={before(row)} /> },
     { id: 'updated', header: 'Updated', fit: 'fixed', width: 258, sortKey: row => row.at, cell: row => row.at ? <When at={row.at} now={now} /> : <MissingValue name="No time" reason={row.unread} /> },
     ...(facts.revisions.items.some(row => row.by) ? [{ id: 'by', header: 'By', fit: 'flex', text: row => row.by ? makerWord(row.by) : '', sortKey: row => row.by && makerWord(row.by), cell: row => row.by ? makerWord(row.by) : <MissingValue name="No name" reason={row.unread} /> } satisfies DataTableColumn<Revision>] : []),
     ...(rollback ? [{ id: 'rollback', header: 'Rollback', fit: 'fixed', width: 126, align: 'end', cell: row => row === deployed && row === head ? <Text tone="muted">Current</Text>

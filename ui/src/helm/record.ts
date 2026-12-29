@@ -87,9 +87,10 @@ function mainOf(objects: readonly Fields[]): readonly FieldChange[] {
 function changedObject(object: Fields): ChangedObject | undefined {
   const ref = refOf(object);
   const { change } = object;
-  return ref && (change === 'added' || change === 'removed' || change === 'differs' || change === 'kept' || change === 'dropped') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
+  return ref && (change === 'added' || change === 'removed' || change === 'differs' || change === 'kept' || change === 'mayRemain') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
 const hooksIn = (value: unknown) => { const fields = members(value); return fields && { added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs) }; };
+const behindIn = (value: unknown) => { const fields = members(value), all = fields && count(fields.count); return all ? { count: all, of: (Array.isArray(fields.of) ? fields.of : []).filter(item => typeof item === 'number'), listed: each(fields.objects, refOf) } : undefined; };
 const operationOf = (fields: Fields): Operation => ({ operation: oneOf(fields.operation, 'install', 'upgrade', 'rollback', 'delete'), finished: fields.finished === true, stoppedAt: oneOf(fields.stoppedAt, 'before', 'after') });
 /** `against`: the last revision before it that finished, which the plugin names. It need not be the one before. */
 function changeOf(row: Stored, stored: readonly Stored[], item: unknown, omitted: number): Known<ChangeSet> {
@@ -105,7 +106,7 @@ function changeOf(row: Stored, stored: readonly Stored[], item: unknown, omitted
     unlisted: each(fields.objects, object => count(object.moreFields)).reduce((sum, more) => sum + more, 0),
     values: fields.valuesKnown === true ? known({ settings: count(fields.settings), names: each(fields.values, value => { const name = textOf(value.name); return name ? { name, settings: count(value.settings) } : undefined; }) }) : unknown(partial),
     objects: fields.objectsKnown === true ? known({
-      added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs), kept: count(fields.kept), hooks: hooksIn(fields.hooks), unidentified: fields.unidentified === true,
+      added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs), kept: count(fields.kept), mayRemain: count(fields.mayRemain), behind: behindIn(fields.behind), hooks: hooksIn(fields.hooks), unidentified: fields.unidentified === true,
       listed: each(fields.objects, changedObject),
     }) : unknown(partial),
   });

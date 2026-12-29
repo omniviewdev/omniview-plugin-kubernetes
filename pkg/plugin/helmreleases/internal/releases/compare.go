@@ -49,6 +49,10 @@ type Change struct {
 	Added, Removed, Differs int
 	// Kept counts what the chart dropped and Helm left in the cluster.
 	Kept int
+	// MayRemain counts what it dropped and of which nobody knows whether it is still there.
+	MayRemain int
+	// Behind can still be in the cluster too.
+	Behind Behind
 	// Hooks are changed too, and are no objects of the release.
 	Hooks changes
 	// Objects lists the first of them, and Values the top-level names under which
@@ -91,7 +95,7 @@ func (c Change) object() map[string]any {
 		values[i] = map[string]any{"name": v.Name, "settings": v.Settings}
 	}
 	return map[string]any{
-		"against": c.Against, "first": c.First, "unproven": c.Unproven, "kept": c.Kept, "objectsKnown": c.ObjectsKnown, "valuesKnown": c.ValuesKnown, "unidentified": c.Unidentified,
+		"against": c.Against, "first": c.First, "unproven": c.Unproven, "kept": c.Kept, "mayRemain": c.MayRemain, "behind": c.Behind.object(), "objectsKnown": c.ObjectsKnown, "valuesKnown": c.ValuesKnown, "unidentified": c.Unidentified,
 		"added": c.Added, "removed": c.Removed, "differs": c.Differs, "hooks": c.Hooks.object(), "objects": objects, "settings": c.Settings, "values": values,
 	}
 }
@@ -142,8 +146,28 @@ func (c *changes) count(change string) *int {
 // changeKept is an object that a chart dropped and that is still there.
 const changeKept = "kept"
 
-// changeDropped is one of which nobody knows whether it is still there: one that failed in between can have deleted it. It counts as one that differs.
-const changeDropped = "dropped"
+// changeMayRemain is one of which nobody knows whether it is still there: one that failed in between can have deleted it.
+const changeMayRemain = "mayRemain"
+
+// Behind is what failed revisions made since the older of two that finished, and that neither of the two has.
+type Behind struct {
+	Count int
+	// Of are the revisions that made it.
+	Of []int
+	// Objects lists the first of them.
+	Objects []manifests.Object
+}
+
+func (b Behind) object() map[string]any {
+	of, objects := make([]any, len(b.Of)), make([]any, len(b.Objects))
+	for i, revision := range b.Of {
+		of[i] = revision
+	}
+	for i, o := range b.Objects {
+		objects[i] = map[string]any{"apiVersion": o.APIVersion, "kind": o.Kind, "name": o.Name, "namespace": o.Namespace}
+	}
+	return map[string]any{"count": b.Count, "of": of, "objects": objects}
+}
 
 // compare answers what a revision made of what the cluster had.
 func compare(newer contents, had *base, names *int) Change {
@@ -156,6 +180,9 @@ func compare(newer contents, had *base, names *int) Change {
 	}
 	if change.ObjectsKnown {
 		change.compareObjects(newer, had, names)
+		if had.finished {
+			change.Behind = had.behind(newer, names)
+		}
 		mask := manifests.Masker{Closed: change.Unidentified}
 		for i, o := range change.Objects {
 			before, after := older.main[o.part], newer.main[o.part]
@@ -212,6 +239,8 @@ func (c *Change) compareObjects(now contents, had *base, names *int) {
 			*c.Hooks.count(o.Change)++
 		case o.Change == changeKept:
 			c.Kept++
+		case o.Change == changeMayRemain:
+			c.MayRemain++
 		default:
 			*objects.count(o.Change)++
 		}

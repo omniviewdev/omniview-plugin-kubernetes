@@ -6,7 +6,7 @@ import { text, valueOf, type ChangeSet, type FieldChange, type ReleaseAct, type 
 import { shownText } from './objects';
 import { Marks, Moved, Unknown } from './parts';
 import { sentOf } from './stages';
-import { plural } from './words';
+import { amount, plural, rev } from './words';
 import styles from './views.module.css';
 
 // ---- Changes ----
@@ -71,6 +71,17 @@ export function lineWord({ change, number, ...did }: Revision) {
   if (sent === 'not applied') return 'Not applied';
   if (sent === 'changed') return undefined;
   return sent === 'applied' || (!sent && change.state === 'absent') ? number === 1 ? 'First revision' : 'Installed' : 'Unknown';
+}
+/** What a revision without a difference says. Where the older one is not the revision before it, that one is named. */
+export const sameWord = ({ against }: ChangeSet, neighbour: number | undefined) => against === neighbour ? 'No changes' : `Same as ${rev(against)}`;
+type Objects = NonNullable<ReturnType<typeof countsOf>>;
+const countsOf = ({ objects }: ChangeSet) => objects && valueOf(objects);
+/** `2 of r2 may remain`. */
+export const behindWord = ({ count, of }: NonNullable<Objects['behind']>) => `${amount(count)} of ${of.map(rev).join(', ')} may remain`;
+/** What can still be in the cluster, although the revision does not have it. */
+export function remainWords(change: ChangeSet): readonly string[] {
+  const { mayRemain, behind } = countsOf(change) ?? {};
+  return [...(mayRemain ? [`${amount(mayRemain)} may remain`] : []), ...(behind ? [behindWord(behind)] : [])];
 }
 /** What a table measures for that line. */
 export const changeText = (revision: Revision) => lineWord(revision) ?? (valueOf(revision.change)?.fields ?? []).map(({ label, from, to }) => [label, shownText(from, ''), shownText(to, '')].join(' ')).join(' · ');

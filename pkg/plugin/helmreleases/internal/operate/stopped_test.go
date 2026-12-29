@@ -157,15 +157,23 @@ func (c *server) WatchUntilReady(kube.ResourceList, time.Duration) error {
 	return nil
 }
 
+// chartWith has two objects that every revision changes, unless one of the names is `fixed`, and the hooks and objects that are named.
 func chartWith(hooks ...string) *chart.Chart {
 	out := &chart.Chart{Metadata: &chart.Metadata{APIVersion: "v2", Name: "shop", Version: "1.0.0"}}
+	fixed := slices.Contains(hooks, "fixed")
 	file := func(name, text string) {
+		if fixed {
+			text = strings.ReplaceAll(text, "{{ .Release.Revision }}", "1")
+		}
 		out.Templates = append(out.Templates, &chart.File{Name: "templates/" + name + ".yaml", Data: []byte(text)})
 	}
 	file("web", "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  replicas: {{ .Release.Revision }}\n")
 	file("config", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: config\ndata:\n  revision: \"{{ .Release.Revision }}\"\n")
 	for i, hook := range hooks {
 		name, events, _ := strings.Cut(hook, ":")
+		if name == "fixed" {
+			continue
+		}
 		if events == "" { // An object that only this version has.
 			marks := ""
 			if bare, kept := strings.CutPrefix(name, "*"); kept {
@@ -276,6 +284,11 @@ func TestWhereAnOperationStopped(t *testing.T) {
 		{"rollback, its hook before failed", "rollback", []string{"restore:pre-rollback", "tell:post-rollback"}, server{fails: "restore"}, "rollback ? | restore last - ; tell - notRun"},
 		{"rollback, objects refused, with runs of a clock that was ahead", "rollback ahead", []string{"role:pre-install,pre-rollback,post-rollback"}, server{refuses: `ConfigMap "config" is invalid`}, "rollback ? | role passed unknown"},
 		{"rollback without hooks, with runs of a clock that was ahead", "rollback ahead no-hooks", []string{"role:pre-install,pre-rollback,post-rollback"}, server{}, "rollback finished | role notRun notRun"},
+		{"upgrade after a refused rollback", "upgrade back", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade back after one that added objects and failed", "upgrade behind", []string{"fixed", "tell:post-upgrade"}, server{}, "upgrade finished | tell - passed"},
+		{"rollback after a killed client that dropped an object", "rollback dropped", []string{"migrate:pre-upgrade"}, server{}, "rollback finished | migrate - -"},
+		{"upgrade, its hook before failed, with its base gone", "upgrade gap", []string{"migrate:pre-upgrade"}, server{fails: "migrate"}, "upgrade before | migrate last -"},
+		{"upgrade, described with a sentence of a failed rollback", "upgrade forged Rollback \"checkout\" failed: no", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade, described with a sentence of an install", "upgrade described Install complete", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade, described with a sentence of a rollback", "upgrade described Rollback to 1", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade, described with a sentence of a rollback to no revision", "upgrade described Rollback to 12", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
@@ -298,6 +311,7 @@ func TestWhereAnOperationStopped(t *testing.T) {
 			charted := chartWith(c.hooks...)
 			does, more, _ := strings.Cut(c.does, " ")
 			more, described, _ := strings.Cut(more, "described ")
+			more, forged, _ := strings.Cut(more, "forged ")
 			is := func(word string) bool { return slices.Contains(strings.Fields(more), word) }
 			install := action.NewInstall(config)
 			install.ReleaseName, install.Namespace, install.Wait = "checkout", "payments", true
@@ -310,6 +324,45 @@ func TestWhereAnOperationStopped(t *testing.T) {
 			}
 			if _, err := install.Run(before, nil); err != nil && does != "install" {
 				t.Fatal(err)
+			}
+			if is("back") || is("gap") || is("dropped") || forged != "" {
+				upgrade := action.NewUpgrade(config)
+				upgrade.Description = forged
+				next := charted
+				if is("dropped") {
+					next = chartWith(append([]string{"extra"}, c.hooks...)...)
+				}
+				if _, err := upgrade.Run("checkout", next, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if is("back") {
+				config.KubeClient = &server{store: store, PrintingKubeClient: client.PrintingKubeClient, refuses: `Deployment.apps "web" is forbidden`}
+				rollback := action.NewRollback(config)
+				rollback.Version = 1
+				if rollback.Run("checkout") == nil {
+					t.Fatal("the rollback should have failed")
+				}
+			}
+			if is("behind") {
+				broken := &server{store: store, PrintingKubeClient: client.PrintingKubeClient, fails: "tell"}
+				config.KubeClient = broken
+				if _, err := action.NewUpgrade(config).Run("checkout", chartWith(append([]string{"extra", "more"}, c.hooks...)...), nil); err == nil {
+					t.Fatal("the first try should have failed")
+				}
+			}
+			if is("dropped") {
+				if _, err := action.NewUpgrade(config).Run("checkout", charted, nil); err != nil {
+					t.Fatal(err)
+				}
+				last, err := config.Releases.Last("checkout")
+				if err != nil {
+					t.Fatal(err)
+				}
+				last.SetStatus(release.StatusPendingUpgrade, "Preparing upgrade")
+				if err := config.Releases.Update(last); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if is("replaced") {
 				upgrade := action.NewUpgrade(config)
@@ -342,7 +395,7 @@ func TestWhereAnOperationStopped(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if does == "rollback" || is("second") {
+			if does == "rollback" && !is("dropped") || is("second") {
 				if _, err := action.NewUpgrade(config).Run("checkout", charted, nil); err != nil {
 					t.Fatal(err)
 				}
@@ -384,6 +437,9 @@ func TestWhereAnOperationStopped(t *testing.T) {
 				if is("pruned") {
 					rollback.Version, rollback.MaxHistory = 1, 2
 				}
+				if is("dropped") {
+					rollback.Version = 1
+				}
 				err = rollback.Run("checkout")
 			case "uninstall":
 				uninstall := action.NewUninstall(config)
@@ -398,6 +454,9 @@ func TestWhereAnOperationStopped(t *testing.T) {
 				records = client.died
 			}
 			clocked := timed(t, records)
+			if is("gap") {
+				delete(clocked, 2)
+			}
 			if is("superseded") {
 				clocked[2].Info.Status = release.StatusSuperseded
 			}

@@ -21,8 +21,8 @@ type operation struct {
 	hooks                 []hookRun
 	// overtaken says that a rollback after it failed, or that nobody knows what came after it. replaced says that an install came
 	// after it, over what was uninstalled. denied says that the record contradicts its sentence of a rollback. See among.
-	// alone says that no revision before it finished.
-	overtaken, replaced, denied, alone bool
+	// alone says that Helm had no revision deployed when it began. settled says that it was the one deployed when a rollback after it was refused.
+	overtaken, replaced, denied, alone, settled bool
 }
 
 type hookRun struct {
@@ -107,13 +107,13 @@ func (o *operation) works() []string {
 		return only(remove)
 	case o.status == "pending-install", o.begins(), !timed && (o.description == saidInstalled || o.description == saidInstalling):
 		return only(install)
-	case o.status == "pending-rollback", o.target != 0, o.status == "failed" && verb == "Rollback", o.saysRollback():
+	case o.status == "pending-rollback", o.target != 0, o.failed() && verb == "Rollback", o.saysRollback():
 		return only(rollback)
 	case o.status == "pending-upgrade", verb == "Upgrade", o.description == saidUpgraded, o.description == saidUpgrading:
 		return only(upgrade)
 	case !timed:
 		return allWorks[:3]
-	case o.status == "failed" && verb == "Release", o.overtaken && (verb == "Release" || verb == "Rollback"):
+	case o.failed() && verb == "Release":
 		return only(rollback)
 	}
 	return only(upgrade) // Helm names every rollback, by its sentence or by its target.
@@ -121,12 +121,12 @@ func (o *operation) works() []string {
 
 func (o *operation) saysRollback() bool { return !o.denied && saidRollback.MatchString(o.description) }
 
-// failed says that the operation ended without its goal. Helm calls no such revision deployed, and one of them superseded only
-// where a rollback after it failed too, or where an upgrade had no better one to begin from. It keeps its sentence then. Anywhere
-// else such a sentence is of a person.
+// failed says that the operation ended without its goal. Helm calls one of them superseded where a rollback after it was refused, and
+// where the next upgrade had none that was deployed to begin from. A refused rollback itself leaves none. It keeps its sentence then.
+// Anywhere else such a sentence is of a person.
 func (o *operation) failed() bool {
 	verb, _ := o.failure()
-	return o.status == "failed" || verb != "" && o.status == "superseded" && (o.overtaken || o.alone && (verb == "Release") == o.begins())
+	return o.status == "failed" || verb != "" && o.status == "superseded" && (o.overtaken || o.alone || verb == "Rollback")
 }
 
 // begins says that it is the first of the life of a release, which only an install is.
@@ -147,7 +147,7 @@ func (o *operation) finished() bool {
 
 // doubted says that nobody knows whether it finished: a rollback has its sentence from its beginning on.
 func (o *operation) doubted() bool {
-	return o.status == "superseded" && o.overtaken && !o.failed() && slices.Contains(o.works(), "rollback")
+	return o.status == "superseded" && o.overtaken && !o.settled && !o.failed() && slices.Contains(o.works(), "rollback")
 }
 
 // among gives what the revisions beside it say of the operation. The rows are the newest first, and whole says that all of the
@@ -156,9 +156,14 @@ func (o operation) among(rows []Revision, i int, whole, alone bool, runs map[run
 	o.overtaken, o.alone = true, alone
 	if i > 0 && rows[i-1].Revision == o.revision+1 {
 		if next := rows[i-1].contents.did; next != nil {
-			o.overtaken = next.status == "failed" && slices.Contains(next.works(), "rollback")
+			verb, _ := next.failure()
+			o.settled = !alone && next.status == "superseded" && verb == "Rollback"
+			o.overtaken = o.settled || verb == "Rollback" || next.status == "failed" && slices.Contains(next.works(), "rollback")
 			o.replaced = o.description == saidReplaced && next.works()[0] == "install"
 		}
+	}
+	if o.disproved(rows, i, whole, runs) {
+		o.description = "" // It is of a person, and says nothing.
 	}
 	to := saidRollback.FindStringSubmatch(o.description)
 	if to == nil || o.target != 0 {
@@ -177,6 +182,41 @@ func (o operation) among(rows []Revision, i int, whole, alone bool, runs map[run
 		})
 	})
 	return &o
+}
+
+// mayBeLate is a reason that can end an operation at any time, also after its last hook.
+var mayBeLate = regexp.MustCompile(`context (?:canceled|deadline exceeded)|in Omniview|hook failed`)
+
+// disproved says that the rest of the record contradicts its sentence of a failure.
+func (o *operation) disproved(rows []Revision, i int, whole bool, runs map[run]bool) bool {
+	verb, why := o.failure()
+	switch {
+	case verb == "" || o.status == "failed":
+		return false
+	case o.status == "deployed" || o.status == "uninstalled", o.begins() != (verb == "Release") && (o.begins() || verb == "Release" && !o.alone && !o.overtaken):
+		return true
+	}
+	work := map[string]string{"Upgrade": "upgrade", "Rollback": "rollback", "Release": "rollback", "Uninstall": "delete"}[verb]
+	if o.begins() {
+		work = "install"
+	}
+	if work == "rollback" {
+		if !whole { // What it copied can be gone.
+			return false
+		}
+		// It stores the objects of an older revision again.
+		if objects := rows[i].contents.objects; !slices.ContainsFunc(rows[i+1:], func(row Revision) bool { return maps.Equal(row.contents.objects, objects) }) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(o.hooks, func(h hookRun) bool {
+		if h.started.IsZero() || h.started.Before(o.began) || runs[runOf(&h)] || slices.Contains(h.events, eventTest) {
+			return false
+		}
+		before, after := slices.Contains(h.events, "pre-"+work), slices.Contains(h.events, "post-"+work)
+		// The hooks after the objects run only once nothing failed before them, and Helm names their stage where one of them fails.
+		return !before && (!after || h.phase == "Succeeded" && o.stoppedIn() == "" && !mayBeLate.MatchString(why))
+	})
 }
 
 // stoppedIn is the stage of the hooks that the sentence of Helm names.
@@ -275,6 +315,9 @@ func (o *operation) account(past before) account {
 	}
 	if stage := o.stoppedIn(); stage != "" {
 		out.stoppedAt = stage
+	}
+	if o.doubted() {
+		out.stoppedAt = ""
 	}
 	for i, h := range o.hooks {
 		for _, event := range h.events {

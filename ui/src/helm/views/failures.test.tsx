@@ -9,6 +9,7 @@ import { factsOf, rowOf } from '../record';
 import { ChangeCard, RevisionCard } from './changed';
 import { ChangeLine } from './changes';
 import { denied, known, unknown, valueOf, type ReleaseAct, type ReleaseFacts } from './facts';
+import { History } from './history';
 import { Hooks } from './hooks';
 
 beforeEach(() => {
@@ -54,6 +55,11 @@ it.each([
   ['upgrade, described with a sentence of a rollback to no revision', ['1 passedpre-upgrade', '2 changedobjects']],
   ['upgrade after one that was described as replaced', ['1 passedpre-upgrade', '2 changedobjects']],
   ['install after an uninstall with its history kept', ['1 passedpre-install', '2 objectsapplied']],
+  ['upgrade after a refused rollback', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade back after one that added objects and failed', ['0 changedobjects', '1 passedpost-upgrade']],
+  ['rollback after a killed client that dropped an object', ['2 changedobjects']],
+  ['upgrade, its hook before failed, with its base gone', ['1 failedpre-upgrade', '2 not appliedobjects']],
+  ['upgrade, described with a sentence of a failed rollback', ['1 passedpre-upgrade', '2 changedobjects']],
   ['upgrade, then a test that did not pass', ['1 passedpre-upgrade', '2 changedobjects', '1 did not passtest']],
   ['upgrade, client killed at the last hook before', ['1 not recordedpre-upgrade', '2 objectsunknown']],
   ['upgrade, client killed at the first of two hooks before', ['1 of 2 not recordedpre-upgrade', '2 not appliedobjects']],
@@ -70,7 +76,7 @@ it.each([
 ] as const)('says of an operation only what the record of Helm proves: %s', (name, steps) => {
   expect(stepsOf(name)).toEqual(steps);
 });
-it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(43); });
+it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(48); });
 
 it('says of no object that it was changed, or made, where nobody knows', () => {
   const said = () => [...document.querySelectorAll('ul[aria-label] [role="img"]')].map(sign => sign.getAttribute('aria-label')).filter(label => /Changed|Created|Added$|Differs$/.test(label ?? ''));
@@ -116,6 +122,27 @@ it('counts against what the cluster had, and names it where that is not the revi
   expect(headOf('upgrade')).not.toContain('vs r');
   expect(linesOf('upgrade, failed and rolled back by itself').filter(line => /web|config/.test(line))).toEqual([]);
 });
+it('names what a failed revision left, and opens the list of it', () => {
+  stepsOf('upgrade back after one that added objects and failed');
+  expect(document.body.textContent).toContain('Same as r1');
+  expect(document.body.textContent).not.toContain('No changes');
+  expect(screen.queryByText('extra')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '2 of r2 may remain' }));
+  expect(screen.getByRole('link', { name: 'extra' }).getAttribute('href')).toBeTruthy();
+  expect(screen.getByRole('link', { name: 'more' })).toBeTruthy();
+});
+it('counts no object that may remain, and says nothing unknown beside what was not applied', () => {
+  expect(linesOf('rollback after a killed client that dropped an object')).toContain('May remain: ConfigMapextraMay remain');
+  stepsOf('upgrade, its hook before failed, with its base gone');
+  expect(document.body.textContent).not.toContain('Unknown');
+});
+it('tells in the history the count before the reason, and the whole sentence in the tip', () => {
+  const facts = factsIn('upgrade, its hook after failed');
+  show(<History facts={facts} act={act} params={{}} compared={facts.head.change} />);
+  const cell = [...document.querySelectorAll('[data-ov-tip^="Upgrade"]')].find(item => item.closest('td'))!;
+  expect(cell.textContent).toBe('replicas 1 → 2 · 23 hooks · BackoffLimitExceeded. Details withheld.');
+  expect(cell.getAttribute('data-ov-tip')).toBe('Upgrade "checkout" failed: BackoffLimitExceeded. Details withheld.');
+});
 it('calls a first install that failed an install, and says nothing of it unknown', () => {
   for (const name of ['install, its hook before failed', 'install, objects not ready'] as const) {
     stepsOf(name);
@@ -128,21 +155,24 @@ it.each([
   ['upgrade, objects refused', ['Unknown', 'First revision']],
   ['upgrade that adds an object, its hook after failed, cleaned up', ['Unknown', 'First revision']],
   ['install, its hook before failed', ['Not applied']],
+  ['upgrade after a refused rollback', ['replicas 2 → 4 · 21 hook · vs r2', 'Unknown', 'replicas 1 → 2 · 21 hook', 'First revision']],
+  ['upgrade back after one that added objects and failed', ['Same as r1 · 2 of r2 may remain', 'Unknown', 'First revision']],
+  ['rollback after a killed client that dropped an object', ['replicas 2 → 1 · 21 hook · 1 may remain · vs r2', 'Unknown', 'replicas 1 → 2 · 121 hook', 'First revision']],
   ['install, its hook after failed', ['First revision']],
   ['upgrade, its hook after failed', ['replicas 1 → 2 · 23 hooks', 'First revision']],
   ['install after an uninstall with its history kept', ['Installed', 'First revision']],
 ] as const)('says in the history what the card says: %s', (name, said) => {
   const facts = factsIn(name);
-  show(<>{facts.revisions.items.map(item => <p key={item.number}><ChangeLine revision={item} /></p>)}</>);
+  show(<>{facts.revisions.items.map((item, index, all) => <p key={item.number}><ChangeLine revision={item} neighbour={all[index + 1]?.number} /></p>)}</>);
   expect([...document.querySelectorAll('p')].map(item => item.textContent)).toEqual(said);
 });
 it('does not say that an object was removed where it can still be there', () => {
   const facts = factsIn('upgrade that drops an object that Helm keeps'), change = facts.head.change;
   if (change.state !== 'known') throw new Error('no change');
   const objects = valueOf(change.value.objects!)!;
-  show(<ChangeCard facts={{ ...facts, head: { ...facts.head, change: known({ ...change.value, objects: known({ ...objects, listed: objects.listed.map(item => item.change === 'kept' ? { ...item, change: 'dropped' as const } : item) }) }) } }} act={act} />);
+  show(<ChangeCard facts={{ ...facts, head: { ...facts.head, change: known({ ...change.value, objects: known({ ...objects, listed: objects.listed.map(item => item.change === 'kept' ? { ...item, change: 'mayRemain' as const } : item) }) }) } }} act={act} />);
   const line = [...document.querySelectorAll('ul[aria-label] > li')].find(item => item.textContent.includes('held'))!;
-  expect([line.querySelector('[role="img"]')?.getAttribute('aria-label'), line.textContent]).toEqual(['Changed', 'ConfigMapheldNot in r2']);
+  expect([line.querySelector('[role="img"]')?.getAttribute('aria-label'), line.textContent]).toEqual(['May remain', 'ConfigMapheldMay remain']);
 });
 it('says of an object that Helm left that it is kept', () => {
   expect(linesOf('upgrade that drops an object that Helm keeps')).toContain('Kept: ConfigMapheldNot in r2');

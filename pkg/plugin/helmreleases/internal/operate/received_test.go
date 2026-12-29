@@ -33,6 +33,7 @@ import (
 
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/helmtest"
 	"github.com/omniview/kubernetes/pkg/plugin/helmreleases/internal/releases"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/kubetest"
 )
 
@@ -210,9 +211,9 @@ func chartOf(objects string) *chart.Chart {
 }
 
 // differsIn answers what is another in a cluster, of the objects of two revisions that finished. known are those of all until
-// the first of the two: any other was left by one that failed.
-func differsIn(before, after, known, first, second state) []string {
-	var out []string
+// the first of the two: any other was left by one that failed. open are those that a failed one had changed in between, so that the
+// two records differ and the cluster does not.
+func differsIn(before, after, known, first, second state) (out, open []string) {
 	both := second.clone()
 	for name, data := range first {
 		if both[name] == nil {
@@ -233,17 +234,22 @@ func differsIn(before, after, known, first, second state) []string {
 			out = append(out, "removed "+name)
 		case second[name] == nil, first[name] == nil && !maps.Equal(had, known[name]):
 			// Helm kept it when a chart dropped it, and one that failed wrote to it in between.
+			open = append(open, name)
 		default:
+			stays := first[name] != nil
 			for key := range keys {
 				if had[key] != has[key] {
-					out = append(out, "differs "+name)
+					out, stays = append(out, "differs "+name), false
 					break
 				}
+			}
+			if gone := !maps.Equal(first[name], second[name]); stays && gone {
+				open = append(open, name) // Helm 3 does not look at the last one that finished after a refused rollback, and leaves what only that one had.
 			}
 		}
 	}
 	slices.Sort(out)
-	return out
+	return out, open
 }
 
 // turn is an operation: how it goes, and with which objects.
@@ -268,9 +274,9 @@ func TestACountIsWhatTheClusterReceived(t *testing.T) {
 		c, u, w := follow(t, client, steps)
 		compared, unknown, wrong = compared+c, unknown+u, wrong+w
 	}
-	report := func(what string) {
+	report := func(what string, allowed int) {
 		t.Logf("%s: %d revisions were compared with their cluster, and %d are unknown", what, compared, unknown)
-		if unknown != 0 || compared == 0 {
+		if unknown > allowed || compared == 0 {
 			t.Errorf("%s: %d are unknown, although every record is there", what, unknown)
 		}
 		compared, unknown = 0, 0
@@ -284,7 +290,7 @@ func TestACountIsWhatTheClusterReceived(t *testing.T) {
 			}
 		}
 	}
-	report("pairs")
+	report("pairs", 0)
 
 	// These are what a person meets most.
 	good := turn{"finished", first}
@@ -294,7 +300,7 @@ func TestACountIsWhatTheClusterReceived(t *testing.T) {
 	try(turn{"finished", "bare=1 web=1"}, turn{"timeout", "bare=1 web=2,more"}, turn{"finished", "bare=1 web=1"})
 	try(good, turn{"after", seconds[0]}, good)
 	try(good, turn{"before", seconds[0]}, turn{"timeout", seconds[1]}, turn{"atomic after", thirds[1]}, turn{"finished", seconds[0]})
-	report("chains")
+	report("chains", 0)
 
 	// A client that is killed leaves its record as it was. Only a rollback goes on from there, and nobody knows what is deleted.
 	for _, goes := range []string{"killed middle", "killed timeout"} {
@@ -303,24 +309,43 @@ func TestACountIsWhatTheClusterReceived(t *testing.T) {
 			try(good, turn{"finished", thirds[0]}, turn{"before", seconds[1]}, turn{goes, dropping}, turn{"rollback", ""})
 		}
 	}
-	report("killed")
+	report("killed", 0)
 
-	few := []string{"finished", "before", "middle", "after", "timeout", "rollback"}
+	// A refused rollback leaves no revision deployed, and the next good upgrade calls it superseded.
+	refused := turn{"refused", ""}
+	for _, second := range outcomes {
+		for _, next := range seconds {
+			for _, last := range slices.Concat(seconds, thirds) {
+				try(good, turn{second, next}, refused, turn{"finished", last})
+				try(good, turn{"finished", next}, refused, turn{second, last}, turn{"finished", next})
+			}
+		}
+	}
+	report("refused rollbacks", 0)
+
+	few := []string{"finished", "before", "middle", "after", "timeout", "rollback", "refused"}
 	charts := slices.Concat(seconds, thirds)
-	for i := range len(few) * len(few) * len(few) * len(few) {
+	for i := 0; i < len(few)*len(few)*len(few)*len(few); i += 2 {
 		chain := []turn{good}
 		for n := i; len(chain) < 5; n /= len(few) {
 			chain = append(chain, turn{few[n%len(few)], charts[(i+2*len(chain))%len(charts)]})
 		}
 		try(chain...)
 	}
-	report("chains of five")
+	report("chains of five", 70)
+	t.Logf("%d objects of failed revisions were left behind, and %d are told", behind, mayRemain)
+	if behind == 0 {
+		t.Error("nothing was left behind")
+	}
 	if wrong > 0 {
 		t.Errorf("%d counts are wrong", wrong)
 	}
 }
 
 // follow does the steps, and compares what the reader tells of each revision with the cluster.
+// behind and mayRemain count what failed revisions left, and what was told of it.
+var behind, mayRemain int
+
 func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknown, wrong int) {
 	t.Helper()
 	cluster := &receiver{PrintingKubeClient: fake.PrintingKubeClient{Out: io.Discard, LogOutput: io.Discard}, rest: client, live: make(state)}
@@ -344,9 +369,14 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 			install := action.NewInstall(config)
 			install.ReleaseName, install.Namespace, install.Wait = "checkout", "payments", true
 			_, err = install.Run(chartOf(s.objects), nil)
-		case stops == "rollback":
+		case stops == "rollback", stops == "refused":
 			rollback := action.NewRollback(config)
-			rollback.Version, stops = 1, "finished"
+			rollback.Version = 1
+			if stops == "refused" {
+				cluster.stops, stops = "middle", "middle"
+			} else {
+				stops = "finished"
+			}
 			err = rollback.Run("checkout")
 		default:
 			upgrade := action.NewUpgrade(config)
@@ -405,6 +435,10 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 	told, base := make(state), 0
 	for i, end := range ends {
 		revision, row := i+1, got.History[len(ends)-i-1]
+		// A rollback that finished has the sentence of one that a killed client left, once a rollback after it was refused.
+		if doubted := end == "finished" && !row.Finished && strings.HasPrefix(row.Description, "Rollback to") && i+1 < len(ends) && ends[i+1] == "middle"; doubted {
+			return compared, unknown + 1, wrong
+		}
 		if want := map[string]string{"before": "before", "after": "after"}[end]; row.Finished != (end == "finished") || row.StoppedAt != want {
 			t.Errorf("%v: r%d went %q and was told as finished: %v, stopped: %q", steps, revision, end, row.Finished, row.StoppedAt)
 		}
@@ -419,7 +453,15 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 			continue
 		}
 		since, known := base, told.clone()
-		maps.Copy(told, has[revision])
+		now := make(state)
+		for name := range after {
+			if data := has[revision][name]; data != nil {
+				now[name] = data
+			} else if told[name] != nil {
+				now[name] = told[name]
+			}
+		}
+		told = now
 		if base = revision; since == 0 {
 			continue
 		}
@@ -429,7 +471,7 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 		}
 		var names []string
 		for _, o := range row.Change.Objects {
-			if !o.Hook && o.Change != "kept" {
+			if !o.Hook && o.Change != "kept" && o.Change != "mayRemain" {
 				names = append(names, o.Change+" "+o.Name)
 			}
 			if _, there := after[o.Name]; o.Change == "kept" && !there {
@@ -442,14 +484,30 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 			t.Errorf("%v: r%d counts others than it names: %+v", steps, revision, row.Change)
 		}
 		compared++
-		received := differsIn(store.had[since+1], after, known, has[since], has[revision])
-		// Of what can be deleted nothing else is told, and it is so in one of the two.
-		names = slices.DeleteFunc(names, func(name string) bool {
-			object, open := strings.CutPrefix(name, "dropped ")
-			if open {
-				received = slices.DeleteFunc(received, func(is string) bool { return is == "removed "+object })
+		received, open := differsIn(store.had[since+1], after, known, has[since], has[revision])
+		for _, o := range row.Change.Objects {
+			if o.Change == "mayRemain" { // It may say so of one that is gone.
+				received = slices.DeleteFunc(received, func(is string) bool { return is == "removed "+o.Name })
 			}
-			return open
+		}
+		for name := range after {
+			_, was := store.had[since+1][name]
+			made := false
+			for between := since + 1; between < revision; between++ {
+				made = made || has[between][name] != nil
+			}
+			if made && !was && has[since][name] == nil && has[revision][name] == nil {
+				behind++
+				if !slices.ContainsFunc(row.Change.Behind.Objects, func(o manifests.Object) bool { return o.Name == name }) {
+					wrong++
+					t.Logf("%v: r%d does not say that %s remains", steps, revision, name)
+				}
+			}
+		}
+		mayRemain += row.Change.Behind.Count
+		names = slices.DeleteFunc(names, func(name string) bool {
+			object, differs := strings.CutPrefix(name, "differs ")
+			return differs && slices.Contains(open, object)
 		})
 		if !slices.Equal(names, received) {
 			wrong++

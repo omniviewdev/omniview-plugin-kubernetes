@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useRef } from 'react';
 
 import { isSame } from './compared';
 import { fieldColumn, sideColumn, word, type Differing, type Side } from './contents';
-import { changeParts, lineWord } from './differences';
+import { changeParts, lineWord, remainWords, sameWord } from './differences';
 import { valueOf, type ChangedObject, type ChangeSet, type Connection, type Place, type ReleaseAct, type Revision } from './facts';
 import { namedIn, titleOf, unnamedWord } from './objects';
 import { Unknown } from './parts';
@@ -36,14 +36,15 @@ function rowsOf({ values, objects }: ChangeSet, both = false): readonly Row[] {
 }
 
 /** What a revision changed, in one line of the history. Its card says the same. */
-export function ChangeLine({ revision }: { readonly revision: Revision }) {
-  const { change, number } = revision, word = lineWord(revision);
+export function ChangeLine({ revision, neighbour }: { readonly revision: Revision; /** The stored revision before it. */ readonly neighbour: number | undefined }) {
+  const { change } = revision, word = lineWord(revision);
   if (word === 'Unknown') return <Unknown word why={change.state === 'unknown' ? change.reason : undefined} />;
   if (word) return <Text tone="muted">{word}</Text>;
   const value = valueOf(change);
   if (!value) return <Unknown why={change.state === 'unknown' ? change.reason : undefined} />;
-  const parts = changeParts(value, revision.finished);
-  return <>{parts.length ? parts.map(({ id, part }, index) => <Fragment key={id}>{index > 0 && ' · '}{part}</Fragment>) : <Text tone="muted">No changes</Text>}{value.against < number - 1 && <Text tone="muted">{` · vs ${rev(value.against)}`}</Text>}</>;
+  const parts = changeParts(value, revision.finished), rest = remainWords(value);
+  return <>{parts.length ? parts.map(({ id, part }, index) => <Fragment key={id}>{index > 0 && ' · '}{part}</Fragment>) : <Text tone="muted">{sameWord(value, neighbour)}</Text>}
+    {(rest.length > 0 || (parts.length > 0 && value.against !== neighbour)) && <Text tone="muted">{['', ...rest, ...(parts.length > 0 && value.against !== neighbour ? [`vs ${rev(value.against)}`] : [])].join(' · ')}</Text>}</>;
 }
 
 /** An object that only one of two releases has. A revision after another one adds or removes it. */
