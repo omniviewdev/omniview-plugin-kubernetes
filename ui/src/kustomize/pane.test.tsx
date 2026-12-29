@@ -3,6 +3,9 @@ import { callAction, jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+// Loaded with the file, so that its transform is ready before a test begins.
+import './pane';
+
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({ ...await original<typeof import('@omniviewdev/runtime/ui/v2')>(), callAction: vi.fn() }));
 const call = vi.mocked(callAction);
 const context = (page: string, connection?: string) => ({ plugin: 'kubernetes', pane: 'kustomize', open: [], route: { page, connection, params: {} } }) as unknown as PaneContextV1;
