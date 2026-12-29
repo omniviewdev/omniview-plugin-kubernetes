@@ -6,7 +6,7 @@ import { ALL_RELEASES_PAGE, RELEASE_VISUAL, VERSIONS_PAGE } from '../releases';
 import { attentionFacts, Collection, type ColumnChoice, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import { healthFaceOf, healthOf, type Params } from '../views/facts';
-import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
+import { attentionValues, countReleases, GOING, healthValue, STUCK } from '../views/listing';
 import { Age, ClusterName, Word } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, face, healthRank, helmRank, standingFace, statusProps, when } from '../views/words';
@@ -62,10 +62,10 @@ function groupedColumns(columns: readonly DataTableColumn<FleetRow>[], by: Group
 const stored = (read: (row: FleetRow) => string | undefined) => (row: FleetRow) => row.unread ? 'Unknown' : read(row);
 const facetsOf = (health: boolean): readonly Facet<FleetRow>[] => [
   { id: 'cluster', label: 'Cluster', read: row => row.clusterLabel },
-  { id: 'attention', label: 'Attention', read: row => needsLook(row) ? NEEDS_LOOK : isGoing(row) ? GOING : 'No known issue' },
+  { id: 'attention', label: 'Attention', read: attentionValues },
   { id: 'status', label: 'Helm status', aliases: ['State', 'Phase'], read: row => row.status },
   { id: 'chart', label: 'Chart', read: stored(row => row.chart) },
-  ...(health ? [{ id: 'health', label: 'Health', read: (row: FleetRow) => healthOf(row.health).word }] : []),
+  ...(health ? [{ id: 'health', label: 'Health', read: healthValue }] : []),
   { id: 'namespace', label: 'Namespace', read: row => row.namespace },
   { id: 'version', label: 'Chart version', read: stored(row => row.version) },
   { id: 'app', label: 'App version', read: stored(row => row.app) },
@@ -115,7 +115,7 @@ export function AllReleases(props: ListProps) {
   return <div className={styles.page}>
     <PageHeader title="All Helm releases" tile={tile} facts={[...factsOf(fleet), { text: 'Chart versions', to: { page: VERSIONS_PAGE } }, ...attentionFacts([
       { count: count.missing, label: 'missing', to: where({ health: 'Missing' }) }, { count: count.degraded, label: 'degraded', to: where({ health: 'Degraded' }) }, { count: count.failed, label: 'failed', to: where({ status: 'Failed' }) },
-      { count: count.stuck, label: 'stuck', to: where({ attention: conditionOf(NEEDS_LOOK) }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
+      { count: count.stuck, label: 'stuck', to: where({ attention: STUCK }) }, { count: count.running, label: 'running', to: where({ attention: conditionOf(GOING) }) }, { count: count.unreadable, label: 'unreadable', to: where({ status: 'Unreadable' }) },
     ])]}
       commands={{ secondary: control.commands }} />
     <ReleaseTable {...props} empty={empty} />

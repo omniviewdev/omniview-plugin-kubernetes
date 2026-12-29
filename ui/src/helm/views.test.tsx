@@ -443,17 +443,16 @@ describe('the list', () => {
     expect(page).not.toContain('No Helm releases');
   });
 
-  it('keeps the link of a count, and the focus on it, when the order of the rows changes where it leads', () => {
-    const two = (upgraded: string, rolled: string) => answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'up', { status: 'pending-upgrade', updated: upgraded }), stored('shop', 'back', { status: 'pending-rollback', updated: rolled })] }));
-    two('2026-12-20T10:00:00Z', '2026-12-20T09:00:00Z');
+  it('keeps the link of a count, and the focus on it, when the count changes', () => {
+    const stuck = (...names: readonly string[]) => { answers(() => ({ state: { phase: 'ready' }, data: names.map(name => stored('shop', name, { status: 'pending-upgrade', updated: '2026-12-20T10:00:00Z' })) })); };
+    stuck('up', 'back');
     pageOf(releases, {});
-    const link = () => [...document.querySelectorAll('header a')].find(item => item.textContent === '2 stuck') as HTMLAnchorElement;
-    const first = link(), href = first.href;
+    const link = (text: string) => [...document.querySelectorAll('header a')].find(item => item.textContent === text) as HTMLAnchorElement;
+    const first = link('2 stuck');
     first.focus();
-    two('2026-12-20T08:00:00Z', '2026-12-20T09:00:00Z');
+    stuck('up');
     pageOf(releases, {});
-    expect(link().href).not.toBe(href);
-    expect(link()).toBe(first);
+    expect(link('1 stuck')).toBe(first);
     expect(document.activeElement).toBe(first);
   });
 

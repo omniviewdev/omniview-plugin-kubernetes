@@ -9,10 +9,12 @@ import { amount } from './words';
 
 /** One field that a list can be narrowed by. Its values stand in the parameters of the page under `id`, so a condition is a link like any other. */
 export type Facet<T> = {
-  readonly id: string; readonly label: string; readonly read: (row: T) => string | undefined; readonly aliases?: readonly string[];
+  readonly id: string; readonly label: string; /** More than one where a value is a part of another: a row is counted for each of its values. */ readonly read: (row: T) => string | readonly string[] | undefined; readonly aliases?: readonly string[];
   /** Values to offer although no row has them now, and values that cannot be chosen. */
   readonly known?: readonly string[] | undefined; readonly more?: readonly FilterListItem[] | undefined;
 };
+
+const valuesOf = <T,>({ read }: Facet<T>, row: T): readonly string[] => { const value = read(row) ?? 'None'; return typeof value === 'string' ? [value] : value; };
 
 type Holding<T> = {
   /** What the rows are of. Rows of another scope never hold their place in this one. */
@@ -108,7 +110,7 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
   const search = params.q ?? '';
   const needle = search.trim().toLowerCase();
   const matches = (row: T, except?: string) => text(row).toLowerCase().includes(needle)
-    && facets.every(({ id, read }) => id === except || !params[id] || chosenIn(params, id).includes(read(row) ?? 'None'));
+    && facets.every(facet => { const { id } = facet; if (id === except || !params[id]) return true; const chosen = chosenIn(params, id); return valuesOf(facet, row).some(value => chosen.includes(value)); });
   // While the rows are held a condition asks them as they were, so that no row leaves from under a person. The numbers are of now.
   const shown = rows.filter(row => matches(was?.(row) ?? row));
   const counted = was ? live.filter(row => matches(row)).length : shown.length;
@@ -139,10 +141,10 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
             ...(params[id] ? { readSelection: () => ({ rules: [{ op: 'anyOf' as const, values: chosenIn(params, id).map(label => ({ label })) }] }) } : {}) }))}
           pinned={pinned} onPinnedChange={setPinned} onRemoveField={id => { setParams({ [id]: undefined }); }} onClear={clear}
           renderEditor={key => {
-            const { id, label, read, known = [], more = [] } = facets.find(facet => facet.id === key)!;
+            const facet = facets.find(item => item.id === key)!, { id, label, known = [], more = [] } = facet;
             const selected = chosenIn(params, id);
             const counts = new Map<string, number>([...known, ...selected].map(value => [value, 0]));
-            for (const row of live) { const value = read(row) ?? 'None'; counts.set(value, (counts.get(value) ?? 0) + Number(matches(row, id))); }
+            for (const row of live) for (const value of valuesOf(facet, row)) counts.set(value, (counts.get(value) ?? 0) + Number(matches(row, id)));
             return <FilterList label={label} onChange={(_, value, checked) => { setParams({ [id]: conditionOf(...(checked ? [...selected, value] : selected.filter(item => item !== value))) }); }}
               groups={[{ id, label: 'Is any of', items: [...Array.from(counts, ([value, count]) => ({ id: value, label: value, count, checked: selected.includes(value) })), ...more] }]} />;
           }}
