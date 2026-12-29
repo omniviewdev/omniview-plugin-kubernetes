@@ -24,6 +24,7 @@ import { Overview } from './views/overview';
 import { reviewTarget } from './fleet/links';
 import { COMPARE_LIVE } from './operations';
 import { countReleases } from './views/listing';
+import { ClusterName } from './views/parts';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
 import { Topology } from './views/topology';
@@ -672,6 +673,11 @@ describe('the list', () => {
     host.answer = () => ({ state: { phase: 'idle' }, data: [] });
     expect(pageOf(releases, {})).toContain('The kubeconfig has another login now. Disconnect, then connect');
     expect(pageOf(release, { namespace: 'shop', name: 'storefront' })).toContain('The kubeconfig has another login now. Disconnect, then connect');
+  });
+
+  it('cuts the long name of a cluster in its middle, because the end tells it from its sibling', () => {
+    show(<ClusterName identity={undefined}>payments-production-blue</ClusterName>);
+    expect(document.querySelector('[data-ov-full="payments-production-blue"]')).not.toBeNull();
   });
 
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {

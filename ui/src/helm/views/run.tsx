@@ -130,7 +130,7 @@ function StopRun({ run, sent, now, away = false, act, connection, release }: { r
   return <>
     {asked && <State face={asked}>{asked.label}</State>}<Button size="compact" tone="danger" busy={busy}
       disabledReason={busy ? undefined : sent?.state === 'asked' || stop.requested || done ? 'Already requested' : !stop.possible ? 'Storing the result' : rest ? `Ask again in ${rest} s` : undefined} onClick={() => { if (act.stopInHost) act.stopInHost(own); else own(); }}>{leaves || act.stopInHost ? `Stop ${operation}…` : `Stop ${operation}`}</Button>
-    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: release.namespace }} message={leaves}
+    {asking && leaves && stop.possible && !stop.requested && sent?.state !== 'asked' && <ConfirmDialog title={`Stop ${operation}`} icon="square" tone="danger" confirmLabel="Stop" subject={{ name: release.name, kind: 'Helm release', meta: `${connection.label} / ${release.namespace}` }} message={leaves}
       details={<ClusterName identity={connection.identity}>{connection.label}</ClusterName>}
       onCancel={() => { ask(false); }} onConfirm={end} />}
   </>;

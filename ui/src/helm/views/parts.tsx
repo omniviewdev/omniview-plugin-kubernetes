@@ -1,4 +1,4 @@
-import { Avatar, Badge, Button, KeyValue, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
+import { Avatar, Badge, Button, KeyValue, MiddleEllipsis, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { type HookMember, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
@@ -15,9 +15,9 @@ export function CopyRequest({ text, copy }: { readonly text: string; readonly co
 export const Needs = ({ needs, text, copy }: { readonly needs: string; readonly text: string; readonly copy: ReleaseAct['copy'] }) =>
   <Notice tone="warning" icon="lock" title={`Needs ${needs}`} actions={<CopyRequest copy={copy} text={text} />} />;
 
-/** The name of a cluster behind its tile. */
+/** The name of a cluster behind its tile. One that is too long is cut in its middle, because names often differ only at their ends. */
 export const ClusterName = ({ identity, children }: { readonly identity: IdentityRef | undefined; readonly children: ReactNode }) =>
-  <span className={styles.clusterName}>{identity && <Avatar identity={identity} size={16} />}<span className={styles.clip} data-ov-clip="">{children}</span></span>;
+  <span className={styles.clusterName}>{identity && <Avatar identity={identity} size={16} />}{typeof children === 'string' ? <MiddleEllipsis>{children}</MiddleEllipsis> : <span className={styles.clip} data-ov-clip="">{children}</span>}</span>;
 
 /** Deployed, Superseded and other records are not states to look at, so they have no glyph. */
 export const Word = ({ face: { role, label }, face: shown }: { readonly face: Face }) =>
