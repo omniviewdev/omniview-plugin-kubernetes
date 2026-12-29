@@ -327,6 +327,8 @@
 }
 
 .originKey {
+  /* The key gives way first: it takes what the chip leaves, so that a narrow column still says which object a value is from. */
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

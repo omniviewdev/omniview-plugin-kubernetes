@@ -259,11 +259,20 @@ describe('useForward: pressing an entry', () => {
     forward.mockReturnValue(answer.promise);
     press(0);
     await act(async () => {
-      answer.reject(refusal('UNKNOWN', words));
+      answer.reject(Object.assign(refusal('UNKNOWN', words), { cause: new TypeError('Load failed') }));
       await answer.promise.catch(() => undefined);
     });
     expect(screen.getByRole('alert')).toHaveTextContent(words);
     expect(said()).not.toContain('could not be forwarded');
+    // The host answered, with an error that has no code of the contract: that try failed.
+    const next = Promise.withResolvers<PortForwardSessionV1>();
+    forward.mockReturnValue(next.promise);
+    fireEvent.click(screen.getByRole('button', { name: 'Start forward' }));
+    await act(async () => {
+      next.reject(Object.assign(refusal('UNKNOWN', 'Restart the result.'), { cause: new Error('Restart the result.') }));
+      await next.promise.catch(() => undefined);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('Port 8080 could not be forwarded. Restart the result.');
   });
 
   it('says its own words, and not the text of the rejection, for one that is not the host\'s typed error', async () => {

@@ -65,17 +65,27 @@ const rowOf = (name: string): HTMLElement => {
   return found;
 };
 
-describe('the room of a covered value', () => {
-  it('holds its Reveal, mask and size where every other value is short and the table is narrow', () => {
+describe('the room of the columns in a narrow table', () => {
+  /** The drawn widths of one row of text and one of a Secret's key, in a table of `width` px. */
+  const widthsIn = (width: number): number[] => {
     // jsdom measures no text: eight px a character, in every face.
     const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) })) as never);
-    const region = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function narrow(this: HTMLElement) { return this.getAttribute('role') === 'region' ? 420 : 0; });
+    const region = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function narrow(this: HTMLElement) { return this.getAttribute('role') === 'region' ? width : 0; });
     draw(modelOf({ env: [{ name: 'MODE', value: 'on' }, { name: 'TOKEN', valueFrom: { secretKeyRef: { name: 'app-db', key: 'password' } } }] }, LAB));
-    const value = table().querySelectorAll('col')[1]!;
+    const widths = Array.from(table().querySelectorAll('col'), (col) => parseFloat(col.style.getPropertyValue('--_width')));
     canvas.mockRestore();
     region.mockRestore();
+    return widths;
+  };
+
+  it('holds the Reveal, mask and size of a covered value where every other value is short', () => {
     // Reveal 24, a gap of 4, the mask's eight dots, a gap of 8, the size in its smaller face, and the cell's insets of 10.
-    expect(parseFloat(value.style.getPropertyValue('--_width'))).toBeGreaterThanOrEqual(24 + 4 + 8 * 8 + 8 + 4 * 6 + 20);
+    expect(widthsIn(420)[1]).toBeGreaterThanOrEqual(24 + 4 + 8 * 8 + 8 + 4 * 6 + 20);
+  });
+
+  it('keeps the name of the object a value is from readable, and scrolls sideways rather than cut it away', () => {
+    // Twelve characters beside an ellipsis, a start of 24, and the cell's insets of 10.
+    expect(widthsIn(300)[2]).toBeGreaterThanOrEqual(12 * 8 + 8 + 24 + 20);
   });
 });
 

@@ -48,7 +48,7 @@ type Asked = {
   /** Absent while the person chooses. */
   readonly state?: 'running' | 'refused';
   readonly words?: string;
-  /** The host does not know what came of the last try (its code `UNKNOWN`: the answer was lost, and the forward may be running), so the page does not say that it failed. */
+  /** The host has no answer about the last try (the forward may be running), so the page does not say that it failed. */
   readonly untold?: boolean;
   readonly refusals: number;
 };
@@ -172,7 +172,8 @@ export function useForward({ plugin, panel, record, name, resourceKey, declared,
       forget();
       setAsked(undefined);
     } catch (error: unknown) {
-      const untold = error instanceof Error && error.name === 'PortForwardError' && 'code' in error && error.code === 'UNKNOWN';
+      // The host's code `UNKNOWN` is also that of an error it could read no code from, which is its cause. Without an answer the cause is none, or what `fetch` throws for a lost connection.
+      const untold = error instanceof Error && error.name === 'PortForwardError' && 'code' in error && error.code === 'UNKNOWN' && (error.cause === undefined || error.cause instanceof TypeError);
       setAsked(refusedWith(wordsOf(error), untold));
     }
   }
