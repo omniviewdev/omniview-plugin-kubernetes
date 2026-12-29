@@ -308,8 +308,7 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   await answers();
   expect(host.saved).toEqual({ version: 1, entries: { eu: { 'shop/checkout': { chart: 'web', source: 'repo:two', mark: 'mark-of-two', at: 3, first: '2026-12-01T08:00:00.000Z' } } } });
   expect(JSON.stringify(host.saved)).not.toContain('two.test');
-  expect(screen.getByRole('link', { name: '1 major' })).toBeTruthy();
-  expect(screen.getByRole('link', { name: '1 source?' })).toBeTruthy();
+  expect(said()).toContain('1 major · 1 source?');
   expect(said()).toContain('1 update');
   page.unmount();
 

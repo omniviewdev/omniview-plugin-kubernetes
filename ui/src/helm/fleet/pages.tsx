@@ -23,10 +23,10 @@ import { Updates } from './updates';
 import { Versions } from './versions';
 
 type PageProps = { readonly context: CustomPageContextV1 };
-function usePage({ plugin, connections, route: { params }, setParams, openPage }: CustomPageContextV1) {
+function usePage({ plugin, connections, route: { params }, setParams }: CustomPageContextV1) {
   const fleet = useFleet(plugin, connections), { clusters, now } = fleet;
   const rows = useMemo(() => fleetRows(clusters, now), [clusters, now]);
-  return { plugin, fleet, rows, params, openPage, setParams: (next: Params, options?: SetParamsOptionsV1) => { const all = written({ ...params, ...next }); if (options) setParams(all, options); else setParams(all); } };
+  return { plugin, fleet, rows, params, setParams: (next: Params, options?: SetParamsOptionsV1) => { const all = written({ ...params, ...next }); if (options) setParams(all, options); else setParams(all); } };
 }
 
 /** The same charts are the same question, however often a cluster says something new. */

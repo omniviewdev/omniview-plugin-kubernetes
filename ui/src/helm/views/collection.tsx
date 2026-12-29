@@ -1,5 +1,5 @@
-import { DataView, FilterList, ListFilterInspector, SearchField, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
+import { DataView, FilterList, Link, ListFilterInspector, SearchField, Text, type DataTableColumn, type DataTableLayout, type DataTableProps, type DataViewState, type FilterListItem, type LinkTarget } from '@omniviewdev/kit';
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf, sortIn, sortParam } from './conditions';
 import type { Params } from './facts';
@@ -155,9 +155,11 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
   </div>;
 }
 
-/** What of a list needs a look, as facts of the page's header: each count leads to the condition it counts. The footer has the total; with nothing to look at there is no fact. */
-export const attentionFacts = (items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[]) =>
-  items.filter(item => item.count > 0).map(({ count, label, to }) => ({ text: `${amount(count)} ${label}`, to }));
+/** What of a list needs a look, each count a link that sets the condition it counts. The footer has the total; with nothing to look at there is nothing here. */
+export function AttentionLinks({ items }: { readonly items: readonly { readonly count: number; readonly label: string; readonly to: LinkTarget }[] }) {
+  const counted = items.filter(item => item.count > 0);
+  return counted.length === 0 ? null : <Text>{counted.map(({ count, label, to }, index) => <Fragment key={label}>{index > 0 && ' · '}<Link to={to}>{`${amount(count)} ${label}`}</Link></Fragment>)}</Text>;
+}
 
 /** The width of the list, once it is drawn. */
 export function useWidth() {
