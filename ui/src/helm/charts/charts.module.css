@@ -19,6 +19,7 @@
 
   .cards {
     flex: 1 1 0;
+    padding: var(--ov-spacing-4);
     overflow: auto;
     min-block-size: 0;
   }
@@ -32,7 +33,7 @@
 
   /* Where the charts of Artifact Hub would stand: what it can be asked, or how it answers. It follows the cards, and stays in sight below many. */
   .hub {
-    padding-block-end: var(--ov-spacing-12);
+    padding: 0 var(--ov-spacing-4) var(--ov-spacing-12);
   }
 
   .hub > .heading {
@@ -137,8 +138,7 @@
 
   .card:has(.name a:focus-visible) {
     outline: 2px solid var(--ov-accent);
-    /* Inside the card: the cards stand on the page's edges, with no room outside them. */
-    outline-offset: -2px;
+    outline-offset: 2px;
   }
 
   /* The words of the box are for who hears the page. */

@@ -168,8 +168,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
     <HoldNotice holds={holds} refused={notHeld} />
     <Collection<UpdateLine> label="Chart updates" noun="release" plural="releases" lines={{ noun: 'group', plural: 'groups', count: found => arrange(found).filter(line => line.group).length }} searchLabel="Search releases by name, cluster, namespace or chart" params={params} setParams={setParams}
       rows={looked ? rows : none} arrange={arrange} facets={facets} pinned={pinned} text={searched} yields={['namespace', 'age', 'source']} empty={empty} complete={isWhole(fleet) && !checking}
-      grasp={looked ? grasp : state === 'reading' || checking ? 'reading' : 'unread'}
-      status={looked ? [grasp === 'known' || updates > 0 ? countWord(grasp, updates, 'update') : grasp === 'reading' ? 'Updates loading…' : 'Updates not known', current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ') : ''}
+      status={looked ? [countWord(grasp, updates, 'update'), current > 0 && !checking && `${amount(current)} up to date`, checking && 'Checking'].filter(Boolean).join(' · ') : ''}
       panel={first ? { label: 'Sources of a chart', close, content: <OffersPanel key={first.key} plugin={plugin} rows={[first, ...others]} now={now} sources={sources} fetched={fetched} choices={choices} close={close} /> }
         : panel === 'reviews' && chosen.length ? { label: 'Reviews', close, content: <ReviewsPanel plugin={plugin} rows={chosen} close={close} /> } : undefined}
       table={{ columns, getRowKey: keyOf, rowGlyph: 20, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, onRowActivate: (line, event) => { if (line.group) toggle(line.key); else pressLink(line, event); }, rowMenu: menu, rowsAreImmutable: true }}

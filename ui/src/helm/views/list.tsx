@@ -177,7 +177,7 @@ export function ReleaseList({ facts, act, params, layout, scope, refreshing }: R
       }} />
     {state.kind === 'failed' && releases.length > 0 && <Notice tone="warning" live="status" title={state.message.replace(/\.$/, '')} actions={refresh && <Button size="compact" icon="refresh" onClick={refresh}>Retry</Button>} />}
     <Collection label="Helm releases" noun="release" plural="releases" searchLabel="Search releases by name, namespace, chart or message" params={params} setParams={setParams} complete={complete}
-      grasp={state.kind === 'loading' ? 'reading' : partial || !complete ? 'partly' : 'known'}
+      grasp={state.kind === 'loading' ? 'reading' : state.kind === 'failed' ? 'unread' : state.kind === 'denied' ? 'denied' : partial || !complete ? 'partly' : 'known'}
       rows={releases} facets={facets} pinned={pinned} text={text} yields={['updated', 'chart', 'manager', 'app', 'note']} empty={empty}
       holding={{ scope: listed?.join(',') ?? '', gone: complete ? goneRow : undefined }}
       status={[namespaces.narrowed && `${namespaces.narrowed.to} only`, gaps && 'Incomplete', byName > 0 && `${byName} by name only`, refused > 0 && `${refused} no access`, count.awaited > 0 && `${amount(count.awaited)} loading`, count.unread > 0 && `${amount(count.unread)} unknown`,

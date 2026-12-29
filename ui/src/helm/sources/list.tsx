@@ -125,7 +125,7 @@ export function SourceList({ rows, complete, empty, params, now, visual, place, 
       ...(rows.length ? { secondary: [{ id: 'refresh', label: 'Refresh all', icon: 'refresh', busy, onSelect: () => { if (!busy) act.refresh?.([]); } }] } : {}),
     }} />
     <Collection label="Chart sources" noun="source" plural="sources" searchLabel="Search sources by name or address" params={params} setParams={act.setParams} complete={complete}
-      grasp={complete ? 'known' : 'reading'}
+      grasp={complete ? 'known' : empty.kind === 'loading' ? 'reading' : 'unread'}
       rows={sorted} facets={facets} pinned={pinned} text={textIn} yields={['marks', 'login', 'fetched', 'charts', 'address', 'kind']} empty={empty} status="" holding={{ scope: place }}
       end={<Stack direction="row" align="center" gap={8}>
         <AttentionLinks items={totals} />

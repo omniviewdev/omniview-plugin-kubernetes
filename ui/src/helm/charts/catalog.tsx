@@ -186,7 +186,7 @@ export function CatalogView({ catalog: { charts: own, page, searching, refused, 
         : <div className={styles.table}><DataTable label="Charts" rows={charts} columns={columns} getRowKey={({ key }) => key} rowGlyph={20} rowsAreImmutable onRowActivate={({ source: of, mark, name }) => { if (isHub(of)) allowChart(of, name); open({ source: of, name, ...(isHub(of) || !others.length ? {} : { mark }) }); }} /></div>}
       {listed && !shelf && term !== '' && charts.length > 0 && (unsent || hub.state !== 'ready') && <div className={styles.hub}><Heading>Artifact Hub</Heading>{unsent ? entry : status}</div>}
       {charts.length > 0 && <div className={styles.footer}><Stack direction="row" align="center" gap={12}>
-        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: term && !only ? (page?.total ?? 0) + beside : matched } : { kind: 'unknown', loaded: matched }} noun="chart" plural="charts" status={!page || compared.id === undefined ? undefined : page.installs === 'partial' ? { text: 'Installed: partial' } : page.installs === 'unknown' ? { text: 'Installed: not read' } : undefined} />
+        <CollectionFooter shown={charts.length} total={only || here === 'known' ? { kind: 'exact', value: matched } : { kind: 'unknown', loaded: charts.length }} noun="chart" plural="charts" status={!page || compared.id === undefined ? undefined : page.installs === 'partial' ? { text: 'Installed: partial' } : page.installs === 'unknown' ? { text: 'Installed: not read' } : undefined} />
         {more && <Button size="compact" variant="ghost" busy={searching || hub.asking} onClick={more}>Show more</Button>}
       </Stack></div>}
     </div>
