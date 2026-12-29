@@ -163,7 +163,7 @@ const NAMES = 520, ISSUE = 72;
  * What the column of issues asks for. An issue comes, goes and counts its age, and no column may move for that, so this knows the names and the width alone.
  * A long namespace counts as one of the usual length. Names that a table fits by itself leave it all that is free. Longer ones get their room by their share of `free`, and it gets what they leave.
  */
-export function issueRoom({ members, ...facts }: Pick<ReleaseFacts, 'members' | 'connection' | 'release'>, free: number, scale: number) {
-  const need = INSETS + 24 + members.reduce((most, member) => Math.max(most, wordRoom(member.ref.kind, scale) + wordRoom(member.ref.name, scale) + Math.min(110 * scale, placeRoom(awayOf(member, facts), scale))), 0);
+export function issueRoom({ members, ...facts }: Pick<ReleaseFacts, 'members' | 'connection' | 'release'>, free: number, scale: number, labelled = true) {
+  const need = INSETS + 24 + members.reduce((most, member) => Math.max(most, wordRoom(member.ref.kind, scale) + wordRoom(member.ref.name, scale) + Math.min(110 * scale, placeRoom(labelled ? awayOf(member, facts) : undefined, scale))), 0);
   return need <= NAMES ? NAMES : Math.round(Math.min(NAMES, Math.max(ISSUE, NAMES * free / need - NAMES)));
 }

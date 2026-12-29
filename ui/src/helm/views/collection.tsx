@@ -81,6 +81,8 @@ type CollectionProps<T> = {
   readonly lines?: { readonly noun: string; readonly plural: string; readonly count: (rows: readonly T[]) => number } | undefined;
   /** Columns that give way while a panel is open and there is no room for them, the first one first. */
   readonly yields: readonly string[];
+  /** The columns as they are while one of them, `without`, gave way: another says then what it said. */
+  readonly instead?: { readonly without: string; readonly columns: readonly DataTableColumn<T>[] } | undefined;
   readonly end?: ReactNode; readonly status: string;
   /** What the body says while there are no rows at all. */
   readonly empty?: DataViewState | undefined;
@@ -93,10 +95,11 @@ type CollectionProps<T> = {
 };
 
 /** A list, its conditions and one docked panel. The rows stay in sight beside the filters and beside the thing that is inspected. It fills the box it is given. */
-export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, lines, yields, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
-  const { rows, columns, was, word, watch } = useSteady(live, table.columns, table.getRowKey, holding);
+export function Collection<T>({ label, noun, plural, searchLabel, params, setParams, rows: live, facets, pinned: defaults, text, table, arrange, lines, yields, instead, end, status, empty, complete, holding, panel }: CollectionProps<T>) {
+  const [filtering, setFiltering] = useState(false), filterOpen = filtering && !panel, beside = filterOpen || panel !== undefined, [frame, width] = useWidth();
+  const gone = beside ? givingWay(table.columns, yields, table.layout, width) : [];
+  const { rows, columns, was, word, watch } = useSteady(live, instead && gone.includes(instead.without) ? instead.columns : table.columns, table.getRowKey, holding);
   const [pinned, setPinned] = useState(defaults);
-  const [filtering, setFiltering] = useState(false);
   const [dock, setDock] = useState<HTMLElement | null>(null);
   const region = useRef<HTMLElement>(null);
   const search = params.q ?? '';
@@ -123,7 +126,6 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
     place.addEventListener('keydown', leave);
     return () => { place.removeEventListener('keydown', leave); };
   }, [close]);
-  const filterOpen = filtering && !panel, beside = filterOpen || inspecting, [frame, width] = useWidth();
   return <div className={styles.docked}>
     <div ref={frame} className={styles.list} {...watch}>
       <DataView label={label} toolbarLayout="compact" toolbar={
@@ -142,7 +144,7 @@ export function Collection<T>({ label, noun, plural, searchLabel, params, setPar
           }}
           summary={`${amount(counted)} of ${amount(live.length)} ${plural}`} end={end} />
       } table={{ ...table, columns, rows: arrange ? arrange(shown) : shown, sort: sortIn(params), onSortChange: sort => { setParams(sortParam(sort)); },
-        ...(beside ? { layout: without(table.columns, givingWay(table.columns, yields, table.layout, width), table.layout), onLayoutChange: undefined } : {}) }}
+        ...(beside ? { layout: without(table.columns, gone, table.layout), onLayoutChange: undefined } : {}) }}
         state={shown.length ? undefined : rows.length === 0 && empty ? empty : { kind: 'empty', title: `No matching ${plural}`, action: { label: 'Clear filters', onSelect: clear } }}
         // Nobody counted anything where nothing was read.
         hideFooter={!complete && live.length === 0 && empty?.kind !== 'loading'}
@@ -175,7 +177,7 @@ export function useWidth() {
   return [frame, width] as const;
 }
 type Sized = { readonly id: string; readonly width: number; readonly defaultHidden?: true | undefined };
-const isDrawn = ({ id, defaultHidden }: Pick<Sized, 'id' | 'defaultHidden'>, layout: DataTableLayout | undefined) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id) === true);
+export const isDrawn = ({ id, defaultHidden }: Pick<Sized, 'id' | 'defaultHidden'>, layout: DataTableLayout | undefined) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id) === true);
 /** What these columns take, those of them that are drawn and as wide as a person made them. */
 export const takenBy = (columns: readonly Sized[], layout: DataTableLayout | undefined) => columns.reduce((sum, column) => sum + (isDrawn(column, layout) ? layout?.widths?.[column.id] ?? column.width : 0), 0);
 const NAME = 150, TEXT = 120;

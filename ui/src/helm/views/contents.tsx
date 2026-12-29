@@ -20,13 +20,17 @@ export const bySeverity = (members: readonly Member[]) => members.map((member, i
 /** The objects of the manifest that are the release's own, attention first: what something can be asked of from its page. One of another release, one without its marks and one that nobody could read are none of them. */
 export const ownObjects = (members: readonly Member[], able: (ref: ObjectRef) => unknown) => bySeverity(members.filter(item => item.relation === 'manifest' && able(item.ref) && valueOf(item.live)?.owned === true));
 
-export const resourceColumn = (act: ReleaseAct, facts: Pick<ReleaseFacts, 'connection' | 'release'>, scale: number): DataTableColumn<Member> => ({
-  id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem: `${facts.release.name}-`, sortKey: member => titleOf(member.ref), 
-  // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
-  text: member => nameLines(member.ref.name, awayOf(member, facts), scale, wordRoom(member.ref.kind, scale)),
-  cell: member => <Placed name={member.ref.name} stem={`${facts.release.name}-`} kind={member.ref.kind} said={titleOf(member.ref)} namespace={awayOf(member, facts)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(facts.connection, member.ref)} target={act.link.object?.(member)}
-    state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></Placed>,
-});
+/** `labelled`: the namespace stands beside the name where it is not the one of the release. A column of its own says it too. */
+export function resourceColumn(act: ReleaseAct, facts: Pick<ReleaseFacts, 'connection' | 'release'>, scale: number, labelled = true): DataTableColumn<Member> {
+  const labelOf = (member: Member) => labelled ? awayOf(member, facts) : undefined;
+  return {
+    id: 'resource', header: 'Resource', fit: 'id', lead: 24, stem: `${facts.release.name}-`, sortKey: member => titleOf(member.ref), 
+    // The name alone, by which the shared start is judged. Each row says the room of its own kind, also one that is not in view.
+    text: member => nameLines(member.ref.name, labelOf(member), scale, wordRoom(member.ref.kind, scale)),
+    cell: member => <Placed name={member.ref.name} stem={`${facts.release.name}-`} kind={member.ref.kind} said={titleOf(member.ref)} namespace={labelOf(member)}><ResourceRef kind={member.ref.kind} name={member.ref.name} tail={isPod(member.ref) ? podTail() : NAME_END} {...glyphOf(facts.connection, member.ref)} target={act.link.object?.(member)}
+      state={member.relation === 'hook' && member.live.state === 'absent' && member.hook.status !== 'Not run' ? 'removed' : undefined} /></Placed>,
+  };
+}
 
 /** The room of the states. It grows for a longer one and stays so, so that no column moves back and forth while objects change. */
 export function useStateRoom(members: readonly Member[]) {

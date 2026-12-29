@@ -23,9 +23,9 @@ export function Name({ children, to, tail }: { readonly children: string; readon
 
 /** The room of a word in the unit its cell is drawn in. */
 const ems = (word: string) => `${wordRoom(word, 1) / 13}em`;
-/** A name and the namespace beside it, which gives way first. `stem`: what gives way of the name. `kind`: it is drawn before the name. `said`: the tip where parts of it are cut. */
+/** A name and the namespace beside it, which gives way first. `stem`: what gives way of the name. `kind`: it is drawn before the name, after its glyph; empty for the glyph alone. `said`: the tip where parts of it are cut. */
 export const Placed = ({ name, stem = '', kind, said, namespace, strong, children }: { readonly name: string; readonly stem?: string | undefined; readonly kind?: string | undefined; readonly said?: string | undefined; readonly namespace: string | undefined; readonly strong?: boolean | undefined; readonly children: ReactNode }) =>
-  <div className={styles.measured} {...said && tip(said)}><span className={styles.named} data-strong={strong ? '' : undefined} style={{ '--whole': ems(name), '--rest': ems(stem && name.startsWith(stem) ? `…${name.slice(stem.length)}` : name), '--ahead': kind ? `calc(24px + ${ems(kind)})` : '0px' } as CSSProperties}>
+  <div className={styles.measured} {...said && tip(said)}><span className={styles.named} data-strong={strong ? '' : undefined} style={{ '--whole': ems(name), '--rest': ems(stem && name.startsWith(stem) ? `…${name.slice(stem.length)}` : name), '--ahead': kind !== undefined ? `calc(24px + ${ems(kind)})` : '0px' } as CSSProperties}>
     {children}{namespace && <span className={styles.place}><Chip size="small" tip={`Namespace ${namespace}`}>{namespace}</Chip></span>}</span></div>;
 
 /** The name of an object where the head of its column says the kind. */

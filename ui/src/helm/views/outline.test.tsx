@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ChangeCard, RevisionCard } from './changed';
 import { known, unknown, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
-import { Contents } from './overview';
+import { Contents, Workloads } from './overview';
 import type { ColumnChoice } from './collection';
 import { Resources } from './resources';
 import { Topology } from './topology';
@@ -195,4 +195,24 @@ it('finds by its namespace an object whose chart writes none, and keeps the runn
   const issue = (seconds: number) => { named({}, at(seconds)); const text = screen.getByText('Image not pulled'); return [text.hasAttribute('data-ov-clip'), text.textContent, text.parentElement!.textContent]; };
   expect(issue(3600)).toEqual([true, 'Image not pulled', 'Image not pulled · 10\u00a0s']);
   expect(issue(3601)).toEqual([true, 'Image not pulled', 'Image not pulled · 11\u00a0s']);
+});
+
+it('says a namespace once: in its column while that is drawn, else beside the name', () => {
+  const namespace = 'kube-system', of = { ...facts, members: [{ ...thing('', 'ConfigMap', 'shop-coredns', ready()), id: 'far', ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace } }] } as unknown as ReleaseFacts;
+  const chosen = { value: { order: ['resource', 'state', 'issue', 'namespace', 'source', 'inspect'] }, onChange: vi.fn() };
+  const draw = (layout?: ColumnChoice, params: Params = {}) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><MenuHost><Resources facts={of} act={act()} params={params} layout={layout} /></MenuHost></LinkProvider></ThemeProvider>); return [chips(), screen.queryAllByRole('cell', { name: namespace }).length]; };
+  expect(draw()).toEqual([[`Namespace ${namespace}`], 0]);
+  expect(draw(chosen)).toEqual([[], 1]);
+  // Beside a panel the column can give way.
+  const wide = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(400);
+  expect(draw(chosen, { on: 'far' })).toEqual([[`Namespace ${namespace}`], 0]);
+  wide.mockRestore();
+});
+
+it('says the namespace of a Pod that is not in the one of the release', () => {
+  const pod = thing('', 'Pod', 'shop-web-a', ready(), 'apps/Deployment//shop-web');
+  const of = { ...facts, members: [thing('apps', 'Deployment', 'shop-web'), pod, { ...pod, id: 'far', ref: { ...pod.ref, name: 'shop-web-b', namespace: 'kube-system' } }] } as unknown as ReleaseFacts;
+  render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><Workloads facts={of} act={act()} /></LinkProvider></ThemeProvider>);
+  expect(chips()).toEqual(['Namespace kube-system']);
+  expect(screen.getByRole('row', { name: /shop-web-b.*kube-system/ })).toBeTruthy();
 });

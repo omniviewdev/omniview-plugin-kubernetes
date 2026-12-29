@@ -95,3 +95,8 @@ it('says the namespace of an object that is not in the one of the release', () =
   render(<LifeCard life={life({ outside: known({ writes: [{ ...write, ref: { ...write.ref, namespace: 'kube-system' } }, { ...write, id: '/ConfigMap/shop/conf', at: at('14:27:00'), ref: { ...write.ref, namespace: 'shop' } }], more: 0, unread: 0, needs: [] }) })} facts={facts} act={act()} />);
   expect(rows().filter(row => row?.includes('conf'))).toEqual([expect.stringMatching(/ConfigMapconf(?!kube)/), expect.stringMatching(/ConfigMapconf.*kube-system/)]);
 });
+
+it('says the namespace of a workload that is not in the one of the release on its lane too', () => {
+  const lane = (namespace?: string) => { cleanup(); render(<LifeCard life={life()} facts={{ ...facts, members: [{ ...checkout, ref: { ...checkout.ref, namespace } }] } as unknown as ReleaseFacts} act={act()} />); return within(screen.getByRole('group', { name: 'Life of checkout' })).queryByText('kube-system') !== null; };
+  expect([lane(), lane('shop'), lane('kube-system')]).toEqual([false, false, true]);
+});

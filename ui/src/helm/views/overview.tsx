@@ -8,10 +8,10 @@ import { CredentialsCard } from './credentials';
 import { ChangeCard } from './changed';
 import { givingWay, useTextScale, useWidth } from './collection';
 import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type Asked, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Usage } from './facts';
-import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
+import { awayOf, isWorkload, nameLines, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, failedHookIn, isRolling, isRunning, isUnfinished } from './standing';
-import { Named, Ref, Refs } from './refs';
+import { Named, Placed, Ref, Refs } from './refs';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
 import { VolumesCard } from './volumes';
@@ -75,20 +75,20 @@ function PodTable({ pods, columns, usage, mixed }: { readonly pods: readonly Mem
   return <div ref={frame}><DataTable label="Pods" rows={pods} columns={shown} getRowKey={pod => pod.id} maxHeight={186} /></div>;
 }
 /** The Pods that were found, or what is known of there being none. While nobody looked, the resources that Helm stored stand alone. */
-function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
+export function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { members, now, health, pods: looked, usage, connection, release } = facts;
   const pods = useMemo(() => bySeverity(members.filter(runsPod)), [members]);
-  const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]);
+  const byId = useMemo(() => new Map(members.map(item => [item.id, item])), [members]), scale = useTextScale();
   // A Pod that says the name of its workload needs no column for it.
   const placed = pods.some(pod => !pod.ref.name.startsWith(rootOf(pod, byId).ref.name));
   const templated = pods.some(pod => templateOf(pod, byId));
   const columns = useMemo((): readonly DataTableColumn<Member>[] => [
-    { id: 'name', header: 'Pod', fit: 'id', lead: 22, stem: `${release.name}-`, text: pod => pod.ref.name, keepEnd: podTail, cell: pod => <Named connection={connection} of={pod.ref} to={act.link.object?.(pod)} tail={podTail()} /> },
+    { id: 'name', header: 'Pod', fit: 'id', lead: 22, stem: `${release.name}-`, text: pod => nameLines(pod.ref.name, awayOf(pod, { connection, release }), scale), keepEnd: podTail, cell: pod => <Placed name={pod.ref.name} stem={`${release.name}-`} kind="" namespace={awayOf(pod, { connection, release })}><Named connection={connection} of={pod.ref} to={act.link.object?.(pod)} tail={podTail()} /></Placed> },
     ...(placed ? [{ id: 'workload', header: 'Workload', fit: 'fixed', width: 112, text: pod => rootOf(pod, byId).ref.name, cell: pod => { const root = rootOf(pod, byId); return <Named connection={connection} of={root.ref} to={act.link.object?.(root)} />; } } satisfies DataTableColumn<Member>] : []),
     { id: 'status', header: 'Status', fit: 'fixed', width: stateWidth(pods, podWidth(pods)), cell: pod => <Word face={podStatus(pod)} /> },
     ...(templated ? [{ id: 'revision', header: 'Rev.', fit: 'fixed', width: 56, cell: pod => { const template = templateOf(pod, byId); return template ? rev(template) : ''; } } satisfies DataTableColumn<Member>] : []),
     { id: 'age', header: 'Age', fit: 'fixed', width: 66, align: 'end', cell: pod => { const at = valueOf(pod.live)?.created; return at ? <Age at={at} now={now} /> : ''; } },
-  ], [act, connection, release.name, byId, now, placed, pods, templated]);
+  ], [act, connection, release, byId, now, placed, pods, scale, templated]);
   const mixed = new Set(pods.map(pod => templateOf(pod, byId))).size > 1;
   const read = valueOf(looked);
   if (pods.length) return <SectionCard title="Pods" count={read?.total ?? pods.length} meta={[usage && usageLine(usage, read?.total ?? pods.length), read?.more && !usage?.together ? `${amount(pods.length)} listed` : '', read?.ended ? `${amount(read.ended)} ended` : ''].filter(Boolean).join(' · ') || undefined}
