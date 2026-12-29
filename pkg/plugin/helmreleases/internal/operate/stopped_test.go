@@ -261,6 +261,7 @@ func TestWhereAnOperationStopped(t *testing.T) {
 		{"upgrade, a person stopped the client at a hook", "upgrade", []string{"account:pre-upgrade", "migrate:pre-upgrade", "tell:post-upgrade"}, server{stopsAt: "migrate"}, "upgrade ? | account passed - ; migrate last - ; tell - notRun"},
 		{"upgrade again after its hook before failed", "upgrade again", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade after objects were refused", "upgrade among", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade after a timeout", "upgrade late", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade that drops an object that Helm keeps", "upgrade drops", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade, described as an install", "upgrade described Install new certificates", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
 		{"upgrade, described as a rollback", "upgrade described Rollback of the flag to b", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
@@ -346,10 +347,13 @@ func TestWhereAnOperationStopped(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if is("again") || is("among") {
+			if is("again") || is("among") || is("late") {
 				broken := &server{store: store, PrintingKubeClient: client.PrintingKubeClient}
 				if broken.fails = "migrate"; is("among") {
 					broken.fails, broken.refuses = "", `Deployment.apps "web" is forbidden`
+				}
+				if is("late") {
+					broken.fails, broken.refuses = "", "context deadline exceeded"
 				}
 				config.KubeClient = broken
 				if _, err := action.NewUpgrade(config).Run("checkout", charted, nil); err == nil {

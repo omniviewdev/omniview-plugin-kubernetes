@@ -55,7 +55,7 @@ const Lines = ({ label, lines }: { readonly label: string; readonly lines: reado
 </ul>;
 
 type Sign = { readonly icon: IconName; readonly says: string };
-const signs = { added: 'plus', removed: 'minus', differs: 'pencil', kept: 'pin' } as const;
+const signs = { added: 'plus', removed: 'minus', differs: 'pencil', kept: 'pin', dropped: 'pencil' } as const;
 /** The sign of an object, and what it says of it. Added and removed are said only where Helm finished. */
 function signOf(change: ChangedObject['change'], { objects, finished }: Stages): Sign {
   switch (objects) {
@@ -111,7 +111,7 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
     ...troubled.map((hook): Line => { const { id, ref, hook: { from, to, reason } } = hook, status = hookStatusIn(facts, hook); return { id: `hook:${id}`, ...ran[status], kind: <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind>,
       name: named(ref.name, hookTo(id)), detail: reason ?? (from && to ? `${status} after ${took(from, to)}` : status) }; }),
     ...[...objects.slice(0, LISTED), ...stay.slice(0, FEW)].map((object): Line => ({ id: `${object.change}:${object.id}`, ...signOf(object.change, stages),
-      kind: <Kind visual={glyphOf(connection, object.ref)}>{object.ref.kind}</Kind>, name: named(object.ref.name, object.change === 'removed' || object.change === 'kept' ? undefined : linkOf(object.id)), detail: <Places object={places.get(object.id) ?? object} revision={number} /> })),
+      kind: <Kind visual={glyphOf(connection, object.ref)}>{object.ref.kind}</Kind>, name: named(object.ref.name, object.change === 'removed' || object.change === 'kept' || object.change === 'dropped' ? undefined : linkOf(object.id)), detail: <Places object={places.get(object.id) ?? object} revision={number} /> })),
     ...(left > 0 && change ? [{ id: 'more', icon, says, kind: 'Objects', detail: <Link to={tab('history', { from: rev(change.against), to: rev(head.number) })}>{`+${amount(left)}`}</Link> } satisfies Line] : []),
     ...((moved?.kept ?? 0) > FEW ? [{ id: 'kept', icon: signs.kept, says: differences.kept, kind: 'Kept', detail: `+${amount(moved!.kept! - Math.min(stay.length, FEW))}` } satisfies Line] : []),
     ...changedHooks.slice(0, FEW).map((item): Line => { const hook = hookOf(item), status = hook ? hookStatusIn(facts, hook) : 'Not run'; return { id: `changed:${item.id}`, ...ran[status],

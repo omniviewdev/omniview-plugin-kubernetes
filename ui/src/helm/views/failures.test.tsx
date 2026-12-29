@@ -44,6 +44,7 @@ it.each([
   ['upgrade, a person stopped the client at a hook', ['1 of 2 passedpre-upgrade', '2 objectsunknown', '1 not runpost-upgrade']],
   ['upgrade again after its hook before failed', ['1 passedpre-upgrade', '2 changedobjects']],
   ['upgrade after objects were refused', ['1 passedpre-upgrade', '2 changedobjects']],
+  ['upgrade after a timeout', ['1 passedpre-upgrade', '2 changedobjects']],
   ['upgrade that drops an object that Helm keeps', ['1 passedpre-upgrade', '2 changedobjects']],
   ['upgrade, described as an install', ['1 passedpre-upgrade', '2 changedobjects']],
   ['upgrade, described as a rollback', ['1 passedpre-upgrade', '2 changedobjects']],
@@ -69,7 +70,7 @@ it.each([
 ] as const)('says of an operation only what the record of Helm proves: %s', (name, steps) => {
   expect(stepsOf(name)).toEqual(steps);
 });
-it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(42); });
+it('has every record that the plugin was asked about in the list above', () => { expect(Object.keys(failures)).toHaveLength(43); });
 
 it('says of no object that it was changed, or made, where nobody knows', () => {
   const said = () => [...document.querySelectorAll('ul[aria-label] [role="img"]')].map(sign => sign.getAttribute('aria-label')).filter(label => /Changed|Created|Added$|Differs$/.test(label ?? ''));
@@ -127,11 +128,21 @@ it.each([
   ['upgrade, objects refused', ['Unknown', 'First revision']],
   ['upgrade that adds an object, its hook after failed, cleaned up', ['Unknown', 'First revision']],
   ['install, its hook before failed', ['Not applied']],
+  ['install, its hook after failed', ['First revision']],
+  ['upgrade, its hook after failed', ['replicas 1 → 2 · 23 hooks', 'First revision']],
   ['install after an uninstall with its history kept', ['Installed', 'First revision']],
-] as const)('counts nothing in the history of a revision that did not finish: %s', (name, said) => {
+] as const)('says in the history what the card says: %s', (name, said) => {
   const facts = factsIn(name);
   show(<>{facts.revisions.items.map(item => <p key={item.number}><ChangeLine revision={item} /></p>)}</>);
   expect([...document.querySelectorAll('p')].map(item => item.textContent)).toEqual(said);
+});
+it('does not say that an object was removed where it can still be there', () => {
+  const facts = factsIn('upgrade that drops an object that Helm keeps'), change = facts.head.change;
+  if (change.state !== 'known') throw new Error('no change');
+  const objects = valueOf(change.value.objects!)!;
+  show(<ChangeCard facts={{ ...facts, head: { ...facts.head, change: known({ ...change.value, objects: known({ ...objects, listed: objects.listed.map(item => item.change === 'kept' ? { ...item, change: 'dropped' as const } : item) }) }) } }} act={act} />);
+  const line = [...document.querySelectorAll('ul[aria-label] > li')].find(item => item.textContent.includes('held'))!;
+  expect([line.querySelector('[role="img"]')?.getAttribute('aria-label'), line.textContent]).toEqual(['Changed', 'ConfigMapheldNot in r2']);
 });
 it('says of an object that Helm left that it is kept', () => {
   expect(linesOf('upgrade that drops an object that Helm keeps')).toContain('Kept: ConfigMapheldNot in r2');

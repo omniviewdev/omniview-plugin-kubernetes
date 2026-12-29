@@ -296,6 +296,15 @@ func TestACountIsWhatTheClusterReceived(t *testing.T) {
 	try(good, turn{"before", seconds[0]}, turn{"timeout", seconds[1]}, turn{"atomic after", thirds[1]}, turn{"finished", seconds[0]})
 	report("chains")
 
+	// A client that is killed leaves its record as it was. Only a rollback goes on from there, and nobody knows what is deleted.
+	for _, goes := range []string{"killed middle", "killed timeout"} {
+		for _, dropping := range []string{seconds[0], thirds[1], first} {
+			try(good, turn{"finished", thirds[0]}, turn{goes, dropping}, turn{"rollback", ""})
+			try(good, turn{"finished", thirds[0]}, turn{"before", seconds[1]}, turn{goes, dropping}, turn{"rollback", ""})
+		}
+	}
+	report("killed")
+
 	few := []string{"finished", "before", "middle", "after", "timeout", "rollback"}
 	charts := slices.Concat(seconds, thirds)
 	for i := range len(few) * len(few) * len(few) * len(few) {
@@ -321,6 +330,7 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 	var ends []string // How each revision went. A failure that is undone by itself makes two.
 	for i, s := range steps {
 		stops, undo := strings.CutPrefix(s.goes, "atomic ")
+		stops, killed := strings.CutPrefix(stops, "killed ")
 		cleans := stops == "cleaned"
 		if cleans {
 			stops = "after"
@@ -345,6 +355,16 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 		}
 		if (err == nil) != (stops == "finished") {
 			t.Fatal(steps, i, err)
+		}
+		if killed {
+			last, err := config.Releases.Last("checkout")
+			if err != nil {
+				t.Fatal(err)
+			}
+			last.SetStatus(release.StatusPendingUpgrade, "Preparing upgrade")
+			if err := config.Releases.Update(last); err != nil {
+				t.Fatal(err)
+			}
 		}
 		if ends = append(ends, stops); undo {
 			ends = append(ends, "finished")
@@ -422,7 +442,16 @@ func follow(t *testing.T, client rest.Interface, steps []turn) (compared, unknow
 			t.Errorf("%v: r%d counts others than it names: %+v", steps, revision, row.Change)
 		}
 		compared++
-		if received := differsIn(store.had[since+1], after, known, has[since], has[revision]); !slices.Equal(names, received) {
+		received := differsIn(store.had[since+1], after, known, has[since], has[revision])
+		// Of what can be deleted nothing else is told, and it is so in one of the two.
+		names = slices.DeleteFunc(names, func(name string) bool {
+			object, open := strings.CutPrefix(name, "dropped ")
+			if open {
+				received = slices.DeleteFunc(received, func(is string) bool { return is == "removed "+object })
+			}
+			return open
+		})
+		if !slices.Equal(names, received) {
 			wrong++
 			t.Logf("%v: r%d against r%d\n told %v\n is   %v", steps, revision, since, names, received)
 		}

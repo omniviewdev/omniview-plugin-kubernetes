@@ -87,7 +87,7 @@ function mainOf(objects: readonly Fields[]): readonly FieldChange[] {
 function changedObject(object: Fields): ChangedObject | undefined {
   const ref = refOf(object);
   const { change } = object;
-  return ref && (change === 'added' || change === 'removed' || change === 'differs' || change === 'kept') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
+  return ref && (change === 'added' || change === 'removed' || change === 'differs' || change === 'kept' || change === 'dropped') ? { id: `${idOf(ref)}${object.hook === true ? '#hook' : ''}`, ref, change, hook: object.hook === true, was: textOf(object.was) } : undefined;
 }
 const hooksIn = (value: unknown) => { const fields = members(value); return fields && { added: count(fields.added), removed: count(fields.removed), differs: count(fields.differs) }; };
 const operationOf = (fields: Fields): Operation => ({ operation: oneOf(fields.operation, 'install', 'upgrade', 'rollback', 'delete'), finished: fields.finished === true, stoppedAt: oneOf(fields.stoppedAt, 'before', 'after') });

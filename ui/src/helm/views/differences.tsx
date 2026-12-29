@@ -36,10 +36,11 @@ function valuesOf(values: ChangeSet['values'], but: readonly string[] = []): Rea
   const names = value.names.map(({ name }) => name).filter(name => !but.includes(name)), more = value.settings - value.names.length;
   return [...names, ...(more > 0 ? [`+${more}`] : [])].join(', ');
 }
-function objectsOf(objects: NonNullable<ChangeSet['objects']>): ReactNode {
+/** `finished`: only then it is known what became of an object. */
+function objectsOf(objects: NonNullable<ChangeSet['objects']>, finished = true): ReactNode {
   const value = valueOf(objects);
   if (!value) return <Unknown word why={objects.state === 'unknown' ? objects.reason : undefined} />;
-  return <span className={styles.mark}><Marks added={value.added} changed={value.differs} removed={value.removed} />{hooksOf(value) > 0 && <Text tone="muted">{plural(hooksOf(value), 'hook')}</Text>}{value.unidentified && <Unknown why="Some not compared" />}</span>;
+  return <span className={styles.mark}>{finished ? <Marks added={value.added} changed={value.differs} removed={value.removed} /> : <Marks added={0} changed={value.added + value.differs + value.removed} removed={0} />}{hooksOf(value) > 0 && <Text tone="muted">{plural(hooksOf(value), 'hook')}</Text>}{value.unidentified && <Unknown why="Some not compared" />}</span>;
 }
 const isMoved = (objects: ChangeSet['objects']) => { const value = objects && valueOf(objects); return !!objects && (!value || value.unidentified || value.added + value.removed + value.differs + hooksOf(value) > 0); };
 
@@ -57,19 +58,19 @@ export function changeRows(change: ChangeSet, chart?: ReleaseAct['link']['chart'
 }
 
 /** The same in one line of a table, part by part: the image first, then what else moved. A supplied value of the same name is most likely what moved it, and is not said twice. */
-export function changeParts(change: ChangeSet): readonly { readonly id: string; readonly part: ReactNode }[] {
+export function changeParts(change: ChangeSet, finished = true): readonly { readonly id: string; readonly part: ReactNode }[] {
   const { shown, more } = told(change), values = valuesOf(change.values, shown.map(({ field }) => field));
   return [
     ...shown.filter(({ field }) => field !== 'app').map(item => ({ id: item.label, part: <>{item.label[0].toLowerCase()}{item.label.slice(1)} <Moved {...sidesOf(item)} /></> })),
-    ...(more > 0 ? [{ id: 'more', part: `+${more}` }] : []), ...(values === '' ? [] : [{ id: 'values', part: values }]), ...(isMoved(change.objects) ? [{ id: 'objects', part: objectsOf(change.objects!) }] : []),
+    ...(more > 0 ? [{ id: 'more', part: `+${more}` }] : []), ...(values === '' ? [] : [{ id: 'values', part: values }]), ...(isMoved(change.objects) ? [{ id: 'objects', part: objectsOf(change.objects!, finished) }] : []),
   ];
 }
 /** What the history says where it names no change. */
-export function lineWord(revision: Revision) {
-  const { change, number, finished } = revision, sent = sentOf(revision, change);
+export function lineWord({ change, number, ...did }: Revision) {
+  const sent = sentOf(did, change);
   if (sent === 'not applied') return 'Not applied';
-  if (change.state === 'absent' && (finished || sent === undefined)) return number === 1 ? 'First revision' : 'Installed';
-  return finished && sent !== undefined && valueOf(change) ? undefined : sent === 'applied' && finished ? 'Installed' : 'Unknown';
+  if (sent === 'changed') return undefined;
+  return sent === 'applied' || (!sent && change.state === 'absent') ? number === 1 ? 'First revision' : 'Installed' : 'Unknown';
 }
 /** What a table measures for that line. */
 export const changeText = (revision: Revision) => lineWord(revision) ?? (valueOf(revision.change)?.fields ?? []).map(({ label, from, to }) => [label, shownText(from, ''), shownText(to, '')].join(' ')).join(' · ');

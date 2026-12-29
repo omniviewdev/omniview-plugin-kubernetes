@@ -34,8 +34,8 @@ func tellChanges(rows []Revision) account {
 		switch {
 		case told.work == "install":
 			bases[i] = nothing
-		case told.work == "rollback" && now.at >= 0 && quiet: // It deletes what the revision before it lists, and an upgrade what the cluster has.
-			bases[i].from = &rows[i+1].contents
+		case told.work == "rollback" && now.at >= 0: // It deletes what the revision before it lists, and an upgrade what the cluster has.
+			bases[i].from, bases[i].quiet = &rows[i+1].contents, quiet
 		}
 		switch {
 		case told.work == "delete" && told.finished || did.replaced:
@@ -72,6 +72,8 @@ type base struct {
 	left map[part]manifests.Digest
 	// from is the revision that Helm looks in for what is to be deleted, where it is another one.
 	from *contents
+	// quiet says that no revision since then can have deleted anything.
+	quiet bool
 }
 
 func lost(revision int) base { return base{at: -1, change: Change{Unproven: revision}} }
@@ -84,14 +86,20 @@ func (b *base) object(object part) (manifests.Digest, bool) {
 	return body, ok
 }
 
-// keeps says that Helm does not delete an object that the next revision does not have.
-func (b *base) keeps(object part) bool {
+// dropped answers what became of an object that the next revision does not have.
+func (b *base) dropped(object part) string {
+	if b.had.keeps[object] {
+		return changeKept
+	}
 	if b.from != nil {
 		if _, listed := b.from.objects[object]; !listed {
-			return true
+			if b.quiet {
+				return changeKept
+			}
+			return changeDropped
 		}
 	}
-	return b.had.keeps[object]
+	return manifests.Removed
 }
 
 // leaves are the objects that stay in the cluster although the next revision does not have them.
@@ -112,7 +120,7 @@ func (b *base) leaves(next contents) map[part]manifests.Digest {
 		leave(object, body)
 	}
 	for object, body := range b.had.objects {
-		if !object.Hook && b.keeps(object) {
+		if !object.Hook && b.dropped(object) == changeKept {
 			leave(object, body)
 		}
 	}

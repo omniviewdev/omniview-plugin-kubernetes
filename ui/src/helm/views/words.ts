@@ -131,7 +131,7 @@ export const unanswered = (word: string) => face(word === LOADING ? 'stopped' : 
 export const removedFace = face('stopped', 'Removed');
 export const lastSeen = (label: string) => face('attention', `Was ${label}`);
 export const managers = { flux: 'Flux', argo: 'Argo CD' } as const;
-export const differences = { added: 'Added', removed: 'Removed', differs: 'Differs', kept: 'Kept' } as const;
+export const differences = { added: 'Added', removed: 'Removed', differs: 'Differs', kept: 'Kept', dropped: 'Changed' } as const;
 
 export const relations = { manifest: 'In manifest', controller: 'Controller', hook: 'Hook' } as const;
 

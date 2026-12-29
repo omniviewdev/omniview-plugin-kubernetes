@@ -35,14 +35,14 @@ function rowsOf({ values, objects }: ChangeSet, both = false): readonly Row[] {
   ];
 }
 
-/** What a revision changed, in one line of the history. Of one that did not finish nothing is counted. */
+/** What a revision changed, in one line of the history. Its card says the same. */
 export function ChangeLine({ revision }: { readonly revision: Revision }) {
   const { change, number } = revision, word = lineWord(revision);
   if (word === 'Unknown') return <Unknown word why={change.state === 'unknown' ? change.reason : undefined} />;
   if (word) return <Text tone="muted">{word}</Text>;
   const value = valueOf(change);
   if (!value) return <Unknown why={change.state === 'unknown' ? change.reason : undefined} />;
-  const parts = changeParts(value);
+  const parts = changeParts(value, revision.finished);
   return <>{parts.length ? parts.map(({ id, part }, index) => <Fragment key={id}>{index > 0 && ' · '}{part}</Fragment>) : <Text tone="muted">No changes</Text>}{value.against < number - 1 && <Text tone="muted">{` · vs ${rev(value.against)}`}</Text>}</>;
 }
 

@@ -194,7 +194,7 @@ export type Difference = 'added' | 'removed' | 'differs';
 /** One place that differs between two stored revisions. A place that is masked says only that it changed. A side without a value is absent. */
 export type Place = { readonly path: string; readonly change: Difference | 'order'; readonly from?: Shown | undefined; readonly to?: Shown | undefined };
 /** An object whose stored manifests differ. `places` is known only of a comparison that looked into it, and `more` counts the ones it does not list. */
-export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; /** `kept`: a chart dropped it and Helm left it in the cluster. */ readonly change: Difference | 'kept'; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
+export type ChangedObject = { readonly id: ObjectId; readonly ref: ObjectRef; /** `kept`: a chart dropped it and Helm left it in the cluster. `dropped`: nobody knows whether it is still there. */ readonly change: Difference | 'kept' | 'dropped'; readonly hook: boolean; readonly was?: string | undefined; readonly places?: readonly Place[] | undefined; readonly more?: number | undefined };
 /** One typed field that moved. Supplied values never come here: nothing says which of them are secret. */
 export type FieldChange = { readonly field: 'chart' | 'app' | 'image' | 'replicas' | 'port'; readonly label: string; readonly from: Shown; readonly to: Shown; /** The objects in which it moved so. */ readonly in?: readonly ObjectId[] | undefined };
 export type ChangeSet = {

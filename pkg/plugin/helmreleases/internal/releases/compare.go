@@ -142,6 +142,9 @@ func (c *changes) count(change string) *int {
 // changeKept is an object that a chart dropped and that is still there.
 const changeKept = "kept"
 
+// changeDropped is one of which nobody knows whether it is still there: one that failed in between can have deleted it. It counts as one that differs.
+const changeDropped = "dropped"
+
 // compare answers what a revision made of what the cluster had.
 func compare(newer contents, had *base, names *int) Change {
 	older := had.had
@@ -195,8 +198,8 @@ func (c *Change) compareObjects(now contents, had *base, names *int) {
 	for object := range older {
 		if _, ok := newer[object]; !ok && !renamed[object] {
 			how := manifests.Removed
-			if !object.Hook && had.keeps(object) {
-				how = changeKept
+			if !object.Hook {
+				how = had.dropped(object)
 			}
 			found = append(found, ObjectChange{part: object, Change: how})
 		}
