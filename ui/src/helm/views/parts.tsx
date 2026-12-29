@@ -16,8 +16,8 @@ export const Needs = ({ needs, text, copy }: { readonly needs: string; readonly 
   <Notice tone="warning" icon="lock" title={`Needs ${needs}`} actions={<CopyRequest copy={copy} text={text} />} />;
 
 /** The name of a cluster behind its tile. */
-export const Named = ({ identity, children }: { readonly identity: IdentityRef | undefined; readonly children: ReactNode }) =>
-  <span className={styles.named}>{identity && <Avatar identity={identity} size={16} />}<span className={styles.clip} data-ov-clip="">{children}</span></span>;
+export const ClusterName = ({ identity, children }: { readonly identity: IdentityRef | undefined; readonly children: ReactNode }) =>
+  <span className={styles.clusterName}>{identity && <Avatar identity={identity} size={16} />}<span className={styles.clip} data-ov-clip="">{children}</span></span>;
 
 /** Deployed, Superseded and other records are not states to look at, so they have no glyph. */
 export const Word = ({ face: { role, label }, face: shown }: { readonly face: Face }) =>

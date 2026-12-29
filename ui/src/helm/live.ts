@@ -347,6 +347,8 @@ function around(body: Fields, objects: readonly Placed[], release: ReleaseName):
 export type Live = Pick<ReleaseFacts, 'health' | 'manager' | 'pods' | 'path' | 'routes' | 'services' | 'needs' | 'neighbours' | 'volumes' | 'access'> & {
   readonly revision: number; readonly at: string;
   readonly objects: ReadonlyMap<ObjectId, Known<LiveObject>>; readonly made: readonly Member[];
+  /** The namespaces of the objects whose kind the cluster was asked for: empty for one of the whole cluster. */
+  readonly spaces: ReadonlyMap<ObjectId, string>;
 };
 /** Undefined: the answer cannot be verified. */
 export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live | undefined {
@@ -361,11 +363,13 @@ export function liveOf(body: unknown, release: ReleaseName, gone: boolean): Live
     const live = liveObject(item, gone), added = more.get(id);
     return [id, live.state === 'known' && added ? known({ ...live.value, ...added, facts: [...live.value.facts ?? [], ...added.facts ?? []] }) : live] as const;
   }));
+  // An answer without a namespace says something only where the cluster knew the kind.
+  const spaces = new Map(placed.flatMap(({ id, namespace, fields: { state } }) => namespace || state === 'observed' || state === 'absent' || state === 'denied' ? [[id, namespace] as const] : []));
   const podId = (workload: ObjectId, name: string) => {
     const sets = new Set([workload, ...made.filter(item => item.relation === 'controller' && item.owner === workload).map(item => item.id)]);
     return made.find(item => item.ref.kind === 'Pod' && item.ref.name === name && item.relation === 'controller' && sets.has(item.owner))?.id;
   };
-  return { revision: fields.revision, at, objects, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), access: accessOf(fields, release, answered), ...rest };
+  return { revision: fields.revision, at, objects, spaces, made, health: healthIn(fields.health, texts(fields.notJudged), podId), manager: managerIn(fields.health), access: accessOf(fields, release, answered), ...rest };
 }
 
 const refused = ({ state }: Fields) => state === 'denied' || state === 'unauthenticated';

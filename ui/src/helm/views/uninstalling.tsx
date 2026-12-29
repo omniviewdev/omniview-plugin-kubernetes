@@ -6,7 +6,7 @@ import { PlanNotices, type ChangeAct } from './planned';
 import { RefIn } from './refs';
 import { asksIn, isTick, Ticks, type TickAct } from './ticks';
 import { keptIn } from './uninstall';
-import { Named } from './parts';
+import { ClusterName } from './parts';
 import { plural } from './words';
 
 const volumes = ['PersistentVolumeClaim', 'PersistentVolume'];
@@ -52,12 +52,12 @@ export function Uninstalling({ facts, standing, act }: Props) {
     footer={<FormActions {...(review ? {} : { tone: 'danger' })} autoFocus="cancel" cancel={{ label: 'Cancel', onSelect: act.close }} secondary={review ? [] : [{ label: 'Details', onSelect: act.openDetails }]}
       primary={review ? { label: 'Review…', onSelect: act.openDetails } : { label: bare ? 'Delete history' : 'Uninstall', busy: standing.sent?.state === 'asked', disabledReason: other ? 'Another run in progress' : mine ? 'Plan already used' : stop?.reason, onSelect: act.start }} />}>
     <Stack gap={12}>
-      <Named identity={connection.identity}>{`${connection.label} / ${release.namespace}`}</Named>
+      <ClusterName identity={connection.identity}>{`${connection.label} / ${release.namespace}`}</ClusterName>
       {other ? <Notice tone="warning" title="Another run in progress" /> : <PlanNotices noun="uninstall" facts={facts} act={act} standing={standing} told={plan?.checks.filter(isTick).map(({ id }) => id)} />}
       {plan ? <Stack gap={4}><Text>{goesAndStays(plan)}</Text>{notes.map(note => <Text key={note}>{note}</Text>)}{!review && added.length > 0 && <ListRows label="New in this plan" rows={added.map(id => ({ id, title: <RefIn connection={connection} id={id} />, meta: 'New' }))} />}</Stack> : !standing.refused && <LoadingBody label="Plan" columns={1} />}
       {/* A header says this of a review. */}
       {standing.sent?.state === 'over' && standing.sent.outcome.status === 'denied' && stop?.face && <Notice tone="info" live="status" title={`${stop.face.label} · ${stop.reason}`} />}
-      {plan && !other && !review && <Ticks connection={connection} bare standing={standing} act={act} />}
+      {plan && !other && !review && <Ticks connection={connection} home={release} bare standing={standing} act={act} />}
     </Stack>
   </Sheet>;
 }

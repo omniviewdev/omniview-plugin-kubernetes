@@ -6,7 +6,7 @@ import { Affected } from './affected';
 import type { Affected as Affecting } from './affecting';
 import { Changes } from './changing';
 import type { AskedText } from './compared';
-import type { ChangeFacts, Connection, Known } from './facts';
+import type { ChangeFacts, Connection, Known, ReleaseName } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { titleOf } from './objects';
 import { acceptedIn, blockers, capital, emptyLine, isActive, isSecretName, leftBy, leftIn, LOSS, lossIn, newIn, NOTE_LIMIT, revStep, some, stopOf, titleIn, undoOf, waitWords, type ChangePlan, type Loss, type Operation, type Options, type PlannedHook, type RollbackPlan, type Standing } from './operations';
@@ -26,11 +26,11 @@ type Words = { readonly noun: Operation; readonly title: string; readonly crumb:
 
 // ---- Hooks and options ----
 
-function Hooks({ plan, connection, act, loss }: { readonly connection: Connection; readonly plan: ChangePlan; readonly act: ReviewAct; readonly loss: Loss | undefined }) {
+function Hooks({ plan, connection, home, act, loss }: { readonly connection: Connection; readonly home: ReleaseName; readonly plan: ChangePlan; readonly act: ReviewAct; readonly loss: Loss | undefined }) {
   const { hooks, operation } = plan, later = 'fallback' in plan ? plan.fallback?.hooks ?? [] : [], reach = reachIndex(plan.operation === 'uninstall' ? undefined : plan.reach);
   if (!hooks.length && !later.length) return null;
   const when = (event: string) => event.startsWith('pre-') ? 'Before' : event.startsWith('post-') ? 'After' : event;
-  const row = (hook: PlannedHook, undoing: boolean) => ({ id: `${undoing}:${hook.event}:${hook.id}`, icon: loss?.objects.includes(hook.id) && !undoing ? <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} focusable={false} /> : undefined, title: <Ref connection={connection} of={hook.ref} to={hook.exists ? act.linkOf?.(hook.id) : undefined} />,
+  const row = (hook: PlannedHook, undoing: boolean) => ({ id: `${undoing}:${hook.event}:${hook.id}`, icon: loss?.objects.includes(hook.id) && !undoing ? <Badge status="error" label={loss.sure ? 'Deletes data' : 'May delete data'} focusable={false} /> : undefined, title: <Ref connection={connection} of={hook.ref} to={hook.exists ? act.linkOf?.(hook.id) : undefined} home={home} />,
     meta: [undoing ? `On ${undoOf(operation)}` : when(hook.event), operation !== 'install' && hook.versus === 'new' && 'New', hook.versus === 'changed' && 'Changed', hook.exists && 'Replaces'].filter(Boolean).join(' · '),
     aside: !undoing && <>{reach.of(hook.id) && <Reach reach={reach.of(hook.id)!} grown={operation !== 'install' && hook.versus !== 'new'} />}{(hook.text !== undefined || (hook.ref.version && (operation === 'rollback' || hook.versus === 'changed' || hook.versus === 'same'))) && <IconButton icon="file-diff" size="row" label={`${hook.text === undefined ? 'Stored' : 'Planned'} text of ${titleOf(hook.ref)}`} onClick={() => { act.openText(hook.id, true); }} />}</> });
   return <SectionCard title="Hooks" count={hooks.length + later.length}><ListRows label="Hooks" rows={[...hooks.map(hook => row(hook, false)), ...later.map(hook => row(hook, true))]} /></SectionCard>;
@@ -131,17 +131,17 @@ export function ChangeReview({ facts, qualifier, options, standing, act, asked, 
           : <PlanNotices noun={noun} facts={facts} act={act} standing={standing} instead={instead} told={plan?.checks.filter(isTick).map(({ id }) => id)} loss={losing} about={about}>
             {pending && act.recover ? <Button size="compact" onClick={act.recover}>Review recovery…</Button> : first && fix?.(first.anew ? 'values' : first.id)}</PlanNotices>}
         {!mine && !other && emptySecrets.length > 0 && <Notice tone="warning" title={some(emptySecrets.map(emptyLine), 3)} />}
-        {!mine && !other && <Ticks connection={facts.connection} standing={standing} act={act} field={field} />}
+        {!mine && !other && <Ticks connection={facts.connection} home={release} standing={standing} act={act} field={field} />}
         {!mine && !other && afterwards}
         {plan && !bare && affected && <Stack direction="row"><SegmentedControl label="View" value={affected.open ? 'affected' : 'changes'} onValueChange={next => { affected.show(next === 'affected'); }} options={[{ value: 'changes', label: 'Changes', icon: 'file-diff' }, { value: 'affected', label: 'Affected', icon: 'waypoints' }]} /></Stack>}
         <div className={styles.review} aria-busy={making || undefined}>
           <div className={styles.column}>
-            {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} loss={loss} fresh={fresh} openText={act.openText} openObject={act.openObject} linkOf={act.linkOf} step={words.between} />}<Hooks connection={facts.connection} plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
+            {plan ? affected?.open && !bare ? <Affected plan={plan} facts={facts} answer={affected.answer} /> : <>{!bare && <Changes plan={plan} noun={noun} connection={facts.connection} release={release} loss={loss} fresh={fresh} openText={act.openText} openObject={act.openObject} linkOf={act.linkOf} step={words.between} />}<Hooks connection={facts.connection} home={release} plan={plan} act={act} loss={loss} />{children}</> : !standing.refused && <LoadingBody label="Plan" columns={3} />}
           </div>
           <div className={styles.column}>
             {!bare && <OptionsCard limit={act.limit} options={{ ...policy, note: options.note }} note={act.note} failures={failures} change={act.change}>{more}</OptionsCard>}
             {/* The signature is a mark of the chart, and what the notice says is not said twice. */}
-            {plan && <ChecksCard connection={facts.connection} checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
+            {plan && <ChecksCard connection={facts.connection} home={release} checks={plan.checks.filter(check => check.id !== 'signature' && check.id !== first?.id && !lifted.includes(check) && !(isTick(check) && check.blocks))} warnings={plan.warnings.filter(({ id }) => !drawn.has(id))} about={about} />}
             {plan && 'room' in plan && plan.room && <RoomCard room={plan.room} now={standing.now} />}
           </div>
         </div>
@@ -163,7 +163,7 @@ export function Review({ to, ...given }: ReviewProps<RollbackPlan> & { readonly 
   return <ChangeReview {...given} about={id => id === 'added' ? added || undefined : undefined} charts={older && newer && older !== newer ? `${older} → ${newer}` : older} words={repairs ? { noun: 'rollback', title: `Repair ${release.name}`, crumb: 'Repair', icon: 'undo', start: 'Repair', between: `Live → ${rev(to)}`, ...(plan ? { step: `${rev(to)} again as ${rev(plan.result)}` } : {}) }
     : { noun: 'rollback', title: `Roll back ${release.name} to ${rev(to)}`, crumb: 'Rollback', icon: 'undo', start: 'Roll back' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'removeCreated', label: 'Delete created objects' }]}>
-    {plan && stays.length > 0 && <SectionCard title="Not rolled back" count={stays.length + plan.moreLeft}><ListRows label="Not rolled back" rows={[...stays.map(({ name, object, meta }, index) => ({ id: `${index}`, title: object ? <Ref connection={given.facts.connection} of={object} /> : name, meta })), ...(plan.moreLeft ? [{ id: 'more', title: <Text tone="muted">{`+${plan.moreLeft} more`}</Text> }] : [])]} /></SectionCard>}
+    {plan && stays.length > 0 && <SectionCard title="Not rolled back" count={stays.length + plan.moreLeft}><ListRows label="Not rolled back" rows={[...stays.map(({ name, object, meta }, index) => ({ id: `${index}`, title: object ? <Ref connection={given.facts.connection} of={object} home={release} /> : name, meta })), ...(plan.moreLeft ? [{ id: 'more', title: <Text tone="muted">{`+${plan.moreLeft} more`}</Text> }] : [])]} /></SectionCard>}
   </ChangeReview>;
 }
 /** The address names no revision to go back to. */

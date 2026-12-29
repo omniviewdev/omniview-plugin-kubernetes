@@ -6,7 +6,7 @@ import { ownObjects } from './contents';
 import { healthFaceOf, managerLine, managerWord, match, releaseSheets, releaseTabs, toolOf, valueOf, type Member, type Params, type ReleaseAct, type ReleaseFacts, type ReleaseName, type ReleaseSheet, type ReleaseTab, type Revision, type Unanswered } from './facts';
 import { ManifestSheet, type Texts } from './manifest';
 import { loggedKind, releaseTile, restarts, titleOf } from './objects';
-import { Clock, Masked, Named, When } from './parts';
+import { Clock, ClusterName, Masked, When } from './parts';
 import { busyWord, cannotUpgrade, chartLine, failedHookIn, headFace, isRunning, isStale, isStateOld, recoveryAt } from './standing';
 import styles from './views.module.css';
 import { waysOut } from './wayOut';
@@ -161,7 +161,7 @@ function RecordSheet({ facts }: { readonly facts: ReleaseFacts }) {
   const { connection, head, deployed, record, manager, revisions: { items, missing, omitted }, reading, now } = facts;
   const { firstDeployed, deleted, description } = record;
   return <KeyValue rows={[
-    { label: 'Connection', value: <Named identity={connection.identity}>{connection.label}</Named> }, { label: 'Storage', value: record.storage },
+    { label: 'Connection', value: <ClusterName identity={connection.identity}>{connection.label}</ClusterName> }, { label: 'Storage', value: record.storage },
     { label: 'Latest', value: `${rev(head.number)} · ${head.status}` },
     ...(head.comment ? [{ label: 'Note', value: head.comment }] : []),
     ...(head.note ? [{ label: 'Message', value: head.note }] : []),

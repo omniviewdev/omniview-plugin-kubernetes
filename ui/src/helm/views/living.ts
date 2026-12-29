@@ -2,7 +2,7 @@ import type { ChipTone, TimelineMark, TimelineRow, TimelineSpan } from '@omnivie
 
 import type { Asked, Member, ObjectId, ObjectRef, ReleaseFacts } from './facts';
 import { valueOf } from './facts';
-import { glyphOf, isPast, liveFace } from './objects';
+import { awayOf, glyphOf, isPast, liveFace } from './objects';
 import { amount, clock, makerWord, plural, rev, writerWord } from './words';
 
 /** The last write of one program to one object. The name is what the program says of itself. Without `at` the time that the cluster has cannot be true. */
@@ -168,9 +168,10 @@ export function drawnOf(facts: ReleaseFacts, life: Life, happened: readonly Happ
   // Every lane is here before the answers are, so nothing moves when they come.
   const rows: TimelineRow[] = [
     { id: 'revisions', label: 'Revisions', lead: leads.revisions, marks: marksOf('revisions'), value: rev(facts.head.number) },
-    ...workloads.slice(0, MOST).map(({ id, ref, live }): TimelineRow => {
+    ...workloads.slice(0, MOST).map((member): TimelineRow => {
+      const { id, ref, live } = member;
       const recorded = recordedOf(life, id), seen = valueOf(live), replicas = seen?.replicas, past = live.state === 'stale';
-      const row: TimelineRow = { id, label: ref.name, stem, visual: glyphOf(facts.connection, ref), value: replicas ? `${past ? 'Was ' : ''}${amount(replicas.ready)}/${amount(replicas.desired)}` : undefined, status: past ? liveFace(live).role : seen?.state.role };
+      const row: TimelineRow = { id, label: ref.name, meta: awayOf(member, facts), stem, visual: glyphOf(facts.connection, ref), value: replicas ? `${past ? 'Was ' : ''}${amount(replicas.ready)}/${amount(replicas.desired)}` : undefined, status: past ? liveFace(live).role : seen?.state.role };
       const gap = (label: string, start: number, end = now): TimelineSpan => ({ from: place(start), to: place(end), label, shape: 'gap', tone: 'muted' });
       if (recorded?.state !== 'ready') return life.recorded === undefined || recorded?.state === 'failed' ? { ...row, spans: [gap(recorded ? 'Not read' : 'Not recorded', start)] } : { ...row, pending: true };
       const spans: TimelineSpan[] = recorded.since > start ? [gap('Not recorded', start, Math.min(recorded.since, now))] : [];

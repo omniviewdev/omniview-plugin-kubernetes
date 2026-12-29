@@ -1,11 +1,16 @@
 import { LinkProvider } from '@omniviewdev/kit';
+import { jsonToValue } from '@omniviewdev/runtime/ui/v2';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import * as answers from '../answers/rollback';
+
 import { PlaceTable } from './changes';
+import { Changes } from './changing';
 import { known, text, type ChangeSet, type Member, type ReleaseAct, type ReleaseFacts } from './facts';
 import { MemberInspector } from './inspector';
+import { rollbackPlanOf } from '../operations';
 import { RefIn, Refs } from './refs';
 
 beforeEach(() => {
@@ -23,7 +28,7 @@ const act = { copy: async () => undefined, openReleases() {}, openTab() {}, setP
 it('leads from an object that differs to its page, and says the whole path of its field', () => {
   const path = 'spec.template.metadata.annotations[checksum/config]';
   const change: ChangeSet = { against: 2, fields: [], values: known({ settings: 0, names: [] }), objects: known({ added: 0, removed: 0, differs: 1, unidentified: false, listed: [{ id: web, ref, change: 'differs', hook: false, places: [{ path, from: text('a'), to: text('b') }] }] }) } as unknown as ChangeSet;
-  const { container } = show(<PlaceTable connection={connection} linkOf={id => id === web ? { page: 'deployment', params: { name: 'web' } } : undefined} change={change} to={3} act={act} />);
+  const { container } = show(<PlaceTable connection={connection} linkOf={id => id === web ? { page: 'deployment', params: { name: 'web' } } : undefined} change={change} home={{ namespace: 'shop', name: 'web' }} to={3} act={act} />);
   expect(screen.getByRole('link', { name: 'Deployment web' }).getAttribute('href')).toContain('"page":"deployment"');
   expect(container.querySelector('[data-ov-selectable]')?.textContent).toBe(path);
 });
@@ -50,4 +55,29 @@ it('names the first of several objects by their ids, and counts the others', () 
 
 it('says an id that is no object as it is', () => {
   expect(show(<RefIn connection={connection} id="odd" />).container.textContent).toBe('odd');
+});
+
+/** The namespaces that are said beside objects, in their order. */
+const places = () => [...document.querySelectorAll('span[data-ov-shape="static"][data-ov-tip^="Namespace "]')].map(chip => chip.getAttribute('data-ov-tip'));
+it('tells objects of one name in several namespaces apart where revisions are compared', () => {
+  const at = (namespace: string) => ({ id: `/ConfigMap/${namespace}/settings`, ref: { group: '', kind: 'ConfigMap', name: 'settings', namespace }, change: 'differs' as const, hook: false, places: [{ path: 'data.a', from: text('a'), to: text('b') }] });
+  const change = { against: 2, fields: [], values: known({ settings: 0, names: [] }), objects: known({ added: 0, removed: 0, differs: 3, unidentified: false, listed: ['shop', 'kube-system', 'monitoring'].map(at) }) } as unknown as ChangeSet;
+  show(<PlaceTable connection={connection} linkOf={() => undefined} change={change} home={{ namespace: 'shop', name: 'web' }} to={3} act={act} />);
+  expect(places()).toEqual(['Namespace kube-system', 'Namespace monitoring']);
+});
+
+it('tells them apart in the review of a change, alone and in a group', () => {
+  const at = (namespace: string, index = 0) => ({ id: `/ConfigMap/${namespace === 'shop' ? '' : namespace}/settings-${index}`, apiVersion: 'v1', kind: 'ConfigMap', name: `settings-${index}`, namespace, action: 'delete', after: 'manifest', drift: false, moreFields: 0, reason: '', fields: [] });
+  const draw = (objects: readonly object[]) => {
+    cleanup();
+    const { plan } = rollbackPlanOf(jsonToValue(answers.plan({ objects }) as never) as never, answers.release, 3)!;
+    show(<Changes plan={plan!} noun="rollback" connection={connection} release={answers.release} loss={undefined} fresh={new Set()} openText={() => undefined} />);
+  };
+  draw([at('shop'), at('kube-system'), at('monitoring')]);
+  expect(places()).toEqual(['Namespace kube-system', 'Namespace monitoring']);
+});
+
+it('says the namespace of what a person says yes to or keeps', () => {
+  show(<><RefIn connection={connection} id="/PersistentVolumeClaim/monitoring/data" home={{ namespace: 'shop', name: 'web' }} /><Refs connection={connection} ids={['/PersistentVolumeClaim//data', '/PersistentVolumeClaim/shop/data']} home={{ namespace: 'shop', name: 'web' }} /></>);
+  expect(places()).toEqual(['Namespace monitoring']);
 });

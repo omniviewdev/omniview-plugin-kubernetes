@@ -2,7 +2,7 @@ import { Button, DataTable, LoadingBody, Notice, SectionCard, Stack, Status, Tex
 import { useMemo } from 'react';
 
 import { emptyWord } from './operations';
-import { Named, Unknown, Word } from './parts';
+import { ClusterName, Unknown, Word } from './parts';
 import styles from './views.module.css';
 import { amount, helmFace, rev, type HelmStatus } from './words';
 
@@ -48,12 +48,12 @@ export function CopiedValues({ table, reading, refused, again, source: { label, 
     return { left: [path, what(true, 'Chart default')], copied: [path, what(false, 'Leave out')] };
   }, [decide, leaveUnnamed, reviewed]);
   const was = table?.from, ran = [was?.chart, was?.version].filter(Boolean).join(' '), other = Boolean(chart && was?.chart && chart !== was.chart), moved = other || Boolean(version && was?.version && version !== was.version);
-  if (away) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Named identity={identity}>{label}</Named><Status role="attention">{word ?? 'Not connected'}</Status>{connect && <Button size="row" disabledReason={busy ? word : undefined} onClick={connect}>Connect</Button>}</Stack></SectionCard>;
+  if (away) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><ClusterName identity={identity}>{label}</ClusterName><Status role="attention">{word ?? 'Not connected'}</Status>{connect && <Button size="row" disabledReason={busy ? word : undefined} onClick={connect}>Connect</Button>}</Stack></SectionCard>;
   if (refused) return <SectionCard title="Copied values" pad><Stack direction="row" align="center" gap={12}><Status role="error">{refused.message}</Status><Button size="row" onClick={again}>Retry</Button></Stack></SectionCard>;
   if (!table) return <SectionCard title="Copied values"><LoadingBody label="Copied values" columns={3} /></SectionCard>;
   return <div aria-busy={reading || undefined}><Stack gap={16}>
     <Stack direction="row" align="center" gap={8}>
-      <Named identity={identity}>{`${table.from.name} ${rev(table.from.revision)} · ${label} / ${table.from.namespace}`}</Named>
+      <ClusterName identity={identity}>{`${table.from.name} ${rev(table.from.revision)} · ${label} / ${table.from.namespace}`}</ClusterName>
       {/* One that is not deployed is said to be so, before anybody makes another one after it. */}
       {table.from.status !== 'Deployed' && (table.from.status ? <Word face={helmFace(table.from.status)} /> : <Unknown word />)}
     </Stack>

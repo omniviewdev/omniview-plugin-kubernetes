@@ -55,6 +55,8 @@ export type Connection = {
   readonly releaseVisual: string;
   /** How an object's kind looks. */
   readonly objectGlyph?: ObjectGlyph | undefined;
+  /** Whether objects of a kind lie in a namespace, where that is known. */
+  readonly isNamespaced?: ((object: Pick<ObjectRef, 'group' | 'kind'>) => boolean | undefined) | undefined;
   /** The key of the look of one workload: the logo of what it runs. */
   readonly logo?: ((object: ObjectRef) => string | undefined) | undefined;
 };
@@ -144,6 +146,8 @@ export type HookRun = {
 type MemberBase = {
   readonly id: ObjectId; readonly ref: ObjectRef;
   readonly live: Known<LiveObject>;
+  /** The namespace where the cluster has it, or would: empty for one of the whole cluster. Undefined until the cluster said so. */
+  readonly space?: string | undefined;
 };
 /** An object of the release: rendered, made by a controller, or run as a hook. */
 export type Member = MemberBase & (

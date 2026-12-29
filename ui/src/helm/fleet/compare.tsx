@@ -9,7 +9,7 @@ import { Collection, type Facet } from '../views/collection';
 import { isSame } from '../views/compared';
 import { valueOf, type ObjectGlyph, type Params } from '../views/facts';
 import { chartOf } from '../views/listing';
-import { Marks, Named, Unknown, Word } from '../views/parts';
+import { ClusterName, Marks, Unknown, Word } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, face, healthFace, plural, rev, statusProps, type Face, type HealthFact } from '../views/words';
 
@@ -107,7 +107,7 @@ function Pair({ plugin, fleet, rows, health, objectGlyph, one, other }: CompareP
     return [{ id: 'label', header: 'Fact', hideHeader: true, fit: 'fixed', width: 120, cell: row => <Text tone="muted">{row.label}</Text> }, head('one', titles[0]), head('other', titles[1])];
   }, [titles[0], titles[1]]); // oxlint-disable-line react/exhaustive-deps
   return <Stack gap={12}>
-    <SectionCard title="Releases" actions={<Stack direction="row" gap={12}>{[[one, titles[0]], [other, titles[1]]].map(([place, title], at) => <Named key={at} identity={of[at]?.connection.identity}><Link to={releaseIn(plugin, (place as Place).cluster, place as Place)} label={`Open ${(place as Place).name} in ${title as string}`}>{`Open ${title as string}`}</Link></Named>)}</Stack>}>
+    <SectionCard title="Releases" actions={<Stack direction="row" gap={12}>{[[one, titles[0]], [other, titles[1]]].map(([place, title], at) => <ClusterName key={at} identity={of[at]?.connection.identity}><Link to={releaseIn(plugin, (place as Place).cluster, place as Place)} label={`Open ${(place as Place).name} in ${title as string}`}>{`Open ${title as string}`}</Link></ClusterName>)}</Stack>}>
       <DataTable label="Both releases" rows={facts} columns={columns} getRowKey={row => row.id} />
     </SectionCard>
     <Differences objectGlyph={objectGlyph} found={found} titles={titles} now={now} gaps={gaps} of={of} connect={fleet.connect} retry={() => { again(turn + 1); }} />
@@ -120,7 +120,7 @@ function Differences({ objectGlyph, found, titles, now, gaps, of, connect, retry
   const press = (id: string) => { refuse(undefined); void connect(id).then(answer => { if (!answer.ok && !answer.cancelled) refuse(answer.reason); }); };
   const lines = <>
     {missing.map(({ title, identity, face: word, away }) => { const busy = !!away && (away.connection.busy !== undefined || away.connection.state === 'connecting');
-      return <Stack key={title} direction="row" align="center" gap={12}><Named identity={identity}>{title}</Named><Word face={word} />{away && <Button size="row" disabledReason={busy ? away.connection.word : undefined} onClick={() => { press(away.id); }}>Connect</Button>}</Stack>; })}
+      return <Stack key={title} direction="row" align="center" gap={12}><ClusterName identity={identity}>{title}</ClusterName><Word face={word} />{away && <Button size="row" disabledReason={busy ? away.connection.word : undefined} onClick={() => { press(away.id); }}>Connect</Button>}</Stack>; })}
     {missing.length > 0 && refused !== undefined && <Status role="error">{refused}</Status>}
     {missing.length === 0 && found.state === 'failed' && <Stack direction="row" align="center" gap={12}><Status role="error">{found.why}</Status><Button size="row" onClick={retry}>Retry</Button></Stack>}
   </>, told = missing.length > 0 || found.state === 'failed';
@@ -146,7 +146,7 @@ function Picker({ first, fleet, rows, empty, choose, button, params, setParams }
   const shown = useMemo(() => rows.filter(row => !isAt(row, first) && !row.removed).sort((a, b) => Number(b.chart === chart) - Number(a.chart === chart) || Number(b.name === first?.name) - Number(a.name === first?.name)), [rows, first?.cluster, first?.namespace, first?.name, chart]); // oxlint-disable-line react/exhaustive-deps
   const columns = useMemo((): readonly DataTableColumn<FleetRow>[] => [
     { id: 'name', header: 'Release', fit: 'id', text: row => row.name, cell: row => <Button size="row" variant="ghost" onClick={() => { choose(row); }}>{row.name}</Button> },
-    { id: 'cluster', header: 'Cluster', fit: 'flex', lead: 22, text: row => row.clusterLabel, cell: row => <Named identity={row.tile}>{row.clusterLabel}</Named> },
+    { id: 'cluster', header: 'Cluster', fit: 'flex', lead: 22, text: row => row.clusterLabel, cell: row => <ClusterName identity={row.tile}>{row.clusterLabel}</ClusterName> },
     { id: 'namespace', header: 'Namespace', fit: 'flex', text: row => row.namespace, cell: row => row.namespace },
     { id: 'chart', header: 'Chart', fit: 'flex', text: row => chartOf(row), cell: row => chartOf(row) || <Unknown word /> },
   ], [choose]);

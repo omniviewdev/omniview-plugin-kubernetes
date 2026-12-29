@@ -215,6 +215,21 @@
   .cutLine {
     display: block;
   }
+  /* The age stands beside the text and not in it: a text that changes closes its tip. Where there is no room for the age it goes to a second line, which is not seen. */
+  .issue {
+    display: flex;
+    overflow: hidden;
+    flex-wrap: wrap;
+    block-size: var(--ov-lh-16);
+    white-space: pre;
+  }
+  .issue > * {
+    line-height: var(--ov-lh-16);
+  }
+  .issue > :first-child {
+    max-inline-size: 100%;
+    white-space: nowrap;
+  }
   .named {
     display: flex;
     align-items: center;
@@ -232,16 +247,43 @@
   .place {
     display: flex;
     flex: none;
-    max-inline-size: max(3.6em, calc(100cqi - var(--ov-spacing-4) - var(--whole) * 1em));
+    max-inline-size: max(3.6em, calc(100cqi - var(--ov-spacing-4) - var(--ahead) - var(--shown)));
   }
-  .named:has([data-ov-cut]) > .place {
-    max-inline-size: max(3.6em, calc(100cqi - var(--ov-spacing-4) - var(--rest) * 1em));
+  .named {
+    --shown: var(--whole);
   }
-  /* A kind stands whole until the name after it has eight characters and an ellipsis left. */
+  .named:has([data-ov-cut]) {
+    --shown: var(--rest);
+  }
+  /* The same in a line, where a name has no shared start. */
+  .away {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
+    min-inline-size: 0;
+  }
+  .where {
+    display: flex;
+    flex: 0 99999 auto; /* With less a name gives a part of a pixel too, and shows an ellipsis for it. */
+    min-inline-size: 3.6em;
+  }
+  /* In a narrow list, which is `bounds`, a long kind leaves the name its room too. */
+  .bounds {
+    container-type: inline-size;
+  }
+  .away [data-ov-part='kind'] {
+    overflow: hidden;
+    max-inline-size: calc(100cqi - 52px - 10.6em);
+    text-overflow: ellipsis;
+  }
+  /* A kind stands whole until the name after it has eight characters and an ellipsis left, or all of a shorter one. */
   .measured [data-ov-part='kind'] {
     overflow: hidden;
-    max-inline-size: calc(100cqi - 24px - 6em);
+    max-inline-size: calc(100cqi - 24px - min(7em, var(--shown)));
     text-overflow: ellipsis;
+  }
+  .named:has(> .place) [data-ov-part='kind'] {
+    max-inline-size: calc(100cqi - 24px - var(--ov-spacing-4) - 3.6em - min(7em, var(--shown)));
   }
   .found {
     display: flex;
@@ -329,6 +371,10 @@
     margin: 0;
     padding: var(--ov-spacing-4) var(--ov-spacing-12);
     list-style: none;
+  }
+  /* With a namespace beside a name, the kinds leave it more. */
+  .lines:has(.place) {
+    grid-template-columns: 16px fit-content(30%) minmax(calc(10.6em + var(--ov-spacing-4)), 1fr) minmax(0, 1.25fr);
   }
   .lines > li {
     display: grid;
@@ -689,7 +735,7 @@
   }
 
   /* A cluster: its tile and its name. */
-  .named {
+  .clusterName {
     display: flex;
     min-inline-size: 0;
     max-inline-size: 100%;

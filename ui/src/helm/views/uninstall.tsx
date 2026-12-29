@@ -1,6 +1,6 @@
 import { Badge, Button, Field, ListRows, SectionCard, Toggle } from '@omniviewdev/kit';
 
-import type { Connection } from './facts';
+import type { Connection, ReleaseName } from './facts';
 import { brief, type UninstallPlan } from './operations';
 import { RefIn, type LinkOf } from './refs';
 import { ChangeReview, type ReviewProps } from './review';
@@ -12,8 +12,8 @@ export function keptIn({ objects, warnings }: UninstallPlan) {
   const reasons = new Map(objects.filter(({ action }) => action === 'keep').map(({ id, reason }) => [id, reason]));
   return [...new Set([...reasons.keys(), ...warnings.find(({ id }) => id === 'stays')?.objects ?? []])].map(id => ({ id, reason: reasons.get(id) }));
 }
-const Stays = ({ connection, linkOf, title, items }: { readonly connection: Connection; readonly linkOf: LinkOf | undefined; readonly title: string; readonly items: readonly { readonly id: string; readonly reason?: string | undefined }[] }) => items.length > 0 &&
-  <SectionCard title={title} count={items.length}><ListRows label={title} rows={items.map(({ id, reason }) => ({ id, title: <RefIn connection={connection} id={id} to={linkOf?.(id)} />, tip: reason && brief(reason) }))} /></SectionCard>;
+const Stays = ({ connection, home, linkOf, title, items }: { readonly connection: Connection; readonly home: ReleaseName; readonly linkOf: LinkOf | undefined; readonly title: string; readonly items: readonly { readonly id: string; readonly reason?: string | undefined }[] }) => items.length > 0 &&
+  <SectionCard title={title} count={items.length}><ListRows label={title} rows={items.map(({ id, reason }) => ({ id, title: <RefIn connection={connection} id={id} to={linkOf?.(id)} home={home} />, tip: reason && brief(reason) }))} /></SectionCard>;
 
 /** The review of an uninstall. Of a release that is uninstalled already only the history goes. */
 export function UninstallReview(given: ReviewProps<UninstallPlan>) {
@@ -27,8 +27,8 @@ export function UninstallReview(given: ReviewProps<UninstallPlan>) {
       {(skipHooks || (plan && plan.hooks.length > 0)) && <Field label="Run hooks" layout="line"><Toggle checked={!skipHooks} onCheckedChange={run => { act.change({ skipHooks: !run }); }} /></Field>}
     </>}>
     {plan && <>
-      <Stays connection={connection} linkOf={act.linkOf} title="Kept" items={keptIn(plan)} />
-      <Stays connection={connection} linkOf={act.linkOf} title="Not ours" items={plan.objects.filter(({ action }) => action === 'notOurs')} />
+      <Stays connection={connection} home={release} linkOf={act.linkOf} title="Kept" items={keptIn(plan)} />
+      <Stays connection={connection} home={release} linkOf={act.linkOf} title="Not ours" items={plan.objects.filter(({ action }) => action === 'notOurs')} />
       {bare && <SectionCard title="History"><ListRows label="History" rows={[{ id: 'revisions', icon: <Badge icon="minus" tone="error" label="Deleted" focusable={false} />, title: plural(plan.revisions, 'revision') }]} /></SectionCard>}
     </>}
   </ChangeReview>;

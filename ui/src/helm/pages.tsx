@@ -9,7 +9,7 @@ import { ClusterSheet } from './charts/clusters';
 import { installTarget, registryOf } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
-import type { ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
+import type { IsNamespaced, ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
 import { useTypeOver } from './connected';
 import { copyParams } from './copying';
 import { installIn } from './fleet/links';
@@ -104,12 +104,13 @@ export function Releases(props: ReleaseProps) {
 }
 
 const nothing: readonly never[] = [], nothingMore = {};
-export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo };
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo; readonly isNamespaced: IsNamespaced };
 /** One press on an object that is not done yet. */
 type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
 export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {
   const { context, objectTarget, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
+  const { waiting, layout } = useLayout(context, `page:${RELEASE_PAGE}`);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
   const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, props);
@@ -227,7 +228,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   };
   return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
-    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} compared={differs ? compared : undefined} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} compared={differs ? compared : undefined} /> : tab === 'resources' ? !waiting && <Resources facts={facts} act={act} params={params} looked={looked} layout={layout} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: () => { check.again(); life?.again(); }, first: live.first }} life={life} />}
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}

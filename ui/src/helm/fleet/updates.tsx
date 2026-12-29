@@ -9,7 +9,7 @@ import { SOURCES_PAGE } from '../sources/facts';
 import { Collection, Totals, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
-import { Named } from '../views/parts';
+import { ClusterName } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, plural } from '../views/words';
 import { countWord, emptyState, graspOf } from '../grasp';
@@ -122,7 +122,7 @@ function ReviewsPanel({ plugin, rows, close }: { readonly plugin: string; readon
   const openAll = () => { for (const link of list.current?.querySelectorAll('a') ?? []) link.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })); };
   return <InspectorPanel title="Reviews" icon="arrow-up" meta={plural(rows.length, 'release')} onClose={close}
     primary={{ label: `Open ${rows.length} in tabs`, onSelect: openAll, disabledReason: rows.length > TABS ? `${TABS} at most` : undefined }}>
-    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: <Stack direction="row" gap={8}><span>{row.name}</span><Named identity={row.tile}>{row.clusterLabel}</Named></Stack>, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
+    <div ref={list}><Pressing charts={rows.flatMap(row => reviewOf(plugin, row)?.chart ?? [])}><ListRows label="Reviews" rows={rows.flatMap((row): readonly ListRow[] => { const review = reviewOf(plugin, row); return review ? [{ id: row.key, icon: <ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />, title: <Stack direction="row" gap={8}><span>{row.name}</span><ClusterName identity={row.tile}>{row.clusterLabel}</ClusterName></Stack>, detail: `${row.version ?? ''} → ${review.version}`, to: review.to }] : []; })} /></Pressing></div>
   </InspectorPanel>;
 }
 

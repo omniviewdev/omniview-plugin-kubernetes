@@ -4,7 +4,7 @@ import { Fragment, useEffect, useMemo, useRef } from 'react';
 import { isSame } from './compared';
 import { fieldColumn, sideColumn, word, type Differing, type Side } from './contents';
 import { changeParts, lineWord, remainWords, sameWord } from './differences';
-import { valueOf, type ChangedObject, type ChangeSet, type Connection, type Place, type ReleaseAct, type Revision } from './facts';
+import { valueOf, type ChangedObject, type ChangeSet, type Connection, type Place, type ReleaseAct, type ReleaseName, type Revision } from './facts';
 import { namedIn, titleOf, unnamedWord } from './objects';
 import { Unknown } from './parts';
 import type { LinkOf } from './refs';
@@ -82,18 +82,18 @@ function useArrival(open: boolean, before: number) {
   }, [open]); // oxlint-disable-line react/exhaustive-deps
   return box;
 }
-type PlaceTableProps = { readonly change: ChangeSet; readonly connection: Pick<Connection, 'objectGlyph'>; readonly own?: OwnNames | undefined } & ({ readonly to: number; readonly act: ReleaseAct; readonly linkOf: LinkOf; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly act?: undefined; readonly linkOf?: undefined });
+type PlaceTableProps = { readonly change: ChangeSet; readonly connection: Pick<Connection, 'objectGlyph'>; readonly own?: OwnNames | undefined } & ({ readonly to: number; readonly home: ReleaseName; readonly act: ReleaseAct; readonly linkOf: LinkOf; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly home?: undefined; readonly act?: undefined; readonly linkOf?: undefined });
 /** Every place that differs, of every object, in one list. */
-export function PlaceTable({ change, connection, to, act, linkOf, titles, own }: PlaceTableProps) {
+export function PlaceTable({ change, connection, to, home, act, linkOf, titles, own }: PlaceTableProps) {
   const [before, after] = titles ?? [rev(change.against), rev(to)], openManifest = act?.openManifest;
   const places = useMemo(() => titles ? present(rowsOf(change, true)) : rowsOf(change), [change, titles]);
   const sided = useMemo((): readonly DataTableColumn<Row>[] => {
     return [
-      fieldColumn(connection, ({ object }) => linkOf?.(object?.id)), sideColumn('from', before, ({ from }) => from), sideColumn('to', after, row => row.to, true),
+      fieldColumn(connection, ({ object }) => linkOf?.(object?.id), home), sideColumn('from', before, ({ from }) => from), sideColumn('to', after, row => row.to, true),
       ...(openManifest ? [{ id: 'open', header: 'Stored text', hideHeader: true, fit: 'fixed', width: 40,
         cell: ({ object, label }: Row) => object && <IconButton icon="file-diff" size="row" label={`Stored text of ${label}`} onClick={() => { openManifest(object.id, true); }} /> } satisfies DataTableColumn<Row>] : []),
     ];
-  }, [connection, linkOf, before, after, openManifest]);
+  }, [connection, home, linkOf, before, after, openManifest]);
   const { rows, columns } = useMemo(() => withOwn(places, own, sided), [places, sided, own?.count, own?.change, own?.open]); // oxlint-disable-line react/exhaustive-deps
   const box = useArrival(own?.open === true && own.count > 0, places.length);
   // Only a whole comparison says that nothing differs.

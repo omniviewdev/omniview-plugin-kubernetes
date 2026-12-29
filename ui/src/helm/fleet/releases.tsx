@@ -1,13 +1,13 @@
-import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout } from '@omniviewdev/kit';
+import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { CHARTS_PAGE } from '../charts/model';
 import { ALL_RELEASES_PAGE, RELEASE_VISUAL, VERSIONS_PAGE } from '../releases';
-import { Collection, Totals, type Facet } from '../views/collection';
+import { Collection, Totals, type ColumnChoice, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import { healthFaceOf, healthOf, type Params } from '../views/facts';
 import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
-import { Age, Named, Word } from '../views/parts';
+import { Age, ClusterName, Word } from '../views/parts';
 import styles from '../views/views.module.css';
 import { age, amount, face, healthRank, helmRank, standingFace, statusProps, when } from '../views/words';
 import { countWord } from '../grasp';
@@ -17,7 +17,7 @@ import { releaseIn } from './links';
 import { emptyOf, graspOfFleet, factsOf, isWhole, useClusters } from './parts';
 import { grouped, groupingIn, groupOf, type FleetRow, type Grouping } from './rows';
 
-export type Columns = { readonly value: DataTableLayout | undefined; readonly onChange: (next: DataTableLayout) => void; readonly fixed?: string | undefined } | undefined;
+export type Columns = ColumnChoice | undefined;
 type ListProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly params: Params; readonly setParams: (next: Params) => void; readonly layout: Columns };
 
 export const releaseVisual = { type: RELEASE_VISUAL, fallback: 'package' } as const;
@@ -28,7 +28,7 @@ const releaseColumn = (plugin: string): DataTableColumn<FleetRow> => ({
   cell: row => <IdentityCell name={row.name} to={releaseIn(plugin, row.cluster, row)} lead={<ResourceGlyph {...releaseVisual} visual={row.visual} size={20} tone="blue" />} />,
 });
 const agoOf = ({ since, lost }: FleetRow, now: string) => since && (lost ? `Lost contact ${age(since, now)}` : `${age(since, now)} ago`);
-export const clusterCell = (row: FleetRow, now: string) => <Named identity={row.tile}>{row.since ? <span {...tip(when(row.since, now))}>{row.clusterLabel} <Text tone="muted">· {agoOf(row, now)}</Text></span> : row.clusterLabel}</Named>;
+export const clusterCell = (row: FleetRow, now: string) => <ClusterName identity={row.tile}>{row.since ? <span {...tip(when(row.since, now))}>{row.clusterLabel} <Text tone="muted">· {agoOf(row, now)}</Text></span> : row.clusterLabel}</ClusterName>;
 export const clusterText = (row: FleetRow, now: string) => [row.clusterLabel, agoOf(row, now)].filter(Boolean).join(' · ');
 /** As wide as the longest name of a cluster behind its tile, within reason: names often differ only at their ends. */
 const widthOf = (rows: readonly FleetRow[]) => Math.min(212, Math.max(122, 46 + 7 * rows.reduce((most, { clusterLabel }) => Math.max(most, clusterLabel.length), 0)));

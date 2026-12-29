@@ -322,6 +322,11 @@ describe('the palette\'s page of a resource the host names', () => {
 
 const { objectTarget, objectGlyph, objectLogo } = objectsIn();
 
+it('says of a kind whether its objects lie in a namespace, and nothing of one that nobody knows', () => {
+  const { isNamespaced } = objectsIn();
+  expect([{ group: 'apps', kind: 'Deployment' }, { group: 'rbac.authorization.k8s.io', kind: 'ClusterRole' }, { group: 'example.com', kind: 'Deployment' }].map(isNamespaced)).toEqual([true, false, undefined]);
+});
+
 describe('objectTarget: where an object of a stored manifest goes', () => {
   it('opens the page of a kind only when the API group is that kind\'s too', () => {
     expect(objectTarget({ group: 'apps', kind: 'Deployment', name: 'web', namespace: 'shop' })).toEqual({ page: 'deployment', params: { namespace: 'shop', name: 'web' } });

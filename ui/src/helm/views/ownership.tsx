@@ -1,12 +1,12 @@
-import { Button, Chip, Count, createMatcher, DataTable, EmptyState, FilterList, Highlight, MiddleEllipsis, PopoverPanel, SearchField, Text, tip, type DataTableColumn, type DataTableNest, type FilterListItem, type Matcher, type VisualRef } from '@omniviewdev/kit';
-import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Button, Count, createMatcher, DataTable, EmptyState, FilterList, Highlight, MiddleEllipsis, PopoverPanel, SearchField, Text, tip, type DataTableColumn, type DataTableNest, type FilterListItem, type Matcher, type VisualRef } from '@omniviewdev/kit';
+import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf } from './conditions';
-import { coverageLine, homeOf, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
+import { coverageLine, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { useTextScale } from './collection';
-import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, podTail, releaseAmongOthers, rolloutOf, stateOf, wordRoom } from './objects';
+import { awayOf, bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, NAME_END, nameLines, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
 import { NoContents, Word } from './parts';
-import { Kind } from './refs';
+import { Kind, Placed } from './refs';
 import { headFace } from './standing';
 import styles from './views.module.css';
 import { amount, attemptWord, face, hookFace, lastSeen, rev, type Face } from './words';
@@ -51,7 +51,7 @@ function toldOf(member: Member): Pick<Owned, 'face' | 'ready' | 'detail'> {
 const stemOf = (name: string, above: string) => name.length > above.length + 1 && name.startsWith(`${above}-`) ? `${above}-` : undefined;
 
 function outlineOf({ connection, release, visual, head, deployed, members, health }: ReleaseFacts, keeps?: ReadonlySet<Member>): readonly Owned[] {
-  const owned = new Map<string, Member[]>(), known = new Set<string>(), home = homeOf(release);
+  const owned = new Map<string, Member[]>(), known = new Set<string>();
   for (const member of members) {
     known.add(member.id);
     if (member.relation === 'controller') { const list = owned.get(member.owner); if (list) list.push(member); else owned.set(member.owner, [member]); }
@@ -64,7 +64,7 @@ function outlineOf({ connection, release, visual, head, deployed, members, healt
     const { id, ref } = member, below = owned.get(id), stem = stemOf(ref.name, above) ?? stemOf(ref.name, release.name);
     const children = below && [...below].sort((a, b) => Number(wrong(b)) - Number(wrong(a)) || templateOf(b) - templateOf(a)).flatMap(item => place(item, ref.name) ?? []);
     if (keeps && !children?.length && !keeps.has(member)) return undefined;
-    return { id, member, kind: ref.kind, name: ref.name, stem, visual: glyph(ref), ...toldOf(member), namespace: ref.namespace && ref.namespace !== home ? ref.namespace : undefined, children: children?.length ? children : undefined };
+    return { id, member, kind: ref.kind, name: ref.name, stem, visual: glyph(ref), ...toldOf(member), namespace: awayOf(member, { connection, release }), children: children?.length ? children : undefined };
   };
   const placed = (list: readonly Member[]) => list.flatMap(item => place(item, release.name) ?? []);
   const roots: Member[] = [], hooks: Member[] = [], orphans: Member[] = [], alone = new Map<string, Member[]>();
@@ -131,21 +131,16 @@ function roomIn(rows: readonly Owned[]): Room {
   // The table makes room for two levels by itself.
   return { placed, kind, detail, state: Math.min(196, Math.max(112, 40 + 7 * state)), lead: 22 + Math.max(0, deep - 7 * kind.length - 52) };
 }
-/** The gap, the padding and the edges of the namespace beside a name. */
-const CHIP = 18;
 /** So many characters at the end of a name keep their room, and with a namespace beside it so many more. */
-const KEPT = 10, KEPT_PLACED = 17;
-/** The room of a name in the unit its cell is drawn in. */
-const ems = (name: string) => wordRoom(name, 1) / 13;
+const KEPT = 10, KEPT_PLACED = 18;
 const columnsOf = (stem: string, scale: number, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: room.lead, text: () => room.kind, cell: ({ kind, visual }) => <Kind visual={visual}><Highlight text={kind} matcher={matcher} /></Kind> },
-  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace, scale) : 0 }], keepEnd: () => room.placed ? KEPT_PLACED : KEPT,
-    cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <div className={styles.measured}><span className={styles.named} data-strong={member ? undefined : ''}>
-      {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : undefined}>{name}</MiddleEllipsis>}
-      {namespace && <span className={styles.place} style={{ '--whole': ems(name), '--rest': ems(own ? `…${name.slice(own.length)}` : name) } as CSSProperties}><Chip size="small" tip={`Namespace ${namespace}`}>{namespace}</Chip></span>}</span></div> },
+  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => nameLines(name, namespace, scale), keepEnd: () => room.placed ? KEPT_PLACED : KEPT,
+    cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <Placed name={name} stem={own} namespace={namespace} strong={!member}>
+      {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : NAME_END}>{name}</MiddleEllipsis>}</Placed> },
   { id: 'state', header: 'State', fit: 'fixed', width: room.state, cell: ({ face: shown }) => shown && <Word face={shown} /> },
   { id: 'ready', header: 'Ready', fit: 'fixed', width: 62, align: 'end', cell: ({ ready }) => ready },
-  { id: 'detail', header: 'Detail', fit: 'flex', text: () => room.detail, cell: ({ detail }) => detail && <Text tone="muted">{detail}</Text> },
+  { id: 'detail', header: 'Detail', fit: 'flex', text: () => room.detail, cell: ({ detail }) => detail && <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip=""><Text tone="muted">{detail}</Text></span> },
 ];
 
 // ---- What is asked for ----

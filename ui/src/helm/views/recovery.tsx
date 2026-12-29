@@ -37,12 +37,12 @@ export function Recovery({ facts, standing, act }: { readonly facts: ReleaseFact
             { label: 'Started', value: plan.record.at && <Age at={plan.record.at} now={now} /> },
             { label: 'Last write', value: plan.lastWrite ? <Age at={plan.lastWrite} now={now} /> : <Unknown /> },
             { label: 'Client', value: plan.writer ?? <Unknown /> },
-            ...plan.hooks.map(({ id, state }) => ({ id, label: 'Hook', value: <span className={styles.facts}>{hookMarks[state] ?? <Unknown />}<RefIn connection={facts.connection} id={id} /></span> })),
+            ...plan.hooks.map(({ id, state }) => ({ id, label: 'Hook', value: <span className={styles.facts}>{hookMarks[state] ?? <Unknown />}<RefIn connection={facts.connection} id={id} home={facts.release} /></span> })),
             // Nobody can see whether another client still works on it. The person has to know.
             ...(plan.safeWhen.length ? [{ label: 'Only when', value: <Text>{brief(plan.safeWhen[0])}</Text> }] : []),
           ]} />
         </SectionCard>
-        <ChecksCard connection={facts.connection} checks={plan.checks} warnings={plan.warnings} />
+        <ChecksCard connection={facts.connection} home={facts.release} checks={plan.checks} warnings={plan.warnings} />
       </div>}
     </Stack></div>
   </ViewFrame>;
