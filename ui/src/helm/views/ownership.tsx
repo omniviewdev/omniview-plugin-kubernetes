@@ -1,5 +1,5 @@
 import { Button, Chip, Count, createMatcher, DataTable, EmptyState, FilterList, Highlight, MiddleEllipsis, PopoverPanel, SearchField, Text, tip, type DataTableColumn, type DataTableNest, type FilterListItem, type Matcher, type VisualRef } from '@omniviewdev/kit';
-import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, homeOf, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
@@ -117,27 +117,32 @@ function Found({ name, stem = '', matcher }: { readonly name: string; readonly s
 }
 
 /** What the columns make room for: the longest of all rows, asked for or not and open or not, so that nothing moves while a person types or folds. */
-type Room = { readonly kind: string; readonly lead: number; readonly state: number; readonly detail: string };
+type Room = { readonly placed: boolean; readonly kind: string; readonly lead: number; readonly state: number; readonly detail: string };
 function roomIn(rows: readonly Owned[]): Room {
-  let kind = '', detail = '', state = 0, deep = 0;
+  let kind = '', detail = '', state = 0, deep = 0, placed = false;
   const visit = (list: readonly Owned[], level: number) => { for (const row of list) {
     if (row.kind.length > kind.length) kind = row.kind;
+    placed ||= row.namespace !== undefined;
     if (row.detail && row.detail.length > detail.length) detail = row.detail;
     state = Math.max(state, row.face?.label.length ?? 0); deep = Math.max(deep, 20 * level + 7 * row.kind.length);
     if (row.children) visit(row.children, level + 1);
   } };
   visit(rows, 1);
   // The table makes room for two levels by itself.
-  return { kind, detail, state: Math.min(196, Math.max(112, 40 + 7 * state)), lead: 22 + Math.max(0, deep - 7 * kind.length - 52) };
+  return { placed, kind, detail, state: Math.min(196, Math.max(112, 40 + 7 * state)), lead: 22 + Math.max(0, deep - 7 * kind.length - 52) };
 }
 /** The gap, the padding and the edges of the namespace beside a name. */
 const CHIP = 18;
+/** So many characters at the end of a name keep their room, and with a namespace beside it so many more. */
+const KEPT = 10, KEPT_PLACED = 17;
+/** The room of a name in the unit its cell is drawn in. */
+const ems = (name: string) => wordRoom(name, 1) / 13;
 const columnsOf = (stem: string, scale: number, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: room.lead, text: () => room.kind, cell: ({ kind, visual }) => <Kind visual={visual}><Highlight text={kind} matcher={matcher} /></Kind> },
-  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace, scale) : 0 }], keepEnd: ({ member }) => member && isPod(member.ref) ? podTail() : 0,
-    cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <span className={styles.named} data-strong={member ? undefined : ''}>
+  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace, scale) : 0 }], keepEnd: () => room.placed ? KEPT_PLACED : KEPT,
+    cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <div className={styles.measured}><span className={styles.named} data-strong={member ? undefined : ''}>
       {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : undefined}>{name}</MiddleEllipsis>}
-      {namespace && <Chip size="small" tip="Namespace">{namespace}</Chip>}</span> },
+      {namespace && <span className={styles.place} style={{ '--whole': ems(name), '--rest': ems(own ? `…${name.slice(own.length)}` : name) } as CSSProperties}><Chip size="small" tip={`Namespace ${namespace}`}>{namespace}</Chip></span>}</span></div> },
   { id: 'state', header: 'State', fit: 'fixed', width: room.state, cell: ({ face: shown }) => shown && <Word face={shown} /> },
   { id: 'ready', header: 'Ready', fit: 'fixed', width: 62, align: 'end', cell: ({ ready }) => ready },
   { id: 'detail', header: 'Detail', fit: 'flex', text: () => room.detail, cell: ({ detail }) => detail && <Text tone="muted">{detail}</Text> },

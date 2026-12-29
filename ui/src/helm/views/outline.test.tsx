@@ -120,3 +120,10 @@ it('puts a failed hook first, and does not call the objects changed that were ne
   shown(<RevisionCard facts={failed} act={act()} shown={failed.head} />);
   expect(document.body.textContent).toMatch(/^r3Upgrade failed/);
 });
+
+it('says a namespace beside a name whole in its tip, where the chip gives way', () => {
+  const far = { ...members[1]!, id: 'x', ref: { ...members[1]!.ref, name: 'shop-coredns', namespace: 'kube-system' }, relation: 'manifest' } as Member;
+  render(<Page of={{ ...facts, members: [far] }} />);
+  const table = within(screen.getByRole('treegrid')), chip = table.getByText('kube-system');
+  expect(chip.closest('[data-ov-tip]')?.getAttribute('data-ov-tip')).toBe('Namespace kube-system');
+});

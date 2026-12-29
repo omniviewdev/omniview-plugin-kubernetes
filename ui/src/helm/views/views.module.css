@@ -224,8 +224,24 @@
   .named[data-strong] {
     font-weight: 600;
   }
-  .named > :not(:first-child) {
+  /* A box to measure by, so that what stands beside a name knows how much the name leaves it. */
+  .measured {
+    container-type: inline-size;
+  }
+  /* The namespace gives way first, down to a few characters: the column keeps the room of eight more and an ellipsis for the name. */
+  .place {
+    display: flex;
     flex: none;
+    max-inline-size: max(3.6em, calc(100cqi - var(--ov-spacing-4) - var(--whole) * 1em));
+  }
+  .named:has([data-ov-cut]) > .place {
+    max-inline-size: max(3.6em, calc(100cqi - var(--ov-spacing-4) - var(--rest) * 1em));
+  }
+  /* A kind stands whole until the name after it has eight characters and an ellipsis left. */
+  .measured [data-ov-part='kind'] {
+    overflow: hidden;
+    max-inline-size: calc(100cqi - 24px - 6em);
+    text-overflow: ellipsis;
   }
   .found {
     display: flex;
