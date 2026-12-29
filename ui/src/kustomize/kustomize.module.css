@@ -45,10 +45,14 @@
     min-inline-size: 0;
   }
 
+  .clipped > .value {
+    display: block;
+  }
+
   .line > .beside {
     overflow: hidden;
     flex: 0 100 auto;
-    min-inline-size: 0;
+    min-inline-size: 28px;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

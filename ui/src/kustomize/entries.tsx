@@ -32,9 +32,11 @@ type Of = 'from' | 'to';
 /** A side that does not have the field, also where the value of the other one is not told. */
 const isNone = ({ change }: FieldChange, side: Of) => change === (side === 'from' ? 'added' : 'removed');
 /** One side of a field, in a cell of its own. */
-export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => isNone(field, side) ? <Text tone="muted">–</Text> : field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : <span className={styles.clipped} {...tip(field[side] ?? '')}><Value value={field[side]} /></span>;
-/** What it shows, for the width of its column. The start of a long value is enough: the rest is in its tip and in the YAML. */
-export const fieldWidth = (field: FieldChange, side: Of) => field.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field[side] ?? '').slice(0, 32), font: 'mono' as const }];
+export const FieldSide = ({ field, side }: { readonly field: FieldChange; readonly side: Of }) => isNone(field, side) ? <Text tone="muted">–</Text> : field.hidden ? <span className={styles.line}><Masked label="Hidden" /><Text tone="muted">Hidden</Text></span> : field.change === 'order' ? <Text tone="muted">Other order</Text> : field[side] ? <span className={styles.clipped}><code className={styles.value}><MiddleEllipsis>{field[side]}</MiddleEllipsis></code></span> : <Value value={field[side]} />;
+/** The end of a path says which field it is, and what is before it can be cut. */
+export const pathWidth = ({ path }: FieldChange) => [{ text: path.slice(-28), font: 'mono' as const }];
+/** What it shows, for the width of its column. */
+export const fieldWidth = (field: FieldChange, side: Of) => field.hidden ? [{ text: 'Hidden', extra: 30 }] : [{ text: (field[side] ?? '').slice(0, 64), font: 'mono' as const }];
 const Field = ({ field: { path, change, hidden, from, to } }: { readonly field: FieldChange }) => <li className={styles.field}><FieldPath path={path} />
   <span className={styles.sides}>{hidden ? <><Masked label="Hidden" /><Text tone="muted">Hidden</Text></> : change === 'order' ? <Text tone="muted">Other order</Text> : <><Value value={from} /><Text tone="muted">→</Text><Value value={to} /></>}</span></li>;
 const signs = { added: { icon: 'plus', tone: 'success', label: 'Added' }, removed: { icon: 'minus', tone: 'error', label: 'Removed' }, changed: { icon: 'pencil', tone: 'info', label: 'Changed' } } as const;
