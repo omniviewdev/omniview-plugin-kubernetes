@@ -57,7 +57,7 @@ export function FolderDialog({ folders, dialog, onClose }: { readonly folders: F
         {target === undefined ? (
           <Field label="Name" layout="stacked">
             <TextInput
-              // eslint-disable-next-line jsx-a11y-x/no-autofocus -- the first field of a dialog, as the kit says of `autoFocus`
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- the first field of a dialog, as the kit says of `autoFocus`
               autoFocus
               value={text}
               maxLength={FOLDER_LIMITS.name}

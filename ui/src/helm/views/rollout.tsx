@@ -165,9 +165,11 @@ function Said({ question: { pod, namespace, previous, went }, evidence, openObje
 const WATCHED = 4, SLOW = 10_000;
 /** Tells when a Pod does not only start slowly: its probe was refused, or it was warned about and ran for a while. */
 function Unready({ evidence: { events, runs }, now, onStuck }: { readonly evidence: PodEvidence; readonly now: string; readonly onStuck: () => void }) {
+  // The compiler passed this over while the hook-dependency suppression below was one it reads; it still must.
+  'use no memo';
   const stuck = events.some(({ reason }) => reason === 'Unhealthy') || (events.length > 0 && runs !== undefined && Date.parse(now) - Date.parse(runs) >= SLOW);
   // Once: what it found stays.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+  // oxlint-disable-next-line react/exhaustive-deps
   useEffect(() => { if (stuck) onStuck(); }, [stuck]);
   return null;
 }

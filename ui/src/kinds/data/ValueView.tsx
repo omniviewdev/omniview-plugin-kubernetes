@@ -63,10 +63,10 @@ function Code({ text, type }: { readonly text: string; readonly type: ContentTyp
       <pre className={styles.code}>
         {lines.map((segments, at) => (
           // A line has no identity but its place: the text is what a person wrote, and the same line can come twice.
-          // eslint-disable-next-line @eslint-react/no-array-index-key
+          // oxlint-disable-next-line react/no-array-index-key
           <span key={at} className={styles.line}>
             {segments.map((segment, index) => (
-              // eslint-disable-next-line @eslint-react/no-array-index-key
+              // oxlint-disable-next-line react/no-array-index-key
               <span key={index} className={segment.token === undefined ? undefined : styles[segment.token]}>{segment.text}</span>
             ))}
             {'\n'}

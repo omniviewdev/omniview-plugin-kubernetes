@@ -75,7 +75,7 @@ function useArrival(open: boolean, before: number) {
     const drawn = new MutationObserver(() => { if (arrive()) drawn.disconnect(); });
     drawn.observe(region, { childList: true, subtree: true });
     return () => { drawn.disconnect(); };
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open]); // oxlint-disable-line react/exhaustive-deps
   return box;
 }
 type PlaceTableProps = { readonly change: ChangeSet; readonly own?: OwnNames | undefined } & ({ readonly to: number; readonly act: ReleaseAct; readonly titles?: undefined } | { /** Two releases, and not two revisions of one. */ readonly titles: readonly [string, string]; readonly to?: undefined; readonly act?: undefined });
@@ -90,7 +90,7 @@ export function PlaceTable({ change, to, act, titles, own }: PlaceTableProps) {
         cell: ({ object, label }: Row) => object && <IconButton icon="file-diff" size="row" label={`Stored text of ${label}`} onClick={() => { openManifest(object.id, true); }} /> } satisfies DataTableColumn<Row>] : []),
     ];
   }, [before, after, openManifest]);
-  const { rows, columns } = useMemo(() => withOwn(places, own, sided), [places, sided, own?.count, own?.change, own?.open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows, columns } = useMemo(() => withOwn(places, own, sided), [places, sided, own?.count, own?.change, own?.open]); // oxlint-disable-line react/exhaustive-deps
   const box = useArrival(own?.open === true && own.count > 0, places.length);
   // Only a whole comparison says that nothing differs.
   if (!rows.length) return isSame(change) ? <Stack pad={12}><Text tone="muted">No changes</Text></Stack> : null;

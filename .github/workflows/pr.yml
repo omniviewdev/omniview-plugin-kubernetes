@@ -47,15 +47,6 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Restore syntax lint cache
-        if: matrix.task == 'lint'
-        uses: actions/cache@v4
-        with:
-          path: ui/node_modules/.cache/ui-lint
-          key: ${{ runner.os }}-kube-lint-${{ hashFiles('ui/pnpm-lock.yaml', 'ui/eslint.config.mjs', 'ui/scripts/eslint/*.mjs') }}-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-kube-lint-${{ hashFiles('ui/pnpm-lock.yaml', 'ui/eslint.config.mjs', 'ui/scripts/eslint/*.mjs') }}-
-
       - name: Lint
         if: matrix.task == 'lint'
         run: pnpm run lint

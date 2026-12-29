@@ -46,7 +46,7 @@ export function Uninstalling({ facts, standing, act }: Props) {
   // What no tick can solve is said here, with its way out.
   const review = (more || added.length > MOST_NAMES) && plan && !other && !mine && !blockers(plan.checks).some(check => !isTick(check));
   return <Sheet size="narrow" icon="trash" title={`${bare ? 'Delete history of' : 'Uninstall'} ${release.name}`} meta={`${connection.label} / ${release.namespace}`} onClose={act.close}
-    // eslint-disable-next-line jsx-a11y-x/no-autofocus -- the question begins on the safe answer, as the kit says of `autoFocus`
+    // oxlint-disable-next-line jsx-a11y/no-autofocus -- the question begins on the safe answer, as the kit says of `autoFocus`
     footer={<FormActions {...(review ? {} : { tone: 'danger' })} autoFocus="cancel" cancel={{ label: 'Cancel', onSelect: act.close }} secondary={review ? [] : [{ label: 'Details', onSelect: act.openDetails }]}
       primary={review ? { label: 'Review…', onSelect: act.openDetails } : { label: bare ? 'Delete history' : 'Uninstall', busy: standing.sent?.state === 'asked', disabledReason: other ? 'Another run in progress' : mine ? 'Plan already used' : stop?.reason, onSelect: act.start }} />}>
     <Stack gap={12}>

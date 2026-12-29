@@ -54,10 +54,10 @@ export function navigatorOf(plugin: string, view: ConnectionsViewV1, params: Rea
   const counted = view.loaded && (!view.failed || rows.length > 0);
   const counts = scopeCounts(rows);
   const count = (n: number): number | null => (counted ? n : null);
-  const opening = (scope: Scope | null): Pick<SidebarNodeV1, 'page' | 'params'> => ({ page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope, folder: undefined }) });
+  const opening = (scope: Scope | null): Pick<SidebarNodeV1, 'page' | 'params'> => ({ page: CONNECTIONS_PAGE, params: paramsOf({ ...here, states: scope === null ? [] : [scope], folder: undefined }) });
   const personal = (scope: 'recent' | 'pinned', node: Pick<SidebarNodeV1, 'id' | 'label' | 'icon'>): readonly SidebarNodeV1[] =>
-    counts[scope] > 0 || here.scope === scope ? [{ ...node, count: count(counts[scope]), ...opening(scope) }] : [];
-  const filed = folders.map((folder): SidebarNodeV1 => ({ id: `connections-folder-${folder.id}`, label: folder.name, icon: folder.icon ?? 'folder', visual: folderVisualKey(plugin, folder.id), tone: folder.color, count: count(rows.filter((row) => row.folders.includes(folder.id)).length), page: CONNECTIONS_PAGE, params: paramsOf({ ...here, scope: null, folder: folder.id }) }));
+    counts[scope] > 0 || here.states.includes(scope) ? [{ ...node, count: count(counts[scope]), ...opening(scope) }] : [];
+  const filed = folders.map((folder): SidebarNodeV1 => ({ id: `connections-folder-${folder.id}`, label: folder.name, icon: folder.icon ?? 'folder', visual: folderVisualKey(plugin, folder.id), tone: folder.color, count: count(rows.filter((row) => row.folders.includes(folder.id)).length), page: CONNECTIONS_PAGE, params: paramsOf({ ...here, states: [], folder: folder.id }) }));
   const saved = views.map((entry): SidebarNodeV1 => ({ id: `connections-view-${entry.id}`, label: entry.name, icon: 'bookmark', page: CONNECTIONS_PAGE, params: viewParams(entry) }));
 
   return [
