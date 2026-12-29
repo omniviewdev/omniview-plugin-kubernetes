@@ -11,7 +11,7 @@ import { coverageLine, isUnanswered, managerLine, nameOf, valueOf, whyNot, type 
 import { isWorkload, rootOf, templateOf, titleOf, podStatus, podTail, runsPod, stateWidth } from './objects';
 import { Age, CopyRequest, FactsCard, HookDetails, Needs, NoContents, Unknown, Unread, When, Word } from './parts';
 import { blockedBy, canWrite, failedHookIn, isRolling, isRunning, isUnfinished } from './standing';
-import { Named, Ref, Refs } from './refs';
+import { awayIn, Named, Ref, Refs } from './refs';
 import { newIn, waysOut } from './wayOut';
 import { usageColumns, usageLine } from './usage';
 import { VolumesCard } from './volumes';
@@ -101,7 +101,7 @@ function Workloads({ facts, act }: { readonly facts: ReleaseFacts; readonly act:
   return valueOf(health) && valueOf(health)?.word !== 'No workloads' && isUnanswered(looked) && looked.state === 'unknown' ? <Unread title="Pods" why={whyNot(looked)} /> : null;
 }
 
-function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
+export function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonly act: ReleaseAct }) {
   const { members, health } = facts;
   const { openManifest } = act;
   const rows = useMemo(() => {
@@ -110,10 +110,10 @@ function Contents({ facts, act }: { readonly facts: ReleaseFacts; readonly act: 
     return hasState(stored) ? stored : [...stored.filter(item => isWorkload(item.ref)), ...stored.filter(item => !isWorkload(item.ref))];
   }, [members]);
   const state = hasState(rows);
-  const scale = useTextScale(), stateSpace = useStateRoom(rows), columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection, `${facts.release.name}-`, scale), ...(state ? [stateColumn(stateSpace)] : []), ...(openManifest ? [{
+  const scale = useTextScale(), stateSpace = useStateRoom(rows), columns = useMemo((): readonly DataTableColumn<Member>[] => [resourceColumn(act, facts.connection, `${facts.release.name}-`, scale, ref => awayIn(ref, facts.release)), ...(state ? [stateColumn(stateSpace)] : []), ...(openManifest ? [{
     id: 'manifest', header: 'Manifest', fit: 'fixed', width: 40, hideHeader: true,
     cell: item => <IconButton icon="file-code" size="row" label={`Stored manifest of ${titleOf(item.ref)}`} onClick={() => { openManifest(item.id); }} />,
-  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, facts.release.name, openManifest, scale, state, stateSpace]);
+  } satisfies DataTableColumn<Member>] : [])], [act, facts.connection, facts.release, openManifest, scale, state, stateSpace]);
   if (!members.length) return <NoContents title="Resources" facts={facts} />;
   return <SectionCard title="Resources" count={facts.coverage.manifest} meta={coverageLine(facts) || undefined} actions={<>{health.state === 'unknown' && !health.word && <Unknown word why={health.reason} />}<Button size="row" variant="ghost" onClick={() => { act.openTab('resources'); }}>All resources</Button></>}>
     <DataTable label="Resources in the manifest" rows={rows} columns={columns} getRowKey={item => item.id} maxHeight={240} />

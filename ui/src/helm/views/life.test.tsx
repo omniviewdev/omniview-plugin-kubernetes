@@ -1,4 +1,4 @@
-import { LinkProvider } from '@omniviewdev/kit';
+import { LinkProvider, ThemeProvider } from '@omniviewdev/kit';
 import { act as settle, cleanup, fireEvent, render as draw, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -8,7 +8,7 @@ import { LifeCard, widthsIn } from './life';
 import type { Life } from './living';
 
 const links = { hrefOf: (target: unknown) => `#${JSON.stringify(target)}`, onOpen: () => undefined };
-const wrapper = ({ children }: { readonly children: ReactNode }) => <LinkProvider handler={{ ...links, resources: links }}>{children}</LinkProvider>;
+const wrapper = ({ children }: { readonly children: ReactNode }) => <ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}>{children}</LinkProvider></ThemeProvider>;
 const render = (view: ReactNode) => draw(view, { wrapper });
 beforeEach(() => { vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -89,4 +89,9 @@ it('keeps room for what changed at each width of the page, and lets the other co
   const change = (table: number) => { const { by, kind, name } = widthsIn(table); return table - 132 - 48 - by - kind - name; };
   for (let table = 830; table <= 1400; table += 10) expect(change(table)).toBeGreaterThanOrEqual(260);
   expect(widthsIn(undefined)).toEqual(widthsIn(1400));
+});
+
+it('says the namespace of an object that is not in the one of the release', () => {
+  render(<LifeCard life={life({ outside: known({ writes: [{ ...write, ref: { ...write.ref, namespace: 'kube-system' } }, { ...write, id: '/ConfigMap/shop/conf', at: at('14:27:00'), ref: { ...write.ref, namespace: 'shop' } }], more: 0, unread: 0, needs: [] }) })} facts={facts} act={act()} />);
+  expect(rows().filter(row => row?.includes('conf'))).toEqual([expect.stringMatching(/ConfigMapconf(?!kube)/), expect.stringMatching(/ConfigMapconf.*kube-system/)]);
 });

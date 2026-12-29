@@ -5,7 +5,7 @@ import { useTextScale, useWidth } from './collection';
 import type { HookMember, ReleaseFacts } from './facts';
 import { glyphOf, wordRoom } from './objects';
 import { Clock } from './parts';
-import { Kind } from './refs';
+import { awayIn, Kind, Placed, placeRoom } from './refs';
 import { stagesOf, took, type Mark } from './stages';
 import { hookStatusIn } from './standing';
 import styles from './views.module.css';
@@ -34,7 +34,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
     const isOwn = (stage: string) => stage === before || stage === after;
     return [
       { id: 'kind', header: 'Kind', fit: 'fixed', width: Math.min(240, Math.max(...hooks.map(({ ref }) => 48 + wordRoom(ref.kind, scale)))), cell: ({ ref }) => <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind> },
-      { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: ({ ref }) => ref.name, cell: ({ ref }) => <MiddleEllipsis>{ref.name}</MiddleEllipsis> },
+      { id: 'name', header: 'Name', fit: 'id', stem: `${release.name}-`, text: ({ ref }) => [{ text: ref.name, extra: placeRoom(awayIn(ref, release), scale) }], cell: ({ ref }) => <Placed name={ref.name} stem={`${release.name}-`} namespace={awayIn(ref, release)}><MiddleEllipsis>{ref.name}</MiddleEllipsis></Placed> },
       ...(hooks.some(({ hook }) => hook.weight !== 0) ? [{ id: 'weight', header: 'Weight', fit: 'fixed', width: 66, align: 'end', cell: ({ hook: { weight } }) => weight ? `${weight}`.replace('-', '−') : <Text tone="muted">0</Text> } satisfies DataTableColumn<HookMember>] : []),
       ...stages.map((stage): DataTableColumn<HookMember> => ({ id: `at:${stage}`, header: stage, fit: 'fixed', width: roomOf(stage, isOwn(stage)), head: <span className={styles.stage} data-strong={isOwn(stage) || undefined}>{stage}</span>,
         cell: hook => { const did = mark(hook, stage); if (!did) return null; const { icon, word } = marks[did], says = `${stage} · ${word(number)}`; return <span className={styles.stage} data-mark={did} role="img" aria-label={says} {...tip(says)}><Icon name={icon} size={icon === 'circle' ? 12 : 16} /></span>; } })),
@@ -42,7 +42,7 @@ export function Hooks({ facts, selected, select }: { readonly facts: ReleaseFact
       { id: 'started', header: 'Started', fit: 'fixed', width: dated ? 150 : 76, cell: ({ hook: { from } }) => !from ? null : dated ? <time dateTime={from} {...tip(utc(from))}>{[dayOf(from), clock(from, true)].filter(Boolean).join(', ')}</time> : <Clock at={from} /> },
       { id: 'took', header: 'Took', fit: 'fixed', width: 58, align: 'end', cell: ({ hook: { from, to } }) => from && to ? took(from, to) : null },
     ];
-  }, [connection, release.name, hooks, stages, before, after, mark, number, head.at, pending, scale]);
+  }, [connection, release, hooks, stages, before, after, mark, number, head.at, pending, scale]);
   // The stages of other operations did not come in this one, so they give way together where there is no room for all. A button shows them, after the result, which has to stay in view.
   const columns = useMemo(() => {
     const isOther = (id: string) => id.startsWith('at:') && ![`at:${before}`, `at:${after}`, 'at:test'].includes(id);

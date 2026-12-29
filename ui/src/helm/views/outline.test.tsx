@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { ChangeCard, RevisionCard } from './changed';
 import { known, unknown, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
+import { Contents } from './overview';
 import { Topology } from './topology';
 
 beforeEach(() => {
@@ -126,4 +127,23 @@ it('says a namespace beside a name whole in its tip, where the chip gives way', 
   render(<Page of={{ ...facts, members: [far] }} />);
   const table = within(screen.getByRole('treegrid')), chip = table.getByText('kube-system');
   expect(chip.closest('[data-ov-tip]')?.getAttribute('data-ov-tip')).toBe('Namespace kube-system');
+});
+
+/** What tells objects of one name apart, with what a person hears of it. */
+const chips = () => [...document.querySelectorAll('[data-ov-tip^="Namespace "]')].map(chip => chip.getAttribute('data-ov-tip')).filter((tip, index, all) => tip !== all[index - 1]);
+it('tells objects of one name in several namespaces apart, in both cards of the overview and in the hooks', () => {
+  const inside = (namespace: string): Member => ({ ...thing('', 'ConfigMap', 'shop-coredns'), id: `v1/ConfigMap/${namespace}/shop-coredns`, ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace } });
+  const several = [inside('shop'), inside('kube-system'), inside('monitoring')], listed = several.map(({ id, ref }) => ({ id, ref, change: 'differs' as const, hook: false }));
+  const of = { ...facts, members: several, head: { ...facts.head, change: known({ against: 2, fields: [], values: known({ settings: 0, names: [] }), objects: known({ added: 0, removed: 0, differs: 3, same: 0, hooks: { added: 0, removed: 0, differs: 0 }, kept: 0, mayRemain: 0, listed }) }) } } as unknown as ReleaseFacts;
+  const around = (view: React.ReactNode) => render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}>{view}</LinkProvider></ThemeProvider>);
+  const two = ['Namespace kube-system', 'Namespace monitoring'];
+  around(<Contents facts={of} act={act()} />);
+  expect(chips()).toEqual(two);
+  cleanup();
+  around(<ChangeCard facts={{ ...of, deployed: of.head } as ReleaseFacts} act={act()} />);
+  expect(chips()).toEqual(two);
+  cleanup();
+  const hooks = members.filter(item => item.relation === 'hook').map((item, index) => index ? item : { ...item, ref: { ...item.ref, namespace: 'kube-system' } }) as readonly Member[];
+  render(<Page given={{ lens: 'hooks' }} of={{ ...facts, members: hooks }} />);
+  expect(within(screen.getByRole('region', { name: /Hooks/ })).getAllByText('kube-system')).toHaveLength(1);
 });

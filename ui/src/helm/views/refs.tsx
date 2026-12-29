@@ -1,8 +1,8 @@
-import { Link, MiddleEllipsis, ResourceGlyph, ResourceRef, Text, type LinkTarget, type VisualRef } from '@omniviewdev/kit';
-import { useMemo, type ReactNode } from 'react';
+import { Chip, Link, MiddleEllipsis, ResourceGlyph, ResourceRef, Text, tip, type LinkTarget, type VisualRef } from '@omniviewdev/kit';
+import { useMemo, type CSSProperties, type ReactNode } from 'react';
 
-import { idOf, type Connection, type Member, type Neighbour, type ObjectId, type ObjectRef, type ReleaseAct, type ReleaseFacts } from './facts';
-import { glyphOf } from './objects';
+import { homeOf, idOf, type Connection, type Member, type Neighbour, type ObjectId, type ObjectRef, type ReleaseAct, type ReleaseFacts, type ReleaseName } from './facts';
+import { glyphOf, wordRoom } from './objects';
 import { refIn } from './operations';
 import styles from './views.module.css';
 
@@ -20,6 +20,17 @@ export function Name({ children, to, tail }: { readonly children: string; readon
   const shown = <MiddleEllipsis tail={tail}>{children}</MiddleEllipsis>;
   return to ? <Link to={to}>{shown}</Link> : shown;
 }
+
+/** The namespace of an object that is not in the one of the release. A chart can put objects of one name into several. */
+export const awayIn = ({ namespace }: ObjectRef, release: ReleaseName) => namespace !== undefined && namespace !== '' && namespace !== homeOf(release) ? namespace : undefined;
+/** What a namespace takes beside a name: the gap, the padding and the edges of its chip, and its letters. */
+export const placeRoom = (namespace: string | undefined, scale: number) => namespace ? 18 + wordRoom(namespace, scale) : 0;
+/** The room of a word in the unit its cell is drawn in. */
+const ems = (word: string) => `${wordRoom(word, 1) / 13}em`;
+/** A name and the namespace beside it, which gives way first. `stem`: what gives way of the name. `kind`: it is drawn before the name. `said`: the tip where parts of it are cut. */
+export const Placed = ({ name, stem = '', kind, said, namespace, strong, children }: { readonly name: string; readonly stem?: string | undefined; readonly kind?: string | undefined; readonly said?: string | undefined; readonly namespace: string | undefined; readonly strong?: boolean | undefined; readonly children: ReactNode }) =>
+  <div className={styles.measured} {...said && tip(said)}><span className={styles.named} data-strong={strong ? '' : undefined} style={{ '--whole': ems(name), '--rest': ems(stem && name.startsWith(stem) ? `…${name.slice(stem.length)}` : name), '--ahead': kind ? `calc(24px + ${ems(kind)})` : '0px' } as CSSProperties}>
+    {children}{namespace && <span className={styles.place}><Chip size="small" tip={`Namespace ${namespace}`}>{namespace}</Chip></span>}</span></div>;
 
 /** The name of an object where the head of its column says the kind. */
 export const Named = ({ connection, of, to, tail, children = of.name }: { readonly connection: Look; readonly of: ObjectRef; readonly to?: LinkTarget | undefined; readonly tail?: number | undefined; readonly children?: string }) => <Kind visual={glyphOf(connection, of)}><Name to={to} tail={tail}>{children}</Name></Kind>;

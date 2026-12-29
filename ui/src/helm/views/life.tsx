@@ -1,12 +1,12 @@
 import { DataTable, FieldPath, Icon, IconButton, MissingValue, SectionCard, SegmentedControl, Stack, Text, Timeline, tip, type DataTableColumn } from '@omniviewdev/kit';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { useWidth } from './collection';
+import { useTextScale, useWidth } from './collection';
 import type { ReleaseAct, ReleaseFacts } from './facts';
 import { drawnOf, firstOf, happenedOf, isAsking, isReady, leads, notesOf, rangeFor, ranges, type Happened, type Life, type Range } from './living';
 import { glyphOf, releaseGlyph } from './objects';
 import { CopyRequest } from './parts';
-import { Kind, Name, useLinks, type LinkOf } from './refs';
+import { awayIn, Kind, Name, Placed, placeRoom, useLinks, type LinkOf } from './refs';
 import styles from './views.module.css';
 import { accessRequest, amount, clock, face, rev, utc } from './words';
 
@@ -40,15 +40,15 @@ export function widthsIn(table: number | undefined): Widths {
   const at = (column: keyof Widths) => Math.floor(least[column] + (most[column] - least[column]) * part);
   return { by: at('by'), kind: at('kind'), name: at('name') };
 }
-function columnsOf({ connection, release, visual, deployed, head }: Pick<ReleaseFacts, 'connection' | 'release' | 'visual' | 'deployed' | 'head'>, { setParams, compareLive, link }: ReleaseAct, linkOf: LinkOf, { by: byWidth, kind: kindWidth, name: nameWidth }: Widths): readonly DataTableColumn<Happened>[] {
+function columnsOf({ connection, release, visual, deployed, head }: Pick<ReleaseFacts, 'connection' | 'release' | 'visual' | 'deployed' | 'head'>, { setParams, compareLive, link }: ReleaseAct, linkOf: LinkOf, { by: byWidth, kind: kindWidth, name: nameWidth }: Widths, scale: number): readonly DataTableColumn<Happened>[] {
   const against = rev((deployed ?? head).number), look = releaseGlyph(connection, visual), stem = `${release.name}-`;
   // Widths of their own and none of the text, so that the answers move no column.
   return [
     { id: 'at', header: 'When', fit: 'fixed', width: WHEN, cell: ({ at }) => <When at={at} /> },
     { id: 'by', header: 'By', fit: 'fixed', width: byWidth, cell: ({ row, tone, by = 'Cluster' }) => <span className={styles.kind}><Sign row={row} tone={tone} /><span className={styles.cut} data-ov-clip="">{by}</span></span> },
     { id: 'kind', header: 'Kind', fit: 'fixed', width: kindWidth, cell: ({ ref }) => <Kind visual={ref ? glyphOf(connection, ref) : look}>{ref?.kind ?? 'Release'}</Kind> },
-    { id: 'name', header: 'Name', fit: 'fixed', width: nameWidth, stem, text: ({ ref }) => ref?.name ?? release.name,
-      cell: ({ ref, object, revision }) => <Name to={revision ? link.tab('history', { to: rev(revision) }) : linkOf(object)}>{ref?.name ?? release.name}</Name> },
+    { id: 'name', header: 'Name', fit: 'fixed', width: nameWidth, stem, text: ({ ref }) => [{ text: ref?.name ?? release.name, extra: ref ? placeRoom(awayIn(ref, release), scale) : 0 }],
+      cell: ({ ref, object, revision }) => { const name = ref?.name ?? release.name; return <Placed name={name} stem={stem} namespace={ref && awayIn(ref, release)}><Name to={revision ? link.tab('history', { to: rev(revision) }) : linkOf(object)}>{name}</Name></Placed>; } },
     { id: 'change', header: 'Change', fit: 'id', cell: row => <Change {...row} /> },
     { id: 'open', header: 'Open', hideHeader: true, fit: 'fixed', width: OPEN, align: 'end', cell: ({ write, revision }) =>
       write && compareLive ? <IconButton size="row" icon="file-diff" label={`Compare with ${against}`} onClick={() => { compareLive(write); }} />
@@ -81,7 +81,7 @@ export function LifeCard({ life, facts, act }: { readonly life: Life; readonly f
   const ready = useMemo(() => isReady(facts), [facts]);
   const [chosen, choose] = useState<string>();
   const held = pending ? undefined : happened.find(({ id }) => id === chosen) ?? firstOf(happened, now - ranges.find(({ value }) => value === range)!.size, ready);
-  const linkOf = useLinks(facts, act), columns = useMemo(() => columnsOf({ connection, release, visual, deployed, head }, act, linkOf, widthsIn(width === undefined ? undefined : width + 24)), [connection, release, visual, deployed, head, act, linkOf, width]);
+  const linkOf = useLinks(facts, act), scale = useTextScale(), columns = useMemo(() => columnsOf({ connection, release, visual, deployed, head }, act, linkOf, widthsIn(width === undefined ? undefined : width + 24), scale), [connection, release, visual, deployed, head, act, linkOf, scale, width]);
   const { outside } = life, needs = outside.state === 'known' ? outside.value.needs : [], read = outside.state === 'known' ? outside.value.read : undefined;
   const meta = [...notesOf(life).slice(1), drawn.more > 0 && `+${amount(drawn.more)} workloads`].filter(Boolean).join(' · ');
   return <SectionCard title="Life" status={ready ? face('healthy', 'All ready') : undefined} meta={meta || undefined} actions={<>

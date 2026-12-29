@@ -6,7 +6,7 @@ import { behindWord, changeRows, sameWord } from './differences';
 import { idOf, isUnanswered, valueOf, unknown, whyNot, type Asked, type ChangedObject, type ChangeSet, type ObjectRef, type ReleaseAct, type ReleaseFacts, type Revision } from './facts';
 import { glyphOf, namedIn, releaseGlyph, stepOf as stepOfRef } from './objects';
 import { Unknown } from './parts';
-import { Kind, useLinks } from './refs';
+import { awayIn, Kind, Placed, useLinks } from './refs';
 import { stagesOf, took, type Stages } from './stages';
 import { chartLine, hookStatusIn } from './standing';
 import styles from './views.module.css';
@@ -108,20 +108,20 @@ export function ChangeCard({ facts, act, compared }: { readonly facts: ReleaseFa
   // It is said once and in the head, where it moves no line.
   const blind = compared && compared.state !== 'reading' && listed.some(({ change: how }) => how === 'differs') ? asked ? asked.objects && isUnanswered(asked.objects) ? whyNot(asked.objects) : undefined : isUnanswered(compared) ? whyNot(compared) : undefined : undefined;
   const settled = head === deployed && valueOf(health)?.word === 'Ready';
-  const named = (name: string, to: ReturnType<typeof linkOf>) => { const shown = <MiddleEllipsis stem={stem}>{name}</MiddleEllipsis>; return to ? <Link to={to}>{shown}</Link> : shown; };
+  const named = (ref: ObjectRef, to: ReturnType<typeof linkOf>) => { const { name } = ref, shown = <MiddleEllipsis stem={stem}>{name}</MiddleEllipsis>; return <Placed name={name} stem={stem} namespace={awayIn(ref, release)}>{to ? <Link to={to}>{shown}</Link> : shown}</Placed>; };
   const behind = moved?.behind, linkTo = (ref: ObjectRef) => act.link.object?.({ id: idOf(ref), ref, relation: 'neighbour', live: unknown('Not read') });
   const lines: Line[] = became === undefined ? [] : [
     ...troubled.map((hook): Line => { const { id, ref, hook: { from, to, reason } } = hook, status = hookStatusIn(facts, hook); return { id: `hook:${id}`, ...ran[status], kind: <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind>,
-      name: named(ref.name, hookTo(id)), detail: reason ?? (from && to ? `${status} after ${took(from, to)}` : status) }; }),
+      name: named(ref, hookTo(id)), detail: reason ?? (from && to ? `${status} after ${took(from, to)}` : status) }; }),
     ...[...objects.slice(0, LISTED), ...kept.slice(0, FEW), ...may.slice(0, FEW)].map((object): Line => ({ id: `${object.change}:${object.id}`, ...signOf(object.change, stages),
-      kind: <Kind visual={glyphOf(connection, object.ref)}>{object.ref.kind}</Kind>, name: named(object.ref.name, object.change === 'mayRemain' ? linkTo(object.ref) : object.change === 'removed' || object.change === 'kept' ? undefined : linkOf(object.id)), detail: <Places object={places.get(object.id) ?? object} revision={number} /> })),
+      kind: <Kind visual={glyphOf(connection, object.ref)}>{object.ref.kind}</Kind>, name: named(object.ref, object.change === 'mayRemain' ? linkTo(object.ref) : object.change === 'removed' || object.change === 'kept' ? undefined : linkOf(object.id)), detail: <Places object={places.get(object.id) ?? object} revision={number} /> })),
     ...(left > 0 && change ? [{ id: 'more', icon, says, kind: 'Objects', detail: <Link to={tab('history', { from: rev(change.against), to: rev(head.number) })}>{`+${amount(left)}`}</Link> } satisfies Line] : []),
     ...([['kept', kept], ['mayRemain', may]] as const).flatMap(([how, { length }]): Line[] => { const all = moved?.[how] ?? 0; return all > FEW ? [{ id: how, icon: signs[how], says: differences[how], kind: differences[how], detail: `+${amount(all - Math.min(length, FEW))}` }] : []; }),
     ...(behind ? [{ id: 'behind', icon: signs.mayRemain, says: differences.mayRemain, kind: <Button size="row" variant="ghost" icon={open ? 'chevron-down' : 'chevron-right'} aria-expanded={open} onClick={() => { setOpen(!open); }}>{behindWord(behind)}</Button>, detail: null } satisfies Line] : []),
-    ...(behind && open ? [...behind.listed.map((ref): Line => ({ id: `behind:${idOf(ref)}`, icon: signs.mayRemain, says: differences.mayRemain, kind: <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind>, name: named(ref.name, linkTo(ref)), detail: null })),
+    ...(behind && open ? [...behind.listed.map((ref): Line => ({ id: `behind:${idOf(ref)}`, icon: signs.mayRemain, says: differences.mayRemain, kind: <Kind visual={glyphOf(connection, ref)}>{ref.kind}</Kind>, name: named(ref, linkTo(ref)), detail: null })),
       ...(behind.count > behind.listed.length ? [{ id: 'behind:more', icon: signs.mayRemain, says: differences.mayRemain, kind: 'Objects', detail: `+${amount(behind.count - behind.listed.length)}` } satisfies Line] : [])] : []),
     ...changedHooks.slice(0, FEW).map((item): Line => { const hook = hookOf(item), status = hook ? hookStatusIn(facts, hook) : 'Not run'; return { id: `changed:${item.id}`, ...ran[status],
-      kind: <span className={styles.about}><Kind visual={glyphOf(connection, item.ref)}>{item.ref.kind}</Kind><Text tone="muted">hook</Text></span>, name: named(item.ref.name, hook && hookTo(hook.id)), detail: <Places object={places.get(item.id) ?? item} revision={number} /> }; }),
+      kind: <span className={styles.about}><Kind visual={glyphOf(connection, item.ref)}>{item.ref.kind}</Kind><Text tone="muted">hook</Text></span>, name: named(item.ref, hook && hookTo(hook.id)), detail: <Places object={places.get(item.id) ?? item} revision={number} /> }; }),
     ...(moreHooks > 0 ? [{ id: 'hooks', icon: 'workflow', says: 'Hooks', kind: 'Hooks', detail: <Link to={tab('topology', { lens: 'hooks' })}>{`+${amount(moreHooks)}`}</Link> } satisfies Line] : []),
     ...(moved?.unidentified ? [{ id: 'unidentified', icon, says, kind: 'Objects', detail: <Unknown why="Some not compared" word /> } satisfies Line] : []),
     ...(head.comment ? [{ id: 'note', icon: 'file-text', says: 'Note', kind: 'Note', detail: head.comment } satisfies Line] : []),
