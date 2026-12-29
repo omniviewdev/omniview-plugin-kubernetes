@@ -3,7 +3,7 @@ import { useId, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { chosenIn, conditionOf } from './conditions';
 import { coverageLine, homeOf, valueOf, type Connection, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
-import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, podTail, releaseAmongOthers, rolloutOf, stateOf } from './objects';
+import { bareFace, glyphOf, isFailing, isIssue, isPod, isWorkload, liveFace, podTail, releaseAmongOthers, rolloutOf, stateOf, wordRoom } from './objects';
 import { NoContents, Word } from './parts';
 import { Kind } from './refs';
 import { headFace } from './standing';
@@ -129,9 +129,11 @@ function roomIn(rows: readonly Owned[]): Room {
   // The table makes room for two levels by itself.
   return { kind, detail, state: Math.min(196, Math.max(112, 40 + 7 * state)), lead: 22 + Math.max(0, deep - 7 * kind.length - 52) };
 }
+/** The gap, the padding and the edges of the namespace beside a name. */
+const CHIP = 18;
 const columnsOf = (stem: string, room: Room, matcher: Matcher | undefined): readonly DataTableColumn<Owned>[] => [
   { id: 'kind', header: 'Kind', fit: 'id', lead: room.lead, text: () => room.kind, cell: ({ kind, visual }) => <Kind visual={visual}><Highlight text={kind} matcher={matcher} /></Kind> },
-  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '' }) => name, keepEnd: ({ member }) => member && isPod(member.ref) ? podTail() : 0,
+  { id: 'name', header: 'Name', fit: 'flex', stem, text: ({ name = '', namespace }) => [{ text: name, extra: namespace ? CHIP + wordRoom(namespace) : 0 }], keepEnd: ({ member }) => member && isPod(member.ref) ? podTail() : 0,
     cell: ({ name, stem: own, member, namespace, children }): ReactNode => name === undefined ? <Count value={children?.length ?? 0} /> : <span className={styles.named} data-strong={member ? undefined : ''}>
       {matcher?.test(name) ? <Found name={name} stem={own} matcher={matcher} /> : <MiddleEllipsis stem={own ?? ''} tail={member && isPod(member.ref) ? podTail() : undefined}>{name}</MiddleEllipsis>}
       {namespace && <Chip size="small" tip="Namespace">{namespace}</Chip>}</span> },

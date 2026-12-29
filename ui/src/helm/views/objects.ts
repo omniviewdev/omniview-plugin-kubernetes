@@ -111,5 +111,7 @@ export function rootOf(member: Member, members: ReadonlyMap<string, Member>): Me
   return at;
 }
 
-/** About as wide as the letters of a kind are drawn. They differ too much to count them alike. */
-export const kindRoom = (kind: string) => Math.ceil([...kind].reduce((sum, letter) => sum + (/[iltrfj]/.test(letter) ? 4.4 : /[A-Z]/.test(letter) ? 9 : 7.2), 0));
+/** Widths of the letters at 13 px, each rounded up: a table that is told too little cuts a name off. */
+const LETTERS: readonly (readonly [RegExp, number])[] = [[/[Iijl]/, 3.5], [/[frt]/, 4.9], [/[acekvxyzs]/, 7.6], [/[bdghnopqu.-]/, 8.1], [/[ABEFJKLPRSTVXYZ\d]/, 8.8], [/[CDGHNOQU]/, 9.95], [/w/, 10.6], [/[Mm]/, 11.6]];
+/** The room a kind or a namespace is drawn in, never less. */
+export const wordRoom = (word: string) => Math.ceil([...word].reduce((sum, letter) => sum + (LETTERS.find(([of]) => of.test(letter))?.[1] ?? 12.4), 0));
