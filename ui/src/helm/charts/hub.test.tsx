@@ -261,6 +261,22 @@ it('names Artifact Hub as the source of a category, searches within the category
   expect(screen.getByRole('option', { name: /^Installed/ }).getAttribute('aria-disabled')).toBe('true');
 });
 
+it('keeps a category and its search where the value that is shown is chosen again, and Enter asks again after a search that failed', async () => {
+  let down = false;
+  answer({ 'helm.charts.search': () => catalog([own('mine')]), 'helm.charts.hub': ({ query }) => down ? undefined : ready([theirs(typeof query === 'string' ? `found-${query}` : 'any')]) });
+  const page = await show('helm-charts');
+  await category('Analytics');
+  down = true;
+  await type('queue'); await send();
+  down = false;
+  await enter();
+  expect(toHub()).toHaveLength(3);
+  expect(titles('Artifact Hub')).toEqual(['found-queue']);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Source' })); fireEvent.click(screen.getByRole('option', { name: 'Artifact Hub' })); await settle();
+  await category('Analytics');
+  expect([page.params().cat, page.params().hub, titles('Artifact Hub')]).toEqual(['9', 'queue', ['found-queue']]);
+});
+
 it('sends nothing for a letter typed on the closed Category picker, and offers the question to be pressed', async () => {
   answer({ 'helm.charts.search': () => catalog([own('web')]), 'helm.charts.hub': () => ready([theirs('postgres')]) });
   await show('helm-charts');
