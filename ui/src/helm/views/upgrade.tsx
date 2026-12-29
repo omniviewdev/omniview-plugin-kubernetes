@@ -1,9 +1,11 @@
 import { Badge, Chip, DataTable, Disclosure, IconButton, ListRows, SectionCard, Stack, Text, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo, type ReactNode } from 'react';
 
-import { fieldColumn, sideColumn, word, type Side } from './contents';
+import { fieldColumn, sideColumn, word, type Differing, type Side } from './contents';
+import type { Connection, ObjectRef } from './facts';
 import { emptyLine, isCompared, some, signatureWords, type ChangePlan, type Charted, type Definition, type PlannedChart, type UpgradePlan } from './operations';
 import { Unknown } from './parts';
+import { Named } from './refs';
 import { ChangeReview, type ReviewAct, type ReviewProps } from './review';
 import { chartLine } from './standing';
 import styles from './views.module.css';
@@ -47,17 +49,18 @@ function DefinitionMark({ item: { state, action } }: { readonly item: Definition
   if (state === 'unknown') return <Badge icon="circle-help" label="Unknown" focusable={false} />;
   return <Badge status={state === 'same' ? 'healthy' : 'attention'} label={states[state]} focusable={false} />;
 }
-type DefinitionRow = { readonly id: string; readonly label: string; readonly path: string; readonly live: Side; readonly after: Side };
-const definitionColumns: readonly DataTableColumn<DefinitionRow>[] = [fieldColumn(), sideColumn('live', 'Live', row => row.live), sideColumn('after', 'Chart', row => row.after, true)];
+type DefinitionRow = Differing & { readonly id: string; readonly live: Side; readonly after: Side };
+const definition = (name: string): ObjectRef => ({ group: 'apiextensions.k8s.io', kind: 'CustomResourceDefinition', name });
 /** The definitions of the chart, which are made for the whole cluster. `meta`: what the change does with them. */
-export function Definitions({ crds, meta }: { readonly crds: readonly Definition[]; readonly meta: string }) {
+export function Definitions({ connection, crds, meta }: { readonly connection: Connection; readonly crds: readonly Definition[]; readonly meta: string }) {
   const rows = useMemo(() => crds.flatMap(({ name, fields, more }): DefinitionRow[] => [
-    ...fields.map(({ path, live, after }, index) => ({ id: `${name}:${index}`, label: name, path, live, after })),
-    ...(more ? [{ id: `${name}:more`, label: name, path: `+${more} more`, live: word(''), after: word('') }] : [])]), [crds]);
+    ...fields.map(({ path, live, after }, index) => ({ id: `${name}:${index}`, label: name, ref: definition(name), path, live, after })),
+    ...(more ? [{ id: `${name}:more`, label: name, ref: definition(name), path: '', note: `+${more} more`, live: word(''), after: word('') }] : [])]), [crds]);
+  const columns = useMemo((): readonly DataTableColumn<DefinitionRow>[] => [fieldColumn(connection), sideColumn('live', 'Live', row => row.live), sideColumn('after', 'Chart', row => row.after, true)], [connection]);
   if (crds.every(({ state }) => state === 'same')) return null;
   return <SectionCard title="CRDs" count={crds.length} meta={meta}><Stack>
-    <ListRows label="CRDs" rows={crds.map(item => ({ id: item.name, title: item.name, icon: <DefinitionMark item={item} />, meta: item.action === 'create' ? undefined : item.action === 'skip' && item.state === 'missing' ? 'Skipped' : states[item.state] }))} />
-    {rows.length > 0 && <Disclosure title="Differences" count={rows.length}><DataTable label="Fields of the CRDs" rows={rows} columns={definitionColumns} getRowKey={row => row.id} lines={2} maxHeight={300} /></Disclosure>}
+    <ListRows label="CRDs" rows={crds.map(item => ({ id: item.name, title: <Named connection={connection} of={definition(item.name)} />, icon: <DefinitionMark item={item} />, meta: item.action === 'create' ? undefined : item.action === 'skip' && item.state === 'missing' ? 'Skipped' : states[item.state] }))} />
+    {rows.length > 0 && <Disclosure title="Differences" count={rows.length}><DataTable label="Fields of the CRDs" rows={rows} columns={columns} getRowKey={row => row.id} lines={2} maxHeight={300} /></Disclosure>}
   </Stack></SectionCard>;
 }
 
@@ -74,6 +77,6 @@ export function UpgradeReview(given: UpgradeProps) {
   return <ChangeReview {...given} charts={charts} words={{ noun: 'upgrade', title: `Upgrade ${release.name}`, crumb: 'Upgrade', icon: 'arrow-up', start: 'Upgrade' }}
     failures={[{ value: 'leave', label: 'Keep as is' }, { value: 'rollback', label: deployed === undefined ? 'Roll back' : `Roll back to ${rev(deployed)} if changed`, disabled: deployed === undefined && options.onFailure !== 'rollback' }]}
     about={id => plan && valuesAbout(id, plan)}>
-    {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions crds={plan.crds} meta="not applied by Helm" /></>}
+    {plan && <><ChartLine plan={plan} copy={act.copy} /><Definitions connection={given.facts.connection} crds={plan.crds} meta="not applied by Helm" /></>}
   </ChangeReview>;
 }

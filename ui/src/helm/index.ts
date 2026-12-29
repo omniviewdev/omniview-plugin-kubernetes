@@ -12,4 +12,5 @@ export { ask as askPlugin } from './sources/ask';
 export type { Subject } from './operate';
 export { useNow } from './source';
 export { Marks, Masked, Unknown } from './views/parts';
+export { Kind } from './views/refs';
 export { age } from './views/words';

@@ -9,9 +9,13 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { useHolding } from '../held';
 import { listOf } from '../releases';
 
+import { textIn } from '../testing';
+
 import { forgetClusters } from './clusters';
-import { fleetPages } from './pages';
+import { fleetPages as fleetPagesOf } from './pages';
 import { useNewer, useOwnHolds } from './ownNewer';
+
+const fleetPages = fleetPagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' }), objectLogo: () => undefined }));
 
 // What a person reads of all clusters, and above all what the pages do not do: connect one.
 
@@ -107,7 +111,7 @@ function open(page: keyof typeof fleetPages, connections: ConnectionsHostV1, par
   settle();
   return { ...drawn, setParams, with(next: Record<string, string>) { drawn.rerender(view(next)); settle(); } };
 }
-const said = () => (document.body.textContent ?? '').replaceAll('\u00a0', ' ');
+const said = () => textIn(document.body);
 const lines = () => screen.getAllByRole('row').slice(1).map(line => (line.textContent ?? '').replaceAll('\u00a0', ' '));
 const unfold = (name: string, at = 0) => { fireEvent.click(screen.getAllByRole('button', { name })[at]); };
 const releasesAsked = () => host.asked.filter(({ type }) => type === 'helm:releases');
@@ -835,7 +839,7 @@ it('puts two releases of two clusters side by side, by a ticket that the first o
   expect(screen.getAllByRole('columnheader', { name: 'Object and field' })).toHaveLength(1);
   expect(lines().filter(line => line === 'Own names 1')).toHaveLength(1);
   expect(document.activeElement?.textContent).toBe('Own names 1');
-  expect(said()).toMatch(/Own names 1.*Service stg-web \/ prod-web.*metadata\.name.*stg-web.*prod-web/);
+  expect(said()).toMatch(/Own names 1.*Service.*stg-web.*prod-web.*metadata\.name.*stg-web.*prod-web/);
   expect(said()).not.toContain('Same');
   expect(connections.connected).toEqual([]);
 });

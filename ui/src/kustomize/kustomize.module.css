@@ -23,6 +23,66 @@
   .line,
   .strip {
     flex-wrap: nowrap;
+    min-inline-size: 0;
+  }
+
+  /* The name gives way, and what is said beside it stays. */
+  .line > * {
+    flex: none;
+  }
+
+  /* One line in another shares its room. */
+  .line > .line {
+    display: contents;
+  }
+
+  .line > .named {
+    flex: 0 1 auto;
+  }
+
+  .line > .clipped {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+  }
+
+  .clipped > .value {
+    display: block;
+  }
+
+  .line > .beside {
+    overflow: hidden;
+    flex: 0 100 auto;
+    min-inline-size: 28px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .named > :not(.open) {
+    flex: none;
+  }
+
+  .named {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    line-height: var(--ov-lh-16);
+    gap: var(--ov-spacing-6);
+  }
+
+  .open {
+    overflow: hidden;
+    padding: 0;
+    border: 0;
+    min-inline-size: 0;
+    background: none;
+    text-align: start;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+  }
+
+  .open:hover {
+    text-decoration: underline;
   }
 
   .strip > :first-child {
@@ -57,15 +117,6 @@
 
   .compare > .objects {
     flex: 1;
-  }
-
-  .front {
-    display: block;
-    overflow: hidden;
-    direction: rtl;
-    text-align: end;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
 
   .clipped {
@@ -183,15 +234,10 @@
     gap: var(--ov-spacing-12);
   }
 
-  .path,
   .value {
     font-family: var(--ov-font-code);
     font-size: var(--ov-fs-12);
     overflow-wrap: anywhere;
-  }
-
-  .path {
-    color: var(--ov-fg-muted);
   }
 
   .objects {

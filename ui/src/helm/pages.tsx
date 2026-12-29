@@ -140,7 +140,9 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   const arrived = tab === 'history' && first && newest !== undefined && newest > first ? { number: newest, show() { setFirst(newest); setParams(written({ ...given, to: undefined, from: undefined })); } } : undefined;
 
   // A question is asked by the page that shows its answer, once, and it is about records that do not change any more.
-  const pair = facts && tab === 'history' ? pairOf(facts, params, true) : undefined;
+  // The overview names the places that the newest revision changed.
+  const own = facts && tab === 'overview' ? valueOf(facts.head.change) : undefined, stored = own?.objects && valueOf(own.objects), differs = stored && stored.differs + (stored.hooks?.differs ?? 0);
+  const pair = facts && tab === 'history' ? pairOf(facts, params, true) : facts && differs ? pairOf(facts, {}, false) : undefined;
   const from = pair?.from?.number, to = pair?.shown.number;
   const compared = useAsked(useMemo(() => subject && from && to ? compareOf(plugin, subject, from, to) : undefined, [plugin, subject, from, to]), `list secrets in ${namespace}`,
     useCallback((answer: unknown) => from && to ? comparisonOf(answer, { namespace, name }, from, to) : undefined, [namespace, name, from, to]));
@@ -225,7 +227,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   };
   return <>{pressed && id && <ObjectTask plugin={plugin} connection={id} stranger={stranger} scope={facts.connection.label} panel={context.panel} {...pressed} done={done} />}
   <ReleaseFrame facts={facts} act={act} params={params} tab={tab} refreshing={refreshing} fault={fault === undefined ? undefined : { title: fault, dismiss: () => { setFault(undefined); } }} asked={asked} texts={{ before, after }}>
-    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
+    {tab === 'overview' ? <Overview facts={facts} act={act} params={params} compared={differs ? compared : undefined} /> : tab === 'resources' ? <Resources facts={facts} act={act} params={params} looked={looked} />
       : tab === 'topology' ? <Topology facts={facts} act={act} params={params} looked={looked} opened={opened} onOpened={setOpened} /> : <History facts={facts} act={act} params={params} compared={compared} arrived={arrived} live={live && { revision: inspected, diff: check.plan, making: check.making, refused: check.refused, again: () => { check.again(); life?.again(); }, first: live.first }} life={life} />}
     {listed && <Addresses items={listed} copy={copy} onClose={() => { list(undefined); }} />}
   </ReleaseFrame>{dialog}

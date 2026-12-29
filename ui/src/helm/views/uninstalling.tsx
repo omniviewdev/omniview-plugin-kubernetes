@@ -3,6 +3,7 @@ import { FormActions, ListRows, LoadingBody, Notice, Sheet, Stack, Text } from '
 import type { ChangeFacts } from './facts';
 import { blockers, isActive, isOver, LOSS, lossIn, newIn, stopOf, titleIn, type PlannedObject, type Standing, type UninstallPlan } from './operations';
 import { PlanNotices, type ChangeAct } from './planned';
+import { RefIn } from './refs';
 import { asksIn, isTick, Ticks, type TickAct } from './ticks';
 import { keptIn } from './uninstall';
 import { plural } from './words';
@@ -42,7 +43,7 @@ export function Uninstalling({ facts, standing, act }: Props) {
   const stop = stopOf(standing), other = isActive(run) && run.plan !== plan?.id, mine = run?.source === 'live' && run.plan === plan?.id && !isOver(run);
   const { notes, more } = plan ? besides(plan, facts.record?.storage) : { notes: [], more: false };
   // What the plan before did not say stands here by name, since the numbers alone do not say what is new.
-  const added = news && plan ? newIn(news.from, plan).map(({ id }) => titleIn(id)) : [];
+  const added = news && plan ? newIn(news.from, plan).map(({ id }) => id) : [];
   // What no tick can solve is said here, with its way out.
   const review = (more || added.length > MOST_NAMES) && plan && !other && !mine && !blockers(plan.checks).some(check => !isTick(check));
   return <Sheet size="narrow" icon="trash" title={`${bare ? 'Delete history of' : 'Uninstall'} ${release.name}`} meta={`${connection.label} / ${release.namespace}`} onClose={act.close}
@@ -51,10 +52,10 @@ export function Uninstalling({ facts, standing, act }: Props) {
       primary={review ? { label: 'Review…', onSelect: act.openDetails } : { label: bare ? 'Delete history' : 'Uninstall', busy: standing.sent?.state === 'asked', disabledReason: other ? 'Another run in progress' : mine ? 'Plan already used' : stop?.reason, onSelect: act.start }} />}>
     <Stack gap={12}>
       {other ? <Notice tone="warning" title="Another run in progress" /> : <PlanNotices noun="uninstall" facts={facts} act={act} standing={standing} told={plan?.checks.filter(isTick).map(({ id }) => id)} />}
-      {plan ? <Stack gap={4}><Text>{goesAndStays(plan)}</Text>{notes.map(note => <Text key={note}>{note}</Text>)}{!review && added.length > 0 && <ListRows label="New in this plan" rows={added.map(name => ({ id: name, title: name, meta: 'New' }))} />}</Stack> : !standing.refused && <LoadingBody label="Plan" columns={1} />}
+      {plan ? <Stack gap={4}><Text>{goesAndStays(plan)}</Text>{notes.map(note => <Text key={note}>{note}</Text>)}{!review && added.length > 0 && <ListRows label="New in this plan" rows={added.map(id => ({ id, title: <RefIn connection={connection} id={id} />, meta: 'New' }))} />}</Stack> : !standing.refused && <LoadingBody label="Plan" columns={1} />}
       {/* A header says this of a review. */}
       {standing.sent?.state === 'over' && standing.sent.outcome.status === 'denied' && stop?.face && <Notice tone="info" live="status" title={`${stop.face.label} · ${stop.reason}`} />}
-      {plan && !other && !review && <Ticks bare standing={standing} act={act} />}
+      {plan && !other && !review && <Ticks connection={connection} bare standing={standing} act={act} />}
     </Stack>
   </Sheet>;
 }

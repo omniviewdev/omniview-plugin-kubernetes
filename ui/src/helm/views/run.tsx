@@ -8,6 +8,7 @@ import { isWorkload } from './objects';
 import { appliedIn, brief, didNothing, focusOf, hasChanged, isActive, isOver, nameOfStep, nounOf, pastCause, pastFace, refIn, restOf, revStep, runFace, some, spent, stepFace, storedOf, titleIn, titleOfRun, undoneFace, unsentWhy, type LiveRun, type Mark, type Outcome, type PastRun, type Run, type RunStep, type Sent, type StoredRun } from './operations';
 import { Needs, Unknown } from './parts';
 import { ChangeHeader, type ChangeAct } from './planned';
+import { RefIn } from './refs';
 import { notReadyIn, triesIn, type RolloutAct } from './rollout';
 import { headFace, isRunning, recoveryAt } from './standing';
 import { Explorer } from './steps';
@@ -158,11 +159,11 @@ function leftOver({ outcome, steps }: LiveRun): readonly { readonly name: string
   const spared = steps.filter(({ kind, result }) => kind === 'object' && (result === 'kept' || result === 'notOurs')).map(step => ({ name: step.name ?? step.id, meta: step.result === 'kept' ? 'Kept' : 'Not ours' }));
   return outcome ? [...outcome.left.map(name => ({ name })), ...outcome.unread.map(name => ({ name, meta: 'Not read' })), ...spared] : [];
 }
-function LeftOver({ run, act }: { readonly run: LiveRun; readonly act: RunAct }) {
+function LeftOver({ connection, run, act }: { readonly connection: ChangeFacts['connection']; readonly run: LiveRun; readonly act: RunAct }) {
   const left = leftOver(run), ids = new Map(run.steps.map(({ name, object }) => [name, object]));
   if (!left.length) return null;
   return <SectionCard title="Left in cluster" count={left.filter(({ meta }) => meta !== 'Not read').length}><div className={styles.left}><ListRows label="Left in cluster" rows={left.map(({ name, meta }) => {
-    const id = ids.get(name), openIt = id === undefined ? undefined : act.openObject(id), row = { id: name, title: name.replace('/', ' '), meta };
+    const id = ids.get(name), openIt = id === undefined ? undefined : act.openObject(id), row = { id: name, title: id === undefined ? name.replace('/', ' ') : <RefIn connection={connection} id={id} />, meta };
     return openIt ? { ...row, onActivate: openIt } : row;
   })} /></div></SectionCard>;
 }
@@ -300,7 +301,7 @@ export function RunView({ facts, run: read, act }: { readonly facts: ChangeFacts
             : isActive(shown) ? <Working run={shown} facts={read} act={act} connection={connection} release={release} /> : shown && <Finished run={shown} facts={facts} act={act} />}
         </section>}
       {shown && <Explorer key={shown.id} run={shown} release={release} connection={connection} now={now} lost={blind} act={act} aside={unlisted > 0 && <Badge icon="circle-help" label="Objects not listed" count={unlisted} />} />}
-      {shown && !blind && <LeftOver run={shown} act={act} />}
+      {shown && !blind && <LeftOver connection={connection} run={shown} act={act} />}
     </div>
   </ViewFrame>;
 }

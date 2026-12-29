@@ -1,38 +1,52 @@
-import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Status, Text, type DataTableColumn } from '@omniviewdev/kit';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button, DataTable, IdentityCell, KeyValue, MissingValue, Notice, SectionCard, SectionGrid, Select, Stack, Text, tip, type DataTableColumn } from '@omniviewdev/kit';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { RevisionCard } from './changed';
 import { ChangeLine, PlaceTable } from './changes';
 import { hasPlaces, pairOf } from './compared';
 import { sortIn, sortParam } from './conditions';
 import { changeRows, changeText } from './differences';
-import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type ChangeSet, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Revision } from './facts';
-import { shownText } from './objects';
+import { isUnanswered, valueOf, whyNot, type Asked, type ChangedObject, type ChangeSet, type Connection, type ReleaseAct, type ReleaseFacts, type ReleaseViewProps, type Revision } from './facts';
+import { glyphOf, shownText } from './objects';
 import { BlockedNotice } from './overview';
 import { LiveCard, type LiveReading } from './live';
 import { LifeCard } from './life';
 import type { Life } from './living';
-import { FactsCard, Masked, Unknown, When, Word } from './parts';
-import { busyWord, chartLine, headFace, hooksOf } from './standing';
-import { amount, differences, helmFace, helmRank, hookFace, makerWord, rev, statusProps, when } from './words';
+import { Masked, Unknown, When, Word } from './parts';
+import { Kind, Name, useLinks, type LinkOf } from './refs';
+import { busyWord, headFace } from './standing';
+import styles from './views.module.css';
+import { amount, differences, helmFace, helmRank, makerWord, rev } from './words';
 
-const failure = (row: Revision) => row.status === 'Failed' ? row.note : undefined;
-const line = (row: Revision) => [failure(row), changeText(row.change), row.comment].filter(Boolean).join(' · ');
-/** What a revision changed, and before it why it failed. */
-const Line = ({ row }: { readonly row: Revision }) => row.unread ? <Unknown why={row.unread} /> : <>{failure(row) && `${failure(row)} · `}<ChangeLine change={row.change} />{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</>;
-const changedColumns: readonly DataTableColumn<ChangedObject>[] = [
-  { id: 'change', header: 'Change', fit: 'fixed', width: 84, cell: row => differences[row.change] },
-  { id: 'kind', header: 'Kind', fit: 'flex', text: row => row.ref.kind, cell: row => row.hook ? `${row.ref.kind} (hook)` : row.ref.kind },
-  { id: 'name', header: 'Name', fit: 'id', text: row => row.ref.name, cell: row => row.ref.name },
+const sentence = /^(?:Release|Upgrade|Rollback|Uninstall)(?: "[^"]*")? failed: /;
+/** What Helm says of one that failed. A refused rollback is called superseded later. */
+const failure = ({ status, finished, note }: Revision) => status === 'Failed' || (!finished && note && sentence.test(note)) ? note : undefined;
+/** Without its beginning, which the status says. */
+const reason = (row: Revision) => failure(row)?.replace(sentence, '');
+const line = (row: Revision) => [changeText(row), reason(row), row.comment].filter(Boolean).join(' · ');
+/** What a revision changed, and after it why it failed. The tip has the whole of it. */
+const Line = ({ row, neighbour }: { readonly row: Revision; readonly neighbour: number | undefined }) => row.unread ? <Unknown why={row.unread} />
+  : <span className={`${styles.cut} ${styles.cutLine}`} {...(failure(row) ? tip(failure(row)) : { 'data-ov-clip': '' })}><ChangeLine revision={row} neighbour={neighbour} />{reason(row) && ` · ${reason(row)!}`}{row.comment && <Text tone="muted">{` · ${row.comment}`}</Text>}</span>;
+const changedColumns = (connection: Connection, linkOf: LinkOf): readonly DataTableColumn<ChangedObject>[] => [
+  { id: 'change', header: 'Change', fit: 'fixed', width: 100, cell: row => differences[row.change] },
+  { id: 'kind', header: 'Kind', fit: 'flex', lead: 22, text: row => row.ref.kind, cell: row => <span className={styles.about}><Kind visual={glyphOf(connection, row.ref)}>{row.ref.kind}</Kind>{row.hook && <Text tone="muted">hook</Text>}</span> },
+  { id: 'name', header: 'Name', fit: 'id', text: row => row.ref.name, cell: row => <Name to={linkOf(row.id)}>{row.ref.name}</Name> },
 ];
 
+/** Which objects differ, where nobody can say in what. */
+function ChangedObjects({ label, objects, connection, linkOf }: { readonly label: string; readonly objects: readonly ChangedObject[]; readonly connection: Connection; readonly linkOf: LinkOf }) {
+  const columns = useMemo(() => changedColumns(connection, linkOf), [connection, linkOf]);
+  return <DataTable label={label} rows={objects} maxHeight={240} columns={columns} getRowKey={row => `${row.change}:${row.id}`} />;
+}
+
 function revisionColumns(facts: ReleaseFacts, { link, rollback }: ReleaseAct, shown: Revision): readonly DataTableColumn<Revision>[] {
-  const { deployed, head, now } = facts, busy = busyWord(facts);
+  const { deployed, head, now, revisions: { items } } = facts, busy = busyWord(facts), before = (row: Revision) => items[items.indexOf(row) + 1]?.number;
   return [
     { id: 'revision', header: 'Rev.', fit: 'fixed', width: 72, text: row => rev(row.number), sortKind: 'number', sortKey: row => row.number,
       cell: row => <IdentityCell name={rev(row.number)} to={link.tab('history', { to: rev(row.number) })} marks={row === shown ? [{ icon: 'eye', label: 'Shown below' }] : undefined} /> },
     { id: 'status', header: 'Helm status', fit: 'fixed', width: 146, sortKind: 'number', sortKey: row => helmRank(row.status),
       cell: row => row === deployed ? row === head ? 'Deployed' : 'Last deployed' : <Word face={row === head ? headFace(facts) : helmFace(row.status)} /> },
-    { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} /> },
+    { id: 'changed', header: 'Changed', fit: 'id', text: line, cell: row => <Line row={row} neighbour={before(row)} /> },
     { id: 'updated', header: 'Updated', fit: 'fixed', width: 258, sortKey: row => row.at, cell: row => row.at ? <When at={row.at} now={now} /> : <MissingValue name="No time" reason={row.unread} /> },
     ...(facts.revisions.items.some(row => row.by) ? [{ id: 'by', header: 'By', fit: 'flex', text: row => row.by ? makerWord(row.by) : '', sortKey: row => row.by && makerWord(row.by), cell: row => row.by ? makerWord(row.by) : <MissingValue name="No name" reason={row.unread} /> } satisfies DataTableColumn<Revision>] : []),
     ...(rollback ? [{ id: 'rollback', header: 'Rollback', fit: 'fixed', width: 126, align: 'end', cell: row => row === deployed && row === head ? <Text tone="muted">Current</Text>
@@ -53,7 +67,7 @@ type HistoryProps = ReleaseViewProps & {
 };
 /** Every stored revision, and under them what the chosen one changed. */
 export function History({ facts, act, params, compared, arrived, live, life }: HistoryProps) {
-  const { revisions: { items, missing, omitted }, head, deployed, now, release } = facts;
+  const { revisions: { items, missing, omitted }, head, deployed, release, connection } = facts;
   const { link, rollback, setParams, compareLive } = act;
   // Who comes from an object that was changed wants to see the answer about it, which stands further down.
   const place = useRef<HTMLDivElement>(null), came = live?.first, answered = live?.diff !== undefined;
@@ -66,12 +80,11 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
   const why = answer && isUnanswered(answer) ? whyNot(answer) : undefined;
   const several = compared !== undefined && items.length > 1, deep = change && hasPlaces(change);
   const [unchanged, setUnchanged] = useState(false);
-  const columns = revisionColumns(facts, act, shown);
+  const columns = revisionColumns(facts, act, shown), linkOf = useLinks(facts, act);
   const objects = valueOf(change?.objects ?? { state: 'absent' })?.listed ?? [];
   const same = change?.unchanged ?? [];
   const rows = change ? changeRows(change, link.chart) : [];
-  const gap = own && own.against < shown.number - 1 && from?.number === own.against ? items.some(item => item.number === own.against + 1) ? undefined
-    : `${shown.number - 1 - own.against} not stored between` : undefined;
+  const gap = from && from.number < shown.number - 1 && !items.some(({ number }) => number > from.number && number < shown.number) ? `${shown.number - 1 - from.number} not stored between` : undefined;
   const lost = [missing.length > 0 && `Not stored: ${missing.join(', ')}`, omitted > 0 && `${amount(omitted)} older not read`].filter(Boolean).join(' · ');
   // The older of the two is the one to go back to. The newest revision is what runs, or what failed last.
   const back = [from, shown].filter(row => row !== undefined).filter(row => row !== head && row.unusable === undefined).sort((a, b) => a.number - b.number)[0];
@@ -93,7 +106,7 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
     {live && <div ref={place}><LiveCard live={live} facts={facts} act={act} /></div>}
     {parts({
       changes: <SectionCard title={from ? `${rev(from.number)} vs ${rev(shown.number)}` : `Changed in ${rev(shown.number)}`}
-        meta={change ? gap : shown.change.state === 'absent' ? 'First revision' : undefined}
+        meta={change ? gap : shown.change.state === 'absent' ? shown.number === 1 ? 'First revision' : 'Installed' : undefined}
         actions={<>{change?.withheld && <Masked label="Values withheld" />}{rollback && back && from && <Button size="row" variant="ghost" icon="undo" disabledReason={busyWord(facts)} onClick={() => { rollback(back.number); }}>{`Review rollback to ${rev(back.number)}…`}</Button>}</>}>
         {told && <Stack gap={8} pad={12}>
           {(several || rows.length > 0) && <KeyValue rows={[
@@ -107,16 +120,10 @@ export function History({ facts, act, params, compared, arrived, live, life }: H
           {!change && !from && shown.change.state !== 'absent' && <Unknown word why={shown.change.state === 'unknown' ? shown.change.reason : undefined} />}
           {change && !rows.length && !deep && <Text tone="muted">No changes</Text>}
         </Stack>}
-        {deep && <PlaceTable change={change} to={shown.number} act={act} />}
-        {!deep && objects.length > 0 && <DataTable label={`Objects that differ in ${rev(shown.number)}`} rows={objects} maxHeight={240} columns={changedColumns} getRowKey={row => `${row.change}:${row.id}`} />}
+        {deep && <PlaceTable connection={connection} linkOf={linkOf} change={change} to={shown.number} act={act} />}
+        {!deep && objects.length > 0 && <ChangedObjects label={`Objects that differ in ${rev(shown.number)}`} objects={objects} connection={connection} linkOf={linkOf} />}
       </SectionCard>,
-      record: <FactsCard title={rev(shown.number)} meta={shown.at && when(shown.at, now)}>
-        <KeyValue rows={[
-          ...(shown.unread ? [{ label: 'Record', value: <Unknown word why={shown.unread} /> }] : [
-            ...(shown.comment ? [{ label: 'Note', value: shown.comment }] : []), ...(shown.note || !shown.comment ? [{ label: 'Message', value: shown.note }] : []), { label: 'Chart', value: chartLine(shown) }, { label: 'App version', value: shown.app }, ...(shown.by ? [{ label: 'Stored by', value: makerWord(shown.by) }] : [])]),
-          ...hooksOf(facts, shown).map(({ name, events, status }) => ({ id: `${name}:${events}`, label: `${events} hook`, value: <Status {...statusProps(hookFace(status))}>{`${name} · ${status}`}</Status> })),
-        ]} />
-      </FactsCard>,
+      record: <RevisionCard facts={facts} act={act} shown={shown} />,
     })}
   </Stack>;
 }

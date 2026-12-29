@@ -24,6 +24,14 @@ export const act = ((work: () => unknown) => {
   return promise;
 }) as Act;
 
+/** The text of a part of the page as a person reads it: a kind stands apart from the name behind it, and a path that is also there whole for a selection is there once. */
+export function textIn(part: Element | null | undefined): string {
+  const copy = part?.cloneNode(true) as Element | undefined;
+  for (const kind of copy?.querySelectorAll('[data-ov-part="resource-ref"] > [data-ov-part="kind"]') ?? []) kind.append(' ');
+  for (const painted of copy?.querySelectorAll('[data-ov-full] > [aria-hidden]') ?? []) painted.remove();
+  return (copy?.textContent ?? '').replaceAll('\u00a0', ' ');
+}
+
 /** Ends what the test before left open. First in `beforeEach`: nothing of a test that was cut off reaches the next one. */
 export async function endLast() {
   const last = test;

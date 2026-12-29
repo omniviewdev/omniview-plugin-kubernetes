@@ -1,6 +1,6 @@
 import { jsonToValue, valueToJSON, type Value } from '@omniviewdev/runtime/ui/v2';
 
-import { amountOf, count, each, instant, members, textOf, texts, type Fields } from './fields';
+import { amountOf, count, each, instant, members, textOf, texts, type Fields, oneOf } from './fields';
 import { releaseOf, type ReleaseBinding } from './releases';
 import { masked, text as shown, type ObjectRef, type ReleaseListFacts, type ReleaseName } from './views/facts';
 import type { LiveDiff, LiveObject, LivePlace } from './views/live';
@@ -18,7 +18,6 @@ export function runOfRelease(plugin: string, connection: string | undefined, { n
   return release && { ...release, type: RUN_TYPE, representation: 'helm.run' };
 }
 
-const oneOf = <T extends string>(field: unknown, ...words: readonly T[]) => words.find(word => word === field);
 
 function markOf(value: unknown): Mark | undefined {
   const fields = members(value), revision = amountOf(fields?.revision), status = textOf(fields?.status);
@@ -70,7 +69,7 @@ function hookOf(fields: Fields): PlannedHook | undefined {
 function leftOf(fields: Fields): Left | undefined {
   const kind = oneOf(fields.kind, 'hook', 'data', 'kept'), name = textOf(fields.name);
   if (!kind || !name) return undefined;
-  return kind === 'hook' ? { kind, name, revision: count(fields.revision), event: textOf(fields.event), phase: textOf(fields.phase), started: instant(fields.started) } : { kind, name, id: textOf(fields.id) };
+  return kind === 'hook' ? { kind, name, id: textOf(fields.id), revision: count(fields.revision), event: textOf(fields.event), phase: textOf(fields.phase), started: instant(fields.started) } : { kind, name, id: textOf(fields.id) };
 }
 
 /** What a plan gives back to start it, exactly as it came: the backend compares it word by word. */

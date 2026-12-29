@@ -179,7 +179,7 @@ func TestAPasswordNeverLeavesFromAPlaceWithoutAType(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("compare", got.Object())
-	if got.Differs != 7 || len(got.Values.Fields) == 0 || got.ManifestProblem != "" || !got.NotesDiffer || got.Withheld != "" {
+	if got.Differs+got.Hooks.Differs != 7 || got.Hooks.Differs == 0 || len(got.Values.Fields) == 0 || got.ManifestProblem != "" || !got.NotesDiffer || got.Withheld != "" {
 		t.Fatalf("the hostile record was not compared: %+v", got)
 	}
 	for _, o := range got.Objects {
