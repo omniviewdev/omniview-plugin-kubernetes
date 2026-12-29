@@ -54,11 +54,10 @@ func TestChangeNamesWhatDiffersFromTheOlderStoredRevision(t *testing.T) {
 	}
 	same := configMap("same", "1")
 	got := changesOf(t,
-		// Storage lists by name. Revision 3 is gone, so 4 is compared with 2.
-		stored(t, 10, map[string]any{"manifest": manifestOf(configMap("new", "1"), same), "hooks": hook("a", "Succeeded"), "config": map[string]any{"image": map[string]any{"tag": "2"}, "list": []any{1, 2}}}),
+		stored(t, 4, map[string]any{"manifest": manifestOf(configMap("new", "1"), same), "hooks": hook("a", "Succeeded"), "config": map[string]any{"image": map[string]any{"tag": "2"}, "list": []any{1, 2}}}),
 		stored(t, 1, map[string]any{"manifest": manifestOf(same)}),
 		stored(t, 2, map[string]any{"manifest": manifestOf(same, configMap("old", "1")), "hooks": hook("a", ""), "config": map[string]any{"image": map[string]any{"tag": "1", "pull": "x"}}}),
-		stored(t, 4, map[string]any{"manifest": manifestOf(configMap("old", "2"), same), "hooks": hook("b", ""), "config": map[string]any{"image": map[string]any{"tag": "1", "pull": "x"}}}),
+		stored(t, 3, map[string]any{"manifest": manifestOf(configMap("old", "2"), same), "hooks": hook("b", ""), "config": map[string]any{"image": map[string]any{"tag": "1", "pull": "x"}}}),
 	)
 	if len(got) != 4 {
 		t.Fatalf("%d revisions", len(got))
@@ -67,7 +66,7 @@ func TestChangeNamesWhatDiffersFromTheOlderStoredRevision(t *testing.T) {
 		against int
 		words   string
 	}{
-		{4, "added ConfigMap/new, differs Job/migrate hook, removed ConfigMap/old, image:2, list:1"},
+		{3, "added ConfigMap/new, differs Job/migrate hook, removed ConfigMap/old, image:2, list:1"},
 		// The order of documents and the last run of a hook are not changes of the manifest.
 		{2, "differs ConfigMap/old, differs Job/migrate hook"},
 		{1, "added ConfigMap/old, added Job/migrate hook, image:2"},
@@ -192,12 +191,12 @@ func TestChangeIsUnknownWhenARevisionWasNotReadWhole(t *testing.T) {
 		{},
 		{Against: 1},
 		{Against: 2},
-		{Against: 3},
+		{Unproven: 3},
 		{Against: 4, ObjectsKnown: true, Unidentified: true, Added: maxChanges + 4},
 		{Against: 5, Unidentified: true},
 	} {
 		c := got[i]
-		if c.Against != want.Against || c.ObjectsKnown != want.ObjectsKnown || c.ValuesKnown || c.Unidentified != want.Unidentified || c.Added != want.Added || c.Removed+c.Differs+c.Settings+len(c.Values) != 0 {
+		if c.Against != want.Against || c.Unproven != want.Unproven || c.ObjectsKnown != want.ObjectsKnown || c.ValuesKnown || c.Unidentified != want.Unidentified || c.Added != want.Added || c.Removed+c.Differs+c.Settings+len(c.Values) != 0 {
 			t.Errorf("revision %d: %+v", i+1, c)
 		}
 	}

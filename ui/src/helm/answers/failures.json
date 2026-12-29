@@ -16,16 +16,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -130,16 +133,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -244,16 +250,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -376,16 +385,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -490,11 +502,13 @@
           "added": 0,
           "against": 2,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -542,6 +556,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -561,11 +576,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -613,6 +630,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -632,16 +650,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -729,7 +750,7 @@
     "storage": "secret",
     "updated": "2026-12-23T19:10:02Z"
   },
-  "rollback without hooks, with runs of a clock that was ahead": {
+  "rollback without hooks to a revision that is gone, with runs of a clock that was ahead": {
     "appVersion": "",
     "chart": "shop",
     "chartDescription": "",
@@ -746,11 +767,13 @@
           "added": 0,
           "against": 2,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -790,6 +813,176 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Rollback to 1",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:02Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 1,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:01Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-install",
+          "pre-rollback",
+          "post-rollback"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Unknown",
+        "ran": false,
+        "stages": {
+          "post-rollback": "unknown",
+          "pre-install": "unknown",
+          "pre-rollback": "unknown"
+        },
+        "started": "",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "rollback",
+    "payload": "read",
+    "problem": "",
+    "revision": 3,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:02Z"
+  },
+  "rollback without hooks, with runs of a clock that was ahead": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Rollback to 1",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 2,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "2",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "1"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "role",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -809,11 +1002,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -853,6 +1048,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -872,16 +1068,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -972,11 +1171,13 @@
           "added": 0,
           "against": 2,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1024,6 +1225,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1043,11 +1245,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1095,6 +1299,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1114,16 +1319,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -1228,11 +1436,13 @@
           "added": 0,
           "against": 2,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1272,6 +1482,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1291,11 +1502,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1335,6 +1548,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1354,16 +1568,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -1454,11 +1671,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1498,6 +1717,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1517,16 +1737,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -1619,16 +1842,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -1751,11 +1977,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1795,6 +2023,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1814,16 +2043,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -1893,6 +2125,434 @@
     "storage": "secret",
     "updated": "2026-12-23T19:10:01Z"
   },
+  "upgrade after objects were refused": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 2,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:04Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:06Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:05Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 3,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:04Z"
+  },
+  "upgrade again after its hook before failed": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "3"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:04Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:06Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:05Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 3,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:04Z"
+  },
   "upgrade that adds an object, its hook after failed, cleaned up": {
     "appVersion": "",
     "chart": "shop",
@@ -1910,11 +2570,13 @@
           "added": 1,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -1962,6 +2624,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -1981,16 +2644,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -2066,6 +2732,179 @@
     "storage": "secret",
     "updated": "2026-12-23T19:10:01Z"
   },
+  "upgrade that drops an object that Helm keeps": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 1,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "v1",
+              "change": "kept",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "held",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
   "upgrade that failed, called superseded by a rollback that is gone": {
     "appVersion": "",
     "chart": "shop",
@@ -2083,11 +2922,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -2127,6 +2968,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -2146,16 +2988,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -2242,11 +3087,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -2286,6 +3133,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -2305,16 +3153,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -2401,11 +3252,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -2445,6 +3298,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -2464,16 +3318,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -2560,11 +3417,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -2612,6 +3471,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -2631,16 +3491,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -2745,11 +3608,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -2797,6 +3662,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -2816,16 +3682,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -2932,11 +3801,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -2984,6 +3855,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -3003,16 +3875,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -3109,7 +3984,7 @@
     "chartVersion": "1.0.0",
     "deleted": "",
     "deprecated": false,
-    "description": "Upgrade \"checkout\" failed: context canceled. Details withheld.",
+    "description": "Upgrade \"checkout\" failed: context canceled",
     "finished": false,
     "firstDeployed": "2026-12-23T19:10:00Z",
     "history": [
@@ -3119,11 +3994,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
-            "differs": 2,
+            "differs": 3,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -3155,6 +4032,14 @@
               "change": "differs",
               "hook": true,
               "kind": "Job",
+              "name": "account",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
               "name": "migrate",
               "namespace": ""
             },
@@ -3171,12 +4056,13 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
         "chart": "shop",
         "chartVersion": "1.0.0",
-        "description": "Upgrade \"checkout\" failed: context canceled. Details withheld.",
+        "description": "Upgrade \"checkout\" failed: context canceled",
         "firstDeployed": "2026-12-23T19:10:00Z",
         "payload": "read",
         "problem": "",
@@ -3190,16 +4076,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -3222,16 +4111,34 @@
           "pre-upgrade"
         ],
         "kind": "Job",
+        "name": "account",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
         "name": "migrate",
         "namespace": "",
-        "phase": "Failed",
+        "phase": "Unknown",
         "ran": true,
         "stages": {
           "pre-upgrade": "last"
         },
-        "started": "2026-12-23T19:10:02Z",
-        "waited": true,
-        "weight": 0
+        "started": "2026-12-23T19:10:04Z",
+        "waited": false,
+        "weight": 1
       },
       {
         "apiVersion": "batch/v1",
@@ -3249,7 +4156,7 @@
         },
         "started": "",
         "waited": false,
-        "weight": 1
+        "weight": 2
       }
     ],
     "manifestCut": false,
@@ -3283,7 +4190,7 @@
     "revision": 2,
     "skipped": 0,
     "status": "failed",
-    "stoppedAt": "before",
+    "stoppedAt": "",
     "storage": "secret",
     "updated": "2026-12-23T19:10:01Z"
   },
@@ -3304,11 +4211,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -3356,6 +4265,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -3375,16 +4285,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -3489,11 +4402,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -3533,6 +4448,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -3552,16 +4468,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -3631,14 +4550,14 @@
     "storage": "secret",
     "updated": "2026-12-23T19:10:01Z"
   },
-  "upgrade, failed and rolled back by itself": {
+  "upgrade, described as a rollback": {
     "appVersion": "",
     "chart": "shop",
     "chartDescription": "",
     "chartVersion": "1.0.0",
     "deleted": "",
     "deprecated": false,
-    "description": "Rollback to 1",
+    "description": "Details withheld.",
     "finished": true,
     "firstDeployed": "2026-12-23T19:10:00Z",
     "history": [
@@ -3646,13 +4565,15 @@
         "appVersion": "",
         "change": {
           "added": 0,
-          "against": 2,
+          "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
-            "differs": 2,
+            "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -3668,10 +4589,10 @@
               "fields": [
                 {
                   "change": "differs",
-                  "from": "2",
+                  "from": "1",
                   "hidden": false,
                   "path": "spec.replicas",
-                  "to": "1"
+                  "to": "2"
                 }
               ],
               "hook": false,
@@ -3686,13 +4607,170 @@
               "kind": "Job",
               "name": "migrate",
               "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, described as an install": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Details withheld.",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
             },
             {
               "apiVersion": "batch/v1",
               "change": "differs",
               "hook": true,
               "kind": "Job",
-              "name": "restore",
+              "name": "migrate",
               "namespace": ""
             }
           ],
@@ -3700,6 +4778,303 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, described as nothing of Helm": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Details withheld.",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, failed and rolled back by itself": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Rollback to 1",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 0,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -3719,11 +5094,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -3771,6 +5148,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -3790,16 +5168,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -3904,11 +5285,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 3,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -3964,6 +5347,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -3983,16 +5367,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -4121,11 +5508,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 3,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -4181,6 +5570,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -4200,16 +5590,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -4338,11 +5731,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 3,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -4398,6 +5793,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -4417,16 +5813,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -4538,7 +5937,7 @@
     "storage": "secret",
     "updated": "2026-12-23T19:10:03Z"
   },
-  "upgrade, one hook of both stages failed at one of them": {
+  "upgrade, one hook of both stages failed after the objects": {
     "appVersion": "",
     "chart": "shop",
     "chartDescription": "",
@@ -4555,11 +5954,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 1,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -4599,6 +6000,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -4618,16 +6020,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -4656,8 +6061,8 @@
         "phase": "Failed",
         "ran": true,
         "stages": {
-          "post-upgrade": "unknown",
-          "pre-upgrade": "unknown"
+          "post-upgrade": "last",
+          "pre-upgrade": "passed"
         },
         "started": "2026-12-23T19:10:02Z",
         "waited": false,
@@ -4695,7 +6100,174 @@
     "revision": 2,
     "skipped": 0,
     "status": "failed",
-    "stoppedAt": "",
+    "stoppedAt": "after",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, one hook of both stages failed at one of them": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "finished": false,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 1,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "role",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Failed",
+        "ran": true,
+        "stages": {
+          "post-upgrade": "notRun",
+          "pre-upgrade": "last"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "before",
     "storage": "secret",
     "updated": "2026-12-23T19:10:01Z"
   },
@@ -4716,11 +6288,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -4768,6 +6342,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -4787,16 +6362,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -4901,11 +6479,13 @@
           "added": 0,
           "against": 1,
           "differs": 2,
+          "first": false,
           "hooks": {
             "added": 0,
             "differs": 2,
             "removed": 0
           },
+          "kept": 0,
           "objects": [
             {
               "apiVersion": "v1",
@@ -4953,6 +6533,7 @@
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": true
         },
@@ -4972,16 +6553,19 @@
           "added": 0,
           "against": 0,
           "differs": 0,
+          "first": true,
           "hooks": {
             "added": 0,
             "differs": 0,
             "removed": 0
           },
+          "kept": 0,
           "objects": [],
           "objectsKnown": false,
           "removed": 0,
           "settings": 0,
           "unidentified": false,
+          "unproven": 0,
           "values": [],
           "valuesKnown": false
         },
@@ -5066,6 +6650,197 @@
     "skipped": 0,
     "status": "failed",
     "stoppedAt": "before",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:01Z"
+  },
+  "upgrade, then a test that did not pass": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade complete",
+    "finished": true,
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "first": false,
+          "hooks": {
+            "added": 0,
+            "differs": 2,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "check",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "batch/v1",
+              "change": "differs",
+              "hook": true,
+              "kind": "Job",
+              "name": "migrate",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:01Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "first": true,
+          "hooks": {
+            "added": 0,
+            "differs": 0,
+            "removed": 0
+          },
+          "kept": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "unproven": 0,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:05Z",
+        "events": [
+          "test"
+        ],
+        "kind": "Job",
+        "name": "check",
+        "namespace": "",
+        "phase": "Failed",
+        "ran": true,
+        "stages": {
+          "test": "last"
+        },
+        "started": "2026-12-23T19:10:04Z",
+        "waited": false,
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:03Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "ran": true,
+        "stages": {
+          "pre-upgrade": "passed"
+        },
+        "started": "2026-12-23T19:10:02Z",
+        "waited": false,
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "metadata": {
+      "name": "checkout",
+      "namespace": "payments"
+    },
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "operation": "upgrade",
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
     "storage": "secret",
     "updated": "2026-12-23T19:10:01Z"
   }

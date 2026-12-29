@@ -7,7 +7,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"time"
+	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -81,7 +81,6 @@ type Detail struct {
 	// Operation is what made the record, or ended the release, and Finished says that it came to a good end.
 	Operation string
 	Finished  bool
-	did       operation
 	// templates is what the newest revisions have for the Pods of each workload.
 	templates map[manifests.Object][]manifests.StoredTemplate
 }
@@ -309,7 +308,7 @@ func contentsOf(texts *manifests.Documents, row Release, body []byte) contents {
 	if row.Status == statusUnreadable || json.Unmarshal(body, &r) != nil {
 		return contents{}
 	}
-	return kept(texts, &r)
+	return kept(texts, &r, row)
 }
 
 // assemble puts the history of a detail together from its revisions.
@@ -321,15 +320,10 @@ func (d *described) assemble(origin func(row Release, at mark) host.Home) {
 		size += len(row.contents.objects) + len(row.contents.settings)
 	}
 	rows = newest(rows, maxHistory)
-	names := maxAllChanges
-	for i := range len(rows) - 1 {
-		row, before := &rows[i], &rows[i+1]
-		row.Change = compare(row.contents, before.contents, before.Revision, &names)
-	}
+	d.detail.tell(tellChanges(rows))
 	for i := range rows {
 		rows[i].From = origin(rows[i].Release, d.stored[rows[i].Revision])
 	}
-	d.detail.tell(rows[1:])
 	d.detail.From = rows[0].From
 	d.detail.templates = make(map[manifests.Object][]manifests.StoredTemplate)
 	for i := range rows {
@@ -357,11 +351,8 @@ func (d *described) assemble(origin func(row Release, at mark) host.Home) {
 	}
 }
 
-// tell says what the operation did. The rows are the older revisions, whose runs a rollback copies.
-func (d *Detail) tell(older []Revision) {
-	told := d.did.account(func(key hookKey, started time.Time) bool {
-		return slices.ContainsFunc(older, func(row Revision) bool { at, ok := row.contents.runs[key]; return ok && at.Equal(started) })
-	})
+// tell says what the operation did that made the newest revision, or that ended the release.
+func (d *Detail) tell(told account) {
 	d.StoppedAt, d.Operation, d.Finished = told.stoppedAt, told.work, told.finished
 	hooks := slices.Clone(d.Hooks) // Somebody can read those of the answer before.
 	for i := range hooks {
@@ -369,15 +360,22 @@ func (d *Detail) tell(older []Revision) {
 			break
 		}
 		it := told.hooks[i]
-		if hooks[i].Ran, hooks[i].Waited, hooks[i].Stages = it.ran, it.waited, it.stages; it.copied {
+		if hooks[i].Ran, hooks[i].Waited, hooks[i].Stages = it.ran, it.waited, it.stages; it.copied || it.unsure {
 			hooks[i].Phase, hooks[i].Started, hooks[i].Completed = "", "", ""
+		}
+		if it.unsure {
+			hooks[i].Phase = "Unknown"
 		}
 	}
 	d.Hooks = hooks
 }
 
-func operationOf(r *record, revision int) operation {
-	out := operation{status: r.Info.Status, description: r.Info.Description, revision: revision, began: r.Info.LastDeployed.Time, deleted: r.Info.Deleted.Time, hooks: make([]hookRun, len(r.Hooks))}
+func operationOf(r *record, row Release) *operation {
+	said := strings.TrimSpace(r.Info.Description)
+	if row.Note != "" { // The rest is of a person.
+		said = row.Description
+	}
+	out := &operation{name: row.Name, status: r.Info.Status, description: said, target: r.Info.RollbackRevision, revision: row.Revision, first: r.Info.FirstDeployed.Time, began: r.Info.LastDeployed.Time, deleted: r.Info.Deleted.Time, hooks: make([]hookRun, len(r.Hooks))}
 	for i, h := range r.Hooks {
 		out.hooks[i] = hookRun{hookKey{h.Kind, h.Name, h.Path}, h.Events, h.Weight, h.LastRun.Phase, h.LastRun.StartedAt.Time}
 	}
@@ -449,6 +447,7 @@ type record struct {
 		FirstDeployed              stamp `json:"first_deployed"`
 		LastDeployed               stamp `json:"last_deployed"`
 		Deleted                    stamp
+		RollbackRevision           int `json:"rollback_revision"`
 	}
 	Chart struct {
 		Metadata struct {
@@ -503,7 +502,6 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		}
 	})
 	slices.SortStableFunc(detail.Objects, manifests.Object.Compare)
-	detail.did = operationOf(&rest, release.Revision)
 	// The aliases of all hooks share one budget. Each hook has its own separators, so a dense one takes nothing from the next.
 	heads := new(manifests.Parser)
 	for i, h := range rest.Hooks {
@@ -525,5 +523,5 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		}
 		detail.Hooks = append(detail.Hooks, hook)
 	}
-	return detail, kept(texts, &rest)
+	return detail, kept(texts, &rest, release)
 }

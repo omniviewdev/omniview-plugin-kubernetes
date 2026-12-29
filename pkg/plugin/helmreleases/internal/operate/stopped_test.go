@@ -2,6 +2,7 @@ package operate
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +44,14 @@ func (w *written) keep(r *release.Release) {
 		panic(err)
 	}
 	w.last[r.Version] = body
+}
+
+func (w *written) Delete(key string) (*release.Release, error) {
+	r, err := w.Driver.Delete(key)
+	if err == nil {
+		delete(w.last, r.Version)
+	}
+	return r, err
 }
 
 func (w *written) Create(key string, r *release.Release) error {
@@ -89,11 +98,14 @@ func (w *written) Update(key string, r *release.Release) error {
 	return w.Driver.Update(key, r)
 }
 
-// server refuses what a case names, and the client dies at the hook that it names.
+// server refuses what a case names, and the client dies, or a person stops it, at the hook that it names.
 type server struct {
 	fake.PrintingKubeClient
 	store                  *written
 	refuses, fails, diesAt string
+	stopsAt                string
+	stop                   func()
+	over                   chan struct{}
 	// why is what the wait for the hook that fails says.
 	why     string
 	built   string
@@ -130,6 +142,10 @@ func (c *server) WatchUntilReady(kube.ResourceList, time.Duration) error {
 			c.died[revision] = slices.Clone(body)
 		}
 	}
+	if c.stopsAt != "" && strings.Contains(c.built, "name: "+c.stopsAt+"\n") {
+		c.stop()
+		<-c.over
+	}
 	if c.fails != "" && strings.Contains(c.built, "name: "+c.fails+"\n") {
 		if c.watched++; c.at == 0 || c.watched == c.at {
 			if c.why != "" {
@@ -151,7 +167,11 @@ func chartWith(hooks ...string) *chart.Chart {
 	for i, hook := range hooks {
 		name, events, _ := strings.Cut(hook, ":")
 		if events == "" { // An object that only this version has.
-			file(name, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+name+"\n")
+			marks := ""
+			if bare, kept := strings.CutPrefix(name, "*"); kept {
+				name, marks = bare, "  annotations: {helm.sh/resource-policy: keep}\n"
+			}
+			file(name, "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: "+name+"\n"+marks)
 			continue
 		}
 		file(name, fmt.Sprintf("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: %s\n  annotations:\n    helm.sh/hook: %s\n    helm.sh/hook-weight: \"%d\"\nspec:\n  parallelism: {{ .Release.Revision }}\n", name, events, i))
@@ -231,13 +251,21 @@ func TestWhereAnOperationStopped(t *testing.T) {
 		{"upgrade, objects refused", "upgrade", []string{"role:" + both, "migrate:pre-upgrade", "tell:post-upgrade"}, server{refuses: `Deployment.apps "web" is forbidden`}, "upgrade ? | role passed notRun ; migrate passed - ; tell - notRun"},
 		{"upgrade, its hook after failed", "upgrade", []string{"role:" + both, "migrate:pre-upgrade", "tell:post-upgrade"}, server{fails: "tell"}, "upgrade after | role passed passed ; migrate passed - ; tell - last"},
 		{"upgrade that adds an object, its hook after failed, cleaned up", "upgrade cleanup", []string{"tell:post-upgrade"}, server{fails: "tell"}, "upgrade after | tell - last"},
-		{"upgrade, one hook of both stages failed at one of them", "upgrade", []string{"role:pre-upgrade,post-upgrade"}, server{fails: "role"}, "upgrade ? | role unknown unknown"},
+		{"upgrade, one hook of both stages failed at one of them", "upgrade", []string{"role:pre-upgrade,post-upgrade"}, server{fails: "role"}, "upgrade before | role last notRun"},
+		{"upgrade, one hook of both stages failed after the objects", "upgrade", []string{"role:pre-upgrade,post-upgrade"}, server{fails: "role", at: 2}, "upgrade after | role passed last"},
 		{"upgrade, a hook of both stages failed before another one", "upgrade", []string{"role:pre-upgrade,post-upgrade", "migrate:pre-upgrade"}, server{fails: "role"}, "upgrade before | role last notRun ; migrate notRun -"},
 		{"upgrade, a hook of both stages failed the second time", "upgrade", []string{"role:pre-upgrade,post-upgrade", "migrate:pre-upgrade"}, server{fails: "role", at: 2}, "upgrade after | role passed last ; migrate passed -"},
 		{"upgrade, the wait for a hook ended", "upgrade", []string{"migrate:pre-upgrade", "tell:post-upgrade"}, server{fails: "migrate", why: "timed out waiting for the condition"}, "upgrade before | migrate last - waited ; tell - notRun"},
 		{"upgrade, the wait for a hook ended, as Helm 4 says it", "upgrade", []string{"migrate:pre-upgrade", "tell:post-upgrade"}, server{fails: "migrate", why: "resource Job/payments/migrate not ready. status: InProgress, message: Job in progress\ncontext deadline exceeded"}, "upgrade before | migrate last - waited ; tell - notRun"},
 		{"upgrade, a hook failed, as Helm 4 says it", "upgrade", []string{"migrate:pre-upgrade", "tell:post-upgrade"}, server{fails: "migrate", why: "resource Job/payments/migrate not ready. status: Failed, message: Job Failed. failed: 1/1\ncontext deadline exceeded"}, "upgrade before | migrate last - ; tell - notRun"},
-		{"upgrade, a person stopped the client at a hook", "upgrade", []string{"migrate:pre-upgrade", "tell:post-upgrade"}, server{fails: "migrate", why: "context canceled"}, "upgrade before | migrate last - waited ; tell - notRun"},
+		{"upgrade, a person stopped the client at a hook", "upgrade", []string{"account:pre-upgrade", "migrate:pre-upgrade", "tell:post-upgrade"}, server{stopsAt: "migrate"}, "upgrade ? | account passed - ; migrate last - ; tell - notRun"},
+		{"upgrade again after its hook before failed", "upgrade again", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade after objects were refused", "upgrade among", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade that drops an object that Helm keeps", "upgrade drops", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade, described as an install", "upgrade described Install new certificates", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade, described as a rollback", "upgrade described Rollback of the flag to b", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade, described as nothing of Helm", "upgrade described Ticket 4711", []string{"migrate:pre-upgrade"}, server{}, "upgrade finished | migrate passed -"},
+		{"upgrade, then a test that did not pass", "upgrade test", []string{"migrate:pre-upgrade", "check:test"}, server{fails: "check", why: "timed out waiting for the condition"}, "upgrade finished | migrate passed - ; check - -"},
 		{"upgrade, client killed at the last hook before", "upgrade", []string{"migrate:pre-upgrade"}, server{diesAt: "migrate"}, "upgrade ? | migrate last -"},
 		{"upgrade, client killed at the first of two hooks before", "upgrade", []string{"migrate:pre-upgrade", "seed:pre-upgrade"}, server{diesAt: "migrate"}, "upgrade before | migrate last - ; seed notRun -"},
 		{"upgrade without hooks, objects refused", "upgrade no-hooks", []string{"migrate:pre-upgrade"}, server{refuses: `Deployment.apps "web" is forbidden`}, "upgrade ? | migrate notRun -"},
@@ -247,6 +275,7 @@ func TestWhereAnOperationStopped(t *testing.T) {
 		{"rollback, its hook before failed", "rollback", []string{"restore:pre-rollback", "tell:post-rollback"}, server{fails: "restore"}, "rollback ? | restore last - ; tell - notRun"},
 		{"rollback, objects refused, with runs of a clock that was ahead", "rollback ahead", []string{"role:pre-install,pre-rollback,post-rollback"}, server{refuses: `ConfigMap "config" is invalid`}, "rollback ? | role passed unknown"},
 		{"rollback without hooks, with runs of a clock that was ahead", "rollback ahead no-hooks", []string{"role:pre-install,pre-rollback,post-rollback"}, server{}, "rollback finished | role notRun notRun"},
+		{"rollback without hooks to a revision that is gone, with runs of a clock that was ahead", "rollback ahead no-hooks pruned", []string{"role:pre-install,pre-rollback,post-rollback"}, server{}, "rollback finished | role unknown unknown"},
 		{"upgrade that failed, called superseded by a rollback that is gone", "upgrade superseded", []string{"migrate:pre-upgrade"}, server{fails: "migrate"}, "upgrade before | migrate last -"},
 		{"uninstall, history kept", "uninstall", []string{"migrate:pre-install", "stop:pre-delete", "check:test"}, server{}, "delete finished | migrate - - ; stop passed - ; check - -"},
 		{"uninstall of a second revision, history kept", "uninstall second", []string{"role:" + both}, server{}, "delete finished | role - -"},
@@ -262,13 +291,18 @@ func TestWhereAnOperationStopped(t *testing.T) {
 			store.Driver.(*driver.Memory).SetNamespace("payments")
 			charted := chartWith(c.hooks...)
 			does, more, _ := strings.Cut(c.does, " ")
+			more, described, _ := strings.Cut(more, "described ")
 			is := func(word string) bool { return slices.Contains(strings.Fields(more), word) }
 			install := action.NewInstall(config)
 			install.ReleaseName, install.Namespace, install.Wait = "checkout", "payments", true
 			if does == "install" {
 				config.KubeClient = client
 			}
-			if _, err := install.Run(charted, nil); err != nil && does != "install" {
+			before := charted
+			if is("drops") {
+				before = chartWith(append([]string{"*held"}, c.hooks...)...)
+			}
+			if _, err := install.Run(before, nil); err != nil && does != "install" {
 				t.Fatal(err)
 			}
 			if is("ahead") {
@@ -288,7 +322,20 @@ func TestWhereAnOperationStopped(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if is("again") || is("among") {
+				broken := &server{store: store, PrintingKubeClient: client.PrintingKubeClient}
+				if broken.fails = "migrate"; is("among") {
+					broken.fails, broken.refuses = "", `Deployment.apps "web" is forbidden`
+				}
+				config.KubeClient = broken
+				if _, err := action.NewUpgrade(config).Run("checkout", charted, nil); err == nil {
+					t.Fatal("the first try should have failed")
+				}
+			}
 			config.KubeClient = client
+			ctx, stop := context.WithCancel(t.Context())
+			client.stop, client.over = stop, make(chan struct{})
+			defer func() { stop(); close(client.over) }()
 			var err error
 			switch does {
 			case "upgrade":
@@ -298,17 +345,24 @@ func TestWhereAnOperationStopped(t *testing.T) {
 				if is("cleanup") {
 					next = chartWith(append([]string{"extra"}, c.hooks...)...)
 				}
-				_, err = upgrade.Run("checkout", next, nil)
+				upgrade.Description = described
+				_, err = upgrade.RunWithContext(ctx, "checkout", next, nil)
+				if is("test") && err == nil {
+					_, err = action.NewReleaseTesting(config).Run("checkout")
+				}
 			case "rollback":
 				rollback := action.NewRollback(config)
 				rollback.DisableHooks = is("no-hooks")
+				if is("pruned") {
+					rollback.Version, rollback.MaxHistory = 1, 2
+				}
 				err = rollback.Run("checkout")
 			case "uninstall":
 				uninstall := action.NewUninstall(config)
 				uninstall.KeepHistory = true
 				_, err = uninstall.Run("checkout")
 			}
-			if does != "install" && (c.with.fails != "" || c.with.refuses != "") && err == nil {
+			if does != "install" && (c.with.fails != "" || c.with.refuses != "" || c.with.stopsAt != "") && err == nil {
 				t.Fatal("the operation should have failed")
 			}
 			records := store.last

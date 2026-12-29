@@ -4,18 +4,20 @@ import (
 	"cmp"
 	"regexp"
 	"slices"
-	"strings"
+	"strconv"
 	"time"
 )
 
-// What the operation did that made the newest record, or that ends it. Helm says little of it: the last run of each hook, a
-// status and one sentence. It runs the hooks in a known order and goes on only after each one before has passed. So something is
-// told where every way to these runs says the same, and nothing else is.
+// What the operation did that made a record, or that ends it. Helm says little of it: the last run of each hook, a status and one
+// sentence. It runs the hooks in a known order and goes on only after each one before has passed. So something is told where
+// every way to these runs says the same, and nothing else is.
 type operation struct {
-	status, description string
-	revision            int
-	began, deleted      time.Time
-	hooks               []hookRun
+	name, status, description string
+	revision                  int
+	// target is the revision that a rollback went to, where the client stores it.
+	target                int
+	first, began, deleted time.Time
+	hooks                 []hookRun
 }
 
 type hookRun struct {
@@ -53,6 +55,8 @@ type account struct {
 type hookAccount struct {
 	// ran says that the run is of this operation, or of a test after it. copied is one of an older revision.
 	ran, copied bool
+	// unsure is a run that can be a copy too, of a revision that is not stored any more.
+	unsure bool
 	// waited says that Helm stopped waiting. Its phase is Failed then too, and the hook can go on.
 	waited bool
 	stages map[string]string
@@ -61,36 +65,91 @@ type hookAccount struct {
 // allWorks are the operations by the ends of the names of their events.
 var allWorks = []string{"install", "upgrade", "rollback", "delete"}
 
-// works are the operations that can have made the record. Helm begins its sentence with the verb, and says `Release` of the
-// failure of an install and of a rollback.
+// The sentences of Helm 3 and 4, whole. Both let a person write another one in place of the last word on an install, an upgrade
+// and an uninstall, and Helm 4 also on a rollback, whose target it stores.
+const (
+	saidInstalling = "Initial install underway"
+	saidInstalled  = "Install complete"
+	saidUpgrading  = "Preparing upgrade"
+	saidUpgraded   = "Upgrade complete"
+	saidDeleting   = "Deletion in progress (or silently failed)"
+	saidReplaced   = "superseded by new release" // An install over a release that was uninstalled.
+)
+
+var (
+	saidRollback = regexp.MustCompile(`^Rollback to ([0-9]{1,9})$`)
+	// saidStage is what both clients put before the reason when a hook stopped an install or an upgrade.
+	saidStage = regexp.MustCompile(`^(?:(pre|post)-upgrade hooks failed: |failed (pre|post)-install: )`)
+)
+
+// failure answers the verb and the reason of the sentence of a failure.
+func (o *operation) failure() (verb, why string) {
+	if said := helmFailure.FindStringSubmatch(o.description); said != nil && said[2] == o.name {
+		return said[1], said[3]
+	}
+	return "", ""
+}
+
+// works are the operations that can have made the record.
 func (o *operation) works() []string {
-	switch o.status {
-	case "pending-install":
-		return allWorks[:1]
-	case "pending-upgrade":
-		return allWorks[1:2]
-	case "pending-rollback":
-		return allWorks[2:3]
-	case "uninstalling", "uninstalled":
-		return allWorks[3:]
-	}
-	verb, rest, _ := strings.Cut(o.description, " ")
+	const install, upgrade, rollback, remove = 0, 1, 2, 3
+	only := func(work int) []string { return allWorks[work : work+1] }
+	verb, _ := o.failure()
 	switch {
-	case o.revision == 1, verb == "Install", verb == "Initial":
-		return allWorks[:1]
-	case verb == "Upgrade", verb == "Preparing":
-		return allWorks[1:2]
-	case verb == "Rollback":
-		return allWorks[2:3]
-	case verb == "Release" && strings.Contains(rest, "failed:"):
-		return []string{"install", "rollback"}
+	case o.status == "uninstalling", o.status == "uninstalled", verb == "Uninstall":
+		return only(remove)
+	case o.status == "pending-install", o.revision == 1, o.description == saidInstalled, o.description == saidInstalling:
+		return only(install)
+	case o.status == "pending-rollback", o.target != 0, verb == "Rollback", saidRollback.MatchString(o.description):
+		return only(rollback)
+	case o.status == "pending-upgrade", verb == "Upgrade", o.description == saidUpgraded, o.description == saidUpgrading:
+		return only(upgrade)
+	case o.first.IsZero() || o.began.IsZero():
+		return allWorks[:3]
+	case o.first.Equal(o.began): // Only an install begins the life of a release.
+		return only(install)
+	case verb == "Release":
+		return only(rollback)
 	}
-	return allWorks[:3]
+	return only(upgrade) // Helm names every rollback, by its sentence or by its target.
 }
 
 // failed says that the operation ended without its goal. A later one can give the record another status, but not another sentence.
 func (o *operation) failed() bool {
-	return o.status == "failed" || helmFailure.MatchString(strings.TrimSpace(o.description)) && (o.status == "superseded" || o.status == "deployed")
+	verb, _ := o.failure()
+	return o.status == "failed" || verb != "" && (o.status == "superseded" || o.status == "deployed")
+}
+
+// failedToGoBack says that this can be a rollback that failed.
+func (o *operation) failedToGoBack() bool {
+	return o == nil || o.failed() && slices.Contains(o.works(), "rollback")
+}
+
+// finished says that the operation came to a good end. A rollback that fails calls the revision before it superseded, whatever became of that one.
+func (o *operation) finished() bool {
+	return !o.failed() && (o.status == "deployed" || o.status == "superseded" || o.status == "uninstalled") &&
+		o.description != saidInstalling && o.description != saidUpgrading && o.description != saidDeleting
+}
+
+// stoppedIn is the stage of the hooks that the sentence of Helm names.
+func (o *operation) stoppedIn() string {
+	_, why := o.failure()
+	switch said := saidStage.FindStringSubmatch(why); {
+	case said == nil:
+		return ""
+	case said[1]+said[2] == "pre":
+		return stoppedBefore
+	}
+	return stoppedAfter
+}
+
+// goesTo is the revision that a rollback went to, or 0 where the record does not say.
+func (o *operation) goesTo() int {
+	if said := saidRollback.FindStringSubmatch(o.description); said != nil && o.target == 0 {
+		to, _ := strconv.Atoi(said[1])
+		return to
+	}
+	return o.target
 }
 
 var (
@@ -98,15 +157,32 @@ var (
 	sawFail   = regexp.MustCompile(`status: Failed\b|\b(?:job|pod) \S+ failed\b|\bjob is failed\b|\bwarning: Hook \S+ \S+ failed: `)
 )
 
-// account answers what is proven. ofOlder says that an older revision has the same run of a hook: a rollback copies them, and a
-// clock that was ahead can make them look new.
-func (o *operation) account(ofOlder func(hookKey, time.Time) bool) account {
-	works, deletes := o.works(), o.status == "uninstalling" || o.status == "uninstalled"
+// run is one run of a hook. Two records that have the same one have a copy of it.
+type run struct {
+	hookKey
+	at int64
+}
+
+func runOf(h *hookRun) run { return run{h.key, h.started.UnixNano()} }
+
+// before is what the older revisions say of an operation.
+type before struct {
+	// runs are those of the older revisions: a rollback copies them, and a clock that was ahead can make them look new.
+	runs map[run]bool
+	// lost says that the revision which a rollback copied can be one that is not stored any more.
+	lost bool
+	// doubted says that a rollback after this one failed, which leaves the same record whether this one had finished or not.
+	doubted bool
+}
+
+func (o *operation) account(past before) account {
+	works := o.works()
+	deletes, rollsBack := works[0] == "delete", slices.Contains(works, "rollback")
 	began := o.began
 	if deletes {
 		began = o.deleted
 	}
-	out := account{hooks: make([]hookAccount, len(o.hooks))}
+	out := account{hooks: make([]hookAccount, len(o.hooks)), finished: o.finished() && !past.doubted}
 	some := false
 	for i, h := range o.hooks {
 		it := &out.hooks[i]
@@ -114,14 +190,20 @@ func (o *operation) account(ofOlder func(hookKey, time.Time) bool) account {
 		if h.started.IsZero() {
 			continue
 		}
-		it.copied = ofOlder(h.key, h.started) || h.started.Before(o.began)
-		it.ran = !it.copied && !began.IsZero() && !h.started.Before(began) && slices.ContainsFunc(h.events, func(event string) bool {
-			return event == eventTest && !deletes || slices.ContainsFunc(works, func(work string) bool { return event == "pre-"+work || event == "post-"+work })
+		tests := slices.Contains(h.events, eventTest)
+		isOwn := tests && !deletes || slices.ContainsFunc(h.events, func(event string) bool {
+			return slices.ContainsFunc(works, func(work string) bool { return event == "pre-"+work || event == "post-"+work })
 		})
-		some = some || it.ran && !slices.Contains(h.events, eventTest)
-		it.waited = it.ran && h.phase == "Failed" && o.failed() && !slices.Contains(h.events, eventTest) && waitEnded.MatchString(o.description) && !sawFail.MatchString(o.description)
+		it.copied = past.runs[runOf(&h)] || h.started.Before(o.began) || rollsBack && !isOwn
+		// Helm copies no run that has not ended.
+		it.unsure = !it.copied && rollsBack && past.lost && h.phase != "Running"
+		it.ran = !it.copied && !it.unsure && !began.IsZero() && !h.started.Before(began) && isOwn
+		some = some || it.ran && !tests
+		it.waited = it.ran && h.phase == "Failed" && o.failed() && !tests && waitEnded.MatchString(o.description) && !sawFail.MatchString(o.description)
+		if rollsBack && it.ran && !tests && h.phase != "Succeeded" {
+			out.finished = false
+		}
 	}
-	out.finished = !o.failed() && (o.status == "deployed" || o.status == "superseded" || o.status == "uninstalled")
 
 	var read []reading
 	if some && len(o.hooks) <= maxHooks {
@@ -138,6 +220,9 @@ func (o *operation) account(ofOlder func(hookKey, time.Time) bool) account {
 		}
 	} else if len(works) == 1 {
 		out.work = works[0]
+	}
+	if stage := o.stoppedIn(); stage != "" {
+		out.stoppedAt = stage
 	}
 	for i, h := range o.hooks {
 		for _, event := range h.events {
@@ -170,16 +255,21 @@ func (o *operation) readings(work string, told account) []reading {
 		add(all, "")
 		return out
 	}
+	stage := o.stoppedIn()
 	for n := range before {
 		last, stopped := &o.hooks[before[n]], ""
 		// Of the last hook a client that is gone, or still at work, had nothing to write any more.
-		if n+1 < len(before) || last.phase == "Failed" {
+		if n+1 < len(before) || last.phase == "Failed" || stage == stoppedBefore {
 			stopped = stoppedBefore
 		}
-		add(before[:n+1], stopped)
+		if stage != stoppedAfter {
+			add(before[:n+1], stopped)
+		}
 	}
 	for n := range after {
-		add(all[:len(before)+n+1], stoppedAfter)
+		if stage != stoppedBefore {
+			add(all[:len(before)+n+1], stoppedAfter)
+		}
 	}
 	return out
 }
@@ -224,6 +314,8 @@ func (o *operation) stageOf(i int, event string, it hookAccount, works []string,
 	switch {
 	case h.started.IsZero() || it.copied:
 		return stageNotRun
+	case it.unsure:
+		return stageUnknown
 	case !it.ran: // It is a run of the operation that made the revision, and another one deletes it now.
 		return o.madeAt(h, event)
 	case event == eventTest && len(h.events) == 1:
