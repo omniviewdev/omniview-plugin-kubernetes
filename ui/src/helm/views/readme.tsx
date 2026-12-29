@@ -6,11 +6,11 @@ import styles from './views.module.css';
 /** How much of a readme is drawn. The kit has limits of its own, but a text that is written to be slow takes longer the longer it is. */
 const MOST = 384 * 1024;
 
-/** The beginning of a long readme, up to the end of a line. */
-function beginningOf(text: string): string {
+/** The beginning of a long readme, up to the end of a line where one is near. */
+export function beginningOf(text: string): string {
   if (text.length <= MOST) return text;
   const end = text.lastIndexOf('\n', MOST);
-  return text.slice(0, end > 0 ? end : MOST);
+  return text.slice(0, end > MOST / 2 ? end : MOST);
 }
 
 /** The text of a stranger. The kit draws no script and no picture of it, and a link opens through the host, which shows where it leads. */
