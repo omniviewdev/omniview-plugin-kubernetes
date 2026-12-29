@@ -741,6 +741,11 @@
     gap: var(--ov-spacing-6);
   }
 
+  /* A label beside it stands on the line of the name, not on the foot of the tile. */
+  .clusterName > :last-child {
+    align-self: baseline;
+  }
+
   .clip {
     min-inline-size: 0;
     overflow: hidden;
