@@ -35,6 +35,15 @@ it('asks by the name alone for a chart that says nothing of itself', () => {
   expect(watched).toEqual(['like:kubernetes/helm:releases?{"chart":"cert-manager"}']);
 });
 
+it('draws a chart that has no logo as a chart, whatever a release looks like', () => {
+  held.set('type:kubernetes/helm:releases', { icon: 'package' });
+  mark({ name: 'own', icon: undefined, sources: [] });
+  const glyph = () => document.querySelector('[data-ov-glyph]')?.getAttribute('data-ov-glyph');
+  expect(glyph()).toBe('archive');
+  show('type:kubernetes/helm:charts', { icon: 'database' });
+  expect(glyph()).toBe('database');
+});
+
 it('keeps what a page does as a mark on the logo, and draws it alone until there is one', () => {
   const facts = { release: { namespace: 'shop', name: 'web' }, connection: { id: 'work', label: 'work', releaseVisual: 'type:t' }, visual: 'res:web' } as unknown as Parameters<typeof ChangeHeader>[0]['facts'];
   render(<VisualSourceProvider source={source}><ChangeHeader title="Upgrade web" crumb="Upgrade" icon="arrow-up" facts={facts} act={{ openReleases: () => undefined }} state={{ role: 'stopped', label: 'Draft' }} lines={[]} /></VisualSourceProvider>);

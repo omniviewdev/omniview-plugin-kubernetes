@@ -1,3 +1,4 @@
+import type { ResourceType } from '@omniviewdev/runtime/ui/v2';
 import { addressKey, resourceVisualKey } from '@omniviewdev/runtime/ui/v2';
 import type { SidebarNodeV1 } from '@omniviewdev/runtime/ui/pages/v1';
 import { readFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ import { GENERIC_TILE, typeOf } from './definition';
 import { listDefinition } from './list';
 import { hostRecord, type Capture } from './testing';
 
-import { objectVisual,
+import { objectsIn,
   ACCESS,
   ADMISSION,
   CLUSTER,
@@ -26,7 +27,6 @@ import { objectVisual,
   STORAGE,
   WORKLOADS,
   detailTarget,
-  objectTarget,
   kindPages,
   sidebarNodes,
 } from './index';
@@ -319,6 +319,8 @@ describe('the palette\'s page of a resource the host names', () => {
     expect(read({ ...configMap, scope: [{ dimension: 'zone', value: 'checkout' }] })).toBeUndefined();
   });
 });
+
+const { objectTarget, objectGlyph, objectLogo } = objectsIn();
 
 describe('objectTarget: where an object of a stored manifest goes', () => {
   it('opens the page of a kind only when the API group is that kind\'s too', () => {
@@ -916,9 +918,34 @@ describe("sidebarNodes: the keywords of the entries (the palette's aliases)", ()
   });
 });
 
-it('gives one object the key that the host gives its record, and none to a kind without a page', () => {
+it('gives one object the key that the host gives its record, and none to a kind that no cluster says', () => {
   const one = { authority: 'uid-1', namespace: 'shop', name: 'web' };
   const key = resourceVisualKey(addressKey({ provider: 'kubernetes', authority: 'uid-1', type: 'k8s:apps/deployments', scope: [{ dimension: 'namespace', value: 'shop' }], id: 'web' })!);
-  expect(objectVisual({ group: 'apps', kind: 'Deployment' }, one)).toBe(key);
-  expect(objectVisual({ group: 'example.com', kind: 'Widget' }, one)).toBeUndefined();
+  expect(objectLogo({ group: 'apps', kind: 'Deployment' }, one)).toBe(key);
+  expect(objectLogo({ group: 'example.com', kind: 'Widget' }, one)).toBeUndefined();
+});
+
+describe('the objects of a catalog', () => {
+  const served = (type: string, displayName: string, namespaced = true) => ({ type, displayName, identityDimensions: namespaced ? [{ name: 'namespace', allowEmpty: false }] : [], queryDimensions: [], representations: [], capabilities: [{ operation: 'get' }] }) as unknown as ResourceType;
+  const catalog = [
+    served('k8s:monitoring.coreos.com/prometheusrules', 'PrometheusRule'),
+    served('k8s:example.com/widgets', 'Widget'),
+    served('k8s:example.com/widgetz', 'Widget'),
+    served('k8s:example.com/fleets', 'Fleet', false),
+  ];
+  const { objectTarget, objectGlyph } = objectsIn(catalog);
+  const rule = { group: 'monitoring.coreos.com', kind: 'PrometheusRule', name: 'web', namespace: 'shop' };
+
+  it('keys and links a built-in kind, and a hook of RBAC by its group', () => {
+    expect(objectGlyph({ group: 'apps', kind: 'Deployment' }).type).toBe('type:kubernetes/k8s:apps/deployments');
+    expect(objectGlyph({ group: 'rbac.authorization.k8s.io', kind: 'ClusterRole' }).type).toBe('type:kubernetes/k8s:rbac.authorization.k8s.io/clusterroles');
+  });
+
+  it("keys a custom kind by the catalog's type, and links it to the host's page of the object", () => {
+    expect(objectGlyph(rule).type).toBe('type:kubernetes/k8s:monitoring.coreos.com/prometheusrules');
+    expect(objectTarget(rule)).toEqual({ page: 'omniview.schema-object', params: { type: 'k8s:monitoring.coreos.com/prometheusrules', id: 'web', 'scope.namespace': '=shop' } });
+    expect(objectTarget({ group: 'example.com', kind: 'Fleet', name: 'a', namespace: 'shop' })).toEqual({ page: 'omniview.schema-object', params: { type: 'k8s:example.com/fleets', id: 'a' } });
+    expect(objectTarget({ ...rule, namespace: undefined })).toBeUndefined();
+  });
+
 });

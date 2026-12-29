@@ -9,7 +9,7 @@ import { ClusterSheet } from './charts/clusters';
 import { installTarget, registryOf } from './charts/model';
 import { pressChart } from './charts/pressed';
 import { addressesOf } from './access';
-import type { ObjectTarget, ObjectTasks, ObjectVisual, SecretReader } from './contribution';
+import type { ObjectGlyph, ObjectLogo, ObjectTarget, ObjectTasks, SecretReader } from './contribution';
 import { useTypeOver } from './connected';
 import { copyParams } from './copying';
 import { installIn } from './fleet/links';
@@ -104,15 +104,15 @@ export function Releases(props: ReleaseProps) {
 }
 
 const nothing: readonly never[] = [], nothingMore = {};
-export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectVisual: ObjectVisual };
+export type ReleaseProps = PageProps & { readonly objectTarget: ObjectTarget; readonly objectGlyph: ObjectGlyph; readonly objectLogo: ObjectLogo };
 /** One press on an object that is not done yet. */
 type Pressed = { readonly namespace: string; readonly name: string } & ({ readonly task: 'logs' | 'restart'; readonly kind: LoggedKind } | { readonly task: 'forward'; readonly kind: 'Service'; readonly port: number } | { readonly task: 'paths'; readonly kind: 'Ingress'; readonly entry: Entry['at']; readonly found: (paths: readonly string[]) => void });
 export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks; readonly SecretKeys: SecretReader }) {
-  const { context, objectTarget, objectVisual, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
+  const { context, objectTarget, ObjectTask, SecretKeys } = props, { ask: askUninstall, dialog } = useUninstall(props);
   useRecordOpen(context);
   const { plugin, route: { params: given }, setParams, openPage } = context;
   const { namespace = '', name = '' } = given;
-  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, objectVisual);
+  const { id, facts: read, subject, snapshot, needs, reach, reading, followed, refresh, readAgain, refreshing } = useRelease(context, props);
   // Of this release alone: a read of all runs would take the place of the one that its other pages make.
   const { run } = useRun(useMemo(() => runOfRelease(plugin, id, { namespace, name }), [plugin, id, namespace, name]), reach), working = isActive(run);
   // An upgrade starts from what is deployed, whatever a failed attempt after it had.
@@ -232,7 +232,7 @@ export function Release(props: ReleaseProps & { readonly ObjectTask: ObjectTasks
   {copying && id && context.connections && <ClusterSheet title={`Copy ${name}`} connections={context.connections} close={() => { setCopying(false); }}
     to={cluster => installIn(plugin, cluster, name, written({ ...(source ? installTarget(source).params : {}), ...copyParams({ cluster: id, namespace, name }), ran: [chart, version].filter(Boolean).join(' ') || undefined }))} />}</>;
 }
-/** The page of an object, unless the cluster said that it is not there. A hook names no API group, so nobody can say which kind it is. */
+/** The page of an object, unless the cluster said that it is not there. A hook's object is not read, and Helm can have deleted it, so nobody can say that it is. */
 function targetOf({ ref, relation, live }: Member | Neighbour, namespace: string, objectTarget: ObjectTarget) {
   return relation === 'hook' || live.state === 'absent' ? undefined : objectTarget({ ...ref, namespace: ref.namespace ?? namespace }) satisfies LinkTarget | undefined;
 }

@@ -12,7 +12,7 @@ import { sourceOf } from '../wizard';
 import { OF_PLUGIN } from '../operate';
 import { chartPages as pagesOf } from '.';
 
-const chartPages = pagesOf(() => undefined);
+const chartPages = pagesOf(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }));
 import { allowChart, useHub } from './hub';
 import { choiceIn } from './model';
 
