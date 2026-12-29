@@ -1029,25 +1029,6 @@
     }
   }
 
-  .written {
-    margin-block: var(--ov-spacing-8);
-    font-family: var(--ov-font-code);
-    font-size: var(--ov-fs-12);
-    line-height: var(--ov-lh-16);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-
-  /* What was copied stays in sight, however far down the link is. */
-  .copiedLink {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
-    padding-block: var(--ov-spacing-4);
-    overflow-wrap: anywhere;
-    background: var(--ov-surface-content);
-  }
-
   .wholeText {
     display: grid;
     block-size: 60vh;

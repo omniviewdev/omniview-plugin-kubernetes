@@ -3,7 +3,6 @@ import { useState } from 'react';
 
 import { ALL_RELEASES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
-import { copy } from '../useRelease';
 import { conditionOf } from '../views/conditions';
 import { signatureWords } from '../views/operations';
 import { FactsCard, Unread, When } from '../views/parts';
@@ -69,9 +68,9 @@ export function InstalledIn({ source, versions, version, name, cluster, origin: 
 export function Readme({ asking, label, contents, versions, published, now, act: { origin, release }, cluster, upgrade }: { readonly act: ChartAct; readonly cluster: string | undefined; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly label: string; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
   const readme = contents.files.find(({ kind }) => kind === 'readme'), { answer, again } = useFile(asking, readme?.state === 'text' ? readme.path : undefined);
   return <div className={styles.detail}>
-    <div className={styles.prose}>
+    <div>
       {!readme ? <EmptyState compact icon="file-text" title="No readme" /> : readme.state !== 'text' ? <EmptyState compact icon="file-text" title={readme.state === 'large' ? 'Readme too large' : 'Readme not readable'} />
-        : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} copy={copy} />
+        : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} />
         : answer?.state === 'failed' ? <Fault refused={answer.refused} source={asking.chart.source} retry={again} /> : <LoadingBody label="Readme" columns={1} />}
     </div>
     <div className={styles.column}><InstalledIn source={asking.chart.source} versions={versions} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} label={label} /></div>

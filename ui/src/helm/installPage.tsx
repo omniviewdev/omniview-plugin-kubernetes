@@ -122,7 +122,7 @@ export function Install({ context, objectGlyph }: ReleaseProps) {
       <div className={styles.change}><Stack gap={16}>{unkept}{step === 'chart'
         ? <div className={readable && reading ? styles.beside : undefined}>
           <ChartStep now={clock} choice={choice} look={look} place={place} change={next => { pick(last => ({ ...last, ...next })); }} {...sources} about={readable && <ReadmeButton chart={choice.chart} open={() => { read(true); }} />} />
-          {readable && reading && <Readme title={choice.chart} file={readme ?? { state: 'reading' }} copy={copy} close={() => { read(false); }} />}
+          {readable && reading && <Readme title={choice.chart} file={readme ?? { state: 'reading' }} close={() => { read(false); }} />}
         </div>
         : <>
           {!wrong && !isActive(run) && (refused !== undefined || current) && <PlanNotices noun="install" facts={facts} act={act} standing={standing} instead={instead} told={['values', 'name', 'namespace']} />}
