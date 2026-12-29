@@ -72,14 +72,16 @@ export function issueOf(member: Member, now: string): string | undefined {
 /** `current` or `previous`, where a workload has more than one ReplicaSet. */
 export const rolloutOf = ({ live }: Member) => valueOf(live)?.rollout;
 
-/** Where the release says so: `r42 · deployment.yaml`, `ReplicaSet · r42`, `r43 · pre-upgrade`. */
+/** Where the release says so: `r42 · deployment.yaml`, `ReplicaSet · r42`, `current · r42 · ReplicaSet`, `r43 · pre-upgrade`. */
 export function evidenceOf(member: Member, { coverage, members }: ReleaseFacts): string {
   if (member.relation === 'hook') return `${rev(member.revision)} · ${member.hook.events.join(', ')}`;
   if (member.relation === 'manifest') return `${rev(coverage.revision)} · ${member.file ?? 'manifest'}`;
   const owner = members.find(item => item.id === member.owner);
   // A Pod has the template of the set that owns it.
   const template = member.template ?? (owner?.relation === 'controller' ? owner.template : undefined);
-  return [owner?.ref.kind ?? 'Unknown owner', template && rev(template), rolloutOf(member) ?? (owner && rolloutOf(owner))].filter(Boolean).join(' · ');
+  const kind = owner?.ref.kind ?? 'Unknown owner', number = template && rev(template), rollout = rolloutOf(member) ?? (owner && rolloutOf(owner));
+  // During a rollout old and new are what a person looks for, and a narrow column cuts the end.
+  return (rollout ? [rollout, number, kind] : [kind, number]).filter(Boolean).join(' · ');
 }
 
 const network = ['Service', 'Ingress', 'IngressClass', 'NetworkPolicy', 'HTTPRoute', 'Gateway', 'Endpoints', 'EndpointSlice'];
