@@ -1,7 +1,7 @@
-import { IconButton, Stack, type DataTableColumn } from '@omniviewdev/kit';
+import { ColumnChooser, IconButton, Stack, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
-import { Collection, Totals, useTextScale, useWidth, type Facet } from './collection';
+import { Collection, takenBy, Totals, useTextScale, useWidth, type ColumnChoice, type Facet } from './collection';
 import { bySeverity, hasState, resourceColumn, stateColumn, useStateRoom } from './contents';
 import { apiVersionOf, coverageLine, homeOf, isUnanswered, whyNot, type Member, type ReleaseViewProps } from './facts';
 import { MemberInspector } from './inspector';
@@ -19,8 +19,8 @@ const facets = (members: readonly Member[], placed: boolean): readonly Facet<Mem
 ];
 
 /** The button at the end of a row, the insets of the table and its scroll bar. */
-const BESIDES = 72;
-export function Resources({ facts, act, params, looked }: ReleaseViewProps & { readonly looked?: Looked | undefined }) {
+const BESIDES = 72, RELATION = 150;
+export function Resources({ facts, act, params, looked, layout }: ReleaseViewProps & { readonly looked?: Looked | undefined; readonly layout?: ColumnChoice | undefined }) {
   const { members, release, health } = facts;
   const rows = useMemo(() => bySeverity(members), [members]);
   const lost = looked?.lost, seen = lost && looked.object?.relation !== 'neighbour' ? looked.object : undefined;
@@ -28,13 +28,15 @@ export function Resources({ facts, act, params, looked }: ReleaseViewProps & { r
   const issues = rows.filter(isIssue).length;
   const state = hasState(members);
   const placed = members.some(({ ref }) => ref.namespace && ref.namespace !== homeOf(release));
-  const scale = useTextScale(), stateSpace = useStateRoom(members), [frame, width = 0] = useWidth(), space = issueRoom(members, release, width - stateSpace - evidenceRoom(scale) - BESIDES, scale) - INSETS, columns = useMemo((): readonly DataTableColumn<Member>[] => [
+  const scale = useTextScale(), stateSpace = useStateRoom(members), [frame, width = 0] = useWidth();
+  const others = takenBy([{ id: 'state', width: stateSpace }, ...(placed ? [{ id: 'namespace', width: 112 * scale, defaultHidden: true } as const] : []), { id: 'relation', width: RELATION, defaultHidden: true }, { id: 'source', width: evidenceRoom(scale) }], layout?.value);
+  const space = issueRoom(members, release, width - others - BESIDES, scale) - INSETS, columns = useMemo((): readonly DataTableColumn<Member>[] => [
     resourceColumn(act, facts.connection, release, scale), ...(state ? [stateColumn(stateSpace), { id: 'issue', header: 'Issue', fit: 'flex', text: () => [{ text: ' ', extra: space }], cell: item => <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip="">{issueOf(item, facts.now)}</span> } satisfies DataTableColumn<Member>] : []),
     // A row says its namespace beside its name, where it is not the one of the release.
     ...(placed ? [{ id: 'namespace', header: 'Namespace', fit: 'flex', defaultHidden: true, sortKey: item => item.ref.namespace, text: item => item.ref.namespace ?? '', cell: item => item.ref.namespace ?? '' } satisfies DataTableColumn<Member>] : []),
     ...(state ? [] : [{ id: 'version', header: 'API version', fit: 'flex', text: item => apiVersionOf(item.ref), cell: item => apiVersionOf(item.ref) } satisfies DataTableColumn<Member>]),
     // The evidence beside it says the same, and the issue needs the room.
-    { id: 'relation', header: 'Relation', fit: 'fixed', width: 150, defaultHidden: true, sortKey: item => relations[item.relation], cell: item => relations[item.relation] },
+    { id: 'relation', header: 'Relation', fit: 'fixed', width: RELATION, defaultHidden: true, sortKey: item => relations[item.relation], cell: item => relations[item.relation] },
     { id: 'source', header: 'Evidence', fit: 'fixed', width: evidenceRoom(scale), sortKey: item => evidenceOf(item, facts), text: item => evidenceOf(item, facts), cell: item => <span className={`${styles.cut} ${styles.cutLine}`} data-ov-clip="">{evidenceOf(item, facts)}</span> },
     { id: 'inspect', header: 'Inspect', fit: 'fixed', width: 40, hideHeader: true,
       cell: item => <IconButton size="row" label={`Inspect ${titleOf(item.ref)}`} icon="panel-right-open" onClick={() => { act.setParams({ on: item.id }); }} /> },
@@ -47,9 +49,10 @@ export function Resources({ facts, act, params, looked }: ReleaseViewProps & { r
     {!state && (health.state !== 'unknown' || !health.word) && <Unknown word why={isUnanswered(health) ? whyNot(health) : 'The state in the cluster is not read'} />}
   </Stack>
     <Collection label="Release resources" noun="resource" plural="resources" searchLabel="Search resources by kind, name or evidence" params={params} setParams={act.setParams} complete
-      rows={rows} facets={facets(members, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'source', 'version']}
+      rows={rows} facets={facets(members, placed)} pinned={['attention', 'relation', 'type', 'place']} text={text} yields={['relation', 'namespace', 'source', 'version']}
       status={coverageLine(facts)}
+      end={layout && <ColumnChooser label="Columns" columns={columns} layout={layout.value} onLayoutChange={layout.onChange} disabledReason={layout.fixed} />}
       panel={current && { label: 'Resource details', close, content: <MemberInspector key={lost} member={current} lost={seen && lost} facts={facts} act={act} onClose={close} /> }}
-      table={{ columns, getRowKey: item => item.id, onRowActivate: item => { act.setParams({ on: item.id }); }, onRowFocus: item => { if (item && current && item !== current) act.setParams({ on: item.id }); }, rowsAreImmutable: true }} />
+      table={{ columns, layout: layout?.value, onLayoutChange: layout && !layout.fixed ? layout.onChange : undefined, getRowKey: item => item.id, onRowActivate: item => { act.setParams({ on: item.id }); }, onRowFocus: item => { if (item && current && item !== current) act.setParams({ on: item.id }); }, rowsAreImmutable: true }} />
   </div>;
 }

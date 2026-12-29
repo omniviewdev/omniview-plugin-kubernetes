@@ -67,6 +67,9 @@ function useSteady<T>(rows: readonly T[], columns: readonly DataTableColumn<T>[]
   return { rows: steady?.rows ?? rows, columns: steady?.columns ?? columns, was: steady?.was, word: steady && (steady.added > 0 ? `${amount(steady.added)} new` : ''), watch };
 }
 
+/** The columns a person chose, where the owner of the page can keep them. */
+export type ColumnChoice = { readonly value: DataTableLayout | undefined; readonly onChange: (next: DataTableLayout) => void; /** Why a choice cannot be kept now. */ readonly fixed?: string | undefined };
+
 type CollectionProps<T> = {
   readonly label: string; readonly noun: string; readonly plural: string; readonly searchLabel: string;
   readonly params: Params; readonly setParams: (next: Params) => void;
@@ -171,11 +174,15 @@ export function useWidth() {
   }, []);
   return [frame, width] as const;
 }
+type Sized = { readonly id: string; readonly width: number; readonly defaultHidden?: true | undefined };
+const isDrawn = ({ id, defaultHidden }: Pick<Sized, 'id' | 'defaultHidden'>, layout: DataTableLayout | undefined) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id) === true);
+/** What these columns take, those of them that are drawn and as wide as a person made them. */
+export const takenBy = (columns: readonly Sized[], layout: DataTableLayout | undefined) => columns.reduce((sum, column) => sum + (isDrawn(column, layout) ? layout?.widths?.[column.id] ?? column.width : 0), 0);
 const NAME = 150, TEXT = 120;
 /** Which columns have to go before the others have room. */
 export function givingWay<T>(columns: readonly DataTableColumn<T>[], yields: readonly string[], layout: DataTableLayout | undefined, width: number | undefined): readonly string[] {
   if (width === undefined) return yields;
-  const drawn = columns.filter(({ id, defaultHidden }) => !layout?.hidden?.includes(id) && (!defaultHidden || layout?.order?.includes(id)));
+  const drawn = columns.filter(column => isDrawn(column, layout));
   let need = drawn.reduce((sum, column) => sum + (layout?.widths?.[column.id] ?? column.width ?? (column.fit === 'id' ? NAME : TEXT)), 0);
   return yields.filter(id => {
     const column = drawn.find(item => item.id === id);

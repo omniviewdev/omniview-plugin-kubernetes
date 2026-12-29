@@ -1,4 +1,4 @@
-import { LinkProvider, ThemeProvider } from '@omniviewdev/kit';
+import { LinkProvider, MenuHost, ThemeProvider } from '@omniviewdev/kit';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ChangeCard, RevisionCard } from './changed';
 import { known, unknown, type HookMember, type Member, type Params, type ReleaseAct, type ReleaseFacts } from './facts';
 import { Contents } from './overview';
+import type { ColumnChoice } from './collection';
 import { Resources } from './resources';
 import { Topology } from './topology';
 
@@ -162,4 +163,22 @@ it('says a cut issue whole in its tip, and a namespace beside a name and in the 
   expect(chips()).toEqual(['Namespace kube-system']);
   draw({ q: 'kube-system' });
   expect(chips()).toEqual(['Namespace kube-system']);
+});
+
+it('lets a person bring back a column that Resources hides, and draws what they chose', () => {
+  const of = { ...facts, members: [{ ...thing('', 'ConfigMap', 'shop-coredns'), id: 'far', ref: { group: '', kind: 'ConfigMap', name: 'shop-coredns', namespace: 'kube-system' } }] } as unknown as ReleaseFacts, onChange = vi.fn();
+  const draw = (layout?: ColumnChoice) => { cleanup(); render(<ThemeProvider themeId="void"><LinkProvider handler={{ ...links, resources: links }}><MenuHost><Resources facts={of} act={act()} params={{}} layout={layout} /></MenuHost></LinkProvider></ThemeProvider>); };
+  const heads = () => screen.getAllByRole('columnheader').map(head => head.textContent);
+  draw();
+  expect(screen.queryByRole('button', { name: 'Columns' })).toBeNull();
+  draw({ value: undefined, onChange });
+  expect(heads()).not.toContain('Namespace');
+  fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Namespace' }));
+  const [[chosen]] = onChange.mock.calls as [[ColumnChoice['value']]];
+  draw({ value: chosen, onChange });
+  expect(heads()).toContain('Namespace');
+  expect(heads()).not.toContain('Relation');
+  draw({ value: { order: ['resource', 'state', 'issue', 'source'], hidden: ['source'] }, onChange });
+  expect(heads()).not.toContain('Evidence');
 });

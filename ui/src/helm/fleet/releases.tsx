@@ -1,9 +1,9 @@
-import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn, type DataTableLayout } from '@omniviewdev/kit';
+import { Button, ColumnChooser, IdentityCell, Link, MissingValue, PageHeader, ResourceGlyph, SegmentedControl, Stack, Status, Text, tip, useMenu, WorkspaceToolbar, type DataTableColumn } from '@omniviewdev/kit';
 import { useMemo } from 'react';
 
 import { CHARTS_PAGE } from '../charts/model';
 import { ALL_RELEASES_PAGE, RELEASE_VISUAL, VERSIONS_PAGE } from '../releases';
-import { Collection, Totals, type Facet } from '../views/collection';
+import { Collection, Totals, type ColumnChoice, type Facet } from '../views/collection';
 import { conditionOf } from '../views/conditions';
 import { healthFaceOf, healthOf, type Params } from '../views/facts';
 import { countReleases, GOING, isGoing, needsLook, NEEDS_LOOK } from '../views/listing';
@@ -17,7 +17,7 @@ import { releaseIn } from './links';
 import { emptyOf, graspOfFleet, factsOf, isWhole, useClusters } from './parts';
 import { grouped, groupingIn, groupOf, type FleetRow, type Grouping } from './rows';
 
-export type Columns = { readonly value: DataTableLayout | undefined; readonly onChange: (next: DataTableLayout) => void; readonly fixed?: string | undefined } | undefined;
+export type Columns = ColumnChoice | undefined;
 type ListProps = { readonly plugin: string; readonly fleet: Fleet; readonly rows: readonly FleetRow[]; readonly params: Params; readonly setParams: (next: Params) => void; readonly layout: Columns };
 
 export const releaseVisual = { type: RELEASE_VISUAL, fallback: 'package' } as const;
