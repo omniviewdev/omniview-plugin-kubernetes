@@ -61,7 +61,7 @@ beforeAll(() => {
 beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-24T20:14:00Z') }); });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-const pages = helmPages(() => undefined, () => undefined, () => null) as Readonly<Record<string, { readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
+const pages = helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null) as Readonly<Record<string, { readonly Body: React.ComponentType<{ readonly context: CustomPageContextV1 }> }>>;
 const table = { from: { namespace: 'pay', name: 'shop', revision: 7, uid: 'u7', chart: 'web', chartVersion: '1.0.0', status: 'deployed' }, copied: [{ path: 'replicas', why: '', decided: '', entries: 0 }],
   left: [{ path: 'db.password', why: 'secret', decided: '', entries: 0 }, { path: 'ingress.host', why: 'unknown', decided: '', entries: 0 }, { path: 'extraEnv', why: 'unknown', decided: '', entries: 3 }], unnamed: 2, unnamedDecided: false, open: 4 };
 /** What the page says to tell its tab from another of the same title. */
@@ -193,7 +193,7 @@ it('plans nothing with an answer about another release, or with a reason that it
 
 it('has a tab with the name of the release and the word Copy once, which says where the release runs', async () => {
   // The host puts the name and the kind together, as for the upgrade of a release.
-  expect(helmPages(() => undefined, () => undefined, () => null, () => null, () => null)['helm-copy'].definition).toMatchObject({ kind: 'Copy', identity: { name: 'fromName', facets: ['fromNamespace'] } });
+  expect(helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, () => null, () => null)['helm-copy'].definition).toMatchObject({ kind: 'Copy', identity: { name: 'fromName', facets: ['fromNamespace'] } });
   openCopy();
   await settle();
   expect(tabSays).toBe('from stg-eu / pay');

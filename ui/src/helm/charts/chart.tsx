@@ -1,7 +1,7 @@
 import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
-import type { ObjectVisual } from '../contribution';
+import type { ObjectGlyph } from '../contribution';
 import { CHART_VISUAL, lookOf, useChartVisual, useTabWords } from '../look';
 import { hostOf, originOf, versionFault } from '../views/choice';
 import type { Params } from '../views/facts';
@@ -38,7 +38,7 @@ export type ChartAct = {
   /** The page of a release in its cluster. */ readonly release?: ((release: InstalledRelease) => LinkTarget) | undefined; /** The review of an upgrade of a release to the version on screen. */ readonly upgrade?: ((release: InstalledRelease) => LinkTarget) | undefined; readonly copyReference: () => Promise<void>;
 };
 type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
-  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; /** The cluster that the releases are of. */ readonly cluster: string | undefined; readonly params: Params; readonly objectVisual: ObjectVisual; readonly act: ChartAct;
+  readonly listing: Answer<ChartVersions> | undefined; readonly reading: Answer<Contents> | undefined; readonly now: string; readonly tab: ChartTab; /** The cluster that the releases are of. */ readonly cluster: string | undefined; readonly params: Params; readonly objectGlyph: ObjectGlyph; readonly act: ChartAct;
   /** Nobody asked for this chart since the window is open, as in a tab that was opened again. This asks. */
   readonly load?: (() => void) | undefined;
 };
@@ -63,7 +63,7 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
   </WorkspaceToolbar>;
 }
 
-export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, objectVisual, act, load }: ViewProps) {
+export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, objectGlyph, act, load }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
   // A registry lists versions and says nothing of the chart, so there its package alone answers.
@@ -94,7 +94,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
       case 'versions': return <Versions asking={asking} listing={listing} from={params.from} now={now} act={act} />;
       default: return body(value => <Stack gap={16}>
-        {!value.library && <WhatYouGet asking={asking} objectVisual={objectVisual} />}
+        {!value.library && <WhatYouGet asking={asking} objectGlyph={objectGlyph} />}
         <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade} />
       </Stack>);
     }

@@ -2,7 +2,7 @@
 // This is the only file that the rest of the plugin imports, and `host.ts` is the only one that imports from it.
 
 export { reviewTarget } from './fleet/links';
-export { helmPages, type ObjectTarget, type ObjectVisual } from './contribution';
+export { helmPages, type ObjectGlyph, type ObjectTarget } from './contribution';
 export { helmPane, isPluginPage, useHasPane, useOpenRelease } from './pane';
 export { RELEASE_TYPE, releaseTarget, releasesNamed } from './releases';
 export { HELM_GROUP, helmGroup, useHelm } from './sidebar';
