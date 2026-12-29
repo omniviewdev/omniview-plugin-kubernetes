@@ -905,9 +905,9 @@
     flex-basis: 140px;
   }
 
-  /* Room for a short word such as a type, which would else break letter by letter. A longer one still breaks, so that no table grows past the page. */
+  /* A cell is as wide as its longest word, and the table scrolls where that is too much. The kit of host 0.39 does this, and breaks only very long words: the rule goes then. */
   .readmeText :is(th, td) {
-    min-inline-size: 6ch;
+    overflow-wrap: break-word;
   }
 
   .evidence {
