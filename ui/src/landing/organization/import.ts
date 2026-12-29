@@ -4,6 +4,7 @@ import { useMemo, useSyncExternalStore } from 'react';
 
 import { connectionName, type Nameable } from '../../connection';
 import { isObject } from '../../kinds/object';
+import { SENTENCES, useAnswered, useStored, type Admission } from '../../saved/store';
 
 import { addFolders, admit as admitFolders, change as changeFolders, FOLDER_LIMITS, FOLDERS_KEY, memberships, UNREADABLE as FOLDERS_UNREADABLE, type FoldersV1, type Icon, type Made } from './folders';
 import { admit as admitIdentities, change as changeIdentities, cleaned, fill, holds, IDENTITIES_KEY, IDENTITY_LIMITS, UNREADABLE as IDENTITIES_UNREADABLE, type Color, type IdentitiesV1, type Patch } from './identities';
@@ -12,7 +13,7 @@ import { admit, change as changeRecord, dismiss, EMPTY as NO_RECORD, MIGRATION_K
 import { admit as admitRecent, change as changeRecent, merge, RECENT_KEY, RECENT_LIMITS, SENTENCES as RECENT_SENTENCES, type RecentV1 } from './recent';
 import type { Rule } from './rules';
 import { LIMITS, newId, ORGANIZATION_KEY, pinAll } from './schema';
-import { SENTENCES, useAnswered, useOrganization, useStored, type Admission, type Organization } from './store';
+import { useOrganization, type Organization } from './store';
 
 // The import from the previous version (`docs/status/LK16-design-k8s.md`): the names the person gave its connections, its pins, what it kept of each connection (tags, description as a note, avatar color, last opening) and its folders, each kind one more list of `Old`, `Plan` and `run`. The previous version names a connection by its kubeconfig CONTEXT NAME,
 // never a key here (`<slug>-<10 hex>`, `pkg/connid`): each is looked up, exactly, in the `data.context` of the plugin's own connections and is applied only when ONE has it; a name is applied to EVERY one that has it, because the previous version showed two contexts of one name as one connection. A name is the host's to keep: it goes through `rename`. The previous keys are only READ (`useImport` keeps their snapshots, never their stores); the record holds old ids and nothing the person wrote.

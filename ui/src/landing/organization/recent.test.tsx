@@ -5,8 +5,9 @@ import { act, cleanup, render, renderHook } from '@testing-library/react';
 import { Activity } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { RETRIES } from '../../saved/store';
+
 import { admit, documentOf, EMPTY, merge, openedOf, operations, RECENT_KEY, RECENT_LIMITS, record, recorded, recordedEach, recordOpen, refusal, SENTENCES, THROTTLE, useRecent, useRecordOpen, type RecentV1 } from './recent';
-import { RETRIES } from './store';
 import { diskOf, type Disk } from './testing';
 
 // The connections the person opened lately (`recent.ts`): how the document is read and written, what an open records and what it does not, and the window's own hold on how often it asks. The host's saved data is a stand-in with the host's

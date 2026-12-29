@@ -3,10 +3,11 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';
+import { bytesOf, readRecordDocument } from '../../saved/document';
+import { changeIn, SENTENCES, useStored, type Admission, type Kind } from '../../saved/store';
 
 import type { Environment } from './environments';
-import { bytesOf, LIMITS, readRecordDocument } from './schema';
-import { changeIn, SENTENCES, useStored, type Admission, type Kind } from './store';
+import { LIMITS } from './schema';
 
 // What the person says of each connection that a kubeconfig cannot: tags, a note and the environment it is (`environments.ts`), and the color it had before the host kept one (`colors.ts`), under their own key (`organization.v1` cannot hold them: `schema.ts`). It is the person's free text: nothing of it is given to another
 // plugin or logged. It keeps the rule of `schema.ts`: reading is shape (an entry too: one that cannot be read is carried as it was and never written over), writing is limits, and what is not known is carried at every depth.

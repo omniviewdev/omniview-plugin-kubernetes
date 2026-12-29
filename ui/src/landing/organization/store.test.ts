@@ -3,9 +3,11 @@ import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v2'
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { CHANGED, RETRIES, reset, SENTENCES } from '../../saved/store';
+
 import { recordOpen } from './recent';
 import { admit, LIMITS, pin, REFUSED, UNREADABLE, unpin } from './schema';
-import { CHANGED, change, RETRIES, reset, SENTENCES, useOrganization } from './store';
+import { change, useOrganization } from './store';
 import { diskOf, type Disk } from './testing';
 
 // How an organization is read and written over the host's saved data: the store of the runtime is a stand-in with the host's own rules (one disk, revisions, compare-and-swap, windows told of a write a moment after it).
@@ -245,7 +247,7 @@ describe('change', () => {
     const writers = Object.entries(sources)
       .filter(([file, text]) => !/\.test\.|\/testing\.ts$/.test(file) && /\.swap\(/.test(text))
       .map(([file]) => file);
-    expect(writers).toEqual(['./store.ts']);
+    expect(writers).toEqual(['../../saved/store.ts']);
   });
 
   it('keeps one line of changes for each store: a write of another key that never answers does not hold a pin back', async () => {

@@ -1,11 +1,12 @@
 import type { PluginData, PluginDataSnapshot } from '@omniviewdev/runtime/ui/v2';
 
+import { useStored } from '../../saved/store';
+
 import { admit as admitFolders, documentOf as foldersDocument, EMPTY as FOLDERS_EMPTY, FOLDERS_KEY } from './folders';
 import { admit as admitIdentities, documentOf as identitiesDocument, EMPTY as IDENTITIES_EMPTY, IDENTITIES_KEY } from './identities';
 import { admit as admitMigration, documentOf as migrationDocument, EMPTY as MIGRATION_EMPTY, MIGRATION_KEY } from './migration';
 import { admit as admitRecent, documentOf as recentDocument, EMPTY as RECENT_EMPTY, RECENT_KEY } from './recent';
 import { admit as admitPins, documentOf as pinsDocument, EMPTY as PINS_EMPTY, ORGANIZATION_KEY } from './schema';
-import { useStored } from './store';
 import { admit as admitViews, documentOf as viewsDocument, EMPTY as VIEWS_EMPTY, VIEWS_KEY } from './views';
 
 /** A document that cannot be read: its plain name, the sheet's one line of what Reset removes and its button, its store, what the store held when the page drew it (what Reset asks about, copies and swaps over) and the empty document that replaces it. */

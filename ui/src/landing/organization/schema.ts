@@ -1,4 +1,4 @@
-import { isObject } from '../../kinds/object';
+import { bytesOf, readDocument } from '../../saved/document';
 
 // The person's organization of their connections, as this plugin keeps it in its own saved data (the landing plan, §5): ONE JSON document under one key, `organization.v1`, that only this plugin reads and writes. It holds what a
 // kubeconfig cannot say (so far, which connections are pinned) and it is the person's: nothing of it is given to another plugin (`extensions/connection.ts` builds its facts from the host's connection alone, and a test holds them to
@@ -8,17 +8,17 @@ import { isObject } from '../../kinds/object';
 //   `organization.v1` is one key for good. `version` counts breaking changes only (retype, rename or re-meaning of a known member, or a new cross-member invariant); a newer version is read-only and never written. Everything else is
 //   additive inside v1: optional members at any depth; readers ignore what they do not know; writers return unknown members unchanged at the depth found (tested by a round-trip over every operation: `operations` below). Known members
 //   never change type or meaning; readers check shape, not limits. A collection item that fails admission is carried opaque and shown unavailable, never dropped (the one exception: a BOUNDED LOG, `recent.v1`, drops its oldest valid entries
-//   when a write is made; the items that are not entries are still carried). Edits are field-level, idempotent operations on the fresh document; only `changeIn` may `swap` (`store.ts`; `recent.v1` keeps this rule too). Data of different size
+//   when a write is made; the items that are not entries are still carried). Edits are field-level, idempotent operations on the fresh document; only `changeIn` may `swap` (`saved/store.ts`; `recent.v1` keeps this rule too). Data of different size
 //   or churn gets its own key.
 //
 // WHERE THE REST WILL LIVE: the per-connection identities (tags, note, colour and environment) in their OWN key, `identities.v1` (`identities.ts`, built: it keeps this rule): with 1,024 connections and modest tags and notes they measure 286 to
-// 514 KiB, which the cap of this document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `store.ts`), the import's
+// 514 KiB, which the cap of this document does not hold. The recent connections are in `recent.v1` (`recent.ts`, built: it keeps this rule, and reads and writes through the same engine, `saved/store.ts`), the import's
 // record in `migration.v1` (`migration.ts`, built: the same; the plan's trigger for the import, `organization.v1` absent, is false after the first pin).
 //
 // READING is SHAPE, and WRITING is LIMITS. A value that comes out of the store is data of an unknown hand, so its shape is checked before anything draws it: a document of a later version, or one that is not the shape of this version,
 // is never interpreted and never written over (the pages show an empty organization, read-only, with one sentence). Nothing else is refused when it is read: not a count, a length or a size, so that a document that a later build, an
 // older one or another tool took past a limit is still shown, and a person can unpin their way out of it. An item of `pins` that is not a key is carried as it was, never shown and never dropped. WRITING is an OPERATION: a pure function
-// of the document as it is when the write is made, so that a write that lost a race is made again on the document that won it (`store.ts`) and never sent again as it was read. The limits bind the writer (`refusal`).
+// of the document as it is when the write is made, so that a write that lost a race is made again on the document that won it (`saved/store.ts`) and never sent again as it was read. The limits bind the writer (`refusal`).
 
 /** The key of the plugin's saved data that holds the document. */
 export const ORGANIZATION_KEY = 'organization.v1';
@@ -56,42 +56,6 @@ export const EMPTY: OrganizationV1 = make({}, []);
 /** What admission makes of a stored value: an organization, or the reason it is not read (and so never written over). */
 export type Admitted = { readonly kind: 'ready'; readonly organization: OrganizationV1 } | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
 
-/** What reading the document of one key by its SHAPE says (the rule of this file, for every key of the plugin's saved data): nothing stored, the document (what is under its `member` as it was, and every other member but its version as they were), or why it is not read. */
-export type Read<Held> =
-  | { readonly kind: 'empty' }
-  | { readonly kind: 'document'; readonly held: Held; readonly carried: Readonly<Record<string, unknown>> }
-  | { readonly kind: 'unreadable'; readonly why: 'newer' | 'malformed' };
-
-/**
- * The document a stored value says, by its SHAPE, for a `member` of the shape `shaped` says (`none` when it is not there). Nothing stored (`undefined`) is an empty document that may be written. An integer version after `version` is
- * `newer` whatever else the document says (it is not interpreted). Anything else that is not the shape of this version is `malformed`: no object (a stored `null` too), no `version`, a member that is there and is not the shape. No limit is read: a
- * count, a length or a size past what a writer may write is read as it is. A member this version does not know is carried.
- */
-function readShaped<Held>(value: unknown, member: string, version: number, none: Held, shaped: (held: unknown) => held is Held): Read<Held> {
-  if (value === undefined) {
-    return { kind: 'empty' };
-  }
-
-  if (!isObject(value)) {
-    return { kind: 'unreadable', why: 'malformed' };
-  }
-
-  const { version: stored, [member]: held = none, ...carried } = value;
-  if (typeof stored === 'number' && Number.isInteger(stored) && stored > version) {
-    return { kind: 'unreadable', why: 'newer' };
-  }
-
-  return stored === version && shaped(held) ? { kind: 'document', held, carried } : { kind: 'unreadable', why: 'malformed' };
-}
-
-/** `readShaped` for a `member` that is a list (`pins`, and the `entries` of `recent.v1`): the list as it was, item by item. */
-export const readDocument = (value: unknown, member: string, version: number): Read<readonly unknown[]> =>
-  readShaped<readonly unknown[]>(value, member, version, [], (held): held is readonly unknown[] => Array.isArray(held));
-
-/** `readShaped` for a `member` that is a record by key (the `entries` of `identities.v1`): the record as it was, entry by entry. */
-export const readRecordDocument = (value: unknown, member: string, version: number): Read<Readonly<Record<string, unknown>>> =>
-  readShaped<Readonly<Record<string, unknown>>>(value, member, version, {}, isObject);
-
 /**
  * The organization a stored value says (`readDocument`). An item of `pins` that is not a key is kept in `items` and is no pin; a repeated pin is one pin.
  */
@@ -112,9 +76,6 @@ export const UNREADABLE: Readonly<Record<'newer' | 'malformed', string>> = {
 
 /** The JSON that the store holds for an organization: its version and pins as they were read (and changed), and the members of a later slice as they were read. */
 export const documentOf = ({ items, carried }: OrganizationV1): Readonly<Record<string, unknown>> => ({ ...carried, version: VERSION, pins: items });
-
-/** The size of a value as the host's accessor counts it: the bytes of its JSON text. */
-export const bytesOf = (value: unknown): number => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /** The id of a folder or a view: 24 random hex digits made in the window (`randomUUID` needs a secure context, and the host serves a browser over plain http). */
 export const newId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => byte.toString(16).padStart(2, '0')).join('');

@@ -3,11 +3,12 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';
+import { readDocument } from '../../saved/document';
+import { changeIn, useStored, type Admission, type Kind } from '../../saved/store';
 
 import { cleaned, isColor, type Color } from './identities';
 import { itemsOf, keyOf, ruleOf, type Rule } from './rules';
-import { movedPast, readDocument, writable, type Way } from './schema';
-import { changeIn, useStored, type Admission, type Kind } from './store';
+import { movedPast, writable, type Way } from './schema';
 
 // The person's folders, `folders.v1`: `{ version: 1, folders: [{ id, name, members: [connection key], color?, icon?, rules?: { mode: 'all', items: [{ field, op, value }] } }] }`, by the rule of `schema.ts` (`rules.ts` says what is unavailable: carried as written, never evaluated, never written over). A name is free text: no contributor is given it and nothing logs it.
 

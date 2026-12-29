@@ -2,11 +2,12 @@ import type { PluginData } from '@omniviewdev/runtime/ui/v2';
 import { useMemo } from 'react';
 
 import { isObject } from '../../kinds/object';
+import { readDocument } from '../../saved/document';
+import { changeIn, useStored, type Admission, type Kind } from '../../saved/store';
 import { CAPTURED } from '../place';
 
 import { cleaned } from './identities';
-import { movedPast, readDocument, type Way } from './schema';
-import { changeIn, useStored, type Admission, type Kind } from './store';
+import { movedPast, type Way } from './schema';
 
 // The person's saved views, `views.v1`: `{ version: 1, views: [{ id, name, state?, folder?, search?, platform?, region?, environment?, presentation?, sort? }] }`, by the rule of `schema.ts`. A view holds what the route of the page holds (`place.ts`), as text and under the route's own
 // names, so that applying one is opening the page at them: a value this build has no meaning for is ignored then and kept as it was. A name and a search are free text: no contributor is given them and nothing logs them.

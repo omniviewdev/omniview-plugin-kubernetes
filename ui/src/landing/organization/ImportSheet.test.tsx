@@ -6,6 +6,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { SENTENCES } from '../../saved/store';
 import { hostOf, viewOf } from '../testing';
 
 import { UNREADABLE as FOLDERS_UNREADABLE } from './folders';
@@ -14,7 +15,6 @@ import { useImport } from './import';
 import { ImportOffer, ImportSheet } from './ImportSheet';
 import { WHY } from './legacyRules';
 import { LIMITS, UNREADABLE } from './schema';
-import { SENTENCES } from './store';
 import { diskOf, settle } from './testing';
 
 // The offer and the sheet as a page mounts them, over the host's saved data of the pins, the identities, the recent connections, the folders and the import's record, and the previous version's `cluster_favorites`, `cluster_overrides`, `cluster_recent`, `cluster_groups` and `hub_sections` (a stand-in with the host's own rules,

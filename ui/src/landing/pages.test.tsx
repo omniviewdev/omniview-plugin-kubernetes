@@ -9,6 +9,7 @@ import { Profiler, useSyncExternalStore } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { fakeColumns } from '../columnLayout.testing';
+import { CHANGED, SENTENCES } from '../saved/store';
 
 import { Home } from './home';
 import { ConnectionsList } from './list';
@@ -17,7 +18,6 @@ import { REFUSED as REFUSED_IDENTITY, UNREADABLE as IDENTITIES_UNREADABLE } from
 import { UNREADABLE as RECORD_UNREADABLE } from './organization/migration';
 import { recordOpen } from './organization/recent';
 import { LIMITS, REFUSED, UNREADABLE } from './organization/schema';
-import { CHANGED, SENTENCES } from './organization/store';
 import { diskOf, settle, type Disk } from './organization/testing';
 import { REFUSED as REFUSED_VIEW, UNREADABLE as VIEWS_UNREADABLE } from './organization/views';
 import { FactValue } from './parts';

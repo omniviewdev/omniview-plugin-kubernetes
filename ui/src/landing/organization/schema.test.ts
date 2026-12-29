@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { admit, bytesOf, collapseConnections, documentOf, EMPTY, LIMITS, movedPast, operations, pin, pinAll, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
+import { bytesOf } from '../../saved/document';
+
+import { admit, collapseConnections, documentOf, EMPTY, LIMITS, movedPast, operations, pin, pinAll, refusal, REFUSED, UNREADABLE, unpin, type Operation, type OrganizationV1 } from './schema';
 
 // What a stored value is allowed to be before anything draws it or writes over it (its SHAPE), what the operations make of an organization, and what binds the writer (the LIMITS): no page, no host.
 

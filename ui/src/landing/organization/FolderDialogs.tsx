@@ -2,12 +2,12 @@ import { useUnsaved } from '@omniviewdev/runtime/ui/v2';
 import { ConfirmDialog, Field, FormActions, Notice, Sheet, Stack, TextInput } from '@omniviewdev/kit';
 import { useState } from 'react';
 
+import { CHANGED, reset } from '../../saved/store';
 import { copyText } from '../clipboard';
 
 import { createFolder, deleteFolder, FOLDER_LIMITS, type Folder, type Folders } from './folders';
 import type { Resettable } from './reset';
 import { newId } from './schema';
-import { CHANGED, reset } from './store';
 
 export type Dialog = { readonly kind: 'create'; readonly key?: string | undefined } | { readonly kind: 'reset'; readonly document: Resettable };
 
