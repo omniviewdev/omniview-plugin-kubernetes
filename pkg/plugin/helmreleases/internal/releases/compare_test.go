@@ -358,3 +358,21 @@ func TestChangeTellsTheImageAndTheReplicasThatMoved(t *testing.T) {
 		t.Errorf("%s, %v", raw, err)
 	}
 }
+
+func TestAChangedHookHasTheGroupOfItsManifest(t *testing.T) {
+	hook := func(body string) map[string]any {
+		return map[string]any{"hooks": []any{map[string]any{"name": "load", "kind": "Job", "path": "shop/templates/load.yaml", "events": []any{"pre-upgrade"}, "manifest": "apiVersion: batch/v1\nkind: Job\nmetadata: {name: load, namespace: ops}\nspec: {parallelism: " + body + "}\n"}}}
+	}
+	reader := serve(t, stored(t, 1, hook("1")), stored(t, 2, hook("2")))
+	got, err := reader.Describe(t.Context(), "payments", "checkout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := got.History[0].Change.Objects
+	if len(listed) != 1 || !listed[0].Hook || listed[0].APIVersion != "batch/v1" || listed[0].Namespace != "ops" {
+		t.Fatalf("%+v", listed)
+	}
+	if own := got.Hooks[0]; own.APIVersion != listed[0].APIVersion || own.Namespace != listed[0].Namespace {
+		t.Fatalf("%+v is not %+v", own, listed[0])
+	}
+}

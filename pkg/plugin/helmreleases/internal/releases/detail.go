@@ -71,6 +71,8 @@ type Detail struct {
 	ManifestCut          bool
 	Hooks                []Hook
 	MoreHooks            int
+	// StoppedAt is the stage of the hooks, before or after the objects, at which an operation without a good end stopped.
+	StoppedAt string
 	// templates is what the newest revisions have for the Pods of each workload.
 	templates map[manifests.Object][]manifests.StoredTemplate
 }
@@ -111,6 +113,7 @@ func (d Detail) Object() map[string]any {
 	out["objects"], out["moreObjects"] = objects, d.MoreObjects
 	out["skipped"], out["manifestCut"] = d.Skipped, d.ManifestCut
 	out["hooks"], out["moreHooks"] = hooks, d.MoreHooks
+	out["stoppedAt"] = d.StoppedAt
 	return out
 }
 
@@ -401,9 +404,10 @@ func newest(rows []Revision, limit int) []Revision {
 // record holds what a detail reads of a stored revision beside its summary.
 type record struct {
 	Info struct {
-		FirstDeployed stamp `json:"first_deployed"`
-		Deleted       stamp
-		Notes         string
+		Status, Description, Notes string
+		FirstDeployed              stamp `json:"first_deployed"`
+		LastDeployed               stamp `json:"last_deployed"`
+		Deleted                    stamp
 	}
 	Chart struct {
 		Metadata struct {
@@ -458,6 +462,7 @@ func (r *Reader) detail(s entry, texts *manifests.Documents) (Detail, contents) 
 		}
 	})
 	slices.SortStableFunc(detail.Objects, manifests.Object.Compare)
+	detail.StoppedAt = stoppedAt(&rest)
 	// The aliases of all hooks share one budget. Each hook has its own separators, so a dense one takes nothing from the next.
 	heads := new(manifests.Parser)
 	for i, h := range rest.Hooks {

@@ -1,0 +1,2052 @@
+{
+  "install, its hook after failed": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Release \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Release \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "failed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:01Z",
+        "events": [
+          "pre-install"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:10:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:02Z",
+        "events": [
+          "post-install"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:10:02Z",
+        "weight": 1
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "after",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:00Z"
+  },
+  "install, its hook before failed": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Release \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Release \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "failed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:01Z",
+        "events": [
+          "pre-install"
+        ],
+        "kind": "Job",
+        "name": "account",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:10:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:02Z",
+        "events": [
+          "pre-install"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:10:02Z",
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "post-install"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 2
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "before",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:00Z"
+  },
+  "install, objects not ready": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Release \"checkout\" failed: timed out",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Release \"checkout\" failed: timed out",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "failed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:01Z",
+        "events": [
+          "pre-install"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:10:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "post-install"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 1
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:10:00Z"
+  },
+  "rollback, its hook before failed": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Rollback to 1",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 2,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "2",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "1"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Rollback to 1",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 3,
+        "status": "pending-rollback",
+        "updated": "2026-12-23T19:30:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-rollback"
+        ],
+        "kind": "Job",
+        "name": "restore",
+        "namespace": "",
+        "phase": "Running",
+        "started": "2026-12-23T19:30:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "post-rollback"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 1
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 3,
+    "skipped": 0,
+    "status": "pending-rollback",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:30:00Z"
+  },
+  "uninstall, history kept": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "2026-12-23T19:10:00Z",
+    "deprecated": false,
+    "description": "Uninstallation complete",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Uninstallation complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "uninstalled",
+        "updated": "2026-12-23T19:08:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "test"
+        ],
+        "kind": "Job",
+        "name": "check",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 2
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:09:00Z",
+        "events": [
+          "pre-install"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:09:00Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:10:01Z",
+        "events": [
+          "pre-delete"
+        ],
+        "kind": "Job",
+        "name": "stop",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:10:01Z",
+        "weight": 1
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 1,
+    "skipped": 0,
+    "status": "uninstalled",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:08:00Z"
+  },
+  "upgrade": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade complete",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "deployed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "superseded",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "deployed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade without hooks, objects refused": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, a hook of both stages failed before another one": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-upgrade",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "before",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, a hook of both stages failed the second time": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:02Z",
+        "events": [
+          "pre-upgrade",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:20:02Z",
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "after",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, client killed at the first of two hooks before": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Preparing upgrade",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Preparing upgrade",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "pending-upgrade",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Running",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "seed",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 1
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "pending-upgrade",
+    "stoppedAt": "before",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, client killed at the last hook before": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Preparing upgrade",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Preparing upgrade",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "pending-upgrade",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Running",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "pending-upgrade",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, its hook after failed": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:02Z",
+        "events": [
+          "pre-install",
+          "pre-upgrade",
+          "post-install",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:02Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:03Z",
+        "events": [
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:20:03Z",
+        "weight": 2
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "after",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, its hook before failed": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:02Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:20:02Z",
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-install",
+          "pre-upgrade",
+          "post-install",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 2
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "before",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, objects refused": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: is forbidden. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:02Z",
+        "events": [
+          "pre-upgrade"
+        ],
+        "kind": "Job",
+        "name": "migrate",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:02Z",
+        "weight": 1
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-install",
+          "pre-upgrade",
+          "post-install",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Succeeded",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      },
+      {
+        "apiVersion": "batch/v1",
+        "completed": "",
+        "events": [
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "tell",
+        "namespace": "",
+        "phase": "",
+        "started": "",
+        "weight": 2
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  },
+  "upgrade, one hook of both stages failed at one of them": {
+    "appVersion": "",
+    "chart": "shop",
+    "chartDescription": "",
+    "chartVersion": "1.0.0",
+    "deleted": "",
+    "deprecated": false,
+    "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+    "firstDeployed": "2026-12-23T19:10:00Z",
+    "history": [
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 1,
+          "differs": 2,
+          "objects": [
+            {
+              "apiVersion": "v1",
+              "change": "differs",
+              "hook": false,
+              "kind": "ConfigMap",
+              "name": "config",
+              "namespace": ""
+            },
+            {
+              "apiVersion": "apps/v1",
+              "change": "differs",
+              "fields": [
+                {
+                  "change": "differs",
+                  "from": "1",
+                  "hidden": false,
+                  "path": "spec.replicas",
+                  "to": "2"
+                }
+              ],
+              "hook": false,
+              "kind": "Deployment",
+              "name": "web",
+              "namespace": ""
+            }
+          ],
+          "objectsKnown": true,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": true
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Upgrade \"checkout\" failed: BackoffLimitExceeded. Details withheld.",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 2,
+        "status": "failed",
+        "updated": "2026-12-23T19:20:00Z"
+      },
+      {
+        "appVersion": "",
+        "change": {
+          "added": 0,
+          "against": 0,
+          "differs": 0,
+          "objects": [],
+          "objectsKnown": false,
+          "removed": 0,
+          "settings": 0,
+          "unidentified": false,
+          "values": [],
+          "valuesKnown": false
+        },
+        "chart": "shop",
+        "chartVersion": "1.0.0",
+        "description": "Install complete",
+        "firstDeployed": "2026-12-23T19:10:00Z",
+        "payload": "read",
+        "problem": "",
+        "revision": 1,
+        "status": "deployed",
+        "updated": "2026-12-23T19:10:00Z"
+      }
+    ],
+    "hooks": [
+      {
+        "apiVersion": "batch/v1",
+        "completed": "2026-12-23T19:20:01Z",
+        "events": [
+          "pre-upgrade",
+          "post-upgrade"
+        ],
+        "kind": "Job",
+        "name": "role",
+        "namespace": "",
+        "phase": "Failed",
+        "started": "2026-12-23T19:20:01Z",
+        "weight": 0
+      }
+    ],
+    "manifestCut": false,
+    "moreHooks": 0,
+    "moreObjects": 0,
+    "name": "checkout",
+    "namespace": "payments",
+    "notes": "",
+    "notesHidden": 0,
+    "notesTruncated": false,
+    "objects": [
+      {
+        "apiVersion": "v1",
+        "kind": "ConfigMap",
+        "name": "config",
+        "namespace": ""
+      },
+      {
+        "apiVersion": "apps/v1",
+        "kind": "Deployment",
+        "name": "web",
+        "namespace": ""
+      }
+    ],
+    "omitted": 0,
+    "payload": "read",
+    "problem": "",
+    "revision": 2,
+    "skipped": 0,
+    "status": "failed",
+    "stoppedAt": "",
+    "storage": "secret",
+    "updated": "2026-12-23T19:20:00Z"
+  }
+}

@@ -140,8 +140,8 @@ func (c *Change) compareObjects(now, then contents, names *int) {
 	renamed := make(map[part]bool)
 	for place, former := range manifests.Renamed(then.hooks, now.hooks) {
 		is, was := now.hooks[place], then.hooks[former]
-		object := part{manifests.Object{Kind: is.Kind, Name: is.Name}, true}
-		renamed[object], renamed[part{manifests.Object{Kind: was.Kind, Name: was.Name}, true}] = true, true
+		object := part{is.Object, true}
+		renamed[object], renamed[part{was.Object, true}] = true, true
 		if is.Body != was.Body {
 			c.Differs++
 			found = append(found, ObjectChange{part: object, Change: manifests.Differs, Was: was.Name})
@@ -225,10 +225,11 @@ func kept(m *manifests.Documents, r *record) contents {
 	})
 	for _, h := range r.Hooks {
 		if object := (manifests.Object{Kind: h.Kind, Name: h.Name}); object.Identified() {
+			hook := manifests.NewHook(h.Kind, h.Name, h.Path, h.Events, h.Manifest)
 			if len(out.hooks) < maxCompared {
-				out.hooks = append(out.hooks, manifests.NewHook(h.Kind, h.Name, h.Path, h.Events, h.Manifest))
+				out.hooks = append(out.hooks, hook)
 			}
-			keep(part{object, true}, sha256.Sum256([]byte(strings.TrimSpace(h.Manifest))))
+			keep(part{hook.Object, true}, sha256.Sum256([]byte(strings.TrimSpace(h.Manifest))))
 		} else {
 			skipped++
 		}
