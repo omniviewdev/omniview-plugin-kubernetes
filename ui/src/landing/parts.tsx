@@ -70,7 +70,7 @@ export function ConnectionStatus({ row }: { readonly row: ConnectionRow }) {
 
 /**
  * The buttons of a connection: the action it is offered first (`primaryOf`), and the menu of the rest, which the page's one menu opens for this row's key. While the host is doing something to the connection the first
- * button is busy and does nothing, since the host would refuse what it asks. The row also says what it has read of the connection's cluster to the menu (`extensions/reads.ts`), which is made when it opens and has no hook of its own.
+ * button does nothing, since the host would refuse what it asks. The row also says what it has read of the connection's cluster to the menu (`extensions/reads.ts`), which is made when it opens and has no hook of its own.
  */
 export function RowActions({ plugin, row, open, menu }: { readonly plugin: string; readonly row: ConnectionRow; readonly open: (row: ConnectionRow) => void; readonly menu: string }) {
   usePublishRead(plugin, row.key);
@@ -80,7 +80,6 @@ export function RowActions({ plugin, row, open, menu }: { readonly plugin: strin
       <Button
         size="row"
         variant={primary.prominent ? 'primary' : 'secondary'}
-        busy={primary.busy}
         disabledReason={allowedOf(row).open}
         onClick={() => {
           open(row);

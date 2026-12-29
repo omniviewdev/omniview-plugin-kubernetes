@@ -213,8 +213,6 @@ export type Primary = {
   readonly label: 'Open' | 'Sign in' | 'Retry';
   /** The one filled button of the list: the connection is waiting for the person to sign in. */
   readonly prominent: boolean;
-  /** The host is doing something to the connection, so what the button asks of it would be refused: it is drawn busy and does nothing until the host is done. */
-  readonly busy: boolean;
 };
 
 /**
@@ -222,22 +220,21 @@ export type Primary = {
  * is not connected (the host never leaves a page to start one) and opening it once it is: so a connection that can be used, or that has not been started, is opened; one that needs a sign-in is offered the sign-in,
  * which is the start again (the credentials are asked for again by the start); and one that was refused, whose certificate is not trusted, that did not answer or that did not start is offered a retry, which is the
  * start again as well, pressed by the person and never by the page: nothing here asks again by itself. While the host is doing something to the connection (a start of its own, a check, a disconnect, a removal) the
- * button is busy.
+ * button cannot be pressed (`allowedOf`). It draws no turning sign of its own: the state beside it (`standingOf`) has one, and one says it.
  */
-export function primaryOf({ state, busy }: Pick<ConnectionRow, 'state' | 'busy'>): Primary {
-  const working = busy !== undefined || state === 'connecting';
+export function primaryOf({ state }: Pick<ConnectionRow, 'state'>): Primary {
   switch (state) {
     case 'connected':
     case 'connecting':
     case 'disconnected':
-      return { label: 'Open', prominent: false, busy: working };
+      return { label: 'Open', prominent: false };
     case 'unauthorized':
-      return { label: 'Sign in', prominent: true, busy: working };
+      return { label: 'Sign in', prominent: true };
     case 'forbidden':
     case 'certificate':
     case 'unreachable':
     case 'failed':
-      return { label: 'Retry', prominent: false, busy: working };
+      return { label: 'Retry', prominent: false };
   }
 }
 

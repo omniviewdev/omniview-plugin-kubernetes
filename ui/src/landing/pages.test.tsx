@@ -432,11 +432,11 @@ describe('the menu of a connection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('alert')).toBeNull();
 
-    // What the host is doing is drawn over the state's word, the first button is busy and does nothing and says the same word as its reason, and the menu offers nothing that the host would refuse in a sentence of its own.
+    // What the host is doing is drawn over the state's word, the first button does nothing and says the same word as its reason without a turning sign of its own, and the menu offers nothing that the host would refuse in a sentence of its own.
     const rows = rowsOf();
     expect(within(rows[2]).getAllByText('Checking…')).toHaveLength(2);
     const primary = within(rows[2]).getByRole('button', { name: 'Open' });
-    expect(primary).toHaveAttribute('aria-busy', 'true');
+    expect(primary).not.toHaveAttribute('aria-busy');
     expect(primary).toHaveAttribute('aria-disabled', 'true');
     expect(primary).toHaveAccessibleDescription('Checking…');
     open.mockClear();
@@ -2486,7 +2486,7 @@ describe('the quick view of a connection', () => {
       meta: 'EKS · us-east-1',
       status: { label: 'Connected', role: 'healthy' },
       rows: [{ label: 'Platform', value: 'EKS' }, { label: 'Kubernetes', value: 'v1.35.0' }, { label: 'Region', value: 'us-east-1' }, { label: 'Environment', value: 'Staging' }, { label: 'Last opened', value: '2026-11-17 02:08 UTC' }, { label: 'Pinned', value: 'Yes' }, { label: 'Folders', value: 'Fleet, EKS (by rule)' }, { label: 'Tags', value: ['prod', 'payments'] }, { label: 'Note', value: 'Owned by the platform team.' }, { label: 'Connection ID', value: 'north', mono: true, copy: true }],
-      primary: { label: 'Open', onSelect: expect.any(Function), busy: false },
+      primary: { label: 'Open', onSelect: expect.any(Function) },
       menu: { id: expect.any(String), key: 'north' },
       onClose: expect.any(Function),
     });
@@ -2522,7 +2522,8 @@ describe('the quick view of a connection', () => {
     expect(last()).toMatchObject({ title: 'north-prod', status: { role: 'attention' }, notice: { message: 'Sign in.' }, primary: { label: 'Sign in' }, menu: { key: 'north' } });
     expect(last()?.rows).toContainEqual({ label: 'Connection ID', value: 'north', mono: true, copy: true });
     act(() => { set(ready(connection('north', 'unauthorized', { name: 'north-prod', busy: 'checking' }), connection('south', 'disconnected'))); });
-    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { busy: true, disabled: 'Checking…' } });
+    expect(last()).toMatchObject({ status: { label: 'Checking…', role: 'progress' }, primary: { disabled: 'Checking…' } });
+    expect(last()?.primary).not.toHaveProperty('busy');
     act(() => { tags.plant({ version: 1, entries: { north: { tags: ['edge'] } } }); filed.plant({ version: 1, folders: [{ id: 'f1', name: 'Fleet', members: ['north'] }] }); });
     await settle();
     expect(last()?.rows).toEqual(expect.arrayContaining([{ label: 'Tags', value: ['edge'] }, { label: 'Folders', value: 'Fleet' }]));
