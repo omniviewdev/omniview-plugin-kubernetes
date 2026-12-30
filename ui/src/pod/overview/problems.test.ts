@@ -99,6 +99,41 @@ describe('what is wrong with a Pod', () => {
     expect(words({ initContainerStatuses: [container({ state: clean, lastState: crashed })], containerStatuses: [{ name: 'main', ready: true, restartCount: 0, state: runs }] }, init)).toEqual([]);
   });
 
+  it('says no loop of a Pod that is over or being deleted, whose containers are started no more', () => {
+    const ended = { containerStatuses: [container({ state: clean })] };
+    expect(words({ ...ended, phase: 'Failed', reason: 'DeadlineExceeded' })).toEqual(['DeadlineExceeded']);
+    expect(words({ ...ended, phase: 'Succeeded' })).toEqual([]);
+    const leaving = podDetail(hostRecord({ metadata: { name: 'web', namespace: 'shop', deletionTimestamp: '2026-12-25T11:59:00Z' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status: { phase: 'Running', ...ended } }));
+    expect(podProblems(leaving, NOW).problems).toEqual([]);
+  });
+
+  it('says nothing of a sidecar that is stopped at the end of a Job, with whatever code', () => {
+    const spec = { restartPolicy: 'Never', initContainers: [{ name: 'app', image: 'proxy', restartPolicy: 'Always' }], containers: [{ name: 'main', image: 'job' }] };
+    const containerStatuses = [{ name: 'main', ready: false, restartCount: 0, state: clean }];
+    for (const restartCount of [0, 5]) {
+      const state = { terminated: { exitCode: 143, reason: 'Error', finishedAt: '2026-12-25T11:59:00Z' } };
+      expect(words({ initContainerStatuses: [container({ restartCount, state })], containerStatuses }, spec)).toEqual([]);
+    }
+  });
+
+  it('says how a container that is not started again failed, and no loop of it', () => {
+    const rule = { restartPolicy: 'Never', restartPolicyRules: [{ action: 'Restart', exitCodes: { operator: 'In', values: [42] } }] };
+    const spec = { containers: [{ name: 'app', image: 'nginx', ...rule }] };
+    expect(words({ containerStatuses: [container({ state: crashed, lastState: crashed })] }, spec)).toEqual(['Error']);
+    const again = { terminated: { ...crashed.terminated, exitCode: 42 } };
+    expect(words({ containerStatuses: [container({ state: again, lastState: again })] }, spec)).toEqual(['CrashLoopBackOff']);
+  });
+
+  it('counts a container that runs from the start of its run where the run before is not told, and reads no log of that one', () => {
+    const found = (restartCount: number, startedAt: string) => podProblems(pod({ phase: 'Running', containerStatuses: [container({ restartCount, ready: true, state: { running: { startedAt } }, lastState: {} })] }), NOW);
+    const looping = found(5, '2026-12-25T11:59:00Z');
+    expect(looping.problems.map(({ word }) => word)).toEqual(['CrashLoopBackOff']);
+    expect(looping.crashed).toBeUndefined();
+    expect(looping.due).toBe(Date.parse('2026-12-25T12:09:00Z'));
+    expect(found(2, '2026-12-25T11:59:00Z').problems).toEqual([]);
+    expect(found(5, '2026-12-25T11:00:00Z').problems).toEqual([]);
+  });
+
   it('says an image that cannot be pulled, and nothing of a container that is only being made', () => {
     const message = 'Back-off pulling image "nginx:nope"';
     const found = podProblems(pod({ phase: 'Pending', containerStatuses: [container({ restartCount: 0, state: { waiting: { reason: 'ImagePullBackOff', message } } })] }), NOW);
