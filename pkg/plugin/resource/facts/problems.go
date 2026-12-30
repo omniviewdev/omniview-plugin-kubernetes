@@ -1,6 +1,7 @@
 package facts
 
 import (
+	"cmp"
 	"unicode/utf8"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -117,6 +118,13 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 			if restarts < 2 {
 				continue
 			}
+			// The kubelet can say that a container is terminated and nothing of the run before it, which it has removed by then: the end it does say is then
+			// the last one. A container that ran to its end and that nothing starts again (exit 0) has none to count.
+			if ended == nil && stopped != nil {
+				if exit, _ := count(stopped, "exitCode"); exit != 0 || startsAgain(object, field, text(container, "name")) {
+					ended = stopped
+				}
+			}
 			since := text(ended, "finishedAt")
 			switch {
 			case since == "":
@@ -164,6 +172,24 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	if found {
 		podOwner(metadata, facts)
 	}
+}
+
+// startsAgain says that the kubelet starts the container again also after it ended well: a sidecar, or another container whose restart policy, its own or else
+// the Pod's, is Always.
+func startsAgain(object map[string]any, field, name string) bool {
+	spec, _ := object["spec"].(map[string]any)
+	if field == "initContainerStatuses" {
+		declared, _ := spec["initContainers"].([]any)
+		return restartableNames(declared)[name]
+	}
+	policy := cmp.Or(text(spec, "restartPolicy"), "Always")
+	declared, _ := spec["containers"].([]any)
+	for _, value := range declared {
+		if container, _ := value.(map[string]any); container["name"] == name {
+			policy = cmp.Or(text(container, "restartPolicy"), policy)
+		}
+	}
+	return policy == "Always"
 }
 
 // notReady is what keeps a running Pod from being ready where nothing else says it, and since when: the latest of the Ready condition's change and of the start of
