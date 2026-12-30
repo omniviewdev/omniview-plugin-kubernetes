@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
-	metricsclientset "k8s.io/metrics/pkg/client/clientset/versioned"
 
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
@@ -242,7 +241,7 @@ func queryMetricsServer(qctx *sdkmetric.QueryContext, req sdkmetric.QueryRequest
 	}
 }
 
-func getMetricsClient(qctx *sdkmetric.QueryContext) (metricsclientset.Interface, error) {
+func getMetricsClient(qctx *sdkmetric.QueryContext) (kubernetes.Interface, error) {
 	if qctx.Connection == nil {
 		return nil, fmt.Errorf("no connection available in query context")
 	}
@@ -260,12 +259,7 @@ func getMetricsClient(qctx *sdkmetric.QueryContext) (metricsclientset.Interface,
 		return nil, err
 	}
 
-	metricsClient, err := metricsclientset.NewForConfig(clients.RestConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create metrics client: %w", err)
-	}
-
-	return metricsClient, nil
+	return clients.Clientset, nil
 }
 
 func queryNodeMetrics(qctx *sdkmetric.QueryContext, req sdkmetric.QueryRequest) (*sdkmetric.QueryResponse, error) {
@@ -277,11 +271,7 @@ func queryNodeMetrics(qctx *sdkmetric.QueryContext, req sdkmetric.QueryRequest) 
 		}, nil
 	}
 
-	name := req.ResourceID
-
-	nodeMetrics, err := metricsClient.MetricsV1beta1().NodeMetricses().Get(
-		metricQueryContext(qctx), name, metav1.GetOptions{},
-	)
+	nodeMetrics, err := readNodeMetrics(metricQueryContext(qctx), metricsClient, req.ResourceID, answerTimeout)
 	if err != nil {
 		return &sdkmetric.QueryResponse{
 			Success: false,

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/flowcontrol"
+
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
+	"github.com/omniviewdev/plugin-sdk/pkg/types"
 )
 
 // prometheusRoutes are the ways a query reaches a Prometheus: the API server's proxy, and a tunnel.
@@ -71,7 +76,7 @@ func TestAPrometheusReadEndsAtItsSizeLimit(t *testing.T) {
 				w.WriteHeader(status)
 				// Four times the limit stands for a body that does not end.
 				block := []byte(strings.Repeat(" ", 1<<20))
-				for range 4 * maxPrometheusBytes / len(block) {
+				for range 4 * maxAnswerBytes / len(block) {
 					n, err := w.Write(block)
 					sent.Add(int64(n))
 					if err != nil {
@@ -86,7 +91,7 @@ func TestAPrometheusReadEndsAtItsSizeLimit(t *testing.T) {
 					sent.Store(0)
 					require.Error(t, read(t.Context()))
 					server.CloseClientConnections()
-					require.Less(t, sent.Load(), int64(4*maxPrometheusBytes), "the whole body was read")
+					require.Less(t, sent.Load(), int64(4*maxAnswerBytes), "the whole body was read")
 				})
 			}
 		})
@@ -152,4 +157,172 @@ func TestAPrometheusTunnelIsOpenedOnlyToAPodOfTheServicesNamespace(t *testing.T)
 			require.Equal(t, tc.want, asked)
 		})
 	}
+}
+
+func TestAReadThroughTheAPIServerIsAskedAgainWhenItSaysTo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status       int
+		after        string
+		refusals     int32
+		want         int32
+		wantAnswered bool
+	}{
+		"too many requests":           {http.StatusTooManyRequests, "0", 2, 3, true},
+		"an error with a time":        {http.StatusServiceUnavailable, "0", 1, 2, true},
+		"no time is said":             {http.StatusTooManyRequests, "", 1, 1, false},
+		"it never ends":               {http.StatusTooManyRequests, "0", 1000, maxAPIRetries + 1, false},
+		"longer than the read lasts":  {http.StatusTooManyRequests, "3600", 1, 1, false},
+		"an error that says no time":  {http.StatusServiceUnavailable, "", 1, 1, false},
+		"a refusal is not asked anew": {http.StatusForbidden, "0", 1, 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var asked atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if asked.Add(1) <= tc.refusals {
+					if tc.after != "" {
+						w.Header().Set("Retry-After", tc.after)
+					}
+					w.WriteHeader(tc.status)
+					return
+				}
+				_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+			}))
+			defer server.Close()
+			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: -1})
+			require.NoError(t, err)
+
+			_, err = (&prometheusClient{}).queryViaProxy(t.Context(), client, &DetectionResult{Namespace: "monitoring", Service: "prometheus", Port: 9090}, "up")
+
+			require.Equal(t, tc.wantAnswered, err == nil, "%v", err)
+			require.Equal(t, tc.want, asked.Load())
+		})
+	}
+}
+
+// A proxy that cannot be used is left for a tunnel, and stays left. One that is busy, slow, or answers what is not taken is no such proxy.
+func TestOnlyAProxyThatCannotBeUsedIsLeftForATunnel(t *testing.T) {
+	for name, tc := range map[string]struct {
+		answer func(http.ResponseWriter, *http.Request)
+		left   bool
+	}{
+		"refused":           {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, true},
+		"too many requests": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }, false},
+		"a redirect":        {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/elsewhere", http.StatusFound) }, false},
+		"too slow":          {func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false},
+		"too large": {func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write(make([]byte, maxAnswerBytes+1))
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var tunnels atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.Contains(r.URL.Path, "/proxy/"):
+					tc.answer(w, r)
+				case strings.HasSuffix(r.URL.Path, "/services/prometheus"):
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"prometheus","namespace":"monitoring"}}`)
+				default:
+					tunnels.Add(1)
+					w.WriteHeader(http.StatusForbidden)
+				}
+			}))
+			defer server.Close()
+			c := retirementClient(t, func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error) {
+				config := &rest.Config{Host: server.URL}
+				client, err := kubernetes.NewForConfig(config)
+				return &kubeauth.KubeClientBundle{Clientset: client, RestConfig: config}, err
+			})
+			c.timeout = 500 * time.Millisecond
+			connection := &types.Connection{ID: "connection"}
+			for shape, read := range map[string]func() error{
+				"current": func() error {
+					_, err := c.query(t.Context(), connection.ID, connection, "up", retirementParams())
+					return err
+				},
+				"range": func() error {
+					_, err := c.queryRange(t.Context(), connection.ID, connection, "up", retirementParams(), time.Unix(1, 0), time.Unix(61, 0), time.Second)
+					return err
+				},
+			} {
+				clear(c.proxyFailed)
+				tunnels.Store(0)
+				require.Error(t, read(), shape)
+				require.Equal(t, tc.left, tunnels.Load() > 0, "%s: a tunnel was tried", shape)
+				require.Equal(t, tc.left, c.proxyFailed[connection.ID], "%s: the proxy is given up", shape)
+			}
+		})
+	}
+}
+
+// noTurn is a rate limit whose turn never comes.
+type noTurn struct{ flowcontrol.RateLimiter }
+
+func (noTurn) Wait(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }
+
+func TestTheWaitForTheRateLimitCountsAsTimeOfTheRead(t *testing.T) {
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: "http://127.0.0.1:1", RateLimiter: noTurn{flowcontrol.NewFakeAlwaysRateLimiter()}})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	_, err = (&prometheusClient{timeout: 50 * time.Millisecond}).queryViaProxy(ctx, client, &DetectionResult{Namespace: "monitoring", Service: "prometheus", Port: 9090}, "up")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoError(t, ctx.Err(), "the read ended only with its caller")
+	require.False(t, proxyUnusable(err))
+}
+
+func TestNodeMetricsAreReadWithinTheSameBounds(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	defer other.Close()
+	var asked atomic.Value
+	answers := map[string]func(http.ResponseWriter, *http.Request){
+		"redirect": func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, http.StatusFound) },
+		"large": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"metadata":{"name":"large"},"usage":{"cpu":"250m"}}`+strings.Repeat(" ", maxAnswerBytes))
+		},
+		"slow": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"node": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"apiVersion":"metrics.k8s.io/v1beta1","kind":"NodeMetrics","metadata":{"name":"node"},"usage":{"cpu":"250m","memory":"1Ki"}}`)
+		},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Store(r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		answers[path.Base(r.URL.Path)](w, r)
+	}))
+	defer server.Close()
+	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	require.NoError(t, err)
+	for _, name := range []string{"redirect", "large", "slow", ""} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		_, err = readNodeMetrics(ctx, client, name, 500*time.Millisecond)
+		require.Error(t, err, name)
+		require.NoError(t, ctx.Err(), "%s: the read ended only with its caller", name)
+		cancel()
+	}
+	require.Zero(t, elsewhere.Load(), "the place that the answer named was asked")
+
+	node, err := readNodeMetrics(t.Context(), client, "node", time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, "/apis/metrics.k8s.io/v1beta1/nodes/node", asked.Load())
+	require.Equal(t, int64(250), node.Usage.Cpu().MilliValue())
+	require.Equal(t, int64(1024), node.Usage.Memory().Value())
+}
+
+func TestAReadThroughTheProxySendsItsQueryBesideThePath(t *testing.T) {
+	asked := make(chan string, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- r.URL.Path + " " + r.URL.Query().Get("query")
+		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+	}))
+	defer server.Close()
+	routes := prometheusRoutes(t, &prometheusClient{}, server)
+	const api = "/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/"
+	require.NoError(t, routes["proxy instant"](t.Context()))
+	require.Equal(t, api+"query up", <-asked)
+	require.NoError(t, routes["proxy range"](t.Context()))
+	require.Equal(t, api+"query_range up", <-asked)
 }

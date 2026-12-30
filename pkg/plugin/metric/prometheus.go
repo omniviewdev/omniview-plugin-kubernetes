@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -36,7 +35,7 @@ type prometheusClient struct {
 	proxyFailedMu sync.RWMutex
 	proxyFailed   map[string]bool
 
-	// timeout takes the place of prometheusTimeout where it is above zero.
+	// timeout takes the place of answerTimeout where it is above zero.
 	timeout time.Duration
 }
 
@@ -219,6 +218,9 @@ func (c *prometheusClient) query(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if !proxyUnusable(proxyErr) {
+			return nil, proxyErr
+		}
 		promLog().Debugw(ctx, "prometheus proxy query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy query failed; falling back to port-forward for this connection",
 			diag.ClassifyError(proxyErr, false).LogFields()...)
@@ -252,8 +254,8 @@ func (c *prometheusClient) queryViaProxy(
 	detection *DetectionResult,
 	promql string,
 ) (*promAPIResponse, error) {
-	raw, err := c.readViaProxy(ctx, clientset, detection, "/api/v1/query", url.Values{
-		"query": {promql}, "time": {strconv.FormatInt(time.Now().Unix(), 10)},
+	raw, err := c.readViaProxy(ctx, clientset, detection, "/api/v1/query", map[string]string{
+		"query": promql, "time": strconv.FormatInt(time.Now().Unix(), 10),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("API proxy request failed: %w", err)
@@ -277,7 +279,7 @@ func (c *prometheusClient) queryDirect(ctx context.Context, baseURL string, prom
 		time.Now().Unix(),
 	)
 
-	body, err := c.read(ctx, *http.DefaultClient, u)
+	body, err := c.read(ctx, u)
 	if err != nil {
 		return nil, fmt.Errorf("prometheus query failed: %w", err)
 	}
@@ -361,6 +363,9 @@ func (c *prometheusClient) queryRange(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if !proxyUnusable(pErr) {
+			return nil, pErr
+		}
 		proxyErr = pErr
 		promLog().Debugw(ctx, "prometheus proxy range query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy range query failed; falling back to port-forward for this connection",
@@ -392,9 +397,9 @@ func (c *prometheusClient) queryRangeViaProxy(
 	start, end time.Time,
 	step time.Duration,
 ) (*promMatrixAPIResponse, error) {
-	raw, err := c.readViaProxy(ctx, clientset, detection, "/api/v1/query_range", url.Values{
-		"query": {promql}, "start": {strconv.FormatInt(start.Unix(), 10)}, "end": {strconv.FormatInt(end.Unix(), 10)},
-		"step": {strconv.Itoa(int(step.Seconds()))},
+	raw, err := c.readViaProxy(ctx, clientset, detection, "/api/v1/query_range", map[string]string{
+		"query": promql, "start": strconv.FormatInt(start.Unix(), 10), "end": strconv.FormatInt(end.Unix(), 10),
+		"step": strconv.Itoa(int(step.Seconds())),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("API proxy range request failed: %w", err)
@@ -422,7 +427,7 @@ func (c *prometheusClient) queryRangeDirect(
 		url.QueryEscape(promql),
 		start.Unix(), end.Unix(), int(step.Seconds()))
 
-	body, err := c.read(ctx, *http.DefaultClient, u)
+	body, err := c.read(ctx, u)
 	if err != nil {
 		return nil, fmt.Errorf("prometheus range query failed: %w", err)
 	}
