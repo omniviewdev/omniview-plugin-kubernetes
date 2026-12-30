@@ -118,7 +118,7 @@ beforeAll(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
   Element.prototype.scrollIntoView = () => undefined;
-  Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get: () => 1200 }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
+  Object.defineProperties(HTMLElement.prototype, { offsetHeight: { get: () => 600 }, offsetWidth: { get(this: HTMLElement) { return this.hasAttribute('data-ov-item') ? 80 : 1200; } }, clientHeight: { get: () => 600 }, clientWidth: { get: () => 1200 } });
 });
 // The kit loads the code that draws Markdown when the first text is there. On a busy machine that takes seconds, so it is here before a test begins.
 beforeAll(async () => {
@@ -258,16 +258,16 @@ it('draws a readme without its HTML and pictures, and what is known of the packa
   const page = await show('helm-chart', web);
   expect(asked.map(({ action, input }) => `${action} ${String(input.version ?? '')}`)).toEqual(['helm.charts.versions ', 'helm.charts.read 1.1.0', 'helm.charts.render 1.1.0', 'helm.charts.file 1.1.0']);
   expect(document.querySelectorAll('img, script')).toHaveLength(0);
-  for (const text of ['Kubernetes: >=1.30.0', 'Matches source', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
+  for (const text of ['Kubernetes: >=1.30.0', 'Source digestMatches', 'Not signed', 'Not installed', 'MIT', 'Ann']) expect(said()).toContain(text);
   await press('Install…');
   fireEvent.click(document.querySelector('ul[aria-label="Connected"] a')!);
   expect(page.opened).toEqual([inCluster('work', 'helm:install-review', 'web', { repository: 'lab', mark: 'm', chart: 'web', version: '1.1.0', digest: `sha256:${'a'.repeat(64)}` })]);
 });
 
-it.each([['unsigned', 'Not signed'], ['notVerified', 'Signed, not verified'], ['notChecked', 'Signature not checked'], ['later', 'Signature not checked']])('says of a signature only what somebody looked at: %s', async (provenance, word) => {
+it.each([['unsigned', 'Not signed'], ['notVerified', 'Not verified'], ['notChecked', 'Not checked'], ['later', 'Not checked']])('says of a signature only what somebody looked at: %s', async (provenance, word) => {
   answer({ ...chartAnswers, 'helm.charts.read': contents({ trust: { digest: `sha256:${'a'.repeat(64)}`, stated: 'matches', manifestDigest: '', provenance } }) });
   await show('helm-chart', web);
-  expect(['Not signed', 'Signed, not verified', 'Signature not checked'].filter(text => said().includes(text))).toEqual([word]);
+  expect(['Not signed', 'Not verified', 'Not checked'].filter(text => said().includes(`Signature${text}`))).toEqual([word]);
 });
 
 it('shows where a link of a readme leads, whatever its author says, and opens that through the host', async () => {
@@ -280,6 +280,60 @@ it('shows where a link of a readme leads, whatever its author says, and opens th
   expect(document.querySelector('a[href="https://bad.test/x"]')).toBeNull();
   fireEvent.click(link);
   expect(external.mock.calls).toEqual([['https://bad.test/x']]);
+});
+
+it('lists the headings of the readme beside it, and none while it is shown as text', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `# Web\n\n## Install\n\n## Upgrade\n\n${`${'a'.repeat(1000)}\n\n`.repeat(250)}` } });
+  await show('helm-chart', web);
+  const listed = () => [...document.querySelectorAll('nav[aria-label="Outline"] [role="link"]')].map(link => link.textContent);
+  expect(listed()).toEqual(['Install', 'Upgrade']);
+  await press('Show all as text');
+  expect(listed()).toEqual([]);
+});
+
+it.each([
+  ['with one release', versions({ releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] }), '1.0.0 · shop'],
+  ['with five releases', versions({ releases: ['e', 'd', 'c', 'b', 'a'].map(name => ({ namespace: 'shop', name, version: '1.0.0' })) }), '+4 · All clusters'],
+  ['with none', versions({ releases: [] }), 'Not installed'],
+  ['with no cluster to ask', versions({ installs: 'unknown', cluster: '' }), 'Unknown'],
+  ['with a failure', refusal('UNAVAILABLE'), 'Unknown'],
+])('keeps the place of what is installed from the first frame, where the versions answer after the chart: %s', async (_, late, word) => {
+  answer({ ...chartAnswers, 'helm.charts.versions': late });
+  const given = call.getMockImplementation()!;
+  let release = () => {};
+  const gate = new Promise<void>(done => { release = done; });
+  call.mockImplementation(async asking => { if (asking.request.action === 'helm.charts.versions') await gate; return given(asking); });
+  await show('helm-chart', { ...web, version: '1.1.0' });
+  const card = () => [...document.querySelectorAll('[data-ov-part="section-card"]')].find(item => item.querySelector('h2')?.textContent.startsWith('Installed in'));
+  // One release of two lines.
+  const lines = () => [...card()!.querySelectorAll('li')].map(item => item.children.length);
+  expect(said()).toContain('Source digestMatches');
+  expect(card()?.textContent).toContain('Reading releases');
+  expect(lines()).toEqual([2]);
+  release();
+  await settle();
+  expect(card()?.textContent).toContain(word);
+  expect(lines()).toEqual([2]);
+});
+
+it('keeps the line of the description while another version is read, and before the first one is', async () => {
+  const about = () => document.querySelector('[class*=summary]')?.textContent;
+  answer({ ...chartAnswers, 'helm.charts.read': ({ version }: Asked['input']) => contents({ version, description: `What ${String(version)} is` }) });
+  const given = call.getMockImplementation()!;
+  let release = () => {}, gate = new Promise<void>(done => { release = done; });
+  call.mockImplementation(async asking => { if (asking.request.action === 'helm.charts.read') await gate; return given(asking); });
+  const page = await show('helm-chart', { ...web, version: '1.0.0' });
+  expect(about()).toBe('\u00a0');
+  release();
+  await settle();
+  expect(about()).toBe('What 1.0.0 is');
+  gate = new Promise<void>(done => { release = done; });
+  page.go({ ...web, version: '1.1.0' });
+  await settle();
+  expect(about()).toBe('What 1.0.0 is');
+  release();
+  await settle();
+  expect(about()).toBe('What 1.1.0 is');
 });
 
 it('says that there is no readme where the file is empty', async () => {
@@ -324,11 +378,15 @@ it('asks for each file of the package on screen, and reads the chart again when 
 it('says where a chart is installed, and where nobody knows whether the release is from here', async () => {
   answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'b', name: 'stranger', version: '9.9.9' }, { namespace: 'shop', name: 'front', version: '1.0.0' }] }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }) });
   const page = await show('helm-chart', web);
-  const rows = [...document.querySelectorAll('ul[aria-label="Installed in"] > li')];
-  expect(rows.map(row => row.textContent)).toEqual([expect.stringContaining('front'), expect.stringContaining('stranger')]);
-  expect(rows[1].querySelector('[aria-label^="Source?"]')).not.toBeNull();
-  fireEvent.click(rows[0].querySelector('a')!);
-  expect(page.opened).toEqual([inCluster('work', 'helm:releases', 'front', { namespace: 'shop' })]);
+  const rows = () => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')], [first] = rows();
+  expect(rows().map(row => row.textContent)).toEqual([expect.stringMatching(/front.*\+1 · All clusters/)]);
+  fireEvent.click(first.querySelector('a')!);
+  fireEvent.click([...first.querySelectorAll('a')].find(link => link.textContent === '+1')!);
+  expect(page.opened).toEqual([inCluster('work', 'helm:releases', 'front', { namespace: 'shop' }), { page: 'helm-all-releases', params: { chart: 'web', cluster: 'work' } }]);
+  cleanup();
+  answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases: [{ namespace: 'b', name: 'stranger', version: '9.9.9' }] }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }) });
+  await show('helm-chart', web);
+  expect(rows()[0].querySelector('[aria-label^="Source?"]')).not.toBeNull();
   cleanup();
   answer({ ...chartAnswers, 'helm.charts.versions': versions({ installs: 'unknown' }) });
   await show('helm-chart', web);
@@ -379,7 +437,7 @@ it('asks only for the source that its address meant, and leads to nothing of ano
   expect(button('Install…')?.getAttribute('aria-disabled') ?? 'none').not.toBe('false');
 });
 
-it('lists every release that can be upgraded under one button, and the first five of a chart until all are asked for', async () => {
+it('lists every release that can be upgraded under one button', async () => {
   const releases = ['g', 'c', 'a', 'f', 'b', 'e', 'd'].map(name => ({ namespace: 'shop', name, version: '1.0.0' })), failed = new Error('none');
   answer({ ...chartAnswers, 'helm.charts.versions': versions({ releases }), 'helm.charts.newer': newer({ 'repo:lab': ['1.0.0'] }), 'helm.charts.compare': failed });
   const compared = await show('helm-chart', { ...web, tab: 'versions', from: '1.0.0' });
@@ -390,24 +448,22 @@ it('lists every release that can be upgraded under one button, and the first fiv
   await settle();
   expect(document.querySelector('dialog')).toBeNull();
   expect(compared.opened).toMatchObject([{ connection: 'work', reference: { address: { type: 'helm:upgrade-review', id: 'g' } } }]);
-  cleanup();
-  await show('helm-chart', web);
-  const rows = () => document.querySelectorAll('ul[aria-label="Installed in"] > li').length;
-  expect(rows()).toBe(5);
-  await press('All 7');
-  expect(rows()).toBe(7);
 });
 
 it('offers an upgrade to a release that a registry can be the source of, and the choice for one that it cannot', async () => {
   saved.set(undefined);
   const source = 'oci:ghcr.test/org', address = 'oci://ghcr.test/org';
   const releases = [{ namespace: 'shop', name: 'front', version: '1.0.0' }, { namespace: 'shop', name: 'other', version: '0.9.0' }, { namespace: 'shop', name: 'newer', version: '2.0.0' }];
-  answer({ ...chartAnswers, ...listing(source), 'helm.charts.versions': versions({ address, releases }), 'helm.charts.newer': newer({ [source]: ['1.0.0'] }) });
-  const page = await show('helm-chart', { source, name: 'web' }), row = (name: string) => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes(name))!;
+  // The page of a chart shows the first release of it.
+  const open = (name: string) => { cleanup(); answer({ ...chartAnswers, ...listing(source), 'helm.charts.versions': versions({ address, releases: releases.filter(release => release.name === name) }), 'helm.charts.newer': newer({ [source]: ['1.0.0'] }) }); return show('helm-chart', { source, name: 'web' }); };
+  const row = (name: string) => [...document.querySelectorAll('ul[aria-label="Installed in"] > li')].find(item => item.textContent.includes(name))!;
   const buttons = (name: string) => [...row(name).querySelectorAll('button, a')].map(item => item.textContent).filter(text => /…|Use|Forget/.test(text));
+  await open('front');
   expect(buttons('front')).toEqual(['Upgrade…']);
-  expect(buttons('other')).toEqual(['Use source']);
+  await open('newer');
   expect(buttons('newer')).toEqual([]);
+  const page = await open('other');
+  expect(buttons('other')).toEqual(['Use source']);
   fireEvent.click(row('other').querySelector('button')!);
   await settle();
   // The same choice as in the updates of all clusters.
@@ -420,7 +476,7 @@ it('offers an upgrade to a release that a registry can be the source of, and the
   cleanup();
   // Who chose another source for a release is not offered this one's version.
   saved.set({ version: 1, entries: { work: { 'shop/front': { chart: 'web', source: 'repo:lab', mark: 'other' } } } });
-  await show('helm-chart', { source, name: 'web' });
+  await open('front');
   expect(buttons('front')).toEqual(['Use source']);
   saved.set(undefined);
 });
@@ -459,7 +515,7 @@ it('reads charts with no connected cluster, connects none, and says that nobody 
     cleanup();
     await show('helm-chart', web);
     expect(said()).toMatch(/Installed in\s*Unknown/);
-    expect(said()).toContain('Matches source');
+    expect(said()).toContain('Source digestMatches');
     cleanup();
   }
   expect(new Set(routes)).toEqual(new Set(['']));
@@ -565,7 +621,7 @@ it('asks for an exact version where a registry lists none, and reads the chart t
   fireEvent.keyDown(field, { key: 'Enter' });
   await settle();
   expect(page.params()).toMatchObject({ version: '1.1.0' });
-  expect(said()).toContain('Matches source');
+  expect(said()).toContain('Source digestMatches');
 });
 
 describe('the logo in the header of a chart', () => {
@@ -622,11 +678,26 @@ describe('what a chart makes', () => {
     ['that a chart has only Jobs', outline({ requests: { containers: 0, jobs: true } }), ['Only Jobs']],
     ['that a chart is too large', outline({ state: 'failed', limit: 'size' }), ['Too large to render']],
     ['that it took too long, which can be another time', outline({ state: 'failed', limit: 'time' }), ['Took too long']],
-    ['the first kinds of many', outline({ kinds: Array.from({ length: 30 }, (_, at) => ({ kind: `Kind${at}`, group: 'x', count: 1, file: 'a.yaml' })) }), ['+22 kinds']],
+    ['the first kinds of many', outline({ kinds: Array.from({ length: 30 }, (_, at) => ({ kind: `Kind${at}`, group: 'x', count: 1, file: 'a.yaml' })) }), ['+26 kinds']],
   ])('says %s', async (_, value, texts) => {
     answer({ ...chartAnswers, 'helm.charts.render': value });
     await show('helm-chart', web);
     for (const text of texts) expect(card()).toContain(text);
+  });
+  it('shows all images of what is rendered in place, as the tab has those of the default values alone', async () => {
+    answer({ ...chartAnswers, 'helm.charts.render': outline({ images: ['org/web:1', 'org/side:2', 'org/job:3'] }) });
+    const page = await show('helm-chart', web);
+    expect(card()).not.toContain('org/side:2');
+    await press('+2 images');
+    for (const image of ['org/web:1', 'org/side:2', 'org/job:3']) expect(card()).toContain(image);
+    expect(document.activeElement?.textContent).toBe('org/side:2');
+    expect(page.opened).toEqual([]);
+  });
+  it('shows all kinds in place, and takes the focus to the first one that came', async () => {
+    answer({ ...chartAnswers, 'helm.charts.render': outline({ kinds: Array.from({ length: 6 }, (_, at) => ({ kind: `Kind${at}`, group: 'x', count: 1, file: 'a.yaml' })) }) });
+    await show('helm-chart', web);
+    await press('+2 kinds');
+    expect(document.activeElement?.textContent).toBe('Kind4');
   });
   it('has no card for a library, and the readme does not wait for one', async () => {
     answer({ ...chartAnswers, 'helm.charts.read': contents({ type: 'library' }) });
@@ -804,7 +875,7 @@ it('says on the page of a chart what is installed once all releases are read, an
   // More of them are read, and still not all.
   Object.assign(at, { releases: [...at.releases, { namespace: 'shop', name: 'side', version: '1.0.0' }] });
   await passes(16);
-  expect(said()).toMatch(/front.*side/);
+  expect(said()).toMatch(/front.*\+1 · /);
   expect(said()).toContain('Partial');
   Object.assign(at, { installs: 'known', releases: [...at.releases, { namespace: 'shop', name: 'back', version: '1.0.0' }] });
   await passes(31);

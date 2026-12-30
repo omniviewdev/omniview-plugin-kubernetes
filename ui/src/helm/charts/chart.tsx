@@ -1,4 +1,4 @@
-import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type IdentityRef, type LinkTarget } from '@omniviewdev/kit';
+import { EmptyState, LoadingBody, PageHeader, RichSelect, Stack, Status, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type IdentityRef, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import type { ObjectGlyph } from '../contribution';
@@ -46,9 +46,11 @@ type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
 /** An exact version, for a registry that does not say which it has. */
 function VersionField({ version, choose }: { readonly version: string; readonly choose: ChartAct['choose'] }) {
   const [typed, type] = useState(version), next = typed.trim(), wrong = next ? versionFault(next) : undefined, go = () => { if (next && !wrong && next !== version) choose(next); };
-  return <div className={styles.version}>
-    <Field label="Version" layout="stacked" message={wrong ? { kind: 'error', text: wrong } : undefined}><TextInput width="fill" mono placeholder="1.0.0" value={typed} invalid={wrong !== undefined} onValueChange={type} onCommit={go} onBlur={go} /></Field>
-  </div>;
+  // As high as the choice of a version, whose place it takes when nobody can list them, and with its fault beside it.
+  return <>
+    <div className={styles.version}><TextInput label="Version" width="fill" mono placeholder="Version, as 1.0.0" value={typed} invalid={wrong !== undefined} onValueChange={type} onCommit={go} onBlur={go} /></div>
+    <span role="status">{wrong && <Status role="error">{wrong}</Status>}</span>
+  </>;
 }
 
 function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version' | 'listing' | 'reading' | 'act'>) {
@@ -65,6 +67,10 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
 
 export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, identity, objectGlyph, act, load }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
+  const gone = listing?.state === 'failed' && listing.refused.code === 'NOT_FOUND' && listing.refused.field === '/source';
+  // Another version is read: until it is there the last description stands in its line, and before the first one the line is empty.
+  const [last, keep] = useState<{ readonly of: string; readonly about: string | undefined }>(), of = `${chart.source} ${chart.name}`, about = contents ? contents.about : last?.of === of ? last.about : load || gone ? undefined : '\u00a0';
+  if (contents && (last?.of !== of || last.about !== contents.about)) keep({ of, about: contents.about });
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
   // A registry lists versions and says nothing of the chart, so there its package alone answers.
   const visual = useChartVisual(lookOf(chart.name, versions?.state === 'ready' && !isRegistry(chart.source) ? versions.hub ?? versions : undefined, contents));
@@ -75,7 +81,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
     { id: 'readme', label: 'Readme' }, { id: 'values', label: 'Values' }, { id: 'templates', label: 'Templates', count: templates }, { id: 'dependencies', label: 'Dependencies', count: contents?.dependencies.length },
     { id: 'crds', label: 'CRDs', count: contents?.crds.length }, { id: 'images', label: 'Images', count: contents?.images.length }, { id: 'versions', label: 'Versions', count: versions?.state === 'ready' ? versions.total : undefined }]} />;
   // What a registry or an index did not list can still be read by its exact version, so the two fail apart.
-  const label = versions?.label ?? sourceLabel(source), gone = listing?.state === 'failed' && listing.refused.code === 'NOT_FOUND' && listing.refused.field === '/source';
+  const label = versions?.label ?? sourceLabel(source);
   const unasked = load && <EmptyState icon="globe" title={version ? `${name} ${version}` : name} action={{ label: 'Load', onSelect: load }} />;
   const body = (draw: (contents: Contents) => ReactNode) => contents ? draw(contents)
     : gone ? <Fault refused={listing.refused} source={source} retry={act.listAgain} />
@@ -93,15 +99,14 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'crds': return body(value => <Crds objectGlyph={objectGlyph} contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
       case 'versions': return <Versions objectGlyph={objectGlyph} asking={asking} listing={listing} from={params.from} now={now} act={act} />;
-      default: return body(value => <Stack gap={16}>
+      default: return body(value => <Readme asking={asking} label={label} contents={value} listing={listing} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade}>
         {!value.library && <WhatYouGet asking={asking} objectGlyph={objectGlyph} />}
-        <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade} />
-      </Stack>);
+      </Readme>);
     }
   };
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
   const library = contents?.library === true, off = library ? 'Library chart' : !contents ? 'Chart not read' : undefined;
-  return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
+  return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'readme' || tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
     <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue', type: CHART_VISUAL, visual, marked: true }} qualifier={words} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
       facts={[...(chart.here && cluster ? [{ text: cluster, identity }] : []), ...(versions?.hub ? [{ text: [versions.hub.publisher, versions.hub.official && 'Official'].filter(Boolean).join(' · '), icon: 'user' as const }, { text: [versions.hub.repository, versions.hub.host, versions.hub.verified && 'Verified publisher'].filter(Boolean).join(' · '), icon: versions.hub.verified ? 'badge-check' as const : 'globe' as const }] : [{ text: label, icon: isHub(source) ? 'globe' as const : 'database' as const }]), ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}
@@ -109,7 +114,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
         menu: act.elsewhere && [{ id: 'elsewhere', label: 'Install in another cluster…', icon: 'server', disabled: off, onSelect: act.elsewhere }],
         // The Helm client cannot use an address with a masked part.
         secondary: version && !isMasked(source) && (!isHub(source) || versions?.address) ? [{ id: 'copy', label: copied?.version === version ? copied.word : 'Copy reference', icon: 'copy', onSelect: () => { act.copyReference().then(() => { say({ version, word: 'Copied' }); }, () => { say({ version, word: 'Copy failed' }); }); } }] : undefined }} />
-    {contents?.about && <div className={styles.summary} {...tip(contents.about)}>{contents.about}</div>}
+    {about && <div className={styles.summary} {...tip(about.trim())}>{about}</div>}
     {!load && !gone && <VersionBar version={version} listing={listing} reading={reading} act={act} />}
   </Stack>}>
     <TabPanel id="chart" selected={tab}>{drawn()}</TabPanel>

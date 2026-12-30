@@ -97,13 +97,14 @@ func TestOnlyNamedTypesAreLent(t *testing.T) {
 // The pages draw a connection by the identity that host 0.38.0 gives it and have no look of their own, so an older host is
 // offered no release and refuses the plugin by name.
 // The lists name fields inside the items of a list, which an older host does not know either: it leaves the whole list out, and says nothing.
-func TestNoReleaseIsForAHostOlderThan0380(t *testing.T) {
+// The page of a chart takes parts of the kit that host 0.39.0 is the first to have.
+func TestNoReleaseIsForAHostOlderThan0390(t *testing.T) {
 	for file, key := range map[string]string{".github/workflows/release.yml": "min-ide-version", ".github/workflows/feature-channel.yaml": "min-ide-version", "plugin.yaml": "min_ide_version"} {
 		content, err := os.ReadFile(file)
 		require.NoError(t, err)
 		lowest := regexp.MustCompile(`(?m)^\s*` + key + `: "?([^"\s]+)"?$`).FindSubmatch(content)
 		require.NotNil(t, lowest, file)
-		require.True(t, version.MustParseSemantic(string(lowest[1])).AtLeast(version.MustParseSemantic("0.38.0")), "%s: %s", file, lowest[1])
+		require.True(t, version.MustParseSemantic(string(lowest[1])).AtLeast(version.MustParseSemantic("0.39.0")), "%s: %s", file, lowest[1])
 	}
 }
 
