@@ -171,6 +171,29 @@ func TestARestartEndsWhenTheHeldReplicaIsReady(t *testing.T) {
 	})
 }
 
+// A partition that was moved is no reason any more, also before the controller has seen that it was.
+func TestAPartitionThatWasMovedIsNotTheReasonAtTheLimit(t *testing.T) {
+	tc := restartStreamCases()[1]
+	runRestartCase(t, tc.name, func(t *testing.T) {
+		set := tc.object.DeepCopyObject().(*appsv1.StatefulSet)
+		set.Spec.UpdateStrategy = appsv1.StatefulSetUpdateStrategy{Type: appsv1.RollingUpdateStatefulSetStrategyType, RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{Partition: new(int32(1))}}
+		set.Status.UpdatedReplicas, set.Status.ReadyReplicas = 2, 2
+		tc.object = set
+		client, _ := tc.cluster()
+		watcher, events, done := tc.startRestart(t, t.Context(), client)
+		watcher.Modify(set.DeepCopy())
+		require.Equal(t, "2 of 3 updated, held by partition 1. A held replica is not ready.", (<-events).Activity.Message)
+		moved := set.DeepCopy()
+		moved.ResourceVersion, moved.Generation = "43", 3
+		moved.Spec.UpdateStrategy.RollingUpdate.Partition = new(int32(0))
+		require.NoError(t, client.Tracker().Update(appsv1.SchemeGroupVersion.WithResource(tc.name), moved.DeepCopy(), "default"))
+		watcher.Modify(moved)
+		var last *resource.ResourceOperationError
+		require.ErrorAs(t, <-done, &last)
+		require.Equal(t, "The restart was requested, but its outcome could not be observed.", last.Message)
+	})
+}
+
 // What a partition holds is held until a person moves it: the restart is through when all the others are.
 func TestARestartEndsAtThePartition(t *testing.T) {
 	tc := restartStreamCases()[1]

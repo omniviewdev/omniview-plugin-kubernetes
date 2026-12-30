@@ -247,6 +247,7 @@ func (s *StatefulSetResourcer) streamRestart(
 				continue
 			}
 			if sts.Generation < patched.Generation || sts.Status.ObservedGeneration < patched.Generation || sts.Status.ObservedGeneration < sts.Generation {
+				diagnostic.waits = "" // It was of the generation before.
 				progressEmitted = progressEmitted && !diagnostic.heard()
 				continue
 			}

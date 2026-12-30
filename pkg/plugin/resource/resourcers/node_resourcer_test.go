@@ -1474,7 +1474,7 @@ func TestATaintOfAnotherWriterIsNeverLost(t *testing.T) {
 			}, []corev1.Taint{{Key: mine.Key, Value: "db", Effect: mine.Effect}}, "dedicated=db:NoSchedule", "CONFLICT", 1,
 		},
 		"remove, the other one removed it": {
-			"remove-taint", remove, []corev1.Taint{mine, notReady}, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{notReady} }, []corev1.Taint{notReady}, "Taint dedicated is gone from node worker already", "", 1,
+			"remove-taint", remove, []corev1.Taint{mine, notReady}, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{notReady} }, []corev1.Taint{notReady}, "Taint dedicated:NoSchedule is gone from node worker already", "", 1,
 		},
 		"remove, the other one set another value and effect": {
 			"remove-taint", map[string]any{"key": mine.Key}, []corev1.Taint{mine}, 1, func(node *corev1.Node) { node.Spec.Taints = others }, others,
@@ -1493,6 +1493,14 @@ func TestATaintOfAnotherWriterIsNeverLost(t *testing.T) {
 					}
 				}
 			}(), others[:1], "it has dedicated=db:NoSchedule now.", "CONFLICT", 2,
+		},
+		"remove, the other one gave it another effect": {
+			"remove-taint", remove, []corev1.Taint{mine}, 1, func(node *corev1.Node) {
+				node.Spec.Taints = []corev1.Taint{{Key: mine.Key, Value: mine.Value, Effect: corev1.TaintEffectNoExecute}}
+			}, []corev1.Taint{{Key: mine.Key, Value: mine.Value, Effect: corev1.TaintEffectNoExecute}}, "Taint dedicated:NoSchedule is gone from node worker already", "", 1,
+		},
+		"remove, one of two effects": {
+			"remove-taint", remove, []corev1.Taint{mine, others[1]}, 0, nil, []corev1.Taint{others[1]}, "Taint dedicated:NoSchedule removed from node worker", "", 1,
 		},
 		"remove, the other one removed one of two": {
 			"remove-taint", map[string]any{"key": mine.Key}, []corev1.Taint{mine, others[1]}, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{others[1], notReady} }, []corev1.Taint{notReady},

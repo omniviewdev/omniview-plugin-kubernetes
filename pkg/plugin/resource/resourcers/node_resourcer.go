@@ -1202,19 +1202,19 @@ func (n *NodeResourcer) executeRemoveTaint(
 		filtered = append(filtered, t)
 	}
 
+	wanted := corev1.Taint{Key: key, Effect: corev1.TaintEffect(effect)}
 	first := *asked == nil
 	if first {
 		*asked = matching
 	}
 	switch {
 	case len(matching) == 0 && first:
-		wanted := corev1.Taint{Key: key, Effect: corev1.TaintEffect(effect)}
 		return resource.Value{}, resource.WriteRefused(resource.NewError("CONFLICT", fmt.Sprintf(
 			"Node %s has no taint %s. Nothing was changed.", input.Reference.Address.ID, wanted.ToString())))
 	case len(matching) == 0:
 		return resource.ValueFromNative(map[string]interface{}{
 			"success": true,
-			"message": fmt.Sprintf("Taint %s is gone from node %s already", key, input.Reference.Address.ID),
+			"message": fmt.Sprintf("Taint %s is gone from node %s already", wanted.ToString(), input.Reference.Address.ID),
 		})
 	}
 	var now []string
@@ -1248,7 +1248,7 @@ func (n *NodeResourcer) executeRemoveTaint(
 
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
-		"message": fmt.Sprintf("Taint %s removed from node %s", key, input.Reference.Address.ID),
+		"message": fmt.Sprintf("Taint %s removed from node %s", wanted.ToString(), input.Reference.Address.ID),
 	})
 }
 
