@@ -55,8 +55,10 @@ func (d *DaemonSetResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
-			Cancellation: sdkaction.CancellationDetach,
-			Confirmation: rolloutRestartConfirmation(),
+			// It says itself when it can follow no longer.
+			DeadlineSeconds: sdkaction.MaxDeadlineSeconds,
+			Cancellation:    sdkaction.CancellationDetach,
+			Confirmation:    rolloutRestartConfirmation(),
 		},
 		{
 			ID:           "rollout-restart",
@@ -208,10 +210,16 @@ func (d *DaemonSetResourcer) streamRestart(
 			}
 
 			desired := ds.Status.DesiredNumberScheduled
-			complete := ds.Status.UpdatedNumberScheduled == desired &&
-				ds.Status.CurrentNumberScheduled == desired &&
-				ds.Status.NumberReady == desired &&
-				ds.Status.NumberAvailable == desired
+			// With OnDelete the restart replaces no Pod by itself, so nothing is left to follow.
+			due, onDelete := desired, desired > 0 && ds.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType
+			if onDelete {
+				due = 0
+			}
+			complete := onDelete ||
+				(ds.Status.UpdatedNumberScheduled == desired &&
+					ds.Status.CurrentNumberScheduled == desired &&
+					ds.Status.NumberReady == desired &&
+					ds.Status.NumberAvailable == desired)
 			if diagnostic.unchanged(ds, complete) {
 				continue
 			}
@@ -239,8 +247,8 @@ func (d *DaemonSetResourcer) streamRestart(
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
-				told := rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", false)
-				if ds.Spec.UpdateStrategy.Type == appsv1.OnDeleteDaemonSetStrategyType {
+				told := rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, due, readyPods, "nodes", false)
+				if onDelete {
 					told.Message = waitsForDeletes
 				}
 				select {
@@ -253,16 +261,18 @@ func (d *DaemonSetResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 
-			if complete && readyPods == desired {
+			if complete && readyPods >= due {
 				diagnostic.operation = "emit_complete"
-				result, err := nativeActionEventValue(map[string]interface{}{
-					"message": fmt.Sprintf("DaemonSet %s successfully restarted", input.Reference.Address.ID),
-				})
+				told := rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, due, readyPods, "nodes", true)
+				if onDelete {
+					told.Message = waitsForDeletes
+				}
+				result, err := nativeActionEventValue(map[string]interface{}{"message": told.Message})
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: rolloutActivity("DaemonSet", input.Reference.Address.ID, ds.Status.UpdatedNumberScheduled, ds.Status.NumberReady, ds.Status.CurrentNumberScheduled, desired, readyPods, "nodes", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: told}:
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}

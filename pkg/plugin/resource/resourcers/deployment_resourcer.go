@@ -254,7 +254,7 @@ func (d *DeploymentResourcer) streamRestart(
 	}
 	defer watcher.Stop()
 
-	ctx, cancel := context.WithTimeoutCause(ctx, deploymentObservationWindow, errRolloutObservationDeadline)
+	ctx, cancel := context.WithTimeoutCause(ctx, rolloutObservationWindow, errRolloutObservationDeadline)
 	defer cancel()
 	diagnostic.operation = "observe"
 	observations, stopObserving := rolloutObservations(ctx, workloads, input.Reference.Address.ID, watcher, time.Second, diagnostic.again)

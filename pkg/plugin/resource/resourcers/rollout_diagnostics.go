@@ -35,6 +35,8 @@ type rolloutDiagnostic struct {
 	tries int
 	// read is the version of the workload whose Pods were read last.
 	read string
+	// waits is what the rollout waited for when it was read last, where it is known.
+	waits string
 }
 
 func startRolloutDiagnostic(ctx context.Context, log *zap.SugaredLogger, kind, action string, preview bool, input resource.ActionRequest) (context.Context, *rolloutDiagnostic) {
@@ -60,7 +62,11 @@ func (d *rolloutDiagnostic) observationLost(ctx context.Context, stream chan<- s
 	if err := sendUnknownActionOutcome(ctx, stream, rolloutObservationLostMessage); err != nil {
 		if context.Cause(ctx) == errRolloutObservationDeadline {
 			// The SDK can send the terminal event after our observation context expires.
-			return unknownNativeWriteOutcome(cause, rolloutObservationLostMessage)
+			message := rolloutObservationLostMessage
+			if d.waits != "" && d.noContact.IsZero() {
+				message = d.waits
+			}
+			return unknownNativeWriteOutcome(cause, message)
 		}
 		return err
 	}
