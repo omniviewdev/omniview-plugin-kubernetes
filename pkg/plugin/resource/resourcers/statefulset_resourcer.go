@@ -133,12 +133,13 @@ func (s *StatefulSetResourcer) PreviewAction(
 		return sdkaction.Preview{}, scopeErr
 	}
 	var patch nativePatch
+	var replicas int32
 	switch input.Action {
 	case "rollout-restart":
 		patch = rolloutRestartPatch(input, restartedAtMarker)
 	case "scale":
 		var patchErr error
-		if patch, _, patchErr = scalePatch(input); patchErr != nil {
+		if patch, replicas, patchErr = scalePatch(input); patchErr != nil {
 			return sdkaction.Preview{}, patchErr
 		}
 	default:
@@ -146,7 +147,12 @@ func (s *StatefulSetResourcer) PreviewAction(
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
 	return previewPatch(ctx, client.KubeClient.AppsV1().StatefulSets(namespace), s.GroupVersionResource(),
-		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch, func(*appsv1.StatefulSet) []string {
+			if input.Action != "scale" {
+				return nil
+			}
+			return scaleWarnings(ctx, client.KubeClient, namespace, "StatefulSet", input.Reference.Address.ID, replicas)
+		})
 }
 
 func (s *StatefulSetResourcer) StreamAction(

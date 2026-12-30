@@ -165,12 +165,13 @@ func (d *DeploymentResourcer) PreviewAction(
 		return sdkaction.Preview{}, scopeErr
 	}
 	var patch nativePatch
+	var replicas int32
 	switch input.Action {
 	case "rollout-restart":
 		patch = rolloutRestartPatch(input, restartedAtMarker)
 	case "scale":
 		var patchErr error
-		if patch, _, patchErr = scalePatch(input); patchErr != nil {
+		if patch, replicas, patchErr = scalePatch(input); patchErr != nil {
 			return sdkaction.Preview{}, patchErr
 		}
 	case "pause":
@@ -183,6 +184,9 @@ func (d *DeploymentResourcer) PreviewAction(
 	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
 	return previewPatch(ctx, client.KubeClient.AppsV1().Deployments(namespace), d.GroupVersionResource(),
 		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch, func(before *appsv1.Deployment) []string {
+			if input.Action == "scale" {
+				return scaleWarnings(ctx, client.KubeClient, namespace, "Deployment", input.Reference.Address.ID, replicas)
+			}
 			return rolloutWarnings(ctx, client.KubeClient, input.Action, before)
 		})
 }
