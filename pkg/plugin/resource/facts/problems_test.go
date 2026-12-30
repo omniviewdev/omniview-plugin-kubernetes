@@ -121,7 +121,9 @@ func TestWhichEndsOfAPodsContainersAreALoop(t *testing.T) {
 		{name: "an init container that recovered", init: ran("app", 7, ended(0, "Completed", now), ended(1, "Error", before)), containers: running},
 		{name: "a current loop behind an old one", containers: ran("first", 3, runs, ended(2, "Error", old)) + "," + ran("second", 7, `{"waiting":{"reason":"CrashLoopBackOff"}}`, ended(2, "Error", now)),
 			crashLoop: looped("second", now)},
-		{name: "two current loops", containers: ran("first", 7, runs, ended(2, "Error", before)) + "," + ran("second", 7, runs, ended(2, "Error", now)), crashLoop: looped("first", before)},
+		// One container is named while its loop is current, and the fact is as new as the newest end: the check must not drop the loop of one for the age of another's.
+		{name: "two current loops", containers: ran("first", 7, runs, ended(2, "Error", before)) + "," + ran("second", 7, runs, ended(2, "Error", now)), crashLoop: looped("first", now)},
+		{name: "two memory loops by turns", containers: ran("first", 3, runs, ended(137, "OOMKilled", "2026-12-30T16:35:00Z")) + "," + ran("second", 3, runs, ended(137, "OOMKilled", now)), oom: looped("first", now)},
 		{name: "a current memory loop behind an old one", containers: ran("first", 3, runs, ended(137, "OOMKilled", old)) + "," + ran("second", 3, runs, ended(137, "OOMKilled", now)), oom: looped("second", now)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

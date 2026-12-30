@@ -72,8 +72,7 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 		facts[name], found = resource.StringMapFact(values), true
 	}
 	missing := func(name string) bool { _, ok := facts[name]; return !ok }
-	// When the loop that each fact tells last ended.
-	var looped, killed int64
+	var crashed, killed loop
 	// Init containers first: what stops a Pod early stops it there.
 	for _, field := range [...]string{"initContainerStatuses", "containerStatuses"} {
 		statuses, _ := status[field].([]any)
@@ -137,19 +136,21 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 			if running, _ := state["running"].(map[string]any); ended == nil {
 				since = text(running, "startedAt")
 			}
-			// Of several containers the first is said, unless a later one ended more than a current loop lasts after it: an old loop must not stand for a current one.
-			at, _ := timestamp(since)
 			switch {
 			case since == "":
 			case text(ended, "reason") == "OOMKilled":
-				if missing(OOMKilled) || at-killed > currentLoop {
-					killed = at
-					put(OOMKilled, map[string]string{"container": text(container, "name"), "since": since})
-				}
-			case restarts >= 3 && (missing(CrashLoop) || at-looped > currentLoop):
-				looped = at
-				put(CrashLoop, map[string]string{"container": text(container, "name"), "since": since})
+				killed.add(text(container, "name"), since, currentMemoryLoop)
+			case restarts >= 3:
+				crashed.add(text(container, "name"), since, currentLoop)
 			}
+		}
+	}
+	for _, told := range [...]struct {
+		name string
+		loop loop
+	}{{OOMKilled, killed}, {CrashLoop, crashed}} {
+		if told.loop.since != "" {
+			put(told.name, map[string]string{"container": told.loop.container, "since": told.loop.since})
 		}
 	}
 	conditions, _ := status["conditions"].([]any)
@@ -189,8 +190,28 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	}
 }
 
-// currentLoop is how long after its last end a loop is current, as the check of a crash loop counts it, in milliseconds.
-const currentLoop = int64(10 * time.Minute / time.Millisecond)
+// How long after its last end a loop is current, as the checks of a crash loop and of a memory loop count it, in milliseconds.
+const (
+	currentLoop       = int64(10 * time.Minute / time.Millisecond)
+	currentMemoryLoop = int64(time.Hour / time.Millisecond)
+)
+
+// loop is what one fact says of the containers of a Pod that keep ending: the name of one, and the latest end of any, so that it is current while any of them is.
+type loop struct {
+	container, since string
+	named, latest    int64
+}
+
+// add takes one that ended at since. The first is named, unless a later one ended more than a current loop lasts after it: an old loop must not stand for a current one.
+func (l *loop) add(container, since string, current int64) {
+	at, _ := timestamp(since)
+	if l.since == "" || at-l.named > current {
+		l.container, l.named = container, at
+	}
+	if l.since == "" || at > l.latest {
+		l.since, l.latest = since, at
+	}
+}
 
 // startsAgain says that the kubelet starts the container again after it ended with this exit code: a rule of the container matches the code, or its restart policy,
 // its own and else the Pod's, says so. An init container takes the Pod's Always as OnFailure. A sidecar is started again only while a regular container is still
