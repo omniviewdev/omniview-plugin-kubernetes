@@ -1106,6 +1106,12 @@ func (n *NodeResourcer) executeAddTaint(
 	// Check for duplicate.
 	for _, t := range node.Spec.Taints {
 		if t.Key == key && string(t.Effect) == effect {
+			// The API holds one taint of a key and an effect, whatever its value.
+			if t.Value != value {
+				return resource.Value{}, resource.WriteRefused(resource.NewError("CONFLICT", fmt.Sprintf(
+					"Node %s already has the taint %s. Nothing was changed. To change its value, remove that taint first, then add the new one.",
+					input.Reference.Address.ID, t.ToString())))
+			}
 			return resource.ValueFromNative(map[string]interface{}{
 				"success": true,
 				"message": fmt.Sprintf("Taint %s:%s already exists on node %s", key, effect, input.Reference.Address.ID),
@@ -1181,10 +1187,9 @@ func (n *NodeResourcer) executeRemoveTaint(
 	}
 
 	if !removed {
-		return resource.ValueFromNative(map[string]interface{}{
-			"success": true,
-			"message": fmt.Sprintf("Taint %s not found on node %s", key, input.Reference.Address.ID),
-		})
+		wanted := corev1.Taint{Key: key, Effect: corev1.TaintEffect(effect)}
+		return resource.Value{}, resource.WriteRefused(resource.NewError("CONFLICT", fmt.Sprintf(
+			"Node %s has no taint %s. Nothing was changed.", input.Reference.Address.ID, wanted.ToString())))
 	}
 
 	taintsJSON, err := json.Marshal(filtered)

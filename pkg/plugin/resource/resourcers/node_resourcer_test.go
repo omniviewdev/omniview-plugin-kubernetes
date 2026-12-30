@@ -319,10 +319,14 @@ func TestNodeActionTelemetryNoMutation(t *testing.T) {
 				params["key"] = "absent"
 			}
 			_, err := r.ExecuteAction(context.Background(), cs, workloadActionRequest(action, "worker", "", params))
-			require.NoError(t, err)
+			outcome := "success"
+			if action == "remove-taint" { // There is none to remove.
+				outcome = "failure"
+			}
+			require.Equal(t, outcome == "failure", err != nil)
 			require.Equal(t, 1, logs.Len())
 			fields := logs.All()[0].ContextMap()
-			assert.Equal(t, "success", fields["outcome"])
+			assert.Equal(t, outcome, fields["outcome"])
 			assert.Equal(t, "fetching", fields["stage"])
 			assert.Equal(t, "get_node", fields["operation"])
 			for _, call := range cs.KubeClient.(*fake.Clientset).Actions() {
@@ -1262,6 +1266,38 @@ func TestNodeResourcer_AddTaint_Duplicate(t *testing.T) {
 	assert.Len(t, updated.Spec.Taints, 1)
 }
 
+// A taint is its key and its effect: another value is another wish, and the node keeps the one it has.
+func TestNodeResourcer_AddTaint_AnotherValueIsRefused(t *testing.T) {
+	for name, tc := range map[string]struct{ has, wants, says string }{
+		"another value":  {"gpu", "db", "Node taint-node already has the taint dedicated=gpu:NoSchedule. Nothing was changed. To change its value, remove that taint first, then add the new one."},
+		"no value now":   {"", "db", "Node taint-node already has the taint dedicated:NoSchedule. Nothing was changed. To change its value, remove that taint first, then add the new one."},
+		"no value asked": {"gpu", "", "Node taint-node already has the taint dedicated=gpu:NoSchedule. Nothing was changed. To change its value, remove that taint first, then add the new one."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cs := newNodeClientSet(testNode("taint-node", withTaints(corev1.Taint{Key: "dedicated", Value: tc.has, Effect: corev1.TaintEffectNoSchedule})))
+
+			result, err := newTestNodeResourcer().ExecuteAction(t.Context(), cs, workloadActionRequest("add-taint", "taint-node", "", map[string]any{
+				"key": "dedicated", "value": tc.wants, "effect": "NoSchedule",
+			}))
+
+			var refusal *resource.ResourceOperationError
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, []string{"CONFLICT", tc.says}, []string{refusal.Code, refusal.Message})
+			require.True(t, resource.IsWriteRefused(err), "nothing was sent")
+			require.Equal(t, resource.Value{}, result)
+			require.Empty(t, recordedPatches(cs.KubeClient.(*fake.Clientset)))
+		})
+	}
+	t.Run("another effect is another taint", func(t *testing.T) {
+		cs := newNodeClientSet(testNode("taint-node", withTaints(corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule})))
+		_, err := newTestNodeResourcer().ExecuteAction(t.Context(), cs, workloadActionRequest("add-taint", "taint-node", "", map[string]any{
+			"key": "dedicated", "value": "db", "effect": "NoExecute",
+		}))
+		require.NoError(t, err)
+		require.Len(t, recordedPatches(cs.KubeClient.(*fake.Clientset)), 1)
+	})
+}
+
 func TestNodeResourcer_AddTaint_MissingKey(t *testing.T) {
 	node := testNode("taint-node")
 	cs := newNodeClientSet(node)
@@ -1352,19 +1388,26 @@ func TestNodeResourcer_RemoveTaint_ByKeyOnly(t *testing.T) {
 }
 
 func TestNodeResourcer_RemoveTaint_NotFound(t *testing.T) {
-	node := testNode("taint-node")
-	cs := newNodeClientSet(node)
-	r := newTestNodeResourcer()
+	for name, tc := range map[string]struct {
+		params map[string]any
+		says   string
+	}{
+		"the key":                 {map[string]any{"key": "other"}, "Node taint-node has no taint other. Nothing was changed."},
+		"the key with the effect": {map[string]any{"key": "dedicated", "effect": "NoExecute"}, "Node taint-node has no taint dedicated:NoExecute. Nothing was changed."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cs := newNodeClientSet(testNode("taint-node", withTaints(corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule})))
 
-	result, err := r.ExecuteAction(context.Background(), cs, workloadActionRequest("remove-taint", "taint-node", "", map[string]interface{}{
-		"key":    "nonexistent",
-		"effect": "NoSchedule",
-	}))
+			result, err := newTestNodeResourcer().ExecuteAction(t.Context(), cs, workloadActionRequest("remove-taint", "taint-node", "", tc.params))
 
-	require.NoError(t, err)
-	require.Equal(t, "map", result.Kind)
-	assert.True(t, result.Map["success"].Bool)
-	assert.Contains(t, result.Map["message"].String, "not found")
+			var refusal *resource.ResourceOperationError
+			require.ErrorAs(t, err, &refusal)
+			require.Equal(t, []string{"CONFLICT", tc.says}, []string{refusal.Code, refusal.Message})
+			require.True(t, resource.IsWriteRefused(err), "nothing was sent")
+			require.Equal(t, resource.Value{}, result)
+			require.Empty(t, recordedPatches(cs.KubeClient.(*fake.Clientset)))
+		})
+	}
 }
 
 func TestNodeResourcer_RemoveTaint_MissingKey(t *testing.T) {
