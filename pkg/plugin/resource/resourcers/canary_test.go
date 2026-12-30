@@ -69,6 +69,7 @@ func TestCanaryNativeActions(t *testing.T) {
 			{"uncordon", nil, "patch"},
 			{"add-taint", map[string]any{"key": "other-canary-q7", "value": "v-canary-q7", "effect": "NoSchedule"}, "patch"},
 			{"add-taint", map[string]any{"key": "taint-canary-q7", "value": "v-canary-q7", "effect": "NoSchedule"}, ""},
+			{"add-taint", map[string]any{"key": "taint-canary-q7", "value": "w-canary-q7", "effect": "NoSchedule"}, ""},
 			{"remove-taint", map[string]any{"key": "taint-canary-q7"}, "patch"},
 			{"remove-taint", map[string]any{"key": "missing-canary-q7"}, ""},
 			{"get-conditions", nil, "get"},

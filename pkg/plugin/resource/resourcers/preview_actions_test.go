@@ -156,10 +156,10 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 		reads []string
 	}{
 		{name: "scale up", target: "deployment", action: "scale", params: map[string]any{"replicas": float64(5)},
-			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"}}},
+			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "5"}}, reads: []string{"list"}},
 		{name: "scale to zero", target: "deployment", action: "scale", params: map[string]any{"replicas": float64(0)},
-			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "0"}}},
-		{name: "scale to what it is", target: "deployment", action: "scale", params: map[string]any{"replicas": float64(3)}},
+			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "3", After: "0"}}, reads: []string{"list"}},
+		{name: "scale to what it is", target: "deployment", action: "scale", params: map[string]any{"replicas": float64(3)}, reads: []string{"list"}},
 		{name: "restart adds the annotation", target: "deployment", action: "rollout-restart", want: restartAdded},
 		{name: "restart adds it to the annotations there are", target: "deployment", action: "rollout-restart",
 			edits: []func(runtime.Object){annotate(map[string]string{"team": "web"})},
@@ -175,7 +175,7 @@ func TestPreviewActionsDescribeTheChangeTheWriteMakes(t *testing.T) {
 			with:  []runtime.Object{replicaSetOf(testDeployment("web", "default", 3), "web-a", "1", 3, testDeployment("web", "default", 3).Spec.Template)},
 			reads: []string{"list"}},
 		{name: "scale a statefulset", target: "statefulset", action: "scale", params: map[string]any{"replicas": float64(4)},
-			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "2", After: "4"}}},
+			want: []sdkaction.Change{{Path: "/spec/replicas", Op: sdkaction.ChangeReplace, Before: "2", After: "4"}}, reads: []string{"list"}},
 		{name: "restart a statefulset", target: "statefulset", action: "rollout-restart", want: restartAdded},
 		{name: "restart a daemonset", target: "daemonset", action: "rollout-restart", want: restartAdded},
 		{name: "suspend", target: "cronjob", action: "suspend",

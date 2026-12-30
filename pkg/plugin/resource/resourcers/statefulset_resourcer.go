@@ -1,6 +1,7 @@
 package resourcers
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"time"
@@ -56,8 +57,10 @@ func (s *StatefulSetResourcer) GetActions(
 			Presentation: &sdkaction.Presentation{Primary: true},
 			ParamsSchema: &sdkaction.Schema{AdditionalProperties: new(false)},
 			Streaming:    true,
-			Cancellation: sdkaction.CancellationDetach,
-			Confirmation: rolloutRestartConfirmation(),
+			// It says itself when it can follow no longer.
+			DeadlineSeconds: sdkaction.MaxDeadlineSeconds,
+			Cancellation:    sdkaction.CancellationDetach,
+			Confirmation:    rolloutRestartConfirmation(),
 		},
 		{
 			ID:           "rollout-restart",
@@ -130,12 +133,13 @@ func (s *StatefulSetResourcer) PreviewAction(
 		return sdkaction.Preview{}, scopeErr
 	}
 	var patch nativePatch
+	var replicas int32
 	switch input.Action {
 	case "rollout-restart":
 		patch = rolloutRestartPatch(input, restartedAtMarker)
 	case "scale":
 		var patchErr error
-		if patch, _, patchErr = scalePatch(input); patchErr != nil {
+		if patch, replicas, patchErr = scalePatch(input); patchErr != nil {
 			return sdkaction.Preview{}, patchErr
 		}
 	default:
@@ -143,7 +147,12 @@ func (s *StatefulSetResourcer) PreviewAction(
 	}
 	diagnostic.stage, diagnostic.operation = "execution", "dry_run"
 	return previewPatch(ctx, client.KubeClient.AppsV1().StatefulSets(namespace), s.GroupVersionResource(),
-		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch)
+		input.Reference.Address.ID, k8stypes.StrategicMergePatchType, patch, func(*appsv1.StatefulSet) []string {
+			if input.Action != "scale" {
+				return nil
+			}
+			return scaleWarnings(ctx, client.KubeClient, namespace, "StatefulSet", input.Reference.Address.ID, replicas)
+		})
 }
 
 func (s *StatefulSetResourcer) StreamAction(
@@ -216,7 +225,7 @@ func (s *StatefulSetResourcer) streamRestart(
 	diagnostic.operation = "observe"
 	observations, stopObserving := rolloutObservations(ctx, workloads, input.Reference.Address.ID, watcher, time.Second, diagnostic.again)
 	defer stopObserving()
-	var lastProgress [5]int32
+	var lastProgress [6]int32
 	progressEmitted := false
 	for {
 		select {
@@ -238,6 +247,7 @@ func (s *StatefulSetResourcer) streamRestart(
 				continue
 			}
 			if sts.Generation < patched.Generation || sts.Status.ObservedGeneration < patched.Generation || sts.Status.ObservedGeneration < sts.Generation {
+				diagnostic.waits = "" // It was of the generation before.
 				progressEmitted = progressEmitted && !diagnostic.heard()
 				continue
 			}
@@ -246,10 +256,14 @@ func (s *StatefulSetResourcer) streamRestart(
 			if sts.Spec.Replicas != nil {
 				desired = *sts.Spec.Replicas
 			}
-			complete := (desired == 0 || (sts.Status.UpdateRevision != "" && sts.Status.CurrentRevision == sts.Status.UpdateRevision)) &&
-				sts.Status.UpdatedReplicas == desired &&
-				sts.Status.ReadyReplicas == desired &&
-				sts.Status.Replicas == desired
+			// due are the replicas that the restart replaces by itself, and held says why the others stay as they are.
+			due, held := statefulSetDue(sts, desired)
+			revised := desired == 0 || held != "" || (sts.Status.UpdateRevision != "" && sts.Status.CurrentRevision == sts.Status.UpdateRevision)
+			complete := (held != "" && due == 0) ||
+				(revised &&
+					sts.Status.UpdatedReplicas >= due &&
+					sts.Status.ReadyReplicas == desired &&
+					sts.Status.Replicas == desired)
 			if diagnostic.unchanged(sts, complete) {
 				continue
 			}
@@ -265,7 +279,12 @@ func (s *StatefulSetResourcer) streamRestart(
 			progressEmitted = progressEmitted && !diagnostic.heard()
 			diagnostic.read = sts.ResourceVersion
 
-			snapshot := [5]int32{desired, readyPods, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas}
+			diagnostic.waits = ""
+			if held != "" && held != waitsForDeletes && sts.Status.UpdatedReplicas >= due && readyPods >= due && sts.Status.ReadyReplicas < desired {
+				diagnostic.waits = held + ". A held replica is not ready."
+			}
+
+			snapshot := [6]int32{desired, due, readyPods, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas}
 			if !progressEmitted || snapshot != lastProgress {
 				diagnostic.operation = "emit_progress"
 				progress, err := nativeActionEventValue(map[string]interface{}{
@@ -277,7 +296,8 @@ func (s *StatefulSetResourcer) streamRestart(
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
-				told := rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", false)
+				told := rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, due, readyPods, "replicas", false)
+				told.Message = diagnostic.waits
 				if sts.Spec.UpdateStrategy.Type == appsv1.OnDeleteStatefulSetStrategyType {
 					told.Message = waitsForDeletes
 				}
@@ -291,16 +311,18 @@ func (s *StatefulSetResourcer) streamRestart(
 			}
 			diagnostic.operation = "observe"
 
-			if complete && readyPods == desired {
+			if complete && readyPods >= due {
 				diagnostic.operation = "emit_complete"
-				result, err := nativeActionEventValue(map[string]interface{}{
-					"message": fmt.Sprintf("StatefulSet %s successfully restarted", input.Reference.Address.ID),
-				})
+				told := rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, due, readyPods, "replicas", true)
+				if held != "" {
+					told.Message = cmp.Or(diagnostic.waits, held)
+				}
+				result, err := nativeActionEventValue(map[string]interface{}{"message": told.Message})
 				if err != nil {
 					return diagnostic.observationLost(ctx, stream, err)
 				}
 				select {
-				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: rolloutActivity("StatefulSet", input.Reference.Address.ID, sts.Status.UpdatedReplicas, sts.Status.ReadyReplicas, sts.Status.Replicas, desired, readyPods, "replicas", true)}:
+				case stream <- sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation]{Type: sdkaction.EventComplete, Data: result, Activity: told}:
 				case <-ctx.Done():
 					return diagnostic.observationLost(ctx, stream, ctx.Err())
 				}
@@ -308,6 +330,21 @@ func (s *StatefulSetResourcer) streamRestart(
 			}
 		}
 	}
+}
+
+// statefulSetDue is how many of the desired replicas a rollout replaces by itself, and what is said of the others: a partition holds the
+// replicas below it, and OnDelete all of them, until a person moves it (as replicaHealth has it).
+func statefulSetDue(sts *appsv1.StatefulSet, desired int32) (due int32, held string) {
+	strategy := sts.Spec.UpdateStrategy
+	switch {
+	case desired == 0:
+	case strategy.Type == appsv1.OnDeleteStatefulSetStrategyType:
+		return 0, waitsForDeletes
+	case strategy.RollingUpdate != nil && strategy.RollingUpdate.Partition != nil && *strategy.RollingUpdate.Partition > 0:
+		partition := *strategy.RollingUpdate.Partition
+		return max(0, desired-partition), fmt.Sprintf("%d of %d updated, held by partition %d", sts.Status.UpdatedReplicas, desired, partition)
+	}
+	return desired, ""
 }
 
 func (s *StatefulSetResourcer) executeScale(

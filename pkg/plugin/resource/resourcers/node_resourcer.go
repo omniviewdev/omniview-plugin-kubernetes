@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ import (
 	k8stypes "k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/util/retry"
 )
 
 // NodeResourcer wraps KubernetesResourcerBase for CRUD and adds node-specific
@@ -242,10 +244,21 @@ func (n *NodeResourcer) ExecuteAction(
 		return resource.Value{}, resource.NewError("UNSUPPORTED", "Drain requires streaming execution")
 	case drainStateAction:
 		return drainState(ctx, client, input)
-	case "add-taint":
-		return n.executeAddTaint(ctx, client, input, telemetry)
-	case "remove-taint":
-		return n.executeRemoveTaint(ctx, client, input, telemetry)
+	case "add-taint", "remove-taint":
+		change := n.executeAddTaint
+		if input.Action == "remove-taint" {
+			var asked []corev1.Taint
+			change = func(ctx context.Context, client *clients.ClientSet, input resource.ActionRequest, telemetry *nativeActionTelemetry) (resource.Value, error) {
+				return n.executeRemoveTaint(ctx, client, input, telemetry, &asked)
+			}
+		}
+		// A write replaces the whole list of taints, so it is held to the version that was read. Where another writer came between, the
+		// node is read again, and what to do is decided from its list then.
+		resultErr = retry.RetryOnConflict(retry.DefaultRetry, func() (err error) {
+			result, err = change(ctx, client, input, telemetry)
+			return err
+		})
+		return result, resultErr
 	case "get-conditions":
 		return n.executeGetConditions(ctx, client, input, telemetry)
 	case nodeShellStartAction:
@@ -1106,6 +1119,12 @@ func (n *NodeResourcer) executeAddTaint(
 	// Check for duplicate.
 	for _, t := range node.Spec.Taints {
 		if t.Key == key && string(t.Effect) == effect {
+			// The API holds one taint of a key and an effect, whatever its value.
+			if t.Value != value {
+				return resource.Value{}, resource.WriteRefused(resource.NewError("CONFLICT", fmt.Sprintf(
+					"Node %s already has the taint %s. Nothing was changed. To change its value, remove that taint first, then add the new one.",
+					input.Reference.Address.ID, t.ToString())))
+			}
 			return resource.ValueFromNative(map[string]interface{}{
 				"success": true,
 				"message": fmt.Sprintf("Taint %s:%s already exists on node %s", key, effect, input.Reference.Address.ID),
@@ -1127,12 +1146,14 @@ func (n *NodeResourcer) executeAddTaint(
 
 	patch := fmt.Sprintf(`{"spec":{"taints":%s}}`, taintsJSON)
 	telemetry.stage, telemetry.operation = "patching", "patch_node"
+	input.ExpectedRevision = &node.ResourceVersion
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.CoreV1().RESTClient())
 	_, err = client.KubeClient.CoreV1().Nodes().Patch(
-		ctx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		writeCtx, input.Reference.Address.ID, k8stypes.StrategicMergePatchType,
+		newNativePatch(input, patch).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to add taint to node %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to add taint to node %s: %w", input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
@@ -1141,12 +1162,13 @@ func (n *NodeResourcer) executeAddTaint(
 	})
 }
 
-// executeRemoveTaint removes a taint matching key+effect from the node.
+// executeRemoveTaint removes a taint matching key+effect from the node. asked are the ones that the first try found: a later try removes no other.
 func (n *NodeResourcer) executeRemoveTaint(
 	ctx context.Context,
 	client *clients.ClientSet,
 	input resource.ActionRequest,
 	telemetry *nativeActionTelemetry,
+	asked *[]corev1.Taint,
 ) (resource.Value, error) {
 	params, paramsErr := nativeActionParams(input.Input)
 	if paramsErr != nil {
@@ -1171,20 +1193,39 @@ func (n *NodeResourcer) executeRemoveTaint(
 	}
 
 	filtered := make([]corev1.Taint, 0, len(node.Spec.Taints))
-	removed := false
+	var matching []corev1.Taint
 	for _, t := range node.Spec.Taints {
 		if t.Key == key && (effect == "" || string(t.Effect) == effect) {
-			removed = true
+			matching = append(matching, t)
 			continue
 		}
 		filtered = append(filtered, t)
 	}
 
-	if !removed {
+	wanted := corev1.Taint{Key: key, Effect: corev1.TaintEffect(effect)}
+	first := *asked == nil
+	if first {
+		*asked = matching
+	}
+	switch {
+	case len(matching) == 0 && first:
+		return resource.Value{}, resource.WriteRefused(resource.NewError("CONFLICT", fmt.Sprintf(
+			"Node %s has no taint %s. Nothing was changed.", input.Reference.Address.ID, wanted.ToString())))
+	case len(matching) == 0:
 		return resource.ValueFromNative(map[string]interface{}{
 			"success": true,
-			"message": fmt.Sprintf("Taint %s not found on node %s", key, input.Reference.Address.ID),
+			"message": fmt.Sprintf("Taint %s is gone from node %s already", wanted.ToString(), input.Reference.Address.ID),
 		})
+	}
+	var now []string
+	another := false
+	for _, t := range matching {
+		now = append(now, t.ToString())
+		another = another || !slices.ContainsFunc(*asked, func(a corev1.Taint) bool { return a.ToString() == t.ToString() })
+	}
+	if another {
+		return resource.Value{}, resource.WriteRefused(resource.NewError("CONFLICT", fmt.Sprintf(
+			"Another writer changed the taints of node %s meanwhile: it has %s now. Nothing was changed.", input.Reference.Address.ID, strings.Join(now, ", "))))
 	}
 
 	taintsJSON, err := json.Marshal(filtered)
@@ -1195,17 +1236,19 @@ func (n *NodeResourcer) executeRemoveTaint(
 	// Use MergePatch (not strategic merge) so that the full taints array is replaced.
 	patch := fmt.Sprintf(`{"spec":{"taints":%s}}`, taintsJSON)
 	telemetry.stage, telemetry.operation = "patching", "patch_node"
+	input.ExpectedRevision = &node.ResourceVersion
+	writeCtx, attempt := trackKubeWrite(ctx, client.KubeClient.CoreV1().RESTClient())
 	_, err = client.KubeClient.CoreV1().Nodes().Patch(
-		ctx, input.Reference.Address.ID, k8stypes.MergePatchType,
-		nativeActionPatch(input, patch), metav1.PatchOptions{},
+		writeCtx, input.Reference.Address.ID, k8stypes.MergePatchType,
+		newNativePatch(input, patch).write(), metav1.PatchOptions{},
 	)
 	if err != nil {
-		return resource.Value{}, fmt.Errorf("failed to remove taint from node %s: %w", input.Reference.Address.ID, err)
+		return resource.Value{}, pinnedWriteError(input, attempt, fmt.Errorf("failed to remove taint from node %s: %w", input.Reference.Address.ID, err), unconfirmedWriteMessage)
 	}
 
 	return resource.ValueFromNative(map[string]interface{}{
 		"success": true,
-		"message": fmt.Sprintf("Taint %s removed from node %s", key, input.Reference.Address.ID),
+		"message": fmt.Sprintf("Taint %s removed from node %s", wanted.ToString(), input.Reference.Address.ID),
 	})
 }
 

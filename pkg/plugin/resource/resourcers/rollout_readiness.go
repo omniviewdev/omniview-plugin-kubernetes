@@ -92,7 +92,8 @@ var (
 )
 
 const (
-	rolloutObservationWindow = 5 * time.Minute
+	// rolloutObservationWindow lets a rollout pass its progress deadline and still finish. It ends before the action does.
+	rolloutObservationWindow = sdkaction.MaxDeadlineSeconds*time.Second - time.Minute
 	// rolloutContactWindow is how long a rollout is followed while no read of it succeeds.
 	rolloutContactWindow = 5 * time.Minute
 	// rolloutSlowCheck is the pause between two reads of a rollout while its watch lives, for what a watch can miss.
@@ -100,9 +101,6 @@ const (
 	// rolloutSlowest is how many times longer than at first the pause between two tries gets while there is no contact.
 	rolloutSlowest = 10
 )
-
-// deploymentObservationWindow lets a Deployment pass its progress deadline and still finish. It ends before the action does.
-const deploymentObservationWindow = sdkaction.MaxDeadlineSeconds*time.Second - time.Minute
 
 var errRolloutTargetDeleted = resource.NewError("NOT_FOUND", "The workload was deleted during the rollout.")
 

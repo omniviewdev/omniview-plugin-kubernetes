@@ -501,7 +501,7 @@ func TestRolloutSuppressesUnchangedProgressButStillCompletes(t *testing.T) {
 	require.Equal(t, sdkaction.EventComplete, (<-events).Type, "completion must run even with unchanged progress counters")
 }
 
-// With this strategy the controller replaces no Pod until somebody deletes it.
+// With this strategy the controller replaces no Pod until somebody deletes it: the restart did all that it does.
 func TestARestartOnDeleteSaysWhatItWaitsFor(t *testing.T) {
 	at := metav1.ObjectMeta{Name: "work", Namespace: "default", UID: "workload", Generation: 2, ResourceVersion: "42"}
 	template := corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"kubectl.kubernetes.io/restartedAt": "requested"}}}
@@ -525,12 +525,12 @@ func TestARestartOnDeleteSaysWhatItWaitsFor(t *testing.T) {
 		"DaemonSet, OnDelete":        {daemon(appsv1.OnDeleteDaemonSetStrategyType), daemons, waits},
 		"DaemonSet, RollingUpdate":   {daemon(appsv1.RollingUpdateDaemonSetStrategyType), daemons, ""},
 	} {
-		t.Run(name, func(t *testing.T) {
-			client := fake.NewSimpleClientset()
+		runRestartCase(t, name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(tc.object.DeepCopyObject())
 			client.PrependReactor("patch", "*", func(ktesting.Action) (bool, runtime.Object, error) { return true, tc.object.DeepCopyObject(), nil })
 			watcher := watch.NewRaceFreeFake()
 			client.PrependWatchReactor("*", func(ktesting.Action) (bool, watch.Interface, error) { return true, watcher, nil })
-			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			events := make(chan sdkaction.Event[resource.Value, resource.ResourceOperationError, resource.ActivityPresentation], 10)
 			done := make(chan error, 1)
@@ -545,8 +545,21 @@ func TestARestartOnDeleteSaysWhatItWaitsFor(t *testing.T) {
 				}
 				require.Equal(t, sdkaction.EventReady, event.Type)
 			}
-			cancel()
-			require.Error(t, <-done, "its watching was ended")
+			if tc.says == "" {
+				time.Sleep(time.Hour)
+				synctest.Wait()
+				require.Empty(t, done, "it goes on")
+				cancel()
+				require.Error(t, <-done, "its watching was ended")
+				return
+			}
+			require.NoError(t, <-done, "nothing is left to follow")
+			end := <-events
+			require.Equal(t, sdkaction.EventComplete, end.Type)
+			require.Equal(t, tc.says, end.Activity.Message)
+			require.Empty(t, end.Activity.Progress.Total, "it replaces none by itself")
+			require.Equal(t, tc.says, end.Data.Map["message"].String)
+			require.NoError(t, resource.ValidateActivityPresentation(*end.Activity))
 		})
 	}
 }
