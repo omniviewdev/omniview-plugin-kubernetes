@@ -3,6 +3,7 @@ package diag
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -140,6 +141,68 @@ func InvalidSentence(details *metav1.StatusDetails) string {
 	return invalidObject + strings.Join(said, "; ") + "."
 }
 
+const (
+	causeUnknownField   metav1.CauseType = "unknown field"
+	causeDuplicateField metav1.CauseType = "duplicate field"
+)
+
+var (
+	// strictRefusal begins the API server's answer to a write that asks for strict field validation and holds a field its kind does not have, or one twice.
+	strictRefusal = regexp.MustCompile(`^\S+ in version "[^"]*" cannot be handled as a \S+: strict decoding error: `)
+	// strictField begins one of the fields that answer names. The name goes to the next one: that of a custom resource is not escaped and can hold a quotation mark.
+	strictField = regexp.MustCompile(`(?:^|, )(unknown field|duplicate field) "`)
+	// strictName is a name that is shown: one that reads as a member's.
+	strictName = regexp.MustCompile(`^[\w.$/\[\]-]{1,200}$`)
+)
+
+// StrictCauses are the fields that strict field validation refused, as the causes the server does not send: it says them in the message of a 400 alone. Each is the
+// name of a member and no key of a map, and no value is in the answer. unshown counts the fields whose name cannot be shown.
+func StrictCauses(message string) (causes []metav1.StatusCause, unshown int) {
+	said := message[len(strictRefusal.FindString(message)):]
+	if said == message {
+		return nil, 0
+	}
+	found := strictField.FindAllStringSubmatchIndex(said, -1)
+	for i, at := range found {
+		end := len(said)
+		if i+1 < len(found) {
+			end = found[i+1][0]
+		}
+		if name := strings.TrimSuffix(said[at[1]:end], `"`); strictName.MatchString(name) {
+			causes = append(causes, metav1.StatusCause{Type: metav1.CauseType(said[at[2]:at[3]]), Field: name})
+		} else {
+			unshown++
+		}
+	}
+	return causes, unshown
+}
+
+// StrictSentence names the fields of StrictCauses, and says how many more there are that it does not name.
+func StrictSentence(causes []metav1.StatusCause, unshown int) string {
+	said := make([]string, 0, len(causes)+1)
+	length := len(invalidObject)
+	for _, cause := range causes {
+		field := string(cause.Type) + ` "` + cause.Field + `"`
+		if slices.Contains(said, field) {
+			continue
+		}
+		if length+len(field)+len("; ") > MaxServerSentence {
+			unshown++
+			continue
+		}
+		length += len(field) + len("; ")
+		said = append(said, field)
+	}
+	switch unshown {
+	case 0:
+	case 1:
+		said = append(said, "and another field that cannot be shown")
+	default:
+		said = append(said, "and "+strconv.Itoa(unshown)+" other fields that cannot be shown")
+	}
+	return invalidObject + strings.Join(said, "; ") + "."
+}
+
 // shownPath is a cause's place as a sentence says it. Nothing is named under a map that holds values (a Secret's or a ConfigMap's data) or under a member named
 // for a secret: a key there can be as secret as its value. A segment that is no member's name ends the path before it.
 func shownPath(field string) string {
@@ -174,6 +237,7 @@ const (
 	RefusedNotValid   = "not valid"
 	RefusedTooLong    = "too long or too many"
 	RefusedDuplicate  = "duplicate"
+	RefusedUnknown    = "unknown field"
 	RefusedByPolicy   = "forbidden by a policy"
 	RefusedUnsaid     = "refused"
 )
@@ -229,7 +293,9 @@ func CauseReason(cause metav1.StatusCause) string {
 		return RefusedNotValid
 	case metav1.CauseTypeTooLong, metav1.CauseTypeTooMany:
 		return RefusedTooLong
-	case metav1.CauseTypeFieldValueDuplicate:
+	case causeUnknownField:
+		return RefusedUnknown
+	case metav1.CauseTypeFieldValueDuplicate, causeDuplicateField:
 		return RefusedDuplicate
 	default:
 		return RefusedUnsaid

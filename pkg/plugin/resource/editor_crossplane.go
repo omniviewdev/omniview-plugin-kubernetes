@@ -3,9 +3,13 @@ package resource
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sort"
+	"strconv"
+	"strings"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -290,47 +294,71 @@ func editorCrossplaneApply(ctx context.Context, client *clients.ClientSet, bindi
 		}
 		expected[change.Name] = change
 	}
-	applied := []activationChange{}
-	result := func(cause error, uncertain *activationChange) (resourcev2.Value, error) {
-		pending := append([]activationChange{}, plan.Changes[len(applied):]...)
-		status := "completed"
-		output := map[string]any{"status": status, "atomic": false, "applied": applied, "pending": pending}
-		if cause != nil {
-			status = "failed"
-			if len(applied) > 0 {
-				status = "partial"
-			}
-			output["status"] = status
-			safe := editorSafeError(cause)
-			output["failure"] = map[string]any{"status": resourcev2.ErrorCode(safe), "message": "Activation stopped; refresh all reviewed revisions before retrying"}
-			if uncertain != nil {
-				output["uncertain"] = *uncertain
-			}
-		}
-		return activationResultValue(output)
-	}
-	for _, change := range plan.Changes {
+	for done, change := range plan.Changes {
 		if err = checkActivationBoundary(ctx, client, binding, plan, expected); err != nil {
-			return result(err, nil)
+			return resourcev2.Value{}, activationStopped(err, plan.Changes, done, false)
 		}
 		patch, _ := json.Marshal([]map[string]any{{"op": "test", "path": "/metadata/uid", "value": change.UID}, {"op": "test", "path": "/metadata/resourceVersion", "value": change.ResourceVersion}, {"op": "test", "path": "/spec/desiredState", "value": change.From}, {"op": "replace", "path": "/spec/desiredState", "value": change.To}})
 		object, patchErr := client.DynamicClient.Resource(binding.GVR).Patch(ctx, change.Name, types.JSONPatchType, patch, metav1.PatchOptions{})
 		if patchErr != nil {
-			switch resourcev2.ErrorCode(editorSafeError(patchErr)) {
-			case "FORBIDDEN", "NOT_FOUND", "CONFLICT", "INVALID_REQUEST":
-				return result(patchErr, nil)
-			default:
-				return result(patchErr, &change)
-			}
+			return resourcev2.Value{}, activationStopped(patchErr, plan.Changes, done, !writeoutcome.Refused(patchErr))
 		}
-		applied = append(applied, change)
 		observation := change
 		observation.From = change.To
 		observation.ResourceVersion = object.GetResourceVersion()
 		expected[change.Name] = observation
 	}
 	if err = checkActivationBoundary(ctx, client, binding, plan, expected); err != nil {
-		return result(err, nil)
+		return resourcev2.Value{}, activationStopped(err, plan.Changes, len(plan.Changes), false)
 	}
-	return result(nil, nil)
+	return activationResultValue(map[string]any{"status": "completed", "atomic": false, "applied": plan.Changes, "pending": []activationChange{}})
+}
+
+// activationStopped is how an activation ends that cause stopped after the first done of its changes. unsure says that the next one may have been
+// made too. One that changed nothing ends as its cause; one that changed a part says which.
+func activationStopped(cause error, changes []activationChange, done int, unsure bool) error {
+	if done == 0 {
+		if unsure {
+			return writeoutcome.Unknown(cause)
+		}
+		return resourcev2.WriteRefused(cause)
+	}
+	said := "Stopped half way."
+	if done == len(changes) {
+		said = "Every change was made, but the check after them failed."
+	}
+	names := func(label string, changes []activationChange) {
+		if len(changes) == 0 {
+			return
+		}
+		// A host shows some 500 characters of a sentence.
+		const most = 3
+		listed := make([]string, 0, most)
+		for _, change := range changes[:min(len(changes), most)] {
+			listed = append(listed, change.Name)
+		}
+		said += " " + label + ": " + strings.Join(listed, ", ")
+		if more := len(changes) - most; more > 0 {
+			said += " and " + strconv.Itoa(more) + " more"
+		}
+		said += "."
+	}
+	// The selected revision is the last of the changes, and the only one that is activated.
+	last := len(changes) - 1
+	names("Now inactive", changes[:min(done, last)])
+	names("Now active", changes[last:max(done, last)])
+	if unsure {
+		said += " It is not known whether " + changes[done].Name + " was changed."
+		done++
+	}
+	names("Not changed", changes[done:])
+	var safe *resourcev2.ResourceOperationError
+	if !unsure && errors.As(editorSafeError(cause), &safe) {
+		said += " " + safe.Message + "."
+	}
+	err := resourcev2.NewError("PARTIAL_RESULT", said+" Review the revisions again before you go on.")
+	if unsure {
+		return writeoutcome.Unknown(err)
+	}
+	return err
 }

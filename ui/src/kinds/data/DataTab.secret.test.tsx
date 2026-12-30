@@ -34,8 +34,11 @@ const HELD: Readonly<Record<string, string>> = {
 const SIZES = { password: 24, username: 20, 'config.json': 34 };
 const sentinels = Object.values(HELD);
 
-type Served = { access?: boolean; update?: unknown; reveal?: unknown };
+type Served = { access?: boolean; update?: runtime.ActionOutcome; reveal?: unknown };
 let served: Served = {};
+const saved = (resourceVersion: string): runtime.ActionOutcome => ({ status: 'ok', value: runtime.jsonToValue({ status: 'saved', resourceVersion }) });
+// The first change of the save is of a key that holds another value now, as the host hands on the error of the action.
+const conflict = (version: string): runtime.ActionOutcome => ({ status: 'error', code: 'CONFLICT', message: 'Some keys changed in the cluster. Nothing was saved.', fields: { '/changes/0': 'This key changed in the cluster.', '/resourceVersion': version } });
 const requests = () => call.mock.calls.map(([options]) => options.request);
 // A save is a write: it goes through `runAction`.
 const updates = () => run.mock.calls.map(([options]) => options.request);
@@ -55,7 +58,7 @@ beforeEach(() => {
   served = {};
   call.mockReset();
   run.mockReset();
-  run.mockImplementation(async () => ({ status: 'ok', value: runtime.jsonToValue((served.update ?? { status: 'saved', resourceVersion: '8' }) as never) }));
+  run.mockImplementation(async () => served.update ?? saved('8'));
   call.mockImplementation(async ({ request }) => {
     switch (request.action) {
       case 'kubernetes.data-access.v1':
@@ -321,7 +324,7 @@ describe('editing a key', () => {
     await settled();
     await press('Edit password', card('password'));
     fireEvent.change(within(card('password')).getByRole('textbox', { name: 'Value of password' }), { target: { value: 'rotated' } });
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['password'] };
+    served.update = conflict('9');
     await press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     expect(store.read()?.version).toBe('9');
@@ -340,7 +343,7 @@ describe('editing a key', () => {
     await settled();
     await press('Replace password without reading it', card('password'));
     typeInto(within(card('password')).getByRole('textbox', { name: 'Value of password' }), 'typed-new-value');
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['password'] };
+    served.update = conflict('9');
     await press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     await press('Save');
@@ -366,7 +369,7 @@ describe('editing a key', () => {
     await settled();
     await press('Edit password', card('password'));
     fireEvent.change(within(card('password')).getByRole('textbox', { name: 'Value of password' }), { target: { value: 'rotated' } });
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['password'] };
+    served.update = conflict('9');
     await press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     again(secretRecord({ sizes: SIZES, version: '9' }));

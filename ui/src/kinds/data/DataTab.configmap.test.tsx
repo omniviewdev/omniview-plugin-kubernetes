@@ -33,8 +33,11 @@ const DATA = {
 };
 const BINARY = { blob: btoa(String.fromCharCode(0xff, 0x00, 0xfe, 0x80)) };
 
-type Served = { access?: boolean | 'fail'; update?: unknown };
+type Served = { access?: boolean | 'fail'; update?: runtime.ActionOutcome };
 let served: Served = {};
+const saved = (resourceVersion: string): runtime.ActionOutcome => ({ status: 'ok', value: runtime.jsonToValue({ status: 'saved', resourceVersion }) });
+// The first change of the save is of a key that holds another value now, as the host hands on the error of the action.
+const conflict = (version: string): runtime.ActionOutcome => ({ status: 'error', code: 'CONFLICT', message: 'Some keys changed in the cluster. Nothing was saved.', fields: { '/changes/0': 'This key changed in the cluster.', '/resourceVersion': version } });
 const requests = () => call.mock.calls.map(([options]) => options.request);
 // A save is a write: it goes through `runAction`, and no write goes through `callAction`.
 const updates = () => run.mock.calls.map(([options]) => options.request);
@@ -43,7 +46,7 @@ beforeEach(() => {
   served = {};
   call.mockReset();
   run.mockReset();
-  run.mockImplementation(async () => ({ status: 'ok', value: runtime.jsonToValue((served.update ?? { status: 'saved', resourceVersion: '8' }) as never) }));
+  run.mockImplementation(async () => served.update ?? saved('8'));
   call.mockImplementation(async ({ request }) => {
     if (request.action === 'kubernetes.data-access.v1') {
       if (served.access === 'fail') {
@@ -332,14 +335,14 @@ describe('the review and the save', () => {
 
   it('marks the keys the cluster refused to overwrite, and writes them when the person keeps theirs', async () => {
     const { store } = await edited();
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    served.update = conflict('9');
     press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(store.read()?.version).toBe('9');
     expect(within(card('greeting')).getAllByText('Changed in the cluster').length).toBeGreaterThan(0);
 
-    served.update = { status: 'saved', resourceVersion: '10' };
+    served.update = saved('10');
     expect(within(card('greeting')).getByRole('button', { name: 'Keep mine' })).not.toHaveAttribute('aria-disabled', 'true');
     press('Keep mine', card('greeting'));
     expect(store.read()?.items.get('greeting')?.forced).toBe(true);
@@ -353,7 +356,7 @@ describe('the review and the save', () => {
 
   it('writes nothing on a second press of Save while a refused key is unanswered', async () => {
     await edited();
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    served.update = conflict('9');
     press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     const save = screen.getByRole('button', { name: 'Save' });
@@ -365,17 +368,17 @@ describe('the review and the save', () => {
 
   it('asks twice when two other writers get in one after the other', async () => {
     const { store } = await edited();
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    served.update = conflict('9');
     press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     press('Keep mine', card('greeting'));
-    served.update = { status: 'conflict', resourceVersion: '10', keys: ['greeting'] };
+    served.update = conflict('10');
     press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(2); });
     await waitFor(() => { expect(store.read()?.version).toBe('10'); });
     expect(screen.getByRole('button', { name: 'Save' })).toHaveAttribute('aria-disabled', 'true');
     press('Save');
-    served.update = { status: 'saved', resourceVersion: '11' };
+    served.update = saved('11');
     press('Keep mine', card('greeting'));
     press('Save');
     await waitFor(() => { expect(updates()).toHaveLength(3); });
@@ -387,7 +390,7 @@ describe('the review and the save', () => {
 
   it('compares with what the cluster holds now, after a key was refused', async () => {
     const { again } = await edited();
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    served.update = conflict('9');
     press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     again(configMapRecord({ data: { ...DATA, greeting: 'salut' }, binaryData: BINARY, version: '9' }));
@@ -397,7 +400,7 @@ describe('the review and the save', () => {
 
   it('gives the cluster\'s value back when the person chooses it over theirs', async () => {
     const { store } = await edited();
-    served.update = { status: 'conflict', resourceVersion: '9', keys: ['greeting'] };
+    served.update = conflict('9');
     press('Save');
     await waitFor(() => { expect(screen.getByText('1 key marked')).toBeInTheDocument(); });
     press('Use cluster\'s', card('greeting'));

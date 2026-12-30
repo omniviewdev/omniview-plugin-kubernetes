@@ -97,14 +97,14 @@ export const restoreKey = (draft: Draft, id: string): Draft => change(draft, id,
 export const revertKey = (draft: Draft, id: string): Draft => withoutItem(draft, id);
 
 /**
- * Marks the keys the cluster refused to overwrite, and takes the version it holds as the one the draft is made against: the keys that were not named are as the person saw them, or the cluster would have named them. A key of the
- * cluster whose value the person never saw is marked too when the version moved: one that nothing was typed for yet was not sent, so no refusal could name it.
+ * Marks the keys the cluster refused to overwrite, and takes the version it holds as the one the draft is made against: a key that was not named is checked again by the next save against what the person
+ * saw of it. One that is held to the version instead (the person chose theirs, or never saw its value) is marked too when the version moved: it may not have been sent, and a refusal names a bounded number of keys.
  */
 export function markConflicts(draft: Draft, keys: readonly string[], version: string): Draft {
   const moved = version !== draft.version;
   const items = new Map<string, Working>();
   for (const [id, item] of draft.items) {
-    const refused = keys.includes(item.origin ?? '') || keys.includes(item.key) || (moved && item.origin !== undefined && item.base === undefined);
+    const refused = keys.includes(item.origin ?? '') || keys.includes(item.key) || (moved && (item.forced || (item.origin !== undefined && item.base === undefined)));
     items.set(id, refused ? { ...item, forced: false, conflict: true } : item);
   }
 

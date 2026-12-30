@@ -20,13 +20,20 @@ import (
 // and why. The cluster's messages quote values, so none of their text is sent: a place is
 // named by the patch's own path, or by the cause's where that is inside it, and the reason is
 // one of the words above. A refusal that names no place of the patch, and every other error,
-// is returned as it is.
+// is returned as it is. A field that strict validation refuses is named for every write, a patch or not (strictlyRefused).
 func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev2.FieldChange) error {
 	var status apierrors.APIStatus
-	if len(patch) == 0 || !errors.As(err, &status) {
+	if !errors.As(err, &status) {
 		return err
 	}
 	refusal := status.Status()
+	// Where no name can be shown, the refusal is told in the general words.
+	if causes, unshown := diag.StrictCauses(refusal.Message); len(causes) != 0 {
+		return strictlyRefused(err, causes, unshown, patch)
+	}
+	if len(patch) == 0 {
+		return err
+	}
 	var causes []metav1.StatusCause
 	if refusal.Details != nil {
 		causes = refusal.Details.Causes
@@ -86,6 +93,30 @@ func nativeRefusal(err error, gvr schema.GroupVersionResource, patch []resourcev
 		message = diag.InvalidSentence(refusal.Details)
 	}
 	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request", Message: message, Fields: fields}
+}
+
+// strictlyRefused is the refusal of a write that holds fields its kind does not have. The sentence names them, and counts the unshown. The map names those of a patch by the
+// patch's own places, as nativeRefusal does: the object can hold one that the patch did not bring.
+func strictlyRefused(err error, causes []metav1.StatusCause, unshown int, patch []resourcev2.FieldChange) error {
+	fields := map[string]string{}
+	for _, cause := range causes {
+		place := resourcev2.FieldPath(diag.CausePath(cause.Field))
+		if len(patch) != 0 {
+			i := slices.IndexFunc(patch, func(change resourcev2.FieldChange) bool { return touches(place, change.Path) })
+			if i < 0 {
+				continue
+			}
+			if len(place) < len(patch[i].Path) {
+				place = patch[i].Path
+			}
+		}
+		pointer := place.Pointer()
+		if _, said := fields[pointer]; !said && len(pointer) <= resourcev2.MaxConflictKeyBytes && len(fields) < resourcev2.MaxConflictFields {
+			fields[pointer] = diag.CauseReason(cause)
+		}
+	}
+	return &resourcev2.ResourceOperationError{Err: err, Code: "INVALID_REQUEST", Title: "Invalid request",
+		Message: diag.StrictSentence(causes, unshown), Fields: fields}
 }
 
 // deniedByPolicy reports whether an admission webhook or an admission policy refused the write.
