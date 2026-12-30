@@ -139,7 +139,7 @@ func buildResourceKubeClients(ctx context.Context, kubeconfigPath, kubeContext s
 		copy := *client
 		client = &copy
 	}
-	client.Transport = diag.Transport(client.Transport)
+	client.Transport = sameHost(diag.Transport(client.Transport))
 	var again func(context.Context) error
 	if gate != nil {
 		gated := gate(client.Transport).(*gatedTransport)

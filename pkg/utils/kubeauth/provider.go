@@ -145,6 +145,7 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 		restConfig.RateLimiter = newConnectionRateLimiter()
 		restConfig.UserAgent = userAgent()
 		restConfig.Wrap(diag.Transport)
+		restConfig.Wrap(sameHost)
 		// own sends for clients that ignore the wrappers of the configuration.
 		var own *http.Client
 		if eks, ok := strategy.(*EKSAuthStrategy); ok && !eks.useDefault {
@@ -154,7 +155,7 @@ func LoadKubeClients(ctx context.Context, kubeconfigPath string, kubeContext str
 				return nil, err
 			}
 			own = eks.httpClient
-			own.Transport = gate(own.Transport)
+			own.Transport = gate(sameHost(own.Transport))
 		} else {
 			program := restConfig.ExecProvider != nil
 			gate, err := gated(restConfig, kubeconfigPath, kubeContext, nil, nil, false)
