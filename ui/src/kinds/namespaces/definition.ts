@@ -12,6 +12,7 @@ export const namespaceDefinition: KindDefinition<NamespaceRow> = {
   ...namespaceListing,
   identity,
   type: typeOf(identity),
+  severalConnections: true,
   // The page of one Namespace (`./detail.ts`), drawn by the generic detail page. It lives in no namespace: its route is its name.
   detail: {
     page: 'namespace',

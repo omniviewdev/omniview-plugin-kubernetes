@@ -34,6 +34,7 @@ export const statefulSetDefinition: KindDefinition<StatefulSetRow> = {
   tile: { icon: 'list-ordered', tone: 'blue' },
   model: { row: statefulSetRow, rows: statefulSetRows, searchText: statefulSetSearchText, record: statefulSetRecord },
   reads: ['/spec/selector', '/spec/replicas', '/spec/serviceName', '/spec/updateStrategy/type', '/status/replicas', '/status/readyReplicas', '/status/availableReplicas', '/status/updatedReplicas'],
+  severalConnections: true,
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 150 px holds the longest state word of the rule, `Partially ready`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).

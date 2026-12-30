@@ -1,5 +1,6 @@
 import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 
+import { nothingAsked, unnamedReads, watched } from './bodyReads';
 import type { KindRow, RowModel } from './definition';
 import { createdAt, nameTail } from './fields';
 import { leavingSince, leavingStatus } from './leaving';
@@ -22,6 +23,14 @@ export const standsFor = (row: KindRow, record: HostRecord): void => {
   handedOn.set(row, record);
 };
 
+/** What the lists of a row model name, and what they are called, by the model's `row`. */
+const named = new WeakMap<object, { readonly kind: string; readonly reads: readonly string[] }>();
+
+/** Has a development build read each body that `row` is given through one that notes what is read, and fail on a field that `reads` does not name. A release does not ask, and pays nothing. */
+export const checkReads = (row: object, kind: string, reads: readonly string[]): void => {
+  named.set(row, { kind, reads });
+};
+
 /**
  * A kind's row model. Rows are derived once per record OBJECT, never in render: the source view keeps every unchanged record as the same object, so a live update derives only the records
  * that changed (18 µs a Pod, plan 2.2), and an unchanged array of records gives the same array of rows. `searchParts` are what a person can read in a row; the text of a row is built once.
@@ -40,9 +49,29 @@ export function rowModel<TRow extends KindRow>(
   const rowsOf = new WeakMap<readonly HostRecord[], readonly TRow[]>();
   const searchOf = new WeakMap<TRow, string>();
 
+  // The row that is kept is made from the body itself: nothing of the noting one is in it.
+  const check = (host: HostRecord): void => {
+    const list = named.get(row);
+    if (list === undefined) {
+      return;
+    }
+
+    const asked = nothingAsked();
+    const body = watched(host.record.body, asked) as HostRecord['record']['body'];
+    searchParts(decode({ ...host, record: { ...host.record, body } }));
+    const [pointer] = unnamedReads(asked, list.reads);
+    if (pointer !== undefined) {
+      throw new Error(`${list.kind} reads ${pointer}, which "reads" does not name`);
+    }
+  };
+
   const row = (host: HostRecord): TRow => {
     let found = rowOf.get(host);
     if (found === undefined) {
+      if (import.meta.env.DEV) {
+        check(host);
+      }
+
       found = decode(host);
       const since = ownDeletion ? undefined : leavingSince(host.record.body);
       if (since !== undefined) {

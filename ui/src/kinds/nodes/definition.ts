@@ -94,6 +94,7 @@ export const nodeDefinition: KindDefinition<NodeRow> = {
     '/status/nodeInfo/osImage',
   ],
   metrics: { before: 'version', references: (row, resource) => nodeReferences(nodeRecord(row), resource) },
+  severalConnections: true,
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     // 179 px holds the longest state word of a Node, `Scheduling disabled`, with its glyph (the mock's worksheet: 7.2 px a character plus 42).
