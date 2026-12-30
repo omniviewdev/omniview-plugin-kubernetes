@@ -246,6 +246,12 @@ describe('what the cluster has done meanwhile', () => {
     expect(refused.items.get('a')).toMatchObject({ conflict: true, forced: false });
   });
 
+  it('asks again for a key that was forced when the version moved, though the refusal did not name it: theirs was chosen over another version', () => {
+    const chosen = keepMine(markConflicts(edited(), ['a'], '9'), 'a');
+    expect(markConflicts(chosen, ['b'], '10').items.get('a')).toMatchObject({ conflict: true, forced: false });
+    expect(markConflicts(chosen, ['b'], '9').items.get('a')).toMatchObject({ conflict: false, forced: true });
+  });
+
   it('stops a save while a refused key is unanswered, and typing is no answer', () => {
     const blind = setValue(openKey(begin(), 'token', undefined), 'token', textContent('new'));
     const now = data([covered('token', 5)], { version: '9' });

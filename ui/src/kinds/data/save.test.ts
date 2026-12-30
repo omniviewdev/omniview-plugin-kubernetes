@@ -2,8 +2,9 @@ import * as runtime from '@omniviewdev/runtime/ui/v2';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { bytesContent, textContent } from './content';
-import type { Change } from './draft';
-import { DATA_ACCESS_ACTION, DATA_UPDATE_ACTION, dataActions, failureOf, resultOf, saveInput } from './save';
+import { beginDraft, openKey, renameKey, setValue, type Change } from './draft';
+import { createDraftStore } from './store';
+import { DATA_ACCESS_ACTION, DATA_UPDATE_ACTION, dataActions, failureOf, resultOf, saveData, saveInput } from './save';
 
 // What a save says to the plugin's action, and what the page makes of the answer and of a refusal. The input is held to the shape the Go side declares (`editor_data_update.go`, whose tests check the same JSON against the
 // descriptor's schema), and a refusal is said in the words of its class. A save is a write, so it runs through the host's `runAction` and hears one of its four outcomes; the access check is a read and stays on `callAction`.
@@ -53,17 +54,14 @@ describe('the input of a save', () => {
 });
 
 describe('the answer of a save', () => {
-  it('is saved with the version it wrote, or a conflict with the keys that differ', () => {
+  it('is saved with the version it wrote', () => {
     expect(resultOf({ status: 'saved', resourceVersion: '8' })).toEqual({ status: 'saved', version: '8' });
-    expect(resultOf({ status: 'conflict', resourceVersion: '9', keys: ['a', 'b'] })).toEqual({ status: 'conflict', version: '9', keys: ['a', 'b'] });
   });
 
   it.each([
     ['no version', { status: 'saved' }],
     ['a version that is no text', { status: 'saved', resourceVersion: 8 }],
     ['a status it does not know', { status: 'merged', resourceVersion: '8' }],
-    ['a conflict with no keys', { status: 'conflict', resourceVersion: '9' }],
-    ['a conflict with keys that are no text', { status: 'conflict', resourceVersion: '9', keys: [1] }],
     ['no object', 'saved'],
     ['nothing', null],
   ])('is refused for %s', (_what, answer) => {
@@ -124,9 +122,10 @@ describe('the calls', () => {
     expect(call).not.toHaveBeenCalled();
   });
 
-  it('answers a conflict the action reports, with the keys that differ', async () => {
-    run.mockResolvedValue(ok({ status: 'conflict', resourceVersion: '9', keys: ['a'] }));
-    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', NONE, undefined)).resolves.toEqual({ status: 'conflict', version: '9', keys: ['a'] });
+  it('reads a conflict from the error, with the keys of the changes that its fields name', async () => {
+    const changes: readonly Change[] = ['a', 'b', 'c'].map((key) => ({ op: 'remove', key, base: undefined, force: false }));
+    run.mockResolvedValue({ status: 'error', code: 'CONFLICT', message: 'x', fields: { '/changes/2': 'x', '/changes/0': 'x', '/resourceVersion': '9' } });
+    await expect(dataActions('kubernetes', ROUTE, REFERENCE).update('7', changes, undefined)).resolves.toEqual({ status: 'conflict', version: '9', keys: ['a', 'c'] });
   });
 
   it('answers that the person did not approve the save when the host says denied, as "Not approved", and asks nothing again', async () => {
@@ -193,5 +192,26 @@ describe('the calls', () => {
     const failure = refusal('FORBIDDEN', runtime.ErrorTypes.RESOURCE_FORBIDDEN, 403);
     call.mockRejectedValue(failure);
     await expect(dataActions('kubernetes', ROUTE, REFERENCE).access()).rejects.toBe(failure);
+  });
+});
+
+describe('what the page says of a conflict', () => {
+  const DATA = { version: '7', immutable: false, entries: [] };
+  const marked = async (draft: ReturnType<typeof beginDraft>, keys: readonly string[]) => {
+    const store = createDraftStore();
+    store.write(draft);
+    await saveData(store, async () => ({ status: 'conflict', version: '9', keys }), draft, DATA);
+    return store.readSave();
+  };
+
+  it('counts every key that is marked, also those that the error had no room to name', async () => {
+    const names = Array.from({ length: 40 }, (_, index) => `key-${String(index)}`);
+    const draft = names.reduce((now, name) => setValue(openKey(now, name, undefined), name, textContent('new')), beginDraft('7', 'uid'));
+    await expect(marked(draft, names.slice(0, 31))).resolves.toEqual({ kind: 'conflict', keys: 40 });
+  });
+
+  it('counts a renamed key once, though both its names differ', async () => {
+    const draft = renameKey(openKey(beginDraft('7', 'uid'), 'a', textContent('one')), 'a', 'b');
+    await expect(marked(draft, ['a', 'b'])).resolves.toEqual({ kind: 'conflict', keys: 1 });
   });
 });

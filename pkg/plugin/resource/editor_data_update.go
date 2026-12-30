@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
-	"slices"
+	"strconv"
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/diag"
@@ -12,6 +12,7 @@ import (
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
+	resourceplugin "github.com/omniviewdev/plugin-sdk/pkg/resource/v2/plugin"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
@@ -31,8 +32,8 @@ import (
 //   - `kubernetes.data-update.v1` takes `{ resourceVersion, changes }`: the version of the object the person edited from, and the keys to set (text, or the bytes as base64) or remove. A change may carry `base`, the value the
 //     person saw for the key (or that there was none): the key is changed only while the cluster still holds that value, so an object that changed in the keys the person did not touch is merged, and one that changed in a key the
 //     person did touch is reported and not overwritten. A change with no `base` (a value typed over one the person never saw) is made only against the version the person edited from. So is a change with `force`, whatever its
-//     `base`: the person was shown that the key differs and chose theirs, over what that version held and over nothing written since. The answer is `{ status: "saved", resourceVersion }`, or
-//     `{ status: "conflict", resourceVersion, keys }` with the names of the keys that differ and nothing written.
+//     `base`: the person was shown that the key differs and chose theirs, over what that version held and over nothing written since. The answer is `{ status: "saved", resourceVersion }`. Where a
+//     key differs nothing is written, and the action ends as a CONFLICT (`dataConflict`) that says which changes differ.
 //   - `kubernetes.data-access.v1` asks whether the person may update the object (a SelfSubjectAccessReview): the page is read-only with that reason, and the cluster stays the judge of the write.
 //
 // What both hold to, as the reveal does (`editor_secret_value.go`): the incarnation of the object the person was shown is required; an error has the fixed text of its class, so that what the API server said (which may carry
@@ -47,6 +48,8 @@ const (
 	dataMaxBytes = 1 << 20
 	// dataAttempts is how many times the action reads the object again when another writer got in between its read and its write. Each attempt checks every key again.
 	dataAttempts = 3
+	// dataMaxNamed is how many changes a conflict names: an error carries 32 fields at most, a map with more is dropped whole, and one of them is the version.
+	dataMaxNamed = resourceplugin.MaxErrorFields - 1
 	// dataFieldManager is the manager the API server records for what the action writes, so that the editor's ownership lens says who changed a key.
 	dataFieldManager = "omniview"
 
@@ -107,9 +110,8 @@ func dataUpdateDescriptor() sdkaction.Descriptor {
 		},
 		OutputSchema: &sdkaction.Schema{
 			Properties: map[string]sdkaction.SchemaProperty{
-				"status":          {Type: sdkaction.SchemaString, Enum: []string{"saved", "conflict"}, Description: "Whether the changes were written."},
-				"resourceVersion": text("The version of the object after the write, or the version that holds a different value."),
-				"keys":            {Type: sdkaction.SchemaArray, Items: &sdkaction.SchemaProperty{Type: sdkaction.SchemaString}, Description: "The keys whose value is not the one the person saw."},
+				"status":          {Type: sdkaction.SchemaString, Enum: []string{"saved"}, Description: "That the changes were written."},
+				"resourceVersion": text("The version of the object after the write."),
 			},
 			Required:             []string{"status", "resourceVersion"},
 			AdditionalProperties: ptr.To(false),
@@ -375,29 +377,38 @@ func loadDataStore(ctx context.Context, client *clients.ClientSet, binding nativ
 	}
 }
 
-// dataDiffering is the keys whose value in the object is not the one the person made the change from. A key that is checked against what the person saw differs when it holds another value (or any, if the person saw none, or none if
+// dataDiffering is the places in the request of the changes whose value in the object is not the one the person made the change from. A key that is checked against what the person saw differs when it holds another value (or any, if the person saw none, or none if
 // they saw one). A key with nothing to be checked against, and a key that was forced, is held to the version: the object must be the very one the request names.
-func dataDiffering(store *dataStore, changes []dataChange, edited string) []string {
-	var keys []string
-	for _, change := range changes {
+func dataDiffering(store *dataStore, changes []dataChange, edited string) []int {
+	var differing []int
+	for index, change := range changes {
 		have, present := store.entries[change.key]
 		switch {
 		case change.forced || change.base == nil:
 			if store.version != edited {
-				keys = append(keys, change.key)
+				differing = append(differing, index)
 			}
 		case change.base.absent:
 			if present {
-				keys = append(keys, change.key)
+				differing = append(differing, index)
 			}
 		default:
 			if !present || !bytes.Equal(have, change.base.value) {
-				keys = append(keys, change.key)
+				differing = append(differing, index)
 			}
 		}
 	}
-	slices.Sort(keys)
-	return keys
+	return differing
+}
+
+// dataConflict is how a save ends that found other values than the ones the person saw: nothing was written. Its fields are for the page: the version that holds the other values at `/resourceVersion`, and each change that
+// differs at its place in the request, which names the key to the page that sent it and to nobody else. No key and no value is in it. A change past dataMaxNamed is not named: it is checked again by the next save.
+func dataConflict(version string, differing []int) error {
+	fields := map[string]string{"/resourceVersion": version}
+	for _, index := range differing[:min(len(differing), dataMaxNamed)] {
+		fields["/changes/"+strconv.Itoa(index)] = "This key changed in the cluster."
+	}
+	return resourcev2.WriteRefused(&resourcev2.ResourceOperationError{Code: "CONFLICT", Message: "Some keys changed in the cluster. Nothing was saved.", Fields: fields})
 }
 
 // dataSize is what the API server counts against the 1 MiB of an object: the keys and their values.
@@ -441,9 +452,9 @@ func dataUpdate(ctx context.Context, client *clients.ClientSet, binding nativeTy
 		if store.immutable {
 			return result, resourcev2.NewError("UNSUPPORTED", "An immutable object cannot be changed")
 		}
-		if keys := dataDiffering(store, changes, edited); len(keys) > 0 {
-			call.conflicts = len(keys)
-			return dataAnswer("conflict", store.version, keys)
+		if differing := dataDiffering(store, changes, edited); len(differing) > 0 {
+			call.conflicts = len(differing)
+			return result, dataConflict(store.version, differing)
 		}
 		for _, change := range changes {
 			if !change.set {
@@ -469,20 +480,8 @@ func dataUpdate(ctx context.Context, client *clients.ClientSet, binding nativeTy
 			}
 			return result, writeoutcome.Mark(err, err)
 		}
-		return dataAnswer("saved", version, nil)
+		return resourcev2.ValueFromNative(map[string]any{"status": "saved", "resourceVersion": version})
 	}
-}
-
-func dataAnswer(status, version string, keys []string) (resourcev2.Value, error) {
-	answer := map[string]any{"status": status, "resourceVersion": version}
-	if keys != nil {
-		listed := make([]any, len(keys))
-		for index, key := range keys {
-			listed[index] = key
-		}
-		answer["keys"] = listed
-	}
-	return resourcev2.ValueFromNative(answer)
 }
 
 // dataAccess asks the cluster whether the person may update the object. The cluster stays the judge of the write itself: a person who is told yes can still be refused (an admission policy), and says so then.

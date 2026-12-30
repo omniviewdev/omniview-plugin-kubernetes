@@ -64,11 +64,20 @@ export function resultOf(answer: unknown): SaveResult | undefined {
     return { status: 'saved', version: answer.resourceVersion };
   }
 
-  if (answer.status === 'conflict' && Array.isArray(answer.keys) && answer.keys.every((key): key is string => typeof key === 'string')) {
-    return { status: 'conflict', version: answer.resourceVersion, keys: answer.keys };
+  return undefined;
+}
+
+/**
+ * The keys that a save found changed in the cluster, or undefined for an error that is not that conflict. The action names each by the place of its change in the input, with the version that holds the other values (`dataConflict` in
+ * `editor_data_update.go`). A conflict of another cause (an object that was replaced) names none.
+ */
+function conflictOf({ code, fields }: Extract<ActionOutcome, { readonly status: 'error' }>, changes: readonly Change[]): SaveResult | undefined {
+  const version = fields?.['/resourceVersion'];
+  if (code !== 'CONFLICT' || version === undefined) {
+    return undefined;
   }
 
-  return undefined;
+  return { status: 'conflict', version, keys: changes.filter((_, index) => fields?.[`/changes/${String(index)}`] !== undefined).map(({ key }) => key) };
 }
 
 /** Why a save or a read of access did not happen, in the words of its class. */
@@ -180,11 +189,15 @@ export async function saveData(store: DraftStore, update: DataActions['update'],
     return false;
   }
 
-  if (held !== undefined) {
-    store.write(markConflicts(held, result.keys, result.version));
+  if (held === undefined) {
+    store.writeSave(undefined);
+    return false;
   }
 
-  store.writeSave(held === undefined ? undefined : { kind: 'conflict', keys: result.keys.length });
+  // The keys that are marked are counted, not those that the error names: it names a bounded number, and a renamed key by both its names.
+  const marked = markConflicts(held, result.keys, result.version);
+  store.write(marked);
+  store.writeSave({ kind: 'conflict', keys: [...marked.items.values()].filter(({ conflict }) => conflict).length });
   return false;
 }
 
@@ -214,7 +227,7 @@ export function dataActions(pluginID: string, route: AccessRoute, reference: Res
         case 'cancelled':
           return { status: 'failed', failure: UNCONFIRMED };
         case 'error':
-          return { status: 'failed', failure: failureOfOutcome(outcome) };
+          return conflictOf(outcome, changes) ?? { status: 'failed', failure: failureOfOutcome(outcome) };
         case 'ok': {
           const result = resultOf(valueToJSON(outcome.value));
           if (result === undefined) {

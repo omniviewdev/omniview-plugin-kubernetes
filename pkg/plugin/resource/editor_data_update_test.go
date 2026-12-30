@@ -109,6 +109,27 @@ func valid(t *testing.T, token string, request resourcev2.ActionRequest, answer 
 	t.Fatalf("%s does not declare %s", token, request.Action)
 }
 
+// conflicted is what a save that ends as a conflict says to the page: the version that holds the other values, and the keys of the request's changes that its field map names.
+func conflicted(t *testing.T, err error, request resourcev2.ActionRequest) (version string, keys []string) {
+	t.Helper()
+	var failure *resourcev2.ResourceOperationError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, "CONFLICT", failure.Code)
+	require.Equal(t, "Some keys changed in the cluster. Nothing was saved.", failure.Message)
+	require.True(t, resourcev2.IsWriteRefused(err), "nothing was written")
+	named := 0
+	for index, change := range request.Input.Map["changes"].List {
+		if said, ok := failure.Fields[fmt.Sprintf("/changes/%d", index)]; ok {
+			require.Equal(t, "This key changed in the cluster.", said)
+			keys = append(keys, change.Map["key"].String)
+			named++
+		}
+	}
+	version = failure.Fields["/resourceVersion"]
+	require.Len(t, failure.Fields, named+1, "the version and the changes, and nothing else")
+	return version, keys
+}
+
 func updates(api *fake.Clientset, resource string) []clienttesting.UpdateAction {
 	var found []clienttesting.UpdateAction
 	for _, action := range api.Actions() {
@@ -285,7 +306,7 @@ func TestDataUpdateLeavesAKeyAloneUnlessTheClusterStillHoldsWhatThePersonSaw(t *
 			changes: []any{change("remove", "greeting", map[string]any{"force": true})}},
 		{name: "forced and blind, and the object has moved on", edited: "3", keys: []string{"greeting"},
 			changes: []any{change("remove", "greeting", map[string]any{"force": true})}},
-		{name: "every key that differs is named, in order, and the rest are not", edited: "7", keys: []string{"app.yaml", "greeting"},
+		{name: "every key that differs is named, and the rest are not", edited: "7", keys: []string{"greeting", "app.yaml"},
 			changes: []any{
 				change("set", "greeting", map[string]any{"encoding": "text", "value": "x", "base": seen("nope")}),
 				change("set", "app.yaml", map[string]any{"encoding": "text", "value": "x", "base": seen("nope")}),
@@ -296,19 +317,16 @@ func TestDataUpdateLeavesAKeyAloneUnlessTheClusterStillHoldsWhatThePersonSaw(t *
 			client, api := typed(sampleConfigMap())
 			request := configUpdate(t, map[string]any{"resourceVersion": test.edited, "changes": test.changes})
 			answer, err := call(t, configToken, client, request)
-			require.NoError(t, err)
-			valid(t, configToken, request, &answer)
 			if test.saved {
+				require.NoError(t, err)
+				valid(t, configToken, request, &answer)
 				assert.Equal(t, "saved", answer.Map["status"].String)
 				assert.Len(t, updates(api, "configmaps"), 1)
 				return
 			}
-			assert.Equal(t, "conflict", answer.Map["status"].String)
-			assert.Equal(t, "7", answer.Map["resourceVersion"].String, "the version that holds the other value")
-			var named []string
-			for _, key := range answer.Map["keys"].List {
-				named = append(named, key.String)
-			}
+			valid(t, configToken, request, nil)
+			version, named := conflicted(t, err, request)
+			assert.Equal(t, "7", version, "the version that holds the other value")
 			assert.Equal(t, test.keys, named)
 			assert.Empty(t, updates(api, "configmaps"), "nothing is written when any key differs")
 		})
@@ -353,11 +371,10 @@ func TestDataUpdateReadsTheObjectAgainWhenAnotherWriterGetsInBetween(t *testing.
 		request := configUpdate(t, map[string]any{"resourceVersion": "7", "changes": []any{
 			change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour", "base": map[string]any{"encoding": "text", "value": "hello"}}),
 		}})
-		answer, err := call(t, configToken, client, request)
-		require.NoError(t, err)
-		assert.Equal(t, "conflict", answer.Map["status"].String)
-		assert.Equal(t, "8", answer.Map["resourceVersion"].String)
-		assert.Equal(t, "greeting", answer.Map["keys"].List[0].String)
+		_, err := call(t, configToken, client, request)
+		version, keys := conflicted(t, err, request)
+		assert.Equal(t, "8", version)
+		assert.Equal(t, []string{"greeting"}, keys)
 		assert.Equal(t, 1, attempts, "no second write")
 	})
 
@@ -378,10 +395,9 @@ func TestDataUpdateReadsTheObjectAgainWhenAnotherWriterGetsInBetween(t *testing.
 		request := configUpdate(t, map[string]any{"resourceVersion": "7", "changes": []any{
 			change("set", "greeting", map[string]any{"encoding": "text", "value": "bonjour", "force": true}),
 		}})
-		answer, err := call(t, configToken, client, request)
-		require.NoError(t, err)
-		assert.Equal(t, "conflict", answer.Map["status"].String)
-		assert.Equal(t, "8", answer.Map["resourceVersion"].String)
+		_, err := call(t, configToken, client, request)
+		version, _ := conflicted(t, err, request)
+		assert.Equal(t, "8", version)
 		assert.Equal(t, 1, attempts, "no second write")
 	})
 
@@ -537,8 +553,10 @@ func TestDataUpdateLeavesNoKeyAndNoValueInItsTrail(t *testing.T) {
 	}}
 	_, err := call(t, secretsToken, client, secretUpdate(t, input))
 	require.NoError(t, err)
-	_, err = call(t, secretsToken, client, secretUpdate(t, map[string]any{"resourceVersion": "7", "changes": []any{change("remove", "password", map[string]any{"base": map[string]any{"encoding": "text", "value": "wrong"}})}}))
-	require.NoError(t, err)
+	conflicting := secretUpdate(t, map[string]any{"resourceVersion": "7", "changes": []any{change("remove", "password", map[string]any{"base": map[string]any{"encoding": "text", "value": "wrong"}})}})
+	_, err = call(t, secretsToken, client, conflicting)
+	_, keys := conflicted(t, err, conflicting)
+	require.Equal(t, []string{"password"}, keys)
 
 	require.NotZero(t, logs.Len(), "a write of a Secret leaves a line to find it by")
 	for _, entry := range logs.All() {
@@ -628,4 +646,81 @@ func TestDataAccessAsksTheClusterAboutUpdatingThisObject(t *testing.T) {
 		require.ErrorAs(t, err, &failure)
 		assert.Equal(t, "FORBIDDEN", failure.Code)
 	})
+}
+
+// The error reaches the page over the plugin's own transport, against an API server: a map that breaks a bound of the transport is dropped whole there, and the page could mark nothing.
+func TestDataUpdateConflictCrossesTheTransportAndHoldsNoSecret(t *testing.T) {
+	api := newWriteAPI("v1.34.0")
+	h := startWrites(t, api)
+	const held, typed, seen = "sentinel-held-8a21", "sentinel-typed-0c77", "sentinel-seen-51fe"
+	long := strings.Repeat("k", 253) // the longest key the API takes
+	action := func(changes []any) resourcev2.ActionRequest {
+		return resourcev2.ActionRequest{
+			Route:     h.route,
+			Reference: resourcev2.ResourceReference{Address: h.request(secretType, "web", "update").Reference.Address, Incarnation: ptr.To("web-uid")},
+			Action:    dataUpdateID, Input: editorTestValue(t, map[string]any{"resourceVersion": "2", "changes": changes}),
+		}
+	}
+	set := func(key string) any {
+		return change("set", key, map[string]any{"encoding": "text", "value": typed, "base": map[string]any{"encoding": "text", "value": seen}})
+	}
+	many := make([]any, 40)
+	data := map[string]any{long: b64(held), "same": b64(seen)}
+	for index := range many {
+		key := fmt.Sprintf("key-%02d", index)
+		many[index], data[key] = set(key), b64(held)
+	}
+	path := writeSecrets + "/web"
+	api.put(t, path, "v1", "Secret", map[string]any{"data": data})
+	before := api.stored(t, path)
+	for name, test := range map[string]struct {
+		changes []any
+		named   int
+		first   string
+	}{
+		"a key as long as a key can be, beside one that is as it was": {[]any{set("same"), set(long)}, 1, long},
+		"more keys than an error can name":                            {many, 31, "key-00"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api.reset()
+			request := action(test.changes)
+			_, err := h.client.Action(h.ctx, request)
+			version, keys := conflicted(t, err, request)
+			require.Equal(t, "3", version)
+			require.Len(t, keys, test.named)
+			require.Equal(t, test.first, keys[0])
+			require.Equal(t, []string{"GET"}, api.methods(), "nothing is written")
+			require.Equal(t, before, api.stored(t, path))
+			var failure *resourcev2.ResourceOperationError
+			require.ErrorAs(t, err, &failure)
+			requireNone(t, "the error", []byte(fmt.Sprintf("%+v %+v", err, *failure)), []string{held, typed, seen, b64(held), b64(typed), b64(seen), "key-00", long})
+		})
+	}
+}
+
+// The first write was sent and the cluster refused it. The conflict that the next read finds still proves that nothing was written: without the proof the host records an outcome that nobody knows.
+func TestDataUpdateConflictAfterARefusedWriteStillProvesThatNothingWasWritten(t *testing.T) {
+	api := newWriteAPI("v1.34.0")
+	h := startWrites(t, api)
+	path := writeSecrets + "/web"
+	api.put(t, path, "v1", "Secret", map[string]any{"data": map[string]any{"password": b64("seen")}})
+	api.mu.Lock()
+	api.afterRead[path] = func(object map[string]any) {
+		object["metadata"].(map[string]any)["resourceVersion"] = "4"
+		object["data"].(map[string]any)["password"] = b64("theirs")
+	}
+	api.mu.Unlock()
+	request := resourcev2.ActionRequest{
+		Route:     h.route,
+		Reference: resourcev2.ResourceReference{Address: h.request(secretType, "web", "update").Reference.Address, Incarnation: ptr.To("web-uid")},
+		Action:    dataUpdateID, Input: editorTestValue(t, map[string]any{"resourceVersion": "3", "changes": []any{
+			change("set", "password", map[string]any{"encoding": "text", "value": "mine", "base": map[string]any{"encoding": "text", "value": "seen"}}),
+		}}),
+	}
+	_, err := h.client.Action(h.ctx, request)
+	version, keys := conflicted(t, err, request)
+	require.Equal(t, "4", version)
+	require.Equal(t, []string{"password"}, keys)
+	require.Equal(t, []string{"GET", "PUT", "GET"}, api.methods())
+	require.Equal(t, map[string]any{"password": b64("theirs")}, api.stored(t, path)["data"])
 }
