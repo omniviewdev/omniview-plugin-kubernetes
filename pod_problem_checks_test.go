@@ -159,7 +159,7 @@ func exitedWith(code int64, container map[string]any) map[string]any {
 func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 	old := 30 * time.Minute
 	for _, tc := range []struct {
-		check        string
+		check         string
 		before, after map[string]any
 	}{
 		{check: "pod.crash-loop", before: containers(stopped(3, "Error", 8*time.Minute)), after: containers(exitedWith(137, stopped(4, "Error", time.Minute)))},
@@ -171,6 +171,21 @@ func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 			_, after, _ := findings(t, brokenPod(old, tc.after))
 			require.Contains(t, before, tc.check, "%v", before)
 			assert.Equal(t, before[tc.check], after[tc.check])
+		})
+	}
+}
+
+// A Pod that is on its way out, or that failed and stays, is listed for that: not for its restarts besides.
+func TestAPodThatIsLeavingOrFailedIsNotListedForItsRestarts(t *testing.T) {
+	deleted := brokenPod(30*time.Minute, containers(stopped(9, "Error", time.Minute)))
+	deleted["metadata"].(map[string]any)["deletionTimestamp"] = ago(10 * time.Minute)
+	evicted := brokenPod(30*time.Minute, map[string]any{"phase": "Failed", "reason": "Evicted", "containerStatuses": []any{stopped(9, "Error", time.Minute)},
+		"conditions": []any{map[string]any{"type": "DisruptionTarget", "status": "True", "lastTransitionTime": ago(time.Minute)}}})
+	for name, pod := range map[string]podOf{"being deleted": deleted, "evicted": evicted} {
+		t.Run(name, func(t *testing.T) {
+			fired, _ := found(t, pod)
+			assert.NotContains(t, fired, "pod.restarts")
+			assert.Len(t, fired, 1, "%v", fired)
 		})
 	}
 }

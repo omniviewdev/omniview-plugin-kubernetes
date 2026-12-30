@@ -1,10 +1,12 @@
 package facts
 
 import (
+	"fmt"
 	"testing"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -71,6 +73,73 @@ func TestTheLastEndOfAContainerThatKeepsStopping(t *testing.T) {
 					assert.NotContains(t, facts, name)
 				} else {
 					assert.Equal(t, resource.StringMapFact(map[string]string{"container": "app", "since": since}), facts[name], name)
+				}
+			}
+		})
+	}
+}
+
+// Statuses as a kubelet of 1.35 told them (the review of #830), and the shapes beside them: who is started again, and which of several containers is said.
+func TestWhichEndsOfAPodsContainersAreALoop(t *testing.T) {
+	const old, before, now = "2026-12-28T15:00:00Z", "2026-12-30T16:50:00Z", "2026-12-30T16:52:23Z"
+	const running = `{"name":"main","restartCount":0,"state":{"running":{"startedAt":"` + before + `"}}}`
+	ran := func(name string, restarts int, state, last string) string {
+		return fmt.Sprintf(`{"name":%q,"restartCount":%d,"state":%s,"lastState":%s}`, name, restarts, state, last)
+	}
+	ended := func(exit int, reason, at string) string {
+		return fmt.Sprintf(`{"terminated":{"exitCode":%d,"reason":%q,"finishedAt":%q}}`, exit, reason, at)
+	}
+	runs := `{"running":{"startedAt":"` + now + `"}}`
+	rules := func(operator string) string {
+		return `{"name":"app","restartPolicy":"Never","restartPolicyRules":[{"action":"Restart","exitCodes":{"operator":"` + operator + `","values":[42]}}]},{"name":"main"}`
+	}
+	looped := func(container, since string) map[string]string {
+		return map[string]string{"container": container, "since": since}
+	}
+	extractor := NewNative("", "pods", "Pod", NewKinds(0)).For("kubernetes", "cluster")
+	for _, tc := range []struct {
+		name, spec, init, containers string
+		crashLoop, oom               map[string]string
+	}{
+		{name: "running, nothing told of the run before", containers: ran("app", 38, runs, `{}`), crashLoop: looped("app", now)},
+		{name: "an init container running, nothing told of the run before", init: ran("app", 7, runs, `{}`), crashLoop: looped("app", now)},
+		{name: "running, the run before told", containers: ran("app", 7, runs, ended(2, "Error", before)), crashLoop: looped("app", before)},
+		{name: "running, restarted only twice", containers: ran("app", 2, runs, `{}`)},
+		{name: "a sidecar stopped at the end of a Job", spec: `"restartPolicy":"Never","initContainers":[{"name":"proxy","restartPolicy":"Always"}],"containers":[{"name":"main"}]`,
+			init: ran("proxy", 7, ended(143, "Error", now), `{}`), containers: ran("main", 0, ended(0, "Completed", before), `{}`)},
+		{name: "a sidecar stopped at the end of a Job, the run before told", spec: `"restartPolicy":"Never","initContainers":[{"name":"proxy","restartPolicy":"Always"}],"containers":[{"name":"main"}]`,
+			init: ran("proxy", 7, ended(143, "Error", now), ended(1, "Error", before)), containers: ran("main", 0, ended(0, "Completed", before), `{}`)},
+		{name: "a sidecar in a loop beside a container at work", spec: `"restartPolicy":"Never","initContainers":[{"name":"proxy","restartPolicy":"Always"}],"containers":[{"name":"main"}]`,
+			init: ran("proxy", 7, ended(1, "Error", now), `{}`), containers: running, crashLoop: looped("proxy", now)},
+		{name: "Never, and no rule for the code it ended with", spec: `"containers":[` + rules("In") + `]`, containers: ran("app", 7, ended(1, "Error", now), `{}`) + "," + running},
+		{name: "Never, and no rule, the run before told", spec: `"containers":[` + rules("In") + `]`, containers: ran("app", 7, ended(1, "Error", now), ended(42, "Error", before)) + "," + running},
+		{name: "Never, and a rule for the code", spec: `"containers":[` + rules("In") + `]`, containers: ran("app", 7, ended(42, "Error", now), `{}`) + "," + running, crashLoop: looped("app", now)},
+		{name: "Never, and a rule for every other code", spec: `"containers":[` + rules("NotIn") + `]`, containers: ran("app", 7, ended(1, "Error", now), `{}`) + "," + running, crashLoop: looped("app", now)},
+		{name: "a Pod that never restarts", spec: `"restartPolicy":"Never","containers":[{"name":"app"},{"name":"main"}]`, containers: ran("app", 7, ended(1, "Error", now), `{}`) + "," + running},
+		{name: "completed under OnFailure after failures", spec: `"restartPolicy":"OnFailure","containers":[{"name":"app"},{"name":"main"}]`,
+			containers: ran("app", 7, ended(0, "Completed", now), ended(1, "Error", before)) + "," + running},
+		{name: "an init container that recovered", init: ran("app", 7, ended(0, "Completed", now), ended(1, "Error", before)), containers: running},
+		{name: "a current loop behind an old one", containers: ran("first", 3, runs, ended(2, "Error", old)) + "," + ran("second", 7, `{"waiting":{"reason":"CrashLoopBackOff"}}`, ended(2, "Error", now)),
+			crashLoop: looped("second", now)},
+		{name: "two current loops", containers: ran("first", 7, runs, ended(2, "Error", before)) + "," + ran("second", 7, runs, ended(2, "Error", now)), crashLoop: looped("first", before)},
+		{name: "a current memory loop behind an old one", containers: ran("first", 3, runs, ended(137, "OOMKilled", old)) + "," + ran("second", 3, runs, ended(137, "OOMKilled", now)), oom: looped("second", now)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := tc.spec
+			if spec == "" {
+				spec = `"containers":[{"name":"app"}]`
+			}
+			var object unstructured.Unstructured
+			require.NoError(t, object.UnmarshalJSON(fmt.Appendf(nil, `{"apiVersion":"v1","kind":"Pod","metadata":{"name":"p"},"spec":{%s},"status":{"phase":"Running","initContainerStatuses":[%s],"containerStatuses":[%s]}}`,
+				spec, tc.init, tc.containers)))
+
+			facts := resource.Derive[*unstructured.Unstructured](extractor, &object).Facts
+
+			for name, want := range map[string]map[string]string{CrashLoop: tc.crashLoop, OOMKilled: tc.oom} {
+				if want == nil {
+					assert.NotContains(t, facts, name)
+				} else {
+					assert.Equal(t, resource.StringMapFact(want), facts[name], name)
 				}
 			}
 		})

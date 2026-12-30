@@ -2,6 +2,8 @@ package facts
 
 import (
 	"cmp"
+	"slices"
+	"time"
 	"unicode/utf8"
 
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -70,6 +72,8 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 		facts[name], found = resource.StringMapFact(values), true
 	}
 	missing := func(name string) bool { _, ok := facts[name]; return !ok }
+	// When the loop that each fact tells last ended.
+	var looped, killed int64
 	// Init containers first: what stops a Pod early stops it there.
 	for _, field := range [...]string{"initContainerStatuses", "containerStatuses"} {
 		statuses, _ := status[field].([]any)
@@ -118,21 +122,32 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 			if restarts < 2 {
 				continue
 			}
-			// The kubelet can say that a container is terminated and nothing of the run before it, which it has removed by then: the end it does say is then
-			// the last one. A container that ran to its end and that nothing starts again (exit 0) has none to count.
-			if ended == nil && stopped != nil {
-				if exit, _ := count(stopped, "exitCode"); exit != 0 || startsAgain(object, field, text(container, "name")) {
-					ended = stopped
+			// A container that ended for good is in no loop, whatever is said of the run before.
+			if stopped != nil {
+				if exit, _ := count(stopped, "exitCode"); !startsAgain(object, field, text(container, "name"), exit) {
+					continue
 				}
 			}
+			// The kubelet removes the run before a container's current one when it likes, and then says nothing of it: the last end is the one that state says, and of a
+			// container that runs again, the start of this run is as close to it as is told.
+			if ended == nil {
+				ended = stopped
+			}
 			since := text(ended, "finishedAt")
+			if running, _ := state["running"].(map[string]any); ended == nil {
+				since = text(running, "startedAt")
+			}
+			// Of several containers the first is said, unless a later one ended more than a current loop lasts after it: an old loop must not stand for a current one.
+			at, _ := timestamp(since)
 			switch {
 			case since == "":
 			case text(ended, "reason") == "OOMKilled":
-				if missing(OOMKilled) {
+				if missing(OOMKilled) || at-killed > currentLoop {
+					killed = at
 					put(OOMKilled, map[string]string{"container": text(container, "name"), "since": since})
 				}
-			case restarts >= 3 && missing(CrashLoop):
+			case restarts >= 3 && (missing(CrashLoop) || at-looped > currentLoop):
+				looped = at
 				put(CrashLoop, map[string]string{"container": text(container, "name"), "since": since})
 			}
 		}
@@ -174,22 +189,66 @@ func podProblems(object, metadata map[string]any, facts map[string]resource.Fact
 	}
 }
 
-// startsAgain says that the kubelet starts the container again also after it ended well: a sidecar, or another container whose restart policy, its own or else
-// the Pod's, is Always.
-func startsAgain(object map[string]any, field, name string) bool {
+// currentLoop is how long after its last end a loop is current, as the check of a crash loop counts it, in milliseconds.
+const currentLoop = int64(10 * time.Minute / time.Millisecond)
+
+// startsAgain says that the kubelet starts the container again after it ended with this exit code: a rule of the container matches the code, or its restart policy,
+// its own and else the Pod's, says so. An init container takes the Pod's Always as OnFailure. A sidecar is started again only while a regular container is still
+// to end.
+func startsAgain(object map[string]any, field, name string, exit int64) bool {
 	spec, _ := object["spec"].(map[string]any)
-	if field == "initContainerStatuses" {
-		declared, _ := spec["initContainers"].([]any)
-		return restartableNames(declared)[name]
+	init := field == "initContainerStatuses"
+	kind := "containers"
+	if init {
+		kind = "initContainers"
 	}
-	policy := cmp.Or(text(spec, "restartPolicy"), "Always")
-	declared, _ := spec["containers"].([]any)
+	declared, _ := spec[kind].([]any)
+	var own map[string]any
 	for _, value := range declared {
 		if container, _ := value.(map[string]any); container["name"] == name {
-			policy = cmp.Or(text(container, "restartPolicy"), policy)
+			own = container
+			break
 		}
 	}
-	return policy == "Always"
+	if init && own["restartPolicy"] == "Always" {
+		return stillToEnd(object)
+	}
+	rules, _ := own["restartPolicyRules"].([]any)
+	for _, value := range rules {
+		rule, _ := value.(map[string]any)
+		codes, _ := rule["exitCodes"].(map[string]any)
+		values, _ := codes["values"].([]any)
+		listed := slices.ContainsFunc(values, func(value any) bool { code, ok := integer(value); return ok && code == exit })
+		if codes["operator"] == "In" && listed || codes["operator"] == "NotIn" && !listed {
+			return true
+		}
+	}
+	policy := text(own, "restartPolicy")
+	if policy == "" {
+		policy = cmp.Or(text(spec, "restartPolicy"), "Always")
+		if init && policy == "Always" {
+			policy = "OnFailure"
+		}
+	}
+	return policy == "Always" || policy == "OnFailure" && exit != 0
+}
+
+// stillToEnd says that a regular container of the Pod runs, waits or is started again: its sidecars run as long as one does.
+func stillToEnd(object map[string]any) bool {
+	status, _ := object["status"].(map[string]any)
+	statuses, _ := status["containerStatuses"].([]any)
+	for _, value := range statuses {
+		container, _ := value.(map[string]any)
+		state, _ := container["state"].(map[string]any)
+		stopped, _ := state["terminated"].(map[string]any)
+		if stopped == nil {
+			return true
+		}
+		if exit, _ := count(stopped, "exitCode"); startsAgain(object, "containerStatuses", text(container, "name"), exit) {
+			return true
+		}
+	}
+	return len(statuses) == 0
 }
 
 // notReady is what keeps a running Pod from being ready where nothing else says it, and since when: the latest of the Ready condition's change and of the start of

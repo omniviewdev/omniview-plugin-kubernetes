@@ -1,7 +1,7 @@
 schema: omniview.checks/v1
 checks:
   - id: kubernetes/pod.restarts
-    version: 1.2.0
+    version: 1.2.1
     title: Pod reports more than five container restarts in total
     description: The count is cumulative across the pod's regular containers. It does not show when they restarted. A Pod whose container is failing now is listed by that cause instead.
     category: reliability
@@ -14,6 +14,7 @@ checks:
     clock: 1m
     when: >-
       has(self.facts.restarts) && self.facts.restarts > 5.0
+      && !has(self.facts.stuckTerminating) && !has(self.facts.failedPod)
       && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
       && !has(self.facts.containerConfig)
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
