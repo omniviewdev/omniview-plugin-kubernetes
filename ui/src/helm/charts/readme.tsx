@@ -12,7 +12,7 @@ import { readyIn, useFile, type Answer, type Asking } from './ask';
 import type { ChartAct, Origin } from './chart';
 import styles from './charts.module.css';
 import { Pressing } from './pressed';
-import { byName, chartTarget, HUB, isHub, isOlder, type ChartVersions, type Contents, type InstalledRelease } from './model';
+import { byName, chartTarget, HUB, isHub, isOlder, type ChartVersions, type Contents } from './model';
 import { Copied, Fault } from './parts';
 
 const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -36,35 +36,37 @@ const Package = ({ contents: { digest, stated, manifestDigest, provenance }, sou
   { label: 'Signature', value: <Status role="stopped">{signatureWords[provenance]}</Status> },
 ]} /></FactsCard>;
 
-const SHOWN = 5;
 type InstalledProps = { readonly source: string; readonly listing: Answer<ChartVersions> | undefined; readonly version: string; readonly name: string; readonly cluster: string | undefined; readonly origin: Origin; readonly release: ChartAct['release']; readonly upgrade?: ChartAct['upgrade'] };
-/** The height of the list, in rows of a table: two releases. What is installed is known after the chart, and in steps, and none of them may move what stands below. */
-const HEIGHT = 4;
-/** The releases that have the chart. One with an older version can take the one on screen, once it is known to be of this source. */
+/** The releases that have the chart: the first one, and how many more. One with an older version can take the one on screen, once it is known to be of this source. What is installed is known after the chart, and in steps, so the card is one release high whatever is in it: nothing below it moves. */
 export function InstalledIn({ source, listing, version, name, cluster, origin: { standing, isChosen, choose }, release: pageOf, upgrade }: InstalledProps) {
-  const [fault, setFault] = useState<string>(), [all, showAll] = useState(false);
-  const title = cluster ? `Installed in ${cluster}` : 'Installed in', versions = readyIn(listing);
-  if (!versions && listing?.state !== 'failed') return <SectionCard title={title} rows={HEIGHT}><ListRows label="Installed in" rows={[{ id: 'reading', title: <Text tone="muted">Reading releases</Text> }]} /></SectionCard>;
-  const { installs, releases: found } = versions ?? { installs: 'unknown', releases: [] }, releases = [...found].sort(byName), shown = all ? releases : releases.slice(0, SHOWN);
-  // Only a full answer can say that it is not installed.
-  if (installs === 'unknown' || (installs === 'partial' && !releases.length)) return <SectionCard title={title} rows={HEIGHT}><ListRows label="Installed in" rows={[{ id: 'unknown', title: <Unknown word why="Releases not read" />, aside: <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link> }]} /></SectionCard>;
-  const keep = (release: InstalledRelease, on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
-  const rowOf = (release: InstalledRelease): ListRow => {
+  const [fault, setFault] = useState<string>();
+  const title = cluster ? `Installed in ${cluster}` : 'Installed in', versions = readyIn(listing), chart = conditionOf(name) ?? '';
+  const everywhere = <Link to={{ page: ALL_RELEASES_PAGE, params: { chart } }}>All clusters</Link>, { installs, releases: found } = versions ?? { installs: 'unknown', releases: [] }, releases = [...found].sort(byName), [release] = releases;
+  const row = (): ListRow => {
+    // A second line of white space keeps the height of two.
+    const alone = { id: 'none', detail: ' ', aside: everywhere };
+    if (!versions && listing?.state !== 'failed') return { ...alone, title: <Text tone="muted">Reading releases</Text> };
+    // Only a full answer can say that it is not installed.
+    if (installs === 'unknown' || (installs === 'partial' && !release)) return { ...alone, title: <Unknown word why="Releases not read" />, aside: <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link> };
+    if (!release) return { ...alone, title: <Text tone="muted">Not installed</Text> };
+    const keep = (on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
     const stand = standing(release), ours = stand === 'ours', word = typeof stand === 'object' ? stand.word : undefined, chosen = isChosen(release), older = upgrade !== undefined && stand !== undefined && isOlder(release, version);
-    const cells: ListRow = {
-      id: `${release.namespace}/${release.name}`, title: release.name, detail: release.namespace,
-      aside: older || chosen ? <span className={styles.chips}>
-        {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(release, false); }} />}
-        {older && (ours ? <Pressing charts={[{ source, name, version }]}><Link to={upgrade(release)} label={`Upgrade ${release.name}…`}>Upgrade…</Link></Pressing> : <Button size="row" onClick={() => { keep(release, true); }}>Use source</Button>)}
-      </span> : undefined,
-      meta: <span className={styles.chips}>{chosen ? <Chip size="small" tone="info">Chosen</Chip> : word && <Badge icon="circle-help" label={word} focusable={false} />}{release.version === version ? <Text>{release.version}</Text> : release.version}</span>,
+    return {
+      id: `${release.namespace}/${release.name}`, title: release.name, to: pageOf?.(release),
+      detail: <>{release.version === version ? <Text>{release.version}</Text> : release.version}{` · ${release.namespace}`}</>,
+      aside: <span className={styles.deeds}>
+        <span>
+          {chosen ? <Chip size="small" tone="info">Chosen</Chip> : word && <Badge icon="circle-help" label={word} focusable={false} />}
+          {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(false); }} />}
+          {older && (ours ? <Pressing charts={[{ source, name, version }]}><Link to={upgrade(release)} label={`Upgrade ${release.name}…`}>Upgrade…</Link></Pressing> : <Button size="row" variant="ghost" onClick={() => { keep(true); }}>Use source</Button>)}
+        </span>
+        <span>{releases.length > 1 && <><Link to={{ page: ALL_RELEASES_PAGE, params: { chart, ...(cluster ? { cluster: conditionOf(cluster) ?? '' } : {}) } }} label={`${releases.length - 1} more in ${title.slice('Installed in '.length) || 'this cluster'}`}>{`+${releases.length - 1}`}</Link> · </>}{everywhere}</span>
+      </span>,
     };
-    return pageOf ? { ...cells, to: pageOf(release) } : cells;
   };
-  return <SectionCard title={title} rows={HEIGHT} count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
+  return <SectionCard title={title} count={installs === 'unknown' ? undefined : releases.length} meta={installs === 'partial' ? 'Partial' : undefined}>
     {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
-    <ListRows label="Installed in" rows={releases.length ? shown.map(rowOf) : [{ id: 'none', title: <Text tone="muted">Not installed</Text> }]} />
-    {shown.length < releases.length && <div className={styles.more}><Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`All ${releases.length}`}</Button></div>}
+    <ListRows label="Installed in" rows={[row()]} />
   </SectionCard>;
 }
 

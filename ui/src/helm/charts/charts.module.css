@@ -340,8 +340,18 @@
     white-space: nowrap;
   }
 
-  .more {
-    padding: var(--ov-spacing-4) var(--ov-spacing-8);
+  /* What can be done with a release over where the others are. Two lines of text high, also with a button in the first. */
+  .deeds {
+    display: grid;
+    grid-auto-rows: var(--ov-lh-16);
+    justify-items: end;
+    white-space: nowrap;
+  }
+
+  .deeds > :first-child {
+    display: flex;
+    align-items: center;
+    gap: var(--ov-spacing-4);
   }
 
   .version {
@@ -494,14 +504,25 @@
   }
 
   /* What the chart makes. */
-  /* As high as eight kinds and their button, from the first frame: what a chart makes is known after its readme, and must not move that. */
+  /* As high as its four facts from the first frame, or as these under the kinds where both have no room beside each other: what a chart makes is known after its readme, and must not move that. */
+  .what {
+    container-type: inline-size;
+  }
+
   .held {
-    min-block-size: 164px;
+    --_held: calc(4 * var(--ov-row-height));
+    min-block-size: var(--_held);
   }
 
   .held[aria-busy] {
-    block-size: 164px;
+    block-size: var(--_held);
     overflow: hidden;
+  }
+
+  @container (inline-size < 784px) {
+    .held {
+      --_held: calc(8 * var(--ov-row-height) + var(--ov-spacing-16));
+    }
   }
 
   .gets {
@@ -512,6 +533,10 @@
   }
 
   .objects {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    block-size: 24px;
     margin-block-end: var(--ov-spacing-8);
     color: var(--ov-fg-muted);
   }
@@ -524,7 +549,7 @@
 
   .kinds ul {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--ov-spacing-4);
     margin: 0;
     padding: 0;
@@ -555,14 +580,20 @@
   }
 
   .images {
-    display: grid;
-    justify-items: start;
-    gap: var(--ov-spacing-4);
+    display: flex;
+    gap: var(--ov-spacing-8);
     min-inline-size: 0;
   }
 
+  .images > a {
+    flex: none;
+    white-space: nowrap;
+  }
+
   .images code {
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   /* Two panes that fill the tab: the values and their fields, or the files and one of them. */
