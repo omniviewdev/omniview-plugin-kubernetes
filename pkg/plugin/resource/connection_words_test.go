@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"github.com/omniviewdev/plugin-sdk/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -20,6 +22,8 @@ import (
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 )
 
 type failingTransport struct{ err error }
@@ -101,6 +105,32 @@ func TestACheckSaysWhatFailed(t *testing.T) {
 			assert.Equal(t, want[name].said, status.Error)
 		})
 	}
+}
+
+// The sentence is all that a person reads of it, from http to https too.
+func TestACheckSaysThatARedirectIsNotFollowed(t *testing.T) {
+	final := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(final.Close)
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, final.URL+r.URL.RequestURI(), http.StatusMovedPermanently)
+	}))
+	t.Cleanup(redirecting.Close)
+	config := clientcmdapi.NewConfig()
+	config.Clusters["cluster"] = &clientcmdapi.Cluster{Server: redirecting.URL}
+	config.Contexts["context"] = &clientcmdapi.Context{Cluster: "cluster"}
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, clientcmd.WriteToFile(*config, path))
+	bundle, err := kubeauth.LoadResourceKubeClients(t.Context(), path, "context")
+	require.NoError(t, err)
+	client := &clients.ClientSet{DiscoveryClient: bundle.Discovery, DynamicClient: bundle.Dynamic}
+
+	status, err := (&kubeConnectionProvider{}).CheckConnection(t.Context(), &types.Connection{ID: "id", Name: "moved-east"}, client)
+
+	require.NoError(t, err)
+	assert.Equal(t, types.ConnectionStatusError, status.Status)
+	const said = "The cluster redirects to another address, which is not followed. Use the final address in the kubeconfig."
+	assert.Equal(t, said, status.Error)
+	assert.Equal(t, said, status.Details)
 }
 
 // An API server that limits requests says when to ask again, and client-go would ask until the check's time is over: the check asks once, and says the status.

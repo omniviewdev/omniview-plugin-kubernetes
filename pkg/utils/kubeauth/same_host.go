@@ -9,9 +9,13 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
 
-var errOtherHost = resourcev2.NewError("UNAVAILABLE", "The cluster answered with a redirect to another host, which is not followed.")
+// RedirectNotFollowed is what a person reads of a cluster that redirects to another address.
+const RedirectNotFollowed = "The cluster redirects to another address, which is not followed. Use the final address in the kubeconfig."
 
-// sameHost is the transport of every client of a connection: it follows no redirect to another host. One within the host is followed as client-go does.
+// ErrRedirectNotFollowed is a redirect to another address: another scheme, host or port.
+var ErrRedirectNotFollowed error = resourcev2.NewError("UNAVAILABLE", RedirectNotFollowed)
+
+// sameHost is the transport of every client of a connection: it follows no redirect to another address. One within the address is followed as client-go does.
 func sameHost(base http.RoundTripper) http.RoundTripper { return sameHostTransport{base} }
 
 type sameHostTransport struct{ base http.RoundTripper }
@@ -32,7 +36,7 @@ func (t sameHostTransport) RoundTrip(request *http.Request) (*http.Response, err
 		if request.Body != nil {
 			_ = request.Body.Close()
 		}
-		return nil, errOtherHost
+		return nil, ErrRedirectNotFollowed
 	}
 	return t.base.RoundTrip(request)
 }

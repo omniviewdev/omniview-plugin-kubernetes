@@ -135,7 +135,7 @@ func editorReferenceMetadata(object metav1.Object) map[string]any {
 }
 
 func editorReadJSON(ctx context.Context, client *clients.ClientSet, path, accept, query string) ([]byte, error) {
-	if client == nil || client.RESTConfig == nil {
+	if client == nil || client.RESTConfig == nil || client.HTTPClient == nil {
 		return nil, resourcev2.NewError("UNAVAILABLE", "Kubernetes HTTP transport unavailable")
 	}
 	base, _, err := rest.DefaultServerUrlFor(client.RESTConfig)
@@ -149,14 +149,7 @@ func editorReadJSON(ctx context.Context, client *clients.ClientSet, path, accept
 		return nil, err
 	}
 	request.Header.Set("Accept", accept)
-	httpClient := client.HTTPClient
-	if httpClient == nil {
-		httpClient, err = rest.HTTPClientFor(client.RESTConfig)
-		if err != nil {
-			return nil, err
-		}
-	}
-	response, err := httpClient.Do(request)
+	response, err := client.HTTPClient.Do(request)
 	if err != nil {
 		return nil, editorSafeError(err)
 	}

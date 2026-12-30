@@ -116,6 +116,8 @@ func TestAConnectionFollowsNoRedirectToAnotherHost(t *testing.T) {
 			return impersonating(t, user(&clientcmdapi.AuthInfo{Token: "file-token"})(t, server))
 		},
 		"EKS": writeEKSKubeconfig,
+		// The user of the kubeconfig is not read: what is leased signs in (boundAuthStrategy).
+		"leased": user(&clientcmdapi.AuthInfo{Token: "file-token"}),
 	}
 	if runtime.GOOS != "windows" {
 		signIns["a program"] = user(&clientcmdapi.AuthInfo{Exec: &clientcmdapi.ExecConfig{
@@ -125,6 +127,9 @@ func TestAConnectionFollowsNoRedirectToAnotherHost(t *testing.T) {
 	loaders := map[string]func(context.Context, string, string) (*KubeClientBundle, error){"plain": LoadKubeClients, "resource": LoadResourceKubeClients}
 	for name, kubeconfig := range signIns {
 		for loader, load := range loaders {
+			if name == "leased" && loader == "plain" {
+				continue // Only the resource clients are built for a leased sign-in.
+			}
 			t.Run(name+"/"+loader, func(t *testing.T) {
 				useSyntheticAWSCredentials(t)
 				failIfAWSCLIRuns(t)
@@ -141,7 +146,12 @@ func TestAConnectionFollowsNoRedirectToAnotherHost(t *testing.T) {
 					http.Redirect(w, r, elsewhere.URL+r.URL.RequestURI(), int(status.Load()))
 				}))
 				defer server.Close()
-				bundle, err := load(t.Context(), kubeconfig(t, server), "test-context")
+				path, ctx := kubeconfig(t, server), t.Context()
+				if name == "leased" {
+					noProxyEnvironment(t)
+					ctx = WithBoundAuth(ctx, NewBoundEndpoint(path, "test-context"), leased)
+				}
+				bundle, err := load(ctx, path, "test-context")
 				require.NoError(t, err)
 
 				for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {

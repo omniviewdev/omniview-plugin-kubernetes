@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -119,7 +120,9 @@ func TestSourceNarrowedToAnObjectOnARealCluster(t *testing.T) {
 	config.Wrap(counter.wrap)
 	native, err := dynamic.NewForConfig(config)
 	require.NoError(t, err)
-	cs := &clients.ClientSet{DynamicClient: native, RESTConfig: config}
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	cs := &clients.ClientSet{DynamicClient: native, RESTConfig: config, HTTPClient: httpClient}
 	t.Cleanup(cs.ShutdownInformers)
 	base := NewKubernetesResourcerBase[MetaAccessor](zap.NewNop().Sugar(), testGVR)
 	pods := native.Resource(testGVR).Namespace(namespace)
