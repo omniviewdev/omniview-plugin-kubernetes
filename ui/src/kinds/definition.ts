@@ -122,6 +122,8 @@ export type KindDefinition<TRow extends KindRow> = {
    * each element of a list, and the host sends the list nothing else of an object. A field that is read and not named here looks like one that the object does not have: `reads.test.tsx` holds each kind to its own.
    */
   readonly reads: readonly string[];
+  /** The host can draw one list of this kind over several connections, from the records alone (`list.tsx`). `listRecords.test.tsx` holds a kind that says so to it. */
+  readonly severalConnections?: true;
   readonly columns: readonly KindColumn[];
   readonly fields: ReadonlyArray<KindField<TRow>>;
   /** CPU and Memory columns (`../metrics/`): the column they stand before, and what a row's usage is measured against. */

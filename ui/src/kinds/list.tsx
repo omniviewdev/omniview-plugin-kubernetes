@@ -1,12 +1,13 @@
 import { MissingValue, type DataTableColumn } from '@omniviewdev/kit';
 import type { ListFilterDefinition, RowDetail, FilterListPageV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import type { VisualKey } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord, VisualKey } from '@omniviewdev/runtime/ui/v2';
 
 import { metricColumns } from '../metrics/columns';
 
 import { FieldCell, IdentityCell } from './cells';
 import styles from './cells.module.css';
-import { rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow, type Resolve } from './definition';
+import { listReads, rowLabel, rowTarget, typeKeyOf, type KindColumn, type KindDefinition, type KindField, type KindRow, type Resolve } from './definition';
+import { checkReads } from './rows';
 import { tableDefaultSort, tableSort } from './sortKey';
 import { useKindPage } from './useKindPage';
 
@@ -128,16 +129,38 @@ export function listDefinition<TRow extends KindRow>(
   };
 }
 
+/**
+ * What a host that knows it draws one list over several connections from, without the page's hook. The runtime this builds against does not name it yet, and a host that does not know it takes the page as it is.
+ */
+export type ListRecords<TRow> = {
+  /** Every part of a record's body that the list reads: what the page's own list asks for. */
+  readonly reads: readonly string[];
+  readonly row: (record: HostRecord) => TRow;
+  /** The columns that need nothing but the row. CPU and Memory are read beside the list, for one connection. */
+  readonly columns: readonly string[];
+};
+
+const listRecords = <TRow extends KindRow>(kind: KindDefinition<TRow>): ListRecords<TRow> => ({
+  reads: listReads(kind),
+  row: kind.model.row,
+  columns: [...kind.columns.map(({ id }) => id), ...(kind.namespaced ? ['namespace'] : [])],
+});
+
 // The list page as the plugin contributes it (`contributionV1.pages`): its definition, which the host's list page draws, and its one data hook. The return type is where the page's types meet
 // the contract's: a definition or a source the host's list page cannot draw does not compile here.
 export function listPage<TRow extends KindRow>(
   kind: KindDefinition<TRow>,
   resolve: Resolve,
-): FilterListPageV1<TRow> & { readonly resourceType: VisualKey } {
+): FilterListPageV1<TRow> & { readonly resourceType: VisualKey; readonly records?: ListRecords<TRow> } {
+  if (import.meta.env.DEV) {
+    checkReads(kind.model.row, kind.nouns.other, listReads(kind));
+  }
+
   return {
     kind: 'filter-list',
     definition: listDefinition(kind, resolve),
     resourceType: typeKeyOf(kind),
     usePage: (context) => useKindPage(kind, context),
+    ...(kind.severalConnections === true ? { records: listRecords(kind) } : {}),
   };
 }

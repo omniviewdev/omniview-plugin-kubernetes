@@ -162,6 +162,7 @@ export const podDefinition: KindDefinition<PodRow> & { readonly detail: KindDeta
     '/status/ephemeralContainerStatuses/*/lastState/terminated/exitCode',
   ],
   metrics: { before: 'age', references: (row, resource) => podReferences(podRecord(row), resource) },
+  severalConnections: true,
   columns: [
     column('name', 'Name', 'id', 160, 'left', 'text', { required: true }),
     column('ready', 'Ready', 'fixed', 59, 'right', 'ratio'),
