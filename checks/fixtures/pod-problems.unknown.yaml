@@ -7,7 +7,7 @@ types:
   capabilities: []
   acquireOnConnect: false
   environment: [{scheme: kubernetes.cluster.v1, id: c1, strength: strong}]
-  facts: [{name: restarts, kind: number, track: latest}, {name: imagePull, kind: stringMap, track: none}, {name: containerConfig, kind: stringMap, track: none}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: unschedulable, kind: stringMap, track: none}, {name: notReady, kind: stringMap, track: none}, {name: stuckTerminating, kind: stringMap, track: none}, {name: failedPod, kind: stringMap, track: none}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
+  facts: [{name: restarts, kind: number, track: latest}, {name: imagePull, kind: stringMap, track: none}, {name: containerConfig, kind: stringMap, track: none}, {name: crashLoop, kind: stringMap, track: none}, {name: oomKilled, kind: stringMap, track: none}, {name: unschedulable, kind: stringMap, track: none}, {name: notReady, kind: stringMap, track: none}, {name: phase, kind: string, track: changes}, {name: ownerKind, kind: string, track: none}, {name: ownerName, kind: string, track: none}]
 now: 2026-12-01T00:00:00Z
 subjects:
 # A time that is none: the check cannot say for how long.

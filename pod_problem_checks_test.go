@@ -3,6 +3,8 @@ package kubernetes_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -175,17 +177,34 @@ func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 	}
 }
 
-// A Pod that is on its way out, or that failed and stays, is listed for that: not for its restarts besides.
-func TestAPodThatIsLeavingOrFailedIsNotListedForItsRestarts(t *testing.T) {
+// A Pod that is on its way out, or that is over, is not listed for its restarts, whatever it is of: what it is listed for, if anything, is that.
+func TestAPodThatIsLeavingOrOverIsNotListedForItsRestarts(t *testing.T) {
+	restarted := func(phase, reason string) podOf {
+		return brokenPod(30*time.Minute, map[string]any{"phase": phase, "reason": reason, "containerStatuses": []any{stopped(9, "Error", time.Minute)},
+			"conditions": []any{map[string]any{"type": "DisruptionTarget", "status": "True", "lastTransitionTime": ago(time.Minute)}}})
+	}
+	ofJob := func(pod podOf) podOf {
+		pod["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{"apiVersion": "batch/v1", "kind": "Job", "name": "migrate", "uid": "u", "controller": true}}
+		return pod
+	}
 	deleted := brokenPod(30*time.Minute, containers(stopped(9, "Error", time.Minute)))
 	deleted["metadata"].(map[string]any)["deletionTimestamp"] = ago(10 * time.Minute)
-	evicted := brokenPod(30*time.Minute, map[string]any{"phase": "Failed", "reason": "Evicted", "containerStatuses": []any{stopped(9, "Error", time.Minute)},
-		"conditions": []any{map[string]any{"type": "DisruptionTarget", "status": "True", "lastTransitionTime": ago(time.Minute)}}})
-	for name, pod := range map[string]podOf{"being deleted": deleted, "evicted": evicted} {
+	for name, tc := range map[string]struct {
+		pod  podOf
+		said string
+	}{
+		"being deleted":           {pod: deleted, said: "pod.stuck-terminating"},
+		"evicted":                 {pod: restarted("Failed", "Evicted"), said: "pod.failed"},
+		"a Job's, failed":         {pod: ofJob(restarted("Failed", "BackoffLimitExceeded"))},
+		"a Job's, that succeeded": {pod: ofJob(restarted("Succeeded", ""))},
+	} {
 		t.Run(name, func(t *testing.T) {
-			fired, _ := found(t, pod)
-			assert.NotContains(t, fired, "pod.restarts")
-			assert.Len(t, fired, 1, "%v", fired)
+			fired, _ := found(t, tc.pod)
+			want := []string{}
+			if tc.said != "" {
+				want = append(want, tc.said)
+			}
+			assert.ElementsMatch(t, want, slices.Collect(maps.Keys(fired)))
 		})
 	}
 }

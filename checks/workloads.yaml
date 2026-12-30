@@ -14,7 +14,7 @@ checks:
     clock: 1m
     when: >-
       has(self.facts.restarts) && self.facts.restarts > 5.0
-      && !has(self.facts.stuckTerminating) && !has(self.facts.failedPod)
+      && !(has(self.facts.phase) && self.facts.phase in ['Failed', 'Succeeded', 'Terminating'])
       && !(has(self.facts.crashLoop) && now - timestamp(self.facts.crashLoop.since) < duration('10m'))
       && !has(self.facts.containerConfig)
       && !(has(self.facts.oomKilled) && now - timestamp(self.facts.oomKilled.since) < duration('1h'))
