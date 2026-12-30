@@ -494,6 +494,16 @@
   }
 
   /* What the chart makes. */
+  /* As high as eight kinds and their button, from the first frame: what a chart makes is known after its readme, and must not move that. */
+  .held {
+    min-block-size: 164px;
+  }
+
+  .held[aria-busy] {
+    block-size: 164px;
+    overflow: hidden;
+  }
+
   .gets {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));

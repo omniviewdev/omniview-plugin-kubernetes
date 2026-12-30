@@ -291,6 +291,30 @@ it('lists the headings of the readme beside it, and none while it is shown as te
   expect(listed()).toEqual([]);
 });
 
+it.each([
+  ['with releases', versions({ releases: [{ namespace: 'shop', name: 'front', version: '1.0.0' }] }), 'front'],
+  ['with none', versions({ releases: [] }), 'Not installed'],
+  ['with no cluster to ask', versions({ installs: 'unknown', cluster: '' }), 'Unknown'],
+  ['with a failure', refusal('UNAVAILABLE'), 'Unknown'],
+])('keeps the place of what is installed from the first frame, where the versions answer after the chart: %s', async (_, late, word) => {
+  answer({ ...chartAnswers, 'helm.charts.versions': late });
+  const given = call.getMockImplementation()!;
+  let release = () => {};
+  const gate = new Promise<void>(done => { release = done; });
+  call.mockImplementation(async asking => { if (asking.request.action === 'helm.charts.versions') await gate; return given(asking); });
+  await show('helm-chart', { ...web, version: '1.1.0' });
+  const card = () => [...document.querySelectorAll('[data-ov-part="section-card"]')].find(item => item.querySelector('h2')?.textContent.startsWith('Installed in'));
+  const height = () => card()?.querySelector<HTMLElement>('[data-ov-rows]')?.style.getPropertyValue('--_rows');
+  expect(said()).toContain('Matches source');
+  expect(card()?.textContent).toContain('Reading releases');
+  const before = height();
+  expect(before).toBeTruthy();
+  release();
+  await settle();
+  expect(card()?.textContent).toContain(word);
+  expect(height()).toBe(before);
+});
+
 it('says that there is no readme where the file is empty', async () => {
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: ' \n' } });
   await show('helm-chart', web);

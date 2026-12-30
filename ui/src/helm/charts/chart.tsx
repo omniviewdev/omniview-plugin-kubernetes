@@ -1,4 +1,4 @@
-import { EmptyState, Field, LoadingBody, PageHeader, RichSelect, Stack, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type IdentityRef, type LinkTarget } from '@omniviewdev/kit';
+import { EmptyState, LoadingBody, PageHeader, RichSelect, Stack, Status, TabPanel, Tabs, Text, TextInput, tip, ViewFrame, WorkspaceToolbar, type IdentityRef, type LinkTarget } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import type { ObjectGlyph } from '../contribution';
@@ -46,9 +46,11 @@ type ViewProps = Pick<Asking, 'plugin' | 'charts' | 'chart' | 'version'> & {
 /** An exact version, for a registry that does not say which it has. */
 function VersionField({ version, choose }: { readonly version: string; readonly choose: ChartAct['choose'] }) {
   const [typed, type] = useState(version), next = typed.trim(), wrong = next ? versionFault(next) : undefined, go = () => { if (next && !wrong && next !== version) choose(next); };
-  return <div className={styles.version}>
-    <Field label="Version" layout="stacked" message={wrong ? { kind: 'error', text: wrong } : undefined}><TextInput width="fill" mono placeholder="1.0.0" value={typed} invalid={wrong !== undefined} onValueChange={type} onCommit={go} onBlur={go} /></Field>
-  </div>;
+  // As high as the choice of a version, whose place it takes when nobody can list them, and with its fault beside it.
+  return <>
+    <div className={styles.version}><TextInput label="Version" width="fill" mono placeholder="Version, as 1.0.0" value={typed} invalid={wrong !== undefined} onValueChange={type} onCommit={go} onBlur={go} /></div>
+    <span role="status">{wrong && <Status role="error">{wrong}</Status>}</span>
+  </>;
 }
 
 function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version' | 'listing' | 'reading' | 'act'>) {
@@ -93,7 +95,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'crds': return body(value => <Crds objectGlyph={objectGlyph} contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
       case 'versions': return <Versions objectGlyph={objectGlyph} asking={asking} listing={listing} from={params.from} now={now} act={act} />;
-      default: return body(value => <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade}>
+      default: return body(value => <Readme asking={asking} label={label} contents={value} listing={listing} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade}>
         {!value.library && <WhatYouGet asking={asking} objectGlyph={objectGlyph} />}
       </Readme>);
     }

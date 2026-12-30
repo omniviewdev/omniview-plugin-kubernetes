@@ -5,10 +5,10 @@ import { ALL_RELEASES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
 import { conditionOf } from '../views/conditions';
 import { signatureWords } from '../views/operations';
-import { FactsCard, Unread, When } from '../views/parts';
+import { Age, FactsCard, Unknown } from '../views/parts';
 import { ReadmeText } from '../views/readme';
 
-import { useFile, type Asking } from './ask';
+import { readyIn, useFile, type Answer, type Asking } from './ask';
 import type { ChartAct, Origin } from './chart';
 import styles from './charts.module.css';
 import { Pressing } from './pressed';
@@ -20,7 +20,7 @@ const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\
 function About({ asking: { chart, version }, contents, published, now, open }: { /** Whether it starts open. */ readonly open: boolean; readonly asking: Asking; readonly contents: Contents; readonly published?: string | undefined; readonly now: string }) {
   const { home, sources, maintainers, licence, licenceFile, kube } = contents, places = [...new Set([...(home ? [home] : []), ...sources])];
   return <FactsCard title="About" collapse={{ defaultOpen: open }}><KeyValue labelWidth={96} rows={[
-    { label: 'Published', value: published && <When at={published} now={now} /> },
+    { label: 'Published', value: published && <Age at={published} now={now} /> },
     { label: 'Kubernetes', value: kube && <code className={styles.mono}>{kube}</code> },
     { label: 'Licence', value: licence ?? (licenceFile && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: licenceFile })}>{licenceFile}</Link>) },
     { label: 'Maintainers', value: maintainers.length ? maintainers.map(({ name }) => name).join(', ') : undefined },
@@ -37,14 +37,17 @@ const Package = ({ contents: { digest, stated, manifestDigest, provenance }, sou
 ]} /></FactsCard>;
 
 const SHOWN = 5;
-type InstalledProps = { readonly source: string; readonly versions: ChartVersions | undefined; readonly version: string; readonly name: string; readonly cluster: string | undefined; readonly origin: Origin; readonly release: ChartAct['release']; readonly upgrade?: ChartAct['upgrade'] };
+type InstalledProps = { readonly source: string; readonly listing: Answer<ChartVersions> | undefined; readonly version: string; readonly name: string; readonly cluster: string | undefined; readonly origin: Origin; readonly release: ChartAct['release']; readonly upgrade?: ChartAct['upgrade'] };
+/** The height of the list, in rows of a table: two releases. What is installed is known after the chart, and in steps, and none of them may move what stands below. */
+const HEIGHT = 4;
 /** The releases that have the chart. One with an older version can take the one on screen, once it is known to be of this source. */
-export function InstalledIn({ source, versions, version, name, cluster, origin: { standing, isChosen, choose }, release: pageOf, upgrade }: InstalledProps) {
+export function InstalledIn({ source, listing, version, name, cluster, origin: { standing, isChosen, choose }, release: pageOf, upgrade }: InstalledProps) {
   const [fault, setFault] = useState<string>(), [all, showAll] = useState(false);
-  if (!versions) return null;
-  const { installs } = versions, releases = [...versions.releases].sort(byName), shown = all ? releases : releases.slice(0, SHOWN), list = <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link>;
+  const title = cluster ? `Installed in ${cluster}` : 'Installed in', versions = readyIn(listing);
+  if (!versions && listing?.state !== 'failed') return <SectionCard title={title} rows={HEIGHT}><ListRows label="Installed in" rows={[{ id: 'reading', title: <Text tone="muted">Reading releases</Text> }]} /></SectionCard>;
+  const { installs, releases: found } = versions ?? { installs: 'unknown', releases: [] }, releases = [...found].sort(byName), shown = all ? releases : releases.slice(0, SHOWN);
   // Only a full answer can say that it is not installed.
-  if (installs === 'unknown' || (installs === 'partial' && !releases.length)) return <Unread title="Installed in" why="Releases not read">{list}</Unread>;
+  if (installs === 'unknown' || (installs === 'partial' && !releases.length)) return <SectionCard title={title} rows={HEIGHT}><ListRows label="Installed in" rows={[{ id: 'unknown', title: <Unknown word why="Releases not read" />, aside: <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link> }]} /></SectionCard>;
   const keep = (release: InstalledRelease, on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
   const rowOf = (release: InstalledRelease): ListRow => {
     const stand = standing(release), ours = stand === 'ours', word = typeof stand === 'object' ? stand.word : undefined, chosen = isChosen(release), older = upgrade !== undefined && stand !== undefined && isOlder(release, version);
@@ -58,18 +61,18 @@ export function InstalledIn({ source, versions, version, name, cluster, origin: 
     };
     return pageOf ? { ...cells, to: pageOf(release) } : cells;
   };
-  return <SectionCard title={cluster ? `Installed in ${cluster}` : 'Installed in'} count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
+  return <SectionCard title={title} rows={HEIGHT} count={releases.length} meta={installs === 'partial' ? 'Partial' : undefined} actions={<Link to={{ page: ALL_RELEASES_PAGE, params: { chart: conditionOf(name) ?? '' } }}>All clusters</Link>}>
     {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
     <ListRows label="Installed in" rows={releases.length ? shown.map(rowOf) : [{ id: 'none', title: <Text tone="muted">Not installed</Text> }]} />
     {shown.length < releases.length && <div className={styles.more}><Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`All ${releases.length}`}</Button></div>}
   </SectionCard>;
 }
 
-export function Readme({ asking, label, contents, versions, published, now, act: { origin, release }, cluster, upgrade, children }: { /** What stands above the text. */ readonly children?: ReactNode; readonly act: ChartAct; readonly cluster: string | undefined; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly label: string; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
+export function Readme({ asking, label, contents, listing, published, now, act: { origin, release }, cluster, upgrade, children }: { /** What stands above the text. */ readonly children?: ReactNode; readonly act: ChartAct; readonly cluster: string | undefined; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly label: string; readonly contents: Contents; readonly listing: Answer<ChartVersions> | undefined; readonly published?: string | undefined; readonly now: string }) {
   const readme = contents.files.find(({ kind }) => kind === 'readme'), { answer, again } = useFile(asking, readme?.state === 'text' ? readme.path : undefined);
   const outline = useMarkdownOutline();
   return <DocumentLayout label={`Page of ${asking.chart.name}`} outline={outline} facts={isRoomy => <>
-    <InstalledIn source={asking.chart.source} versions={versions} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} />
+    <InstalledIn source={asking.chart.source} listing={listing} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} />
     <About asking={asking} contents={contents} published={published} now={now} open={isRoomy} />
     <Package contents={contents} source={asking.chart.source} label={label} open={isRoomy} />
   </>}>

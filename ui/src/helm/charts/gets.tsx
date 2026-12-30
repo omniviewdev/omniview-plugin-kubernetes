@@ -92,10 +92,12 @@ export function WhatYouGet({ asking, objectGlyph }: { readonly asking: Asking; r
   const outline = answer?.state === 'ready' ? answer.value : undefined, retry = <IconButton icon="refresh" size="row" label="Render again" onClick={again} />;
   const at = outline?.where && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: outline.where })}>{outline.where}</Link>;
   return <SectionCard title="What you get" meta={outline?.state === 'ready' ? ['Default values', `Kubernetes ${outline.kube.replace(/^v/, '')}${asking.charts.kube || asking.charts.about === undefined ? '' : ', cluster not known'}`, outline.looks && 'Asks the cluster'].filter(Boolean).join(' · ') : undefined} pad>
-    {answer?.state === 'failed' ? <Fault refused={answer.refused} source={source} retry={again} />
-      : !outline ? <LoadingBody label="What you get" columns={2} />
-      : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectGlyph={objectGlyph} />
-      : outline.state === 'needsValues' ? <span className={styles.facts}><Status role="attention">Needs values</Status>{outline.needs.map(path => <Link key={path} to={chartTarget({ ...chart, version }, { tab: 'values', field: path })}><code className={styles.mono}>{path}</code></Link>)}{!outline.needs.length && at}</span>
-      : <span className={styles.facts}><Status role="attention">{whyNot(outline)}</Status>{at}{outline.limit !== 'size' && retry}</span>}
+    <div className={styles.held} aria-busy={!answer || answer.state === 'reading' || undefined}>
+      {answer?.state === 'failed' ? <Fault refused={answer.refused} source={source} retry={again} />
+        : !outline ? <LoadingBody label="What you get" columns={2} />
+        : outline.state === 'ready' ? <Gets outline={outline} asking={asking} objectGlyph={objectGlyph} />
+        : outline.state === 'needsValues' ? <span className={styles.facts}><Status role="attention">Needs values</Status>{outline.needs.map(path => <Link key={path} to={chartTarget({ ...chart, version }, { tab: 'values', field: path })}><code className={styles.mono}>{path}</code></Link>)}{!outline.needs.length && at}</span>
+        : <span className={styles.facts}><Status role="attention">{whyNot(outline)}</Status>{at}{outline.limit !== 'size' && retry}</span>}
+    </div>
   </SectionCard>;
 }
