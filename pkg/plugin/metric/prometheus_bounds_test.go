@@ -199,19 +199,20 @@ func TestAReadThroughTheAPIServerIsAskedAgainWhenItSaysTo(t *testing.T) {
 	}
 }
 
-// A proxy that cannot be used is left for a tunnel, and stays left. One that is busy, slow, or answers what is not taken is no such proxy.
+// A proxy that cannot be used is left for a tunnel, and stays left. One that is busy or answers what is not taken is no such proxy. A slow one is left only for
+// the read, as long as no tunnel answered.
 func TestOnlyAProxyThatCannotBeUsedIsLeftForATunnel(t *testing.T) {
 	for name, tc := range map[string]struct {
-		answer func(http.ResponseWriter, *http.Request)
-		left   bool
+		answer      func(http.ResponseWriter, *http.Request)
+		tried, left bool
 	}{
-		"refused":           {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, true},
-		"too many requests": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }, false},
-		"a redirect":        {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/elsewhere", http.StatusFound) }, false},
-		"too slow":          {func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, false},
+		"refused":           {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }, true, true},
+		"too many requests": {func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }, false, false},
+		"a redirect":        {func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/elsewhere", http.StatusFound) }, false, false},
+		"too slow":          {func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }, true, false},
 		"too large": {func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write(make([]byte, maxAnswerBytes+1))
-		}, false},
+		}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var tunnels atomic.Int32
@@ -248,11 +249,85 @@ func TestOnlyAProxyThatCannotBeUsedIsLeftForATunnel(t *testing.T) {
 				clear(c.proxyFailed)
 				tunnels.Store(0)
 				require.Error(t, read(), shape)
-				require.Equal(t, tc.left, tunnels.Load() > 0, "%s: a tunnel was tried", shape)
+				require.Equal(t, tc.tried, tunnels.Load() > 0, "%s: a tunnel was tried", shape)
 				require.Equal(t, tc.left, c.proxyFailed[connection.ID], "%s: the proxy is given up", shape)
 			}
 		})
 	}
+}
+
+// slowProxy is an API server whose proxy does not answer before the caller gives up, and whose Prometheus answers through a tunnel as answer does.
+func slowProxy(t *testing.T, answer http.HandlerFunc) (*retirementAPIServer, *prometheusClient, map[string]func(context.Context) error) {
+	t.Helper()
+	api := newRetirementAPIServer(t, "", "/proxy/")
+	api.backend.Config.Handler = answer
+	c := retirementClient(t, retirementBundle)
+	connection := retirementConnection("connection", api)
+	return api, c, map[string]func(context.Context) error{
+		"current": func(ctx context.Context) error {
+			_, err := c.query(ctx, connection.ID, connection, "up", retirementParams())
+			return err
+		},
+		"range": func(ctx context.Context) error {
+			_, err := c.queryRange(ctx, connection.ID, connection, "up", retirementParams(), time.Unix(1, 0), time.Unix(61, 0), time.Second)
+			return err
+		},
+	}
+}
+
+func answered(w http.ResponseWriter, _ *http.Request) {
+	_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+}
+
+// An API server that cannot reach the Pods says so later than a read lasts.
+func TestAProxyThatIsTooSlowIsLeftOnceATunnelAnswered(t *testing.T) {
+	for _, shape := range []string{"current", "range"} {
+		t.Run(shape, func(t *testing.T) {
+			_, c, read := slowProxy(t, answered)
+			c.timeout = 300 * time.Millisecond
+			require.NoError(t, read[shape](t.Context()))
+			// The next read would wait for the proxy until its caller gave up.
+			c.timeout = time.Hour
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			started := time.Now()
+			require.NoError(t, read[shape](ctx))
+			require.Less(t, time.Since(started), 5*time.Second, "the proxy was asked again")
+		})
+	}
+}
+
+func TestATunnelIsTriedWithinTheTimeOfTheCaller(t *testing.T) {
+	_, _, read := slowProxy(t, answered)
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	require.NoError(t, read["current"](ctx))
+}
+
+func TestAQueryThatIsSlowThroughTheTunnelTooLeavesTheProxyInUse(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	api, c, read := slowProxy(t, func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	})
+	c.timeout = 300 * time.Millisecond
+	for shape := range read {
+		require.Error(t, read[shape](t.Context()), shape)
+		require.False(t, c.proxyFailed["connection"], shape)
+	}
+	require.NotEmpty(t, api.upgraded, "no tunnel was tried")
+}
+
+func TestACallerThatGivesUpOpensNoTunnel(t *testing.T) {
+	api, c, read := slowProxy(t, answered)
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-api.entered; cancel() }()
+	require.ErrorIs(t, read["current"](ctx), context.Canceled)
+	require.Empty(t, api.upgraded)
+	require.False(t, c.proxyFailed["connection"])
 }
 
 // noTurn is a rate limit whose turn never comes.

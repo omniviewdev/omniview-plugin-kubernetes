@@ -18,6 +18,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
+
+	"github.com/omniview/kubernetes/pkg/utils/kubeauth"
 )
 
 const (
@@ -115,9 +117,14 @@ func readAPI(ctx context.Context, clientset kubernetes.Interface, timeout time.D
 	}
 }
 
-// readViaProxy is readAPI through the API server's proxy of the Service.
+// readViaProxy is readAPI through the API server's proxy of the Service. It takes at most half of the time that its caller has left: an API server that cannot
+// reach the Pods says so late, and the rest is for the tunnel.
 func (c *prometheusClient) readViaProxy(ctx context.Context, clientset kubernetes.Interface, detection *DetectionResult, path string, query map[string]string) ([]byte, error) {
-	return readAPI(ctx, clientset, cmp.Or(c.timeout, answerTimeout), func(client rest.Interface) *rest.Request {
+	timeout := cmp.Or(c.timeout, answerTimeout)
+	if until, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(until)/2)
+	}
+	return readAPI(ctx, clientset, timeout, func(client rest.Interface) *rest.Request {
 		request := client.Get().Namespace(detection.Namespace).Resource("services").Name(detection.Service + ":" + strconv.Itoa(detection.Port)).
 			SubResource("proxy").Suffix(path)
 		for name, value := range query {
@@ -127,17 +134,29 @@ func (c *prometheusClient) readViaProxy(ctx context.Context, clientset kubernete
 	})
 }
 
-// proxyUnusable says whether a failed read through the proxy is a reason to leave it for a tunnel. A server that is busy, a read that did not end in time, and an
-// answer that is not taken are none: a tunnel would not mend them.
+// proxyUnusable says whether a failed read through the proxy is a reason to try a tunnel. A server that is busy, a read that did not get its turn, and an answer
+// that is not taken are none: a tunnel would not mend them.
 func proxyUnusable(err error) bool {
-	if timeout := net.Error(nil); errors.As(err, &timeout) && timeout.Timeout() {
-		return false
-	}
 	if status := apierrors.APIStatus(nil); errors.As(err, &status) {
 		code := status.Status().Code
 		return code != http.StatusTooManyRequests && (code < http.StatusMultipleChoices || code >= http.StatusBadRequest)
 	}
 	return !errors.Is(err, errAnswerTooLarge) && !errors.Is(err, errNoTurn)
+}
+
+// tooSlow says that a read did not end in time. It can be the query and not the way, so the way is left for good only once another one answered.
+func tooSlow(err error) bool {
+	timeout := net.Error(nil)
+	return errors.As(err, &timeout) && timeout.Timeout()
+}
+
+// leaveProxy has the reads of the connection go through the tunnel from now on, until the connection is retired.
+func (c *prometheusClient) leaveProxy(connectionID string, clients *kubeauth.KubeClientBundle) {
+	c.proxyFailedMu.Lock()
+	defer c.proxyFailedMu.Unlock()
+	if c.clientCache.isCurrent(connectionID, clients) {
+		c.proxyFailed[connectionID] = true
+	}
 }
 
 func readNodeMetrics(ctx context.Context, clientset kubernetes.Interface, name string, timeout time.Duration) (*metricsv1beta1.NodeMetrics, error) {

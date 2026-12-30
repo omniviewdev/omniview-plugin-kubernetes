@@ -224,11 +224,9 @@ func (c *prometheusClient) query(
 		promLog().Debugw(ctx, "prometheus proxy query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy query failed; falling back to port-forward for this connection",
 			diag.ClassifyError(proxyErr, false).LogFields()...)
-		c.proxyFailedMu.Lock()
-		if c.clientCache.isCurrent(connectionID, clients) {
-			c.proxyFailed[connectionID] = true
+		if !tooSlow(proxyErr) {
+			c.leaveProxy(connectionID, clients)
 		}
-		c.proxyFailedMu.Unlock()
 	}
 
 	// Use SPDY port-forward (reuses existing tunnel if available).
@@ -240,6 +238,9 @@ func (c *prometheusClient) query(
 	result, err := c.queryDirect(ctx, pfURL, promql)
 	if err != nil {
 		return nil, fmt.Errorf("all prometheus query methods failed: proxy: %v, direct: %w", proxyErr, err)
+	}
+	if tooSlow(proxyErr) {
+		c.leaveProxy(connectionID, clients)
 	}
 	promLog().Debugw(ctx, "prometheus port-forward query succeeded",
 		"result_type", result.Data.ResultType, "results", len(result.Data.Result))
@@ -370,11 +371,9 @@ func (c *prometheusClient) queryRange(
 		promLog().Debugw(ctx, "prometheus proxy range query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy range query failed; falling back to port-forward for this connection",
 			diag.ClassifyError(proxyErr, false).LogFields()...)
-		c.proxyFailedMu.Lock()
-		if c.clientCache.isCurrent(connectionID, clients) {
-			c.proxyFailed[connectionID] = true
+		if !tooSlow(proxyErr) {
+			c.leaveProxy(connectionID, clients)
 		}
-		c.proxyFailedMu.Unlock()
 	}
 
 	pfURL, err := c.pfManager.GetOrCreate(ctx, connectionID, clients.RestConfig, clients.Clientset, detection.Namespace, detection.Service, detection.Port)
@@ -385,6 +384,9 @@ func (c *prometheusClient) queryRange(
 	result, err := c.queryRangeDirect(ctx, pfURL, promql, start, end, step)
 	if err != nil {
 		return nil, fmt.Errorf("all prometheus query_range methods failed: proxy: %v, direct: %w", proxyErr, err)
+	}
+	if tooSlow(proxyErr) {
+		c.leaveProxy(connectionID, clients)
 	}
 	return result, nil
 }
