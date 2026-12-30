@@ -1,5 +1,6 @@
 import type { Problem } from '../../kinds/detail/problemSection';
 import type { ContainerStatusDetail, PodDetail } from '../data/object';
+import type { ContainerSpec } from '../../podspec/object';
 import { coveredText } from '../../podspec/command';
 
 // What is wrong with a Pod, from its status. A container that keeps stopping is told the same way while it waits to start again and while it briefly runs, so that the page does not change shape with every turn.
@@ -107,18 +108,28 @@ type Found = {
 
 const restarted = (count: number): string | undefined => (count === 0 ? undefined : `${count.toLocaleString('en-US')} ${count === 1 ? 'restart' : 'restarts'}`);
 
-/** `serves` says the container is one that should be ready while it runs: an init container that is no sidecar is not. */
-function containerProblem(status: ContainerStatusDetail, serves: boolean, now: number, due: Due): Found | undefined {
+/** Whether the kubelet starts a container again after it ended with `exit`: a restart rule of it matches the code, or its policy says so, its own or else `policy`. */
+function startsAgain(spec: ContainerSpec | undefined, policy: string | undefined, exit: number): boolean {
+  const ruled = spec?.restartPolicyRules.some(({ exitCodes }) => exitCodes?.operator === (exitCodes?.values.includes(exit) ? 'In' : 'NotIn'));
+  const own = spec?.restartPolicy ?? policy ?? 'Always';
+  return ruled === true || own === 'Always' || (own === 'OnFailure' && exit !== 0);
+}
+
+/** `serves` says the container is one that should be ready while it runs: an init container that is no sidecar is not. `again` says whether it is started again after it ended with an exit code. */
+function containerProblem(status: ContainerStatusDetail, serves: boolean, again: (exit: number) => boolean, now: number, due: Due): Found | undefined {
   const { name = '', state, lastState, ready, restartCount = 0 } = status;
-  // It ran to its end: whatever failed before that is over.
-  if (state?.terminated?.exitCode === 0) {
+  // An end with 0 is a fault only of a container that is started again, and often enough for a loop. Else it ran to its end, and whatever failed before that is over.
+  const fault = (end: { readonly exitCode?: number }): boolean => end.exitCode !== 0 || (again(0) && restartCount >= LOOP_RESTARTS);
+  if (state?.terminated !== undefined && !fault(state.terminated)) {
     return undefined;
   }
 
   const waiting = state?.waiting?.reason !== undefined && !ORDINARY.has(state.waiting.reason) ? state.waiting : undefined;
   const ended = state?.terminated;
-  const before = lastState?.terminated !== undefined && lastState.terminated.exitCode !== 0 && restartCount > 0 ? lastState.terminated : undefined;
-  const loopEnds = Date.parse(before?.finishedAt ?? '') + LOOP_MS;
+  const before = lastState?.terminated !== undefined && fault(lastState.terminated) && restartCount > 0 ? lastState.terminated : undefined;
+  // The kubelet can leave out the run before: a container that runs and was often started again is then counted from the start of this run.
+  const since = before?.finishedAt ?? (lastState?.terminated === undefined && restartCount >= LOOP_RESTARTS ? state?.running?.startedAt : undefined);
+  const loopEnds = Date.parse(since ?? '') + LOOP_MS;
   const looping = now < loopEnds && (ready !== true || restartCount >= LOOP_RESTARTS);
   // While it runs, only the time says that it is still in its loop.
   if (looping && waiting === undefined && ended === undefined) {
@@ -137,7 +148,9 @@ function containerProblem(status: ContainerStatusDetail, serves: boolean, now: n
   const stopped = ended ?? before;
   // Killed for its memory is the cause, which the back-off that follows would hide.
   const killed = stopped?.reason === 'OOMKilled' && (waiting === undefined || waiting.reason === 'CrashLoopBackOff');
-  const word = killed ? 'OOMKilled' : waiting?.reason ?? (restartCount >= LOOP_RESTARTS ? 'CrashLoopBackOff' : stopped?.reason ?? 'Error');
+  // One that ended for good is in no loop, however often it was started before.
+  const forGood = ended !== undefined && !again(ended.exitCode ?? 0);
+  const word = killed ? 'OOMKilled' : waiting?.reason ?? (restartCount >= LOOP_RESTARTS && !forGood ? 'CrashLoopBackOff' : stopped?.reason ?? 'Error');
   // The message of a back-off says only that the kubelet waits.
   const note = stopped?.message || (waiting?.reason === 'CrashLoopBackOff' ? undefined : waiting?.message) || undefined;
   const whole = note === undefined ? undefined : saidIn(note);
@@ -170,9 +183,25 @@ export function podProblems(pod: PodDetail, now = Date.now()): PodProblems {
   // A Pod on its way out is ready of nothing, and that is no fault.
   const leaving = pod.metadata.deletionTimestamp !== undefined;
   const sidecars = new Set(pod.spec.initContainers?.flatMap(({ name, restartPolicy }) => (restartPolicy === 'Always' ? [name] : [])));
+  const { restartPolicy } = pod.spec;
+  const specOf = (specs: readonly ContainerSpec[] | undefined, name: string | undefined): ContainerSpec | undefined => specs?.find((spec) => spec.name === name);
+  // No container of a Pod that is over, or on its way out, is started again.
+  const going = !leaving && phase !== 'Succeeded' && phase !== 'Failed';
+  const regularAgain = (name: string | undefined) => (exit: number) => going && startsAgain(specOf(pod.spec.containers, name), restartPolicy, exit);
+  // A sidecar runs while a regular container is still to end; another init container runs to its end once, unless it fails or a rule of it says otherwise.
+  const toEnd = going && (containerStatuses.length === 0 || containerStatuses.some(({ name, state }) => state?.terminated === undefined || regularAgain(name)(state.terminated.exitCode ?? 0)));
   const found = [
-    ...initContainerStatuses.flatMap((status) => containerProblem(status, !leaving && sidecars.has(status.name ?? ''), now, due) ?? []),
-    ...containerStatuses.flatMap((status) => containerProblem(status, !leaving, now, due) ?? []),
+    ...initContainerStatuses.flatMap((status) => {
+      const sidecar = sidecars.has(status.name ?? '');
+      // A sidecar that is stopped because the others ended has no fault, with whatever code it went.
+      if (sidecar && !toEnd && status.state?.terminated !== undefined) {
+        return [];
+      }
+
+      const again = sidecar ? () => toEnd : (exit: number) => going && startsAgain(specOf(pod.spec.initContainers, status.name), restartPolicy === 'Never' ? 'Never' : 'OnFailure', exit);
+      return containerProblem(status, !leaving && sidecar, again, now, due) ?? [];
+    }),
+    ...containerStatuses.flatMap((status) => containerProblem(status, !leaving, regularAgain(status.name), now, due) ?? []),
   ];
   const down = new Set(found.flatMap((each) => (each.down ? [each.problem.key] : [])));
   const crashed = found.find((each) => each.crashed)?.problem.key;
