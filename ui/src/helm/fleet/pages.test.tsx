@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { useHolding } from '../held';
 import { listOf } from '../releases';
 import { untiled } from '../tiles.testing';
+import { chosenIn } from '../views/conditions';
 
 import { textIn } from '../testing';
 
@@ -311,6 +312,10 @@ it('offers no upgrade from a source that may have another chart of the name, unt
   // For one release of the two.
   fireEvent.click(within(screen.getAllByRole('row')[2]).getByRole('button', { name: 'Choose source' }));
   const sources = () => screen.getByRole('list', { name: 'Sources' });
+  const cluster = sources().closest('[data-ov-part="body"]')!.querySelector('[data-ov-part="row"]')!;
+  expect(cluster.textContent).toBe('Clustereu');
+  expect(cluster.querySelector('[data-ov-part="avatar"]')).not.toBeNull();
+  expect(cluster.nextElementSibling?.textContent).toContain('Chart');
   expect(within(sources()).queryByRole('link')).toBeNull();
   expect(sources().textContent.replaceAll('\u00a0', ' ')).toContain('Does not have 1.0.0');
   fireEvent.click(within(sources()).getByRole('button', { name: 'Use two' }));
@@ -404,6 +409,9 @@ it('tells an index that is not there from a chart that is nowhere', async () => 
   open('helm-updates', connectionsOf(connection('eu', 'connected')).handle);
   await answers();
   expect(said()).toContain('1 of 2 sources without index');
+  // The list of the sources has Artifact Hub too, which is not compared with and is not counted.
+  const { page, params } = JSON.parse(screen.getByRole('link', { name: '1 of 2 sources without index' }).getAttribute('href')!.slice(1)) as { page: string; params?: Record<string, string> };
+  expect([page, chosenIn(params ?? {}, 'kind')]).toEqual(['helm-sources', ['Repository', 'Registry']]);
   expect(lines()[0]).toContain('Unknown');
   expect(lines()[0]).not.toContain('Not found');
 });

@@ -1,6 +1,8 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 
+// Loaded with the file, so that its transform is ready before a test begins: with an empty cache the first test waited for it behind all the others, longer than a test may take.
+import './useKindFilterEvidence';
 import type { useKindFilterEvidence } from './useKindFilterEvidence';
 
 type Input = Parameters<typeof useKindFilterEvidence>[0];

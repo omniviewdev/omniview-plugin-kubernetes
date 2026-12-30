@@ -192,7 +192,7 @@ it('plans nothing with an answer about another release, or with a reason that it
 });
 
 it('has a tab with the name of the release and the word Copy once, which says where the release runs', async () => {
-  // The host puts the name and the kind together, as for the upgrade of a release.
+  // The host puts the name and the kind together, as for the upgrade of a release. The key of a cluster can hold the number of an account, so it is none of the words: until the page says where the release runs, the tab has its name alone.
   expect(helmPages(() => ({ objectTarget: () => undefined, objectGlyph: () => ({ fallback: 'box' as const }), objectLogo: () => undefined }), () => null, () => null, () => null)['helm-copy'].definition).toMatchObject({ kind: 'Copy', identity: { name: 'fromName', facets: ['fromNamespace'] } });
   openCopy();
   await settle();

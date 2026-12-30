@@ -1,4 +1,4 @@
-import { Avatar, Badge, Button, KeyValue, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
+import { Avatar, Badge, Button, KeyValue, MiddleEllipsis, MissingValue, Notice, SectionCard, Stack, Status, Text, tip, type IdentityRef, type SectionCardProps } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { type HookMember, type ReleaseAct, type ReleaseFacts, type Shown } from './facts';
@@ -15,9 +15,9 @@ export function CopyRequest({ text, copy }: { readonly text: string; readonly co
 export const Needs = ({ needs, text, copy }: { readonly needs: string; readonly text: string; readonly copy: ReleaseAct['copy'] }) =>
   <Notice tone="warning" icon="lock" title={`Needs ${needs}`} actions={<CopyRequest copy={copy} text={text} />} />;
 
-/** The name of a cluster behind its tile. */
-export const ClusterName = ({ identity, children }: { readonly identity: IdentityRef | undefined; readonly children: ReactNode }) =>
-  <span className={styles.clusterName}>{identity && <Avatar identity={identity} size={16} />}<span className={styles.clip} data-ov-clip="">{children}</span></span>;
+/** The name of a cluster behind its tile. One that is too long is cut in its middle, because names often differ only at their ends. */
+export const ClusterName = ({ identity, whole = false, children }: { readonly identity: IdentityRef | undefined; /** Where there is room downwards: a long name takes another line and is not cut. */ readonly whole?: boolean; readonly children: ReactNode }) =>
+  <span className={styles.clusterName}>{identity && <Avatar identity={identity} size={16} />}{whole ? <span className={styles.wrapped}>{children}</span> : typeof children === 'string' ? <MiddleEllipsis>{children}</MiddleEllipsis> : <span className={styles.clip} data-ov-clip="">{children}</span>}</span>;
 
 /** Deployed, Superseded and other records are not states to look at, so they have no glyph. */
 export const Word = ({ face: { role, label }, face: shown }: { readonly face: Face }) =>

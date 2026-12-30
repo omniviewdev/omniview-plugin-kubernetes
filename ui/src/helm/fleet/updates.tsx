@@ -1,11 +1,11 @@
-import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
+import { Badge, Button, Checkbox, Chip, ColumnChooser, Icon, IdentityCell, InspectorPanel, KeyValue, Link, ListRows, MissingValue, Notice, PageHeader, ResourceGlyph, Stack, Status, Text, useMenu, type DataTableColumn, type DataViewState, type ListRow } from '@omniviewdev/kit';
 import { useCallback, useMemo, useRef, useState } from 'react';
 
 import { CHARTS_PAGE, chartTarget } from '../charts/model';
 import { Pressing } from '../charts/pressed';
 import { CHART_VISUAL } from '../look';
 import { UPDATES_PAGE } from '../releases';
-import { SOURCES_PAGE } from '../sources/facts';
+import { comparedSources } from '../sources/facts';
 import { attentionFacts, Collection, type Facet } from '../views/collection';
 import type { Params } from '../views/facts';
 import { noUpgradeNow } from '../views/standing';
@@ -99,8 +99,9 @@ function OffersPanel({ plugin, rows, now, sources, fetched, choices, close }: { 
       aside: taken ? undefined : <Button size="row" onClick={() => { use(sources.find(({ id }) => id === offer.source)); }}>{`Use ${offer.label}`}</Button>,
     };
   };
-  return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} visual={{ visual: first.visual, ...(one ? releaseVisual : { type: CHART_VISUAL, fallback: 'archive' }) }} meta={one ? `${first.clusterLabel} / ${first.namespace}` : plural(rows.length, 'release')} onClose={close}
-    rows={[{ label: 'Chart', value: first.chart }, { label: 'Installed', value: first.version }, { label: 'App version', value: first.app }]}>
+  return <InspectorPanel title={one ? first.name : first.chart ?? 'Unknown'} visual={{ visual: first.visual, ...(one ? releaseVisual : { type: CHART_VISUAL, fallback: 'archive' }) }} meta={one ? first.namespace : plural(rows.length, 'release')} onClose={close}>
+    {/* The panel's own list takes text only, and the cluster has its tile. */}
+    <KeyValue rows={[...(one ? [{ label: 'Cluster', value: <ClusterName identity={first.tile} whole>{first.clusterLabel}</ClusterName> }] : []), { label: 'Chart', value: first.chart }, { label: 'Installed', value: first.version }, { label: 'App version', value: first.app }]} />
     <Stack gap={12}>
       {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
       <ListRows label="Sources" rows={first.offers.map(line)} />
@@ -165,7 +166,7 @@ export function Updates({ plugin, fleet, rows: all, comparison, choices, holds, 
   const counted = (word: Verdict, label: string) => ({ count: countOf(rows, row => row.verdict === word), label, to: link({ step: word }) });
   return <div className={styles.page}>
     <PageHeader title="Chart updates" tile={{ ...tile, icon: 'arrow-up' }} facts={[...factsOf(fleet), ...(oldest ? [{ text: `Index ${age(oldest, now)} old`, icon: 'clock' as const }] : []),
-      ...(sources.length ? [{ text: silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source'), ...(silent ? { icon: 'triangle-alert' as const } : {}), to: { page: SOURCES_PAGE } }] : []),
+      ...(sources.length ? [{ text: silent ? `${silent} of ${plural(sources.length, 'source')} without index` : plural(sources.length, 'source'), ...(silent ? { icon: 'triangle-alert' as const } : {}), to: comparedSources }] : []),
       ...attentionFacts(looked ? [
       ...newer.map(({ word, count }) => ({ count, label: word.toLowerCase(), to: link({ step: word }) })), counted('Several sources', 'several sources'), counted('Source?', 'source?'),
       { count: countOf(rows, row => row.deprecated), label: 'deprecated', to: link({ deprecated: 'Yes' }) }, counted('Held', 'held'), counted('Not found', 'not found'), counted('Unknown', 'unknown'),

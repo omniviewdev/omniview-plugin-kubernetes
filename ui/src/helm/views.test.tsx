@@ -24,6 +24,7 @@ import { Overview } from './views/overview';
 import { reviewTarget } from './fleet/links';
 import { COMPARE_LIVE } from './operations';
 import { countReleases } from './views/listing';
+import { ClusterName } from './views/parts';
 import { MissingRelease, ReleaseFrame } from './views/release';
 import { Resources } from './views/resources';
 import { Topology } from './views/topology';
@@ -674,6 +675,14 @@ describe('the list', () => {
     expect(pageOf(release, { namespace: 'shop', name: 'storefront' })).toContain('The kubeconfig has another login now. Disconnect, then connect');
   });
 
+  it('cuts the long name of a cluster in its middle, because the end tells it from its sibling', () => {
+    show(<ClusterName identity={undefined}>payments-production-blue</ClusterName>);
+    expect(document.querySelector('[data-ov-full="payments-production-blue"]')).not.toBeNull();
+    show(<ClusterName identity={undefined} whole>payments-production-green</ClusterName>);
+    expect(document.querySelector('[data-ov-full="payments-production-green"], [data-ov-clip]:not([data-ov-full])')).toBeNull();
+    expect(document.body.textContent).toContain('payments-production-green');
+  });
+
   it('opens the history from the menu of a row, and shows no chart of a record that was not read', () => {
     answers(() => ({ state: { phase: 'ready' }, data: [stored('shop', 'later', { payload: 'pending' })] }));
     pageOf(releases, {});
@@ -684,6 +693,10 @@ describe('the list', () => {
     press('Actions for shop/later');
     act(() => { [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Preview'))!.click(); });
     const preview = document.querySelector('[aria-label="Release preview"]')!.textContent!;
+    const cluster = document.querySelector('[aria-label="Release preview"] [data-ov-part="row"]')!;
+    expect(cluster.textContent).toBe('Clusterwork');
+    expect(cluster.querySelector('[data-ov-part="avatar"]')).not.toBeNull();
+    expect(cluster.nextElementSibling?.textContent).toContain('Helm status');
     expect(preview).toContain('UnknownThe record is not read yet');
     expect(preview).not.toMatch(/web|1\.0\.0|Updated/);
   });

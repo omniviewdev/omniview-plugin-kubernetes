@@ -741,6 +741,21 @@
     gap: var(--ov-spacing-6);
   }
 
+  /* A label beside it stands on the line of the name, not on the foot of the tile. */
+  .clusterName > :last-child {
+    align-self: baseline;
+  }
+
+  /* The tile stays beside the first line of a name that takes two. */
+  .clusterName:has(> .wrapped) {
+    align-items: flex-start;
+  }
+
+  .wrapped {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
   .clip {
     min-inline-size: 0;
     overflow: hidden;

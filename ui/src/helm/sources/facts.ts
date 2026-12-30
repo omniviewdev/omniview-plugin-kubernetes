@@ -8,6 +8,8 @@ export const SOURCES_PAGE = 'helm-sources';
 const kinds = { repository: 'Repository', registry: 'Registry', hub: 'Catalog' } as const;
 export type Kind = keyof typeof kinds;
 export const kindWord = (kind: Kind) => kinds[kind];
+/** The list of the sources that installed charts are compared with: all but Artifact Hub. */
+export const comparedSources = { page: SOURCES_PAGE, params: { kind: [kinds.repository, kinds.registry].join(',') } } as const;
 const isKind = (value: unknown): value is Kind => value === 'repository' || value === 'registry' || value === 'hub';
 
 export type Login = {

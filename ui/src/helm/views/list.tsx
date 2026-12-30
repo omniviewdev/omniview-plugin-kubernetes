@@ -1,4 +1,4 @@
-import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, type DataTableColumn, type DataViewState, type InspectorPanelRow, type LinkTarget } from '@omniviewdev/kit';
+import { Badge, Button, ColumnChooser, IconButton, IdentityCell, InspectorPanel, KeyValue, menuTrigger, MiddleEllipsis, MissingValue, Notice, PageHeader, ResourceGlyph, SearchField, SectionCard, Sheet, Stack, Status, useMenu, type DataTableColumn, type DataViewState, type LinkTarget, type KeyValueRow } from '@omniviewdev/kit';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import { attentionFacts, Collection, type ColumnChoice, type Facet } from './collection';
@@ -6,7 +6,7 @@ import { conditionOf } from './conditions';
 import { healthFaceOf, healthOf, isUnanswered, managerLine, managerWord, nameOf, valueOf, whyNot, type Connection, type Params, type ReleaseListAct, type ReleaseListFacts, type ReleaseRow, type Unanswered } from './facts';
 import { attentionValues, byAttention, chartOf, countReleases, GOING, healthValue, standing, STUCK } from './listing';
 import { releaseGlyph, releaseTile } from './objects';
-import { Age, Clock, Needs, Unknown, Word } from './parts';
+import { Age, Clock, ClusterName, Needs, Unknown, Word } from './parts';
 import { noUpgradeNow } from './standing';
 import styles from './views.module.css';
 import { accessRequest, age, amount, clock, face, concernOf, healthRank, helmRank, helmStatuses, isPending, plural, removedFace, rev, runningWord, staleSince, standingFace, statusProps, when } from './words';
@@ -102,7 +102,8 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
   const concern = concernOf(standing(row));
   const notice = health?.title && health.word !== 'Ready' ? { tone: health.word === 'Degraded' ? 'error' as const : 'warning' as const, title: [health.title, health.since && age(health.since, now)].filter(Boolean).join(' · '), message: health.gaps ?? '' }
     : (concern === 'failed' || concern === 'stuck' || (concern === 'running' && isPending(row.status))) && row.note ? { tone: concern === 'failed' ? 'error' as const : 'info' as const, message: row.note } : undefined;
-  const rows: InspectorPanelRow[] = [
+  const rows: KeyValueRow[] = [
+    { label: 'Cluster', value: <ClusterName identity={connection.identity} whole>{connection.label}</ClusterName> },
     { label: 'Helm status', value: `${faceOf(row).label} · ${rev(row.revision)}` },
     ...(row.installedIn ? [{ label: 'Runs in', value: row.installedIn }, { label: 'Record in', value: row.namespace }] : []),
     ...(row.also ? [{ label: `Also in ${row.also.storage}`, value: `${rev(row.also.revision)} ${row.also.status}` }] : []),
@@ -111,8 +112,12 @@ function ReleasePreview({ row, facts, read, menu, open, close }: { readonly row:
     ...(row.unread || (row.health.state !== 'absent' && isUnanswered(row.health)) ? [{ label: 'Unknown', value: row.unread ?? whyNot(row.health as Unanswered) }] : []),
     ...(read.manager ? [{ label: 'Marked by', value: managerLine(row.manager) ?? managerWord(row.manager) }] : []),
   ];
-  return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={`${connection.label} / ${row.namespace}`} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} notice={notice} onClose={close}
-    primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }} rows={rows} />;
+  return <InspectorPanel title={row.name} visual={releaseGlyph(connection, row.visual)} meta={row.namespace} status={read.health ? healthIn(row, facts.reading?.state === 'stale') : faceOf(row)} onClose={close}
+    primary={{ label: 'Open release', onSelect: open }} menu={{ id: menu, key: row.key }}>
+    {/* The panel's own list takes text only, and the cluster has its tile. */}
+    <KeyValue rows={rows} />
+    {notice && <Notice tone={notice.tone} title={notice.title}>{notice.message}</Notice>}
+  </InspectorPanel>;
 }
 
 type ReleaseListProps = {
