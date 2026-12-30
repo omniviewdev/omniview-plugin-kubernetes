@@ -12,12 +12,15 @@ function readSheet(sheet: string): Sheet {
   for (const [, before = '', mark] of sheet.replaceAll(/\/\*[^]*?\*\//g, '').matchAll(/([^{};]*)([{};])/g)) {
     const text = before.trim();
     const taken = /^composes:\s*([^]+)$/.exec(text)?.[1], owner = /^\.([\w-]+)$/.exec(open.at(-1) ?? '')?.[1];
-    if (taken && owner) takes.set(owner, taken.split(/\s+/));
+    // One with `from` takes the class of another sheet.
+    if (taken && owner && !/\sfrom\s/.test(taken)) takes.set(owner, [...takes.get(owner) ?? [], ...taken.split(/\s+/)]);
     if (mark === '}') open.pop();
     if (mark !== '{') continue;
     if (!text.startsWith('@') && !open.some(rule => /^@(?:media|container|supports)/.test(rule))) {
-      for (const [, name = ''] of text.matchAll(/(?:^|,)\s*\.([\w-]+)(?:\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?)*\s*(?=,|$)/g)) if (!new RegExp(`\\.${name}(?![\\w-])`).test(last)) places.set(name, (places.get(name) ?? 0) + 1);
-      last = text;
+      const names = new Set([...text.matchAll(/(?:^|,)\s*\.([\w-]+)(?:\[[^\]]*\]|::?[\w-]+(?:\([^)]*\))?)*\s*(?=,|$)/g)].map(([, name = '']) => name));
+      for (const name of names) if (!new RegExp(`\\.${name}(?![\\w-])`).test(last)) places.set(name, (places.get(name) ?? 0) + 1);
+      // What a rule is not for, or only looks for, does not make it one of the class.
+      last = text.replaceAll(/:(?:not|has)\([^)]*\)/g, '');
     }
     open.push(text);
   }
@@ -36,7 +39,7 @@ function sharedIn(sheets: ReadonlyMap<string, string>, files: ReadonlyMap<string
   return [...sheets].flatMap(([sheet, css]) => {
     const { scattered, takes } = readSheet(css);
     const has = (name: string, wanted: string): boolean => name === wanted || (takes.get(name)?.some(from => has(from, wanted)) ?? false);
-    return scattered.flatMap(name => { const by = uses.filter(use => use.sheet === sheet && [...use.names].some(used => has(used, name))).map(({ file }) => file); return by.length > 1 ? [`${sheet} .${name}: ${by.join(', ')}`] : []; });
+    return scattered.flatMap(name => { const by = [...new Set(uses.filter(use => use.sheet === sheet && [...use.names].some(used => has(used, name))).map(({ file }) => file))]; return by.length > 1 ? [`${sheet} .${name}: ${by.join(', ')}`] : []; });
   });
 }
 const readAll = (pattern: string) => new Map(globSync(pattern, { cwd: root }).filter(file => !file.includes('.test.')).map(file => [file, readFileSync(path.join(root, file), 'utf8')]));
@@ -50,6 +53,10 @@ it.each([
   ['rules that follow each other', '.y, .x { a: b } .x { a: b } .x[data-a] { a: b } .x:hover { a: b }', false],
   ['a rule under a condition', '.x { a: b } .y { a: b } @media (a) { .x { a: b } }', false],
   ['a rule for what is in another one', '.x { a: b } .y { a: b } .z > .x { a: b }', false],
+  ['one that takes two classes, each by a line', '.x { a: b } .y { a: b } .x { a: b } .z { composes: x; composes: y; }', true],
+  ['one that takes a class of another sheet', '.x { a: b } .y { a: b } .x { a: b } .z { composes: x from "./b.module.css"; }', false],
+  ['a class twice in one list', '.x, .x:hover { a: b }', false],
+  ['a rule for what is not of the class', '.x { a: b } .y:not(.x) { a: b } .x { a: b }', true],
   ['a comment', '.x { a: b } .y { a: b } /* .x { a: b } */', false],
 ])('tells of a class that two files draw with: %s', (_, css, told) => {
   const files = new Map([['a/one.tsx', `import styles from './a.module.css';\nstyles.x`], ['b/two.tsx', `import css from '../a/a.module.css';\n${css.includes('composes') ? 'css.z' : `css['x']`}`]]);
@@ -60,4 +67,9 @@ it.each([
 // Two views that mean different things by one name get the rules of each other: the log of a Pod once had the 16 px of a sign.
 it('keeps the rules of a class that several files draw with in one place', () => {
   expect(sharedIn(readAll('**/*.module.css'), readAll('**/*.{ts,tsx}'))).toEqual([]);
+});
+
+it('counts a file once that names a sheet twice', () => {
+  const code = `import one from './a.module.css';\nimport two from './a.module.css';\none.x;\ntwo.x`;
+  expect(sharedIn(new Map([['a.module.css', '.x { a: b } .y { a: b } .x { a: b }']]), new Map([['one.tsx', code]]))).toEqual([]);
 });
