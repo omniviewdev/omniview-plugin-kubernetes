@@ -207,6 +207,8 @@ type revisions struct {
 	uids map[string]types.UID
 	// halted says that nothing new may be stored.
 	halted func() bool
+	// may is asked before each try to write over a record, and says why it must not be written now.
+	may func() error
 }
 
 // errUnsure says that nobody could find out whether a record was written.
@@ -350,15 +352,24 @@ func updateRecord[T metav1.Object](ctx context.Context, r *revisions, api record
 	unanswered := false
 	for n := 1; ; n++ {
 		object.SetResourceVersion(r.seen[name])
-		out, err := api.Update(ctx, object, metav1.UpdateOptions{})
-		if err == nil {
-			r.wrote(out)
-			return out, nil
+		var err error
+		if r.may != nil {
+			err = r.may()
 		}
-		if decided(err) {
-			return none, refusedAfter(unanswered, err)
-		}
-		unanswered = unanswered || !clientError(err)
+		switch {
+		case err == nil:
+			var out T
+			if out, err = api.Update(ctx, object, metav1.UpdateOptions{}); err == nil {
+				r.wrote(out)
+				return out, nil
+			}
+			if decided(err) {
+				return none, refusedAfter(unanswered, err)
+			}
+			unanswered = unanswered || !clientError(err)
+		case !unanswered:
+			return none, err
+		} // Else the write that was lost is still looked for.
 		held, failed := look(ctx, api, name)
 		switch {
 		case failed == nil && sha256.Sum256(body(held)) == sum:

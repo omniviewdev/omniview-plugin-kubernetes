@@ -42,7 +42,7 @@ export function Recovery({ facts, standing, act }: { readonly facts: ReleaseFact
             ...(plan.safeWhen.length ? [{ label: 'Only when', value: <Text>{brief(plan.safeWhen[0])}</Text> }] : []),
           ]} />
         </SectionCard>
-        <ChecksCard connection={facts.connection} home={facts.release} checks={plan.checks} warnings={plan.warnings} />
+        <ChecksCard connection={facts.connection} home={facts.release} checks={plan.checks} warnings={plan.warnings} spelled />
       </div>}
     </Stack></div>
   </ViewFrame>;

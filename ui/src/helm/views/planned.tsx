@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 import { useBegun } from '../press';
 import { nameOf, type ChangeFacts, type Connection, type ReleaseAct, type ReleaseName } from './facts';
-import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, unsentWhy, type Check, type Room, type RoomOf, type Standing, type Warning } from './operations';
+import { aboutOf, blockers, blockLine, brief, byWeight, capital, checkFace, isRefusal, isUsed, LOSS, some, unknownLine, unsentWhy, type Check, type Room, type RoomOf, type Standing, type Warning } from './operations';
 import { CopyRequest } from './parts';
 import { busyWord, isRunning } from './standing';
 import { Refs } from './refs';
@@ -92,9 +92,9 @@ export const RoomCard = ({ room: { nodes, read, cpu, memory, storage }, now }: {
 </Stack></SectionCard>;
 
 /** What needs a look, one line each. What passed is a number until a person opens it. */
-export function ChecksCard({ connection, home, checks, warnings = [], about }: { readonly connection: Connection; readonly home: ReleaseName; readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined }) {
+export function ChecksCard({ connection, home, checks, warnings = [], about, spelled = false }: { readonly connection: Connection; readonly home: ReleaseName; readonly checks: readonly Check[]; readonly warnings?: readonly Warning[]; /** What a warning is about, where the page knows more than its objects. */ readonly about?: ((id: string) => string | undefined) | undefined; /** Says why something is not known also where the objects are named: the change can start all the same, and a person has to weigh it. */ readonly spelled?: boolean }) {
   const rows = byWeight(checks), open = rows.filter(({ state }) => state !== 'pass'), passed = rows.filter(({ state }) => state === 'pass');
-  const row = (check: Check) => { const { role, label } = checkFace(check); return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : aboutOf(check), meta: check.state === 'unknown' ? 'Unknown' : check.missing?.length ? 'Missing' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
+  const row = (check: Check) => { const { role, label } = checkFace(check), why = unknownLine(check), known = aboutOf(check), said = why && (spelled || !known) ? <span className={styles.checkWhy}>{why}</span> : known; return { id: check.id, title: check.title, detail: check.needs.length ? some(check.needs, 2) : check.state === 'pass' ? undefined : said, meta: check.state === 'unknown' ? 'Unknown' : check.missing?.length ? 'Missing' : undefined, icon: <Badge status={role} label={label} focusable={false} />, tip: check.text }; };
   const notes = warnings.map(({ id, title, text, objects }) => ({ id: `warning:${id}`, title, detail: about?.(id) ?? (objects.length > 0 && <Refs connection={connection} ids={objects} home={home} />), icon: <Badge status="attention" label="Warning" focusable={false} />, tip: text }));
   return <SectionCard title="Checks"><Stack>
     <ListRows label="Checks to look at" rows={[...open.map(row), ...notes]} />

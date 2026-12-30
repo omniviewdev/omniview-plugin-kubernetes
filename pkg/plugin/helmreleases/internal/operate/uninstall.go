@@ -116,14 +116,13 @@ func (w *work) recordsAway(running bool) {
 	case running || here:
 		busy.state, busy.text = fail, "Omniview changes this release now. Stop that run first, or wait until it ends."
 	case pending(w.headMark.status):
-		busy.state, busy.text = unknown, "Revision "+revision+" is "+w.headMark.status+": an operation ended without a result, or it still runs."
+		busy.state, busy.text = unknown, "Revision "+revision+" is "+w.headMark.status+": its operation left no result, or still runs."
 	}
 	w.say(busy)
 	if !pending(w.headMark.status) || w.head == nil {
 		return
 	}
-	_, alive := w.dry.hooksOf(w.head, w.key.Namespace)
-	quiet := quietOf(w.headMark, alive)
+	quiet := quietOf(w.headMark, slices.ContainsFunc(w.dry.hooksOf(w.head, w.key.Namespace), ranHook.atWork))
 	quiet.blocks = true
 	w.say(quiet)
 }
