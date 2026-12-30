@@ -140,14 +140,69 @@ func TestCrossplaneActivationReportsPartialFailureWithoutSuccessOrDiagnostics(t 
 		}
 		return false, nil, nil
 	})
-	result, err := editorAction(t.Context(), client, binding, request)
-	require.NoError(t, err)
-	require.Equal(t, "partial", result.Map["status"].String)
-	require.Len(t, result.Map["applied"].List, 1)
-	require.Len(t, result.Map["pending"].List, 1)
-	failure := result.Map["failure"].Map
-	require.Equal(t, "FORBIDDEN", failure["status"].String)
-	require.NotContains(t, failure["message"].String, "private diagnostic")
+	_, err := editorAction(t.Context(), client, binding, request)
+	requireHalfActivated(t, err, "Stopped half way. Now inactive: previous. Not changed: next. Kubernetes rejected or could not complete this operation. Review the revisions again before you go on.")
+	require.False(t, unknownOutcome(err), "what was done is known")
+	require.NotContains(t, err.Error(), "private diagnostic")
+}
+
+// requireHalfActivated holds an activation that did a part to an error that says which, and that never claims that nothing was written.
+func requireHalfActivated(t *testing.T, err error, message string) {
+	t.Helper()
+	var failure *resourcev2.ResourceOperationError
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, "PARTIAL_RESULT", resourcev2.ErrorCode(err))
+	require.Equal(t, message, failure.Message)
+	require.False(t, resourcev2.IsWriteRefused(err))
+}
+
+func TestCrossplaneActivationSaysWhatWasDoneWhereItCannotTellTheRest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		patch   func(client *clients.ClientSet, name string) (bool, runtime.Object, error)
+		message string
+		unknown bool
+	}{
+		"the answer of the second change is lost": {func(_ *clients.ClientSet, name string) (bool, runtime.Object, error) {
+			return name == "next", nil, context.DeadlineExceeded
+		}, "Stopped half way. Now inactive: previous. It is not known whether next was changed. Review the revisions again before you go on.", true},
+		"another change comes in between": {func(client *clients.ClientSet, _ string) (bool, runtime.Object, error) {
+			client.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("get", "providers", func(clienttesting.Action) (bool, runtime.Object, error) {
+				return true, &unstructured.Unstructured{Object: map[string]any{"metadata": map[string]any{"uid": "another"}}}, nil
+			})
+			return false, nil, nil
+		}, "Stopped half way. Now inactive: previous. Not changed: next. Package owner or activation policy changed. Review the revisions again before you go on.", false},
+		"the check after the last change fails": {func(client *clients.ClientSet, name string) (bool, runtime.Object, error) {
+			if name == "next" {
+				client.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("list", "providerrevisions", func(clienttesting.Action) (bool, runtime.Object, error) {
+					return true, nil, errors.New("private diagnostic")
+				})
+			}
+			return false, nil, nil
+		}, "Every change was made, but the check after them failed. Now inactive: previous. Now active: next. Kubernetes rejected or could not complete this operation. Review the revisions again before you go on.", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, binding, request := activationFixture(t, true)
+			request = reviewedActivationRequest(t, client, binding, request)
+			client.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("patch", "providerrevisions", func(action clienttesting.Action) (bool, runtime.Object, error) {
+				return tc.patch(client, action.(clienttesting.PatchAction).GetName())
+			})
+			_, err := editorAction(t.Context(), client, binding, request)
+			requireHalfActivated(t, err, tc.message)
+			require.Equal(t, tc.unknown, unknownOutcome(err))
+		})
+	}
+}
+
+func TestCrossplaneActivationThatChangedNothingEndsAsItsCause(t *testing.T) {
+	client, binding, request := activationFixture(t, true)
+	request = reviewedActivationRequest(t, client, binding, request)
+	client.DynamicClient.(*dynamicfake.FakeDynamicClient).PrependReactor("patch", "providerrevisions", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(binding.GVR.GroupResource(), "previous", errors.New("private diagnostic"))
+	})
+	_, err := editorAction(t.Context(), client, binding, request)
+	require.Equal(t, "FORBIDDEN", resourcev2.ErrorCode(err))
+	require.True(t, resourcev2.IsWriteRefused(err), "nothing was written")
+	require.NotContains(t, err.Error(), "private diagnostic")
 }
 
 func TestCrossplaneActivationRetainsUncertainRevisionWithoutRetry(t *testing.T) {
@@ -157,15 +212,9 @@ func TestCrossplaneActivationRetainsUncertainRevisionWithoutRetry(t *testing.T) 
 		return true, nil, errors.New("lost patch response")
 	})
 
-	result, err := editorAction(t.Context(), client, binding, request)
-	require.NoError(t, err)
-	require.Equal(t, "failed", result.Map["status"].String)
-	require.Empty(t, result.Map["applied"].List)
-	require.Len(t, result.Map["pending"].List, 2)
-	uncertain := result.Map["uncertain"].Map
-	require.Equal(t, "previous", uncertain["name"].String)
-	require.Equal(t, "previous-uid", uncertain["uid"].String)
-	require.Equal(t, "1", uncertain["resourceVersion"].String)
+	_, err := editorAction(t.Context(), client, binding, request)
+	require.True(t, unknownOutcome(err), "%v", err)
+	require.NotContains(t, err.Error(), "lost patch response")
 	require.Equal(t, []string{"previous"}, activationPatchNames(client))
 }
 
