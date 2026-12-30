@@ -17,7 +17,7 @@ const days = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }
 function When({ at }: { readonly at: number }) {
   if (!isFinite(at)) return <MissingValue name="Time unknown" />;
   const iso = new Date(at).toISOString();
-  return <time dateTime={iso} className={styles.moment} {...tip(utc(iso))}>{days.format(at)} <Text tone="muted">{clock(iso, true)}</Text></time>;
+  return <time dateTime={iso} className={styles.happenedAt} {...tip(utc(iso))}>{days.format(at)} <Text tone="muted">{clock(iso, true)}</Text></time>;
 }
 /** The sign that the lane of it has. */
 function Sign({ row, tone }: Pick<Happened, 'row' | 'tone'>) {
