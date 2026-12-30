@@ -1,5 +1,6 @@
 import type { Problem } from '../../kinds/detail/problemSection';
 import type { ContainerStatusDetail, PodDetail } from '../data/object';
+import type { ContainerSpec } from '../../podspec/object';
 import { coveredText } from '../../podspec/command';
 
 // What is wrong with a Pod, from its status. A container that keeps stopping is told the same way while it waits to start again and while it briefly runs, so that the page does not change shape with every turn.
@@ -107,17 +108,25 @@ type Found = {
 
 const restarted = (count: number): string | undefined => (count === 0 ? undefined : `${count.toLocaleString('en-US')} ${count === 1 ? 'restart' : 'restarts'}`);
 
-/** `serves` says the container is one that should be ready while it runs: an init container that is no sidecar is not. */
-function containerProblem(status: ContainerStatusDetail, serves: boolean, now: number, due: Due): Found | undefined {
+/** Whether the kubelet starts a container again after it ended with `exit`: a restart rule of it matches the code, or its policy says so, its own or else `policy`. */
+function startsAgain(spec: ContainerSpec | undefined, policy: string | undefined, exit: number): boolean {
+  const ruled = spec?.restartPolicyRules.some(({ exitCodes }) => exitCodes?.operator === (exitCodes?.values.includes(exit) ? 'In' : 'NotIn'));
+  const own = spec?.restartPolicy ?? policy ?? 'Always';
+  return ruled === true || own === 'Always' || (own === 'OnFailure' && exit !== 0);
+}
+
+/** `serves` says the container is one that should be ready while it runs: an init container that is no sidecar is not. `again` says that it is started again also after it ended with 0. */
+function containerProblem(status: ContainerStatusDetail, serves: boolean, again: boolean, now: number, due: Due): Found | undefined {
   const { name = '', state, lastState, ready, restartCount = 0 } = status;
-  // It ran to its end: whatever failed before that is over.
-  if (state?.terminated?.exitCode === 0) {
+  // An end with 0 is a fault only of a container that is started again, and often enough for a loop. Else it ran to its end, and whatever failed before that is over.
+  const fault = (end: { readonly exitCode?: number }): boolean => end.exitCode !== 0 || (again && restartCount >= LOOP_RESTARTS);
+  if (state?.terminated !== undefined && !fault(state.terminated)) {
     return undefined;
   }
 
   const waiting = state?.waiting?.reason !== undefined && !ORDINARY.has(state.waiting.reason) ? state.waiting : undefined;
   const ended = state?.terminated;
-  const before = lastState?.terminated !== undefined && lastState.terminated.exitCode !== 0 && restartCount > 0 ? lastState.terminated : undefined;
+  const before = lastState?.terminated !== undefined && fault(lastState.terminated) && restartCount > 0 ? lastState.terminated : undefined;
   const loopEnds = Date.parse(before?.finishedAt ?? '') + LOOP_MS;
   const looping = now < loopEnds && (ready !== true || restartCount >= LOOP_RESTARTS);
   // While it runs, only the time says that it is still in its loop.
@@ -170,9 +179,17 @@ export function podProblems(pod: PodDetail, now = Date.now()): PodProblems {
   // A Pod on its way out is ready of nothing, and that is no fault.
   const leaving = pod.metadata.deletionTimestamp !== undefined;
   const sidecars = new Set(pod.spec.initContainers?.flatMap(({ name, restartPolicy }) => (restartPolicy === 'Always' ? [name] : [])));
+  const { restartPolicy } = pod.spec;
+  const specOf = (specs: readonly ContainerSpec[] | undefined, name: string | undefined): ContainerSpec | undefined => specs?.find((spec) => spec.name === name);
+  // A sidecar runs while a regular container is still to end; another init container runs to its end once, unless a rule of it says otherwise.
+  const toEnd = containerStatuses.length === 0 || containerStatuses.some(({ name, state }) => state?.terminated === undefined || startsAgain(specOf(pod.spec.containers, name), restartPolicy, state.terminated.exitCode ?? 0));
   const found = [
-    ...initContainerStatuses.flatMap((status) => containerProblem(status, !leaving && sidecars.has(status.name ?? ''), now, due) ?? []),
-    ...containerStatuses.flatMap((status) => containerProblem(status, !leaving, now, due) ?? []),
+    ...initContainerStatuses.flatMap((status) => {
+      const sidecar = sidecars.has(status.name ?? '');
+      const again = sidecar ? toEnd : startsAgain(specOf(pod.spec.initContainers, status.name), restartPolicy === 'Never' ? 'Never' : 'OnFailure', 0);
+      return containerProblem(status, !leaving && sidecar, again, now, due) ?? [];
+    }),
+    ...containerStatuses.flatMap((status) => containerProblem(status, !leaving, startsAgain(specOf(pod.spec.containers, status.name), restartPolicy, 0), now, due) ?? []),
   ];
   const down = new Set(found.flatMap((each) => (each.down ? [each.problem.key] : [])));
   const crashed = found.find((each) => each.crashed)?.problem.key;

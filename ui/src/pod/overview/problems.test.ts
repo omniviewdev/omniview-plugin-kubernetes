@@ -10,7 +10,7 @@ import { coveredChecks, podProblems } from './problems';
 // What is wrong with a Pod, from its own status: said first on its page.
 
 const NOW = Date.parse('2026-12-25T12:00:00Z');
-const pod = (status: object) => podDetail(hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec: { containers: [{ name: 'app', image: 'nginx' }] }, status }));
+const pod = (status: object, spec: object = { containers: [{ name: 'app', image: 'nginx' }] }) => podDetail(hostRecord({ metadata: { name: 'web', namespace: 'shop' }, spec, status }));
 const container = (more: object) => ({ name: 'app', ready: false, restartCount: 5, ...more });
 const LOG = 'starting\nFATAL: cannot reach db:5432\n';
 const crashed = { terminated: { exitCode: 1, reason: 'Error', message: LOG, finishedAt: '2026-12-25T11:58:00Z' } };
@@ -68,6 +68,35 @@ describe('what is wrong with a Pod', () => {
     const found = podProblems(pod({ phase: 'Running', containerStatuses: [container({ ready: true, state: { running: {} }, lastState: old })] }), NOW);
 
     expect(found).toEqual({ problems: [], idle: false });
+  });
+
+  const clean = { terminated: { exitCode: 0, reason: 'Completed', finishedAt: '2026-12-25T11:58:00Z' } };
+  const waits = { waiting: { reason: 'CrashLoopBackOff' } };
+  const runs = { running: { startedAt: '2026-12-25T11:59:59Z' } };
+  const words = (status: object, spec?: object) => podProblems(pod({ phase: 'Running', ...status }, spec), NOW).problems.map(({ word }) => word);
+
+  it('says a loop of a container that ends with 0 and is started again, the same through every turn', () => {
+    for (const state of [waits, clean, runs]) {
+      expect(words({ containerStatuses: [container({ state, lastState: clean })] })).toEqual(['CrashLoopBackOff']);
+    }
+  });
+
+  it('says nothing of an end with 0 that is one of few, or that nothing starts again', () => {
+    expect(words({ containerStatuses: [container({ restartCount: 1, state: clean, lastState: clean })] })).toEqual([]);
+    const spec = (more: object) => ({ containers: [{ name: 'app', image: 'nginx' }], ...more });
+    expect(words({ containerStatuses: [container({ state: clean, lastState: crashed })] }, spec({ restartPolicy: 'OnFailure' }))).toEqual([]);
+    const own = { containers: [{ name: 'app', image: 'nginx', restartPolicy: 'Never', restartPolicyRules: [{ action: 'Restart', exitCodes: { operator: 'In', values: [42] } }] }] };
+    expect(words({ containerStatuses: [container({ state: clean })] }, own)).toEqual([]);
+    expect(words({ containerStatuses: [container({ state: clean })] }, { containers: [{ ...own.containers[0], restartPolicyRules: [{ action: 'Restart', exitCodes: { operator: 'NotIn', values: [42] } }] }] })).toEqual(['CrashLoopBackOff']);
+  });
+
+  it('says a sidecar that ends with 0 loops while a container beside it is still to end, and an init container that ran to its end never', () => {
+    const spec = { restartPolicy: 'Never', initContainers: [{ name: 'app', image: 'proxy', restartPolicy: 'Always' }], containers: [{ name: 'main', image: 'job' }] };
+    const main = (state: object) => [{ name: 'main', ready: false, restartCount: 0, state }];
+    expect(words({ initContainerStatuses: [container({ state: clean })], containerStatuses: main(runs) }, spec)).toEqual(['CrashLoopBackOff']);
+    expect(words({ initContainerStatuses: [container({ state: clean })], containerStatuses: main(clean) }, spec)).toEqual([]);
+    const init = { initContainers: [{ name: 'app', image: 'setup' }], containers: [{ name: 'main', image: 'nginx' }] };
+    expect(words({ initContainerStatuses: [container({ state: clean, lastState: crashed })], containerStatuses: [{ name: 'main', ready: true, restartCount: 0, state: runs }] }, init)).toEqual([]);
   });
 
   it('says an image that cannot be pulled, and nothing of a container that is only being made', () => {
