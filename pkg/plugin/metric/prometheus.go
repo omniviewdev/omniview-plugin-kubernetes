@@ -34,6 +34,8 @@ type prometheusClient struct {
 	// so we skip it and go straight to port-forward on subsequent queries.
 	proxyFailedMu sync.RWMutex
 	proxyFailed   map[string]bool
+	// proxyAnswers tracks connections whose proxy has answered, and was not too slow since (proxyTime).
+	proxyAnswers map[string]bool
 
 	// timeout takes the place of answerTimeout where it is above zero.
 	timeout time.Duration
@@ -46,8 +48,9 @@ func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
 		clientCache: NewClientCache(ClientCacheOpts{
 			Factory: DefaultClientFactory,
 		}),
-		detector:    NewPrometheusDetector(DetectorOpts{}),
-		proxyFailed: make(map[string]bool),
+		detector:     NewPrometheusDetector(DetectorOpts{}),
+		proxyFailed:  make(map[string]bool),
+		proxyAnswers: make(map[string]bool),
 	}
 	client.clientCache.moved = client.pfManager.Close
 	return client
@@ -57,6 +60,7 @@ func (c *prometheusClient) retireConnection(connectionID string) {
 	c.proxyFailedMu.Lock()
 	c.clientCache.Evict(connectionID)
 	delete(c.proxyFailed, connectionID)
+	delete(c.proxyAnswers, connectionID)
 	c.proxyFailedMu.Unlock()
 	c.detector.InvalidateConnection(connectionID)
 	c.pfManager.Close(connectionID)
@@ -209,7 +213,10 @@ func (c *prometheusClient) query(
 		// Try API proxy first — uses the kube API server's service proxy,
 		// which reuses the existing kubeconfig auth with no port management.
 		var result *promAPIResponse
-		result, proxyErr = c.queryViaProxy(ctx, clients.Clientset, detection, promql)
+		proxyCtx, done := c.proxyTime(ctx, connectionID)
+		result, proxyErr = c.queryViaProxy(proxyCtx, clients.Clientset, detection, promql)
+		done()
+		c.proxyRead(connectionID, clients, proxyErr)
 		if proxyErr == nil {
 			promLog().Debugw(ctx, "prometheus proxy query succeeded",
 				"result_type", result.Data.ResultType, "results", len(result.Data.Result))
@@ -357,7 +364,10 @@ func (c *prometheusClient) queryRange(
 
 	var proxyErr error
 	if !skipProxy {
-		result, pErr := c.queryRangeViaProxy(ctx, clients.Clientset, detection, promql, start, end, step)
+		proxyCtx, done := c.proxyTime(ctx, connectionID)
+		result, pErr := c.queryRangeViaProxy(proxyCtx, clients.Clientset, detection, promql, start, end, step)
+		done()
+		c.proxyRead(connectionID, clients, pErr)
 		if pErr == nil {
 			return result, nil
 		}

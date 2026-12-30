@@ -117,14 +117,9 @@ func readAPI(ctx context.Context, clientset kubernetes.Interface, timeout time.D
 	}
 }
 
-// readViaProxy is readAPI through the API server's proxy of the Service. It takes at most half of the time that its caller has left: an API server that cannot
-// reach the Pods says so late, and the rest is for the tunnel.
+// readViaProxy is readAPI through the API server's proxy of the Service.
 func (c *prometheusClient) readViaProxy(ctx context.Context, clientset kubernetes.Interface, detection *DetectionResult, path string, query map[string]string) ([]byte, error) {
-	timeout := cmp.Or(c.timeout, answerTimeout)
-	if until, ok := ctx.Deadline(); ok {
-		timeout = min(timeout, time.Until(until)/2)
-	}
-	return readAPI(ctx, clientset, timeout, func(client rest.Interface) *rest.Request {
+	return readAPI(ctx, clientset, cmp.Or(c.timeout, answerTimeout), func(client rest.Interface) *rest.Request {
 		request := client.Get().Namespace(detection.Namespace).Resource("services").Name(detection.Service + ":" + strconv.Itoa(detection.Port)).
 			SubResource("proxy").Suffix(path)
 		for name, value := range query {
@@ -150,6 +145,31 @@ func tooSlow(err error) bool {
 	return errors.As(err, &timeout) && timeout.Timeout()
 }
 
+// proxyTime is the context of a read through the proxy. One that has answered on the connection, and was not too slow since, has all the time of the caller. Any
+// other has half of what is left: an API server that cannot reach the Pods says so late, and the rest is for the tunnel.
+func (c *prometheusClient) proxyTime(ctx context.Context, connectionID string) (context.Context, context.CancelFunc) {
+	c.proxyFailedMu.RLock()
+	answers := c.proxyAnswers[connectionID]
+	c.proxyFailedMu.RUnlock()
+	until, ok := ctx.Deadline()
+	if answers || !ok {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Until(until)/2)
+}
+
+// proxyRead keeps what a read through the proxy says of it.
+func (c *prometheusClient) proxyRead(connectionID string, clients *kubeauth.KubeClientBundle, err error) {
+	c.proxyFailedMu.Lock()
+	defer c.proxyFailedMu.Unlock()
+	switch {
+	case err == nil && c.clientCache.isCurrent(connectionID, clients):
+		c.proxyAnswers[connectionID] = true
+	case tooSlow(err):
+		delete(c.proxyAnswers, connectionID)
+	}
+}
+
 // leaveProxy has the reads of the connection go through the tunnel from now on, until the connection is retired.
 func (c *prometheusClient) leaveProxy(connectionID string, clients *kubeauth.KubeClientBundle) {
 	c.proxyFailedMu.Lock()
@@ -169,6 +189,9 @@ func readNodeMetrics(ctx context.Context, clientset kubernetes.Interface, name s
 	var node metricsv1beta1.NodeMetrics
 	if err := json.Unmarshal(body, &node); err != nil {
 		return nil, fmt.Errorf("decode node metrics: %w", err)
+	}
+	if node.Kind != "NodeMetrics" {
+		return nil, errors.New("the answer is not the metrics of a node")
 	}
 	return &node, nil
 }

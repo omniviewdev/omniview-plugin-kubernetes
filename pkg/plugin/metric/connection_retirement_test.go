@@ -154,7 +154,7 @@ func retirementConnection(id string, server *retirementAPIServer) *types.Connect
 
 func retirementClient(t *testing.T, factory ClientFactory) *prometheusClient {
 	t.Helper()
-	c := &prometheusClient{clientCache: NewClientCache(ClientCacheOpts{Factory: factory}), detector: NewPrometheusDetector(DetectorOpts{}), pfManager: NewPortForwardManager(PortForwardOpts{}), proxyFailed: make(map[string]bool)}
+	c := &prometheusClient{clientCache: NewClientCache(ClientCacheOpts{Factory: factory}), detector: NewPrometheusDetector(DetectorOpts{}), pfManager: NewPortForwardManager(PortForwardOpts{}), proxyFailed: make(map[string]bool), proxyAnswers: make(map[string]bool)}
 	t.Cleanup(func() { c.clientCache.Stop(); c.pfManager.CloseAll() })
 	return c
 }

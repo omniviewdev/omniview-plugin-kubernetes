@@ -304,6 +304,67 @@ func TestATunnelIsTriedWithinTheTimeOfTheCaller(t *testing.T) {
 	require.NoError(t, read["current"](ctx))
 }
 
+// A proxy that answered before has all the time of its caller for a query that takes long, and half of it again once it was too slow.
+func TestAProxyThatAnsweredHasTheWholeTimeOfTheCaller(t *testing.T) {
+	const whole = 4 * time.Second
+	var takes, tunnels atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/proxy/"):
+			select {
+			case <-time.After(time.Duration(takes.Load())):
+				answered(w, r)
+			case <-r.Context().Done():
+			}
+		case strings.HasSuffix(r.URL.Path, "/services/prometheus"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"prometheus","namespace":"monitoring"}}`)
+		default:
+			tunnels.Add(1)
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer server.Close()
+	for _, shape := range []string{"current", "range"} {
+		t.Run(shape, func(t *testing.T) {
+			tunnels.Store(0)
+			c := retirementClient(t, func(context.Context, *types.Connection) (*kubeauth.KubeClientBundle, error) {
+				config := &rest.Config{Host: server.URL}
+				client, err := kubernetes.NewForConfig(config)
+				return &kubeauth.KubeClientBundle{Clientset: client, RestConfig: config}, err
+			})
+			connection := &types.Connection{ID: "connection"}
+			read := func(lasts time.Duration) error {
+				takes.Store(int64(lasts))
+				ctx, cancel := context.WithTimeout(t.Context(), whole)
+				defer cancel()
+				if shape == "range" {
+					_, err := c.queryRange(ctx, connection.ID, connection, "up", retirementParams(), time.Unix(1, 0), time.Unix(61, 0), time.Second)
+					return err
+				}
+				_, err := c.query(ctx, connection.ID, connection, "up", retirementParams())
+				return err
+			}
+			require.NoError(t, read(0))
+			require.NoError(t, read(whole*5/8), "a query that is slow and healthy")
+			require.Zero(t, tunnels.Load())
+			require.True(t, c.proxyAnswers[connection.ID])
+
+			c.timeout = 100 * time.Millisecond
+			require.Error(t, read(whole))
+			require.False(t, c.proxyAnswers[connection.ID], "it was too slow")
+			c.timeout = 0
+			tunnels.Store(0)
+			require.Error(t, read(whole*2))
+			require.NotZero(t, tunnels.Load(), "no time was left for a tunnel")
+
+			c.proxyAnswers[connection.ID] = true
+			c.retireConnection(connection.ID)
+			require.Empty(t, c.proxyAnswers)
+		})
+	}
+}
+
 func TestAQueryThatIsSlowThroughTheTunnelTooLeavesTheProxyInUse(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
@@ -359,6 +420,9 @@ func TestNodeMetricsAreReadWithinTheSameBounds(t *testing.T) {
 			_, _ = io.WriteString(w, `{"metadata":{"name":"large"},"usage":{"cpu":"250m"}}`+strings.Repeat(" ", maxAnswerBytes))
 		},
 		"slow": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		"status": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Status","status":"Failure","reason":"ServiceUnavailable","code":503}`)
+		},
 		"node": func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = io.WriteString(w, `{"apiVersion":"metrics.k8s.io/v1beta1","kind":"NodeMetrics","metadata":{"name":"node"},"usage":{"cpu":"250m","memory":"1Ki"}}`)
 		},
@@ -371,7 +435,7 @@ func TestNodeMetricsAreReadWithinTheSameBounds(t *testing.T) {
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
 	require.NoError(t, err)
-	for _, name := range []string{"redirect", "large", "slow", ""} {
+	for _, name := range []string{"redirect", "large", "slow", "status", ""} {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		_, err = readNodeMetrics(ctx, client, name, 500*time.Millisecond)
 		require.Error(t, err, name)
