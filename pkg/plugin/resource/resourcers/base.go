@@ -697,6 +697,9 @@ func newSourceHealthProbe(client *clients.ClientSet) (func(context.Context) erro
 	if client.RESTConfig == nil {
 		return nil, fmt.Errorf("Kubernetes REST configuration is unavailable")
 	}
+	if client.HTTPClient == nil {
+		return nil, errors.New("the HTTP client of the connection is unavailable")
+	}
 	// Resolve the host exactly as client-go does, so host:port forms work.
 	endpoint, _, err := rest.DefaultServerUrlFor(client.RESTConfig)
 	if err != nil {
@@ -707,15 +710,8 @@ func newSourceHealthProbe(client *clients.ClientSet) (func(context.Context) erro
 	if err != nil {
 		return nil, err
 	}
-	httpClient := client.HTTPClient
-	if httpClient == nil {
-		httpClient, err = rest.HTTPClientFor(client.RESTConfig)
-		if err != nil {
-			return nil, err
-		}
-	}
 	return func(ctx context.Context) error {
-		response, err := httpClient.Do(request.Clone(ctx))
+		response, err := client.HTTPClient.Do(request.Clone(ctx))
 		if err != nil {
 			return err
 		}

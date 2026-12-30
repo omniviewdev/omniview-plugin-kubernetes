@@ -115,8 +115,6 @@ var allowed = map[string]map[string]string{
 		"plugin/resource/cluster_target.go":        "reads the kubeconfig to tell which cluster a context leads to, ahead of a write: opens none",
 		"plugin/manifests/kubetest/connection.go":  "connects the tests of the modules to the API server that the same package serves: no code of the plugin imports it",
 		"connid/connidtest/connidtest.go":          "builds an in-memory kubeconfig for the tests of other packages: opens nothing",
-		"plugin/resource/editor_references.go":     generationOf,
-		"plugin/resource/resourcers/base.go":       generationOf,
 		"plugin/helm/service.go":                   "Helm " + generationOf,
 		"plugin/metric/handler.go":                 "builds from the configuration of KubeClientsFromContext, which is tied",
 		engine + "access.go":                       engineWhy,

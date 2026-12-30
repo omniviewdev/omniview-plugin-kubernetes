@@ -60,7 +60,9 @@ func openEnvtestSource(t *testing.T, config *rest.Config, start chan<- struct{},
 	t.Helper()
 	dynamicClient, err := dynamic.NewForConfig(config)
 	require.NoError(t, err)
-	clientSet := &clients.ClientSet{DynamicClient: dynamicClient, RESTConfig: config}
+	httpClient, err := rest.HTTPClientFor(config)
+	require.NoError(t, err)
+	clientSet := &clients.ClientSet{DynamicClient: dynamicClient, RESTConfig: config, HTTPClient: httpClient}
 	base := NewKubernetesResourcerBase[*corev1.ConfigMap](zap.NewNop().Sugar(), envtestConfigMaps)
 	namespaces := []string{envtestNamespace}
 	scope := resource.QueryScope{{Dimension: "namespace", Match: resource.ScopeOneOf, Values: &namespaces}}

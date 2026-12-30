@@ -344,6 +344,9 @@ func (p *kubeConnectionProvider) checkConnection(ctx context.Context, conn *type
 			result.Status, result.Error, result.Details = types.ConnectionStatusPending, loggingIn, loggingIn
 			result.WaitsFor = types.ConnectionWaitsForLogin
 			return result, "logging_in", nil
+		case errors.Is(err, kubeauth.ErrRedirectNotFollowed):
+			result.Status, result.Error, result.Details = types.ConnectionStatusError, kubeauth.RedirectNotFollowed, kubeauth.RedirectNotFollowed
+			return result, "redirect", nil
 		case k8serrors.IsUnauthorized(err):
 			cause = "unauthorized"
 			result.Status = types.ConnectionStatusUnauthorized
