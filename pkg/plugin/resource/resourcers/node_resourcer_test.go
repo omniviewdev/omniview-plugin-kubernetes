@@ -1422,6 +1422,113 @@ func TestNodeResourcer_RemoveTaint_MissingKey(t *testing.T) {
 	assert.Contains(t, err.Error(), "taint key is required")
 }
 
+// serveTaintsOfOthers makes the fake hold a patch to the version it names, as the API server does, and lets another writer change the
+// taints before each of the first n patches arrives.
+func serveTaintsOfOthers(t *testing.T, kube *fake.Clientset, n int, change func(*corev1.Node)) {
+	t.Helper()
+	serveConditionalWrites(kube)
+	nodes := corev1.SchemeGroupVersion.WithResource("nodes")
+	kube.PrependReactor("patch", "nodes", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if n == 0 {
+			return false, nil, nil
+		}
+		n--
+		stored, err := kube.Tracker().Get(nodes, "", action.(k8stesting.PatchAction).GetName())
+		require.NoError(t, err)
+		node := stored.(*corev1.Node).DeepCopy()
+		change(node)
+		node.ResourceVersion += "1"
+		require.NoError(t, kube.Tracker().Update(nodes, node, ""))
+		return false, nil, nil
+	})
+}
+
+func TestATaintOfAnotherWriterIsNeverLost(t *testing.T) {
+	mine := corev1.Taint{Key: "dedicated", Value: "gpu", Effect: corev1.TaintEffectNoSchedule}
+	notReady := corev1.Taint{Key: "node.kubernetes.io/not-ready", Effect: corev1.TaintEffectNoExecute}
+	others := []corev1.Taint{{Key: mine.Key, Value: "db", Effect: corev1.TaintEffectNoSchedule}, {Key: mine.Key, Value: "db", Effect: corev1.TaintEffectNoExecute}}
+	addsNotReady := func(node *corev1.Node) { node.Spec.Taints = append(node.Spec.Taints, notReady) }
+	params := map[string]any{"key": mine.Key, "value": mine.Value, "effect": string(mine.Effect)}
+	remove := map[string]any{"key": mine.Key, "effect": string(mine.Effect)}
+	for name, tc := range map[string]struct {
+		action  string
+		params  map[string]any
+		has     []corev1.Taint
+		others  int
+		change  func(*corev1.Node)
+		keeps   []corev1.Taint
+		says    string
+		code    string
+		patches int
+	}{
+		"add, one writer between": {"add-taint", params, nil, 1, addsNotReady, []corev1.Taint{notReady, mine}, "added", "", 2},
+		"remove, one writer between": {
+			"remove-taint", remove, []corev1.Taint{mine}, 1, addsNotReady, []corev1.Taint{notReady}, "removed", "", 2,
+		},
+		"add, the other one added the same": {
+			"add-taint", params, nil, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{mine} }, []corev1.Taint{mine}, "already exists", "", 1,
+		},
+		"add, the other one added another value": {
+			"add-taint", params, nil, 1, func(node *corev1.Node) {
+				node.Spec.Taints = []corev1.Taint{{Key: mine.Key, Value: "db", Effect: mine.Effect}}
+			}, []corev1.Taint{{Key: mine.Key, Value: "db", Effect: mine.Effect}}, "dedicated=db:NoSchedule", "CONFLICT", 1,
+		},
+		"remove, the other one removed it": {
+			"remove-taint", remove, []corev1.Taint{mine, notReady}, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{notReady} }, []corev1.Taint{notReady}, "Taint dedicated is gone from node worker already", "", 1,
+		},
+		"remove, the other one set another value and effect": {
+			"remove-taint", map[string]any{"key": mine.Key}, []corev1.Taint{mine}, 1, func(node *corev1.Node) { node.Spec.Taints = others }, others,
+			"Another writer changed the taints of node worker meanwhile: it has dedicated=db:NoSchedule, dedicated=db:NoExecute now. Nothing was changed.", "CONFLICT", 1,
+		},
+		"remove, the other one added one of the key beside it": {
+			"remove-taint", map[string]any{"key": mine.Key}, []corev1.Taint{mine}, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{mine, others[1]} }, []corev1.Taint{mine, others[1]},
+			"it has dedicated=gpu:NoSchedule, dedicated=db:NoExecute now.", "CONFLICT", 1,
+		},
+		"remove, the other one set another value at the second try": {
+			"remove-taint", remove, []corev1.Taint{mine}, 2, func() func(*corev1.Node) {
+				tries := 0
+				return func(node *corev1.Node) {
+					if tries++; tries == 2 {
+						node.Spec.Taints = others[:1]
+					}
+				}
+			}(), others[:1], "it has dedicated=db:NoSchedule now.", "CONFLICT", 2,
+		},
+		"remove, the other one removed one of two": {
+			"remove-taint", map[string]any{"key": mine.Key}, []corev1.Taint{mine, others[1]}, 1, func(node *corev1.Node) { node.Spec.Taints = []corev1.Taint{others[1], notReady} }, []corev1.Taint{notReady},
+			"removed", "", 2,
+		},
+		"add, a writer before each try":    {"add-taint", params, nil, 100, func(*corev1.Node) {}, nil, "Nothing was written.", "CONFLICT", 5},
+		"remove, a writer before each try": {"remove-taint", remove, []corev1.Taint{mine}, 100, func(*corev1.Node) {}, []corev1.Taint{mine}, "Nothing was written.", "CONFLICT", 5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			node := testNode("worker", withTaints(tc.has...))
+			node.ResourceVersion = "1"
+			cs := newNodeClientSet(node)
+			kube := cs.KubeClient.(*fake.Clientset)
+			serveTaintsOfOthers(t, kube, tc.others, tc.change)
+
+			result, err := newTestNodeResourcer().ExecuteAction(t.Context(), cs, workloadActionRequest(tc.action, "worker", "", tc.params))
+
+			said := result.Map["message"].String
+			if tc.code != "" {
+				var refusal *resource.ResourceOperationError
+				require.ErrorAs(t, err, &refusal)
+				require.Equal(t, tc.code, refusal.Code)
+				require.True(t, resource.IsWriteRefused(err))
+				said = refusal.Message
+			} else {
+				require.NoError(t, err)
+			}
+			require.Contains(t, said, tc.says)
+			require.Len(t, recordedPatches(kube), tc.patches)
+			stored, err := kube.CoreV1().Nodes().Get(t.Context(), "worker", metav1.GetOptions{})
+			require.NoError(t, err)
+			require.ElementsMatch(t, tc.keeps, stored.Spec.Taints)
+		})
+	}
+}
+
 // ===================== Get Conditions =====================
 
 func TestNodeResourcer_GetConditions(t *testing.T) {
