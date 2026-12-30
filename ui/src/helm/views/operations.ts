@@ -495,6 +495,8 @@ export function aboutOf({ id, objects, missing = [], line, places = [], text, un
 }
 /** `Job web` for `Job/web`. */
 const spaced = (text: string) => text.replace(/\b([A-Z]\w+)\/(?=[a-z0-9])/g, '$1 ');
+/** Why nobody knows it, in one line. */
+export const unknownLine = ({ state, text }: Check) => state === 'unknown' ? spaced(brief(text)) : undefined;
 /** What blocks, and why, in one line. `about`: what the page knows of it beside the check, which then says enough. `needs`: every permission that lacks. */
 export function blockLine(check: Check, needs: readonly string[], about: string | undefined): { readonly title: string; readonly why?: string | undefined } {
   if (check.needs.length) return { title: `Needs ${some(needs, 1)}` };

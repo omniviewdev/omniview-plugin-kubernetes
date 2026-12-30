@@ -990,6 +990,13 @@
     border-inline-start: 1px solid var(--ov-border-subtle);
   }
 
+  /* Why a check is not known. A row cuts its second line, and this has to be read whole. */
+  .checkWhy {
+    display: block;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   /* What an event says. The rest of a long one is in its tip. */
   .warningText {
     display: -webkit-box;

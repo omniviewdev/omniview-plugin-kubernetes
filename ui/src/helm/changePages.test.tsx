@@ -701,11 +701,11 @@ describe('the review', () => {
   });
 
   it('shows what stays, which hooks run, and what is unknown before what passed', async () => {
-    answerPlans(answers.plan({ notUndoneMore: 7 }));
+    answerPlans(answers.plan({ notUndoneMore: 7, checks: [answers.check('record'), answers.check('access'), answers.check('dryRun', 'unknown', { title: 'Dry run', text: 'The API server did not try ConfigMap/checkout-old.' })] }));
     await show('helm-rollback', { to: 'r3' });
     expect(rowsIn('Not rolled back')).toEqual(['Job checkout-migrateRan for r6', 'PersistentVolumeClaim dataData', '+7 more']);
     expect(rowsIn('Hooks')).toEqual(['Job checkout-restoreBefore · New']);
-    expect(rowsIn('Checks to look at')).toEqual([expect.stringContaining('Unknown')]);
+    expect(rowsIn('Checks to look at')).toEqual(['Dry runThe API server did not try ConfigMap checkout-oldUnknown']);
     expect(said()).toContain('2 passed');
   });
 
@@ -2246,7 +2246,7 @@ describe('the run', () => {
     const { plan, recoveryPlan } = runs, answer = jsonToValue(plan);
     expect(rollbackPlanOf(answer, plan.release, 1)?.plan).toMatchObject({ ready: true, result: 3, hooks: [{ event: 'pre-rollback', ref: { group: 'batch', version: 'v1', kind: 'Job' } }] });
     expect(valueToJSON(rollbackPlanOf(answer, plan.release, 1)!.execute!.input)).toEqual(plan.execute.input);
-    expect(recoveryPlanOf(jsonToValue(recoveryPlan), recoveryPlan.release)?.plan).toMatchObject({ ready: true, record: { revision: 3, status: 'Pending rollback' } });
+    expect(recoveryPlanOf(jsonToValue(recoveryPlan), recoveryPlan.release)).toMatchObject({ execute: undefined, plan: { ready: false, record: { revision: 3, status: 'Pending rollback' }, hooks: [{ state: 'active' }] } });
   });
 });
 describe('the recovery', () => {
@@ -2289,6 +2289,39 @@ describe('the recovery', () => {
     await press('Look at the change');
     await press('Mark r8 as failed');
     expect(start).toHaveBeenCalledTimes(1);
+  });
+
+  it('is blocked while its hook runs, names the hook and what to do, and starts once the hook ended', async () => {
+    const hooks = answers.check('hooks', 'fail', { title: 'Hooks', blocks: true, objects: ['batch/Job//checkout-restore'], text: 'Hook Job/checkout-restore has not ended: wait, or delete it if stuck.' });
+    answerPlans(answers.recovery({ ready: false, execute: undefined, hooks: [{ id: 'batch/Job//checkout-restore', event: 'pre-rollback', state: 'active' }], checks: [answers.check('record'), hooks] }), fresh(answers.recovery()));
+    await show('helm-recovery');
+    for (const line of ['Blocked', 'Hook Job checkout-restore has not ended: wait, or delete it if stuck']) expect(said()).toContain(line);
+    expect(isOff('Mark r8 as failed')).toBe(true);
+    await press('Check again');
+    expect(said()).not.toContain('has not ended');
+    expect(isOff('Mark r8 as failed')).toBe(false);
+  });
+
+  it.each([
+    ['Nobody knows whether hook Job/checkout-restore has ended.', 'Nobody knows whether hook Job checkout-restore has ended'],
+    ['This login may not read hook Job/checkout-restore: look at it with one that may.', 'This login may not read hook Job checkout-restore: look at it with one that may'],
+    ['Hook Job/restore is not there: it ended and was deleted, or it is about to start.', 'Hook Job restore is not there: it ended and was deleted, or it is about to start'],
+  ])('shows what nobody knows of a hook on the page, which can start: %s', async (text, line) => {
+    answerPlans(answers.recovery({ checks: [answers.check('record'), answers.check('hooks', 'unknown', { title: 'Hooks', objects: ['batch/Job//checkout-restore'], text })] }));
+    await show('helm-recovery');
+    expect(rowsIn('Checks to look at')).toEqual([`Hooks${line}Unknown`]);
+    expect(isOff('Mark r8 as failed')).toBe(false);
+  });
+
+  it('says that a hook which began after the plan stopped it, and asks for another plan', async () => {
+    answerPlans(fresh(answers.recovery()));
+    const answer = question(), message = 'Hook Job/checkout-restore has not ended: wait, or delete it if stuck. Nothing was changed.';
+    await show('helm-recovery');
+    await press('Mark r8 as failed');
+    await answer({ status: 'error', code: 'CONFLICT', message: 'The request conflicts.', fields: { '/hooks': message } });
+    expect(said()).toContain('Refused: Hook Job/checkout-restore has not ended: wait, or delete it if stuck');
+    expect(isOff('Mark r8 as failed')).toBe(true);
+    expect(buttons('Plan again')).toHaveLength(1);
   });
 
   it('is blocked while a run of Omniview holds the release', async () => {

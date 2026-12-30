@@ -37,7 +37,7 @@ const steps = [['check', 'check', 'check', ''], ['record', 'record', 'record', '
 export const stepsAt = (passed: number) => steps.map(([id, phase, kind, object], index) => ({
   id, phase, kind, object, name: object, planned: kind === 'object' ? 'change' : kind === 'hook' ? 'run' : '', text: '', result: '', started: index <= passed ? at(index) : '', ended: index < passed ? at(index + 1) : '', state: index < passed ? 'passed' : index === passed ? 'active' : 'queued',
 }));
-/** A run in progress. The ones that ended are in `runs.json`: they are what the plugin answered on a real cluster, or on a fake API server for the three that a cluster does not give. Each has all of its steps. */
+/** A run in progress. The ones that ended are in `runs.json`: they are what the plugin answered on a real cluster, or on a fake API server for the three that a cluster does not give, and for the recovery plan. Each has all of its steps. */
 export const run = (state: string, more: Fields = {}) => ({
   metadata: release, source: 'live', run: 'RUN-ONE', plan: 'PLAN-ONE', operation: 'rollback', state, phase: 'apply', text: `The run is ${state}.`, from: 7, to: 3, result: 8, options: { wait: 'workloads', timeoutSeconds: 300, onFailure: 'leave' },
   started: '2026-12-23T19:10:00Z', ended: '', waiting: null, stop: { possible: true, requested: '', reason: '' }, steps: stepsAt(3), record: { revision: 8, status: 'pending-rollback', settled: false, previous: { revision: 6, status: 'deployed' } }, outcome: null, ...more,
@@ -48,8 +48,8 @@ export const stored = (status: string, more: Fields = {}) => {
 };
 export const recovery = (more: Fields = {}) => ({
   operation: 'recover', plan: 'PLAN-REC', digest: 'rec', made: '2026-12-23T19:10:00Z', expires: '2026-12-23T19:25:00Z', release, storage: 'secret', record: { ...mark(8, 'pending-rollback', '2.7.0') }, deployed: mark(6, 'deployed', '2.8.1'),
-  writer: 'helm', lastWrite: '2026-12-23T19:05:00Z', hooks: [{ id: 'batch/Job//checkout-restore', event: 'pre-rollback', state: 'active' }], safeWhen: ['No helm command still works on this release. Omniview cannot see them.'],
-  summary: 'Marks revision 8 as failed. Changes no object.', ready: true, checks: [check('record'), check('quiet', 'fail', { text: 'A hook of this operation still runs in the cluster.' })], warnings: [],
+  writer: 'helm', lastWrite: '2026-12-23T19:05:00Z', hooks: [{ id: 'batch/Job//checkout-restore', event: 'pre-rollback', state: 'succeeded' }], safeWhen: ['No helm command still works on this release. Omniview cannot see them.'],
+  summary: 'Marks revision 8 as failed. Changes no object.', ready: true, checks: [check('record'), check('hooks'), check('quiet', 'unknown', { text: 'Nothing wrote the record for 30 minutes. That does not prove that its client is dead.' })], warnings: [],
   execute: { action: 'helm.release.recover', input: { plan: 'PLAN-REC', digest: 'rec', release: 'shop/checkout', revision: 8, summary: 'Marks revision 8 as failed. Changes no object.' } }, ...more,
 });
 /** The release itself, as `helm.release.detail` answers it. The newest revision comes first. */

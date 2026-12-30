@@ -7,12 +7,15 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	sdk "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	"helm.sh/helm/v4/pkg/release/common"
 	release "helm.sh/helm/v4/pkg/release/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	reviews "k8s.io/client-go/kubernetes/typed/authorization/v1"
 
@@ -24,6 +27,10 @@ import (
 
 // quietAfter is how long a pending record has to rest before nothing speaks against that its client is dead.
 const quietAfter = 10 * time.Minute
+
+// deletedAfter is how long past its deletion time an object still counts as at work. That time of a Job leaves its Pods none
+// to end, and it is of the clock of the server.
+const deletedAfter = 2 * time.Minute
 
 // Recorded is what storage says of a release that no run is known of.
 type Recorded struct {
@@ -107,12 +114,16 @@ func (o *Operations) PlanRecovery(ctx context.Context, from host.Connection, key
 			writes.state, writes.text = unknown, "The cluster did not say whether this login may write the record."
 		}
 		checks = append(checks, writes)
-		hooks, alive := []any{}, false
+		var ran []ranHook
 		if r != nil {
-			hooks, alive = look.hooksOf(r, key.Namespace)
+			ran = look.hooksOf(r, key.Namespace)
+		}
+		hooks := make([]any, len(ran))
+		for i, h := range ran {
+			hooks[i] = map[string]any{"id": h.id, "event": h.event, "state": h.state}
 		}
 		// The record is written again and no object is touched, so the other store is only told.
-		checks = append(checks, quietOf(head, alive), other.check(key))
+		checks = append(checks, haveEnded(ran), quietOf(head, false), other.check(key))
 		ready, told := true, make([]any, len(checks))
 		for i, c := range checks {
 			told[i] = c.answer()
@@ -144,45 +155,123 @@ func (o *Operations) PlanRecovery(ctx context.Context, from host.Connection, key
 	return answer, err
 }
 
-// hooksOf answers the hooks that a record says are running, and whether one of them still does.
-func (l *lane) hooksOf(r *release.Release, namespace string) (out []any, alive bool) {
-	out = []any{}
+// ranHook is an object of a hook that a record says is running, and what the cluster says of it.
+type ranHook struct {
+	// id is empty where the API server makes up the name.
+	id, name, event, state string
+	// awaited says that Helm waits until an object of this kind ends. Every other kind is done for it once it is made.
+	awaited bool
+	// leaving says that somebody deleted it, and it is still there.
+	leaving bool
+	// err is why the cluster did not say the state.
+	err error
+}
+
+func (h ranHook) atWork() bool { return h.state == active }
+
+// haveEnded says whether a hook speaks against that nothing works on the release any more. Only what a person can end
+// blocks: a Job or a Pod that still runs can be deleted, and a cluster that does not answer can be asked again. What
+// stays after its deletion, or has a name that only the cluster knows, blocks nobody.
+func haveEnded(hooks []ranHook) check {
+	for _, c := range []struct {
+		is               func(ranHook) bool
+		state, one, many string
+	}{
+		{func(h ranHook) bool { return h.atWork() && h.awaited && !h.leaving }, fail, "Hook $ has not ended: wait, or delete it if stuck.", "Hooks $ have not ended: wait, or delete them if stuck."},
+		{func(h ranHook) bool { return h.atWork() && h.awaited }, fail, "Hook $ is being deleted and can still run: check again soon.", "Hooks $ are being deleted and can still run: check again soon."},
+		{func(h ranHook) bool { return h.err != nil && h.awaited && !apierrors.IsForbidden(h.err) }, fail, "The cluster did not say whether hook $ has ended. Check again.", "The cluster did not say whether hooks $ have ended. Check again."},
+		{func(h ranHook) bool { return h.err != nil && h.awaited }, unknown, "This login may not read hook $: look at it with one that may.", "This login may not read hooks $: look at them with one that may."},
+		{func(h ranHook) bool { return h.state == unknown && h.awaited }, unknown, "Nobody knows whether hook $ has ended.", "Nobody knows whether hooks $ have ended."},
+		{func(h ranHook) bool { return h.state == gone && h.awaited }, unknown, "Hook $ is not there: it ended and was deleted, or it is about to start.", "Hooks $ are not there: they ended and were deleted, or they are about to start."},
+		{ranHook.atWork, unknown, "Helm does not wait for hook $, but it can still be at work.", "Helm does not wait for hooks $, but they can still be at work."},
+	} {
+		var ids, called []string
+		for _, h := range hooks {
+			if !c.is(h) {
+				continue
+			}
+			if called = append(called, h.name); h.id != "" {
+				ids = append(ids, h.id)
+			}
+		}
+		if len(called) != 0 {
+			return check{id: "hooks", state: c.state, blocks: true, objects: ids, text: strings.Replace(number(len(called), c.one, c.many), "$", list(called), 1)}
+		}
+	}
+	return check{id: "hooks", state: pass, blocks: true, text: "No hook of this operation is at work."}
+}
+
+// hooksOf answers the hooks that a record says are running, as the cluster has them now. A rollback copies hooks with their
+// last run, so one that began before the operation of the record is of an older one. An uninstall keeps the time of the
+// deployment, which can be of another client's clock, and has its own beside it.
+func (l *lane) hooksOf(r *release.Release, namespace string) (out []ranHook) {
+	since := r.Info.LastDeployed
+	if r.Info.Status == common.StatusUninstalling {
+		since = r.Info.Deleted
+	}
 	for _, h := range r.Hooks {
 		if h.LastRun.Phase != release.HookPhaseRunning {
 			continue
 		}
-		found, _ := idsOf(h.Manifest, namespace)
-		infos, err := build(l.client, h.Manifest, false)
-		if err != nil || len(infos) != 1 {
+		if began := h.LastRun.StartedAt; !began.IsZero() && began.Before(since) {
 			continue
 		}
-		state := unknown
-		live, err := read(infos[0])
-		switch {
-		case apierrors.IsNotFound(err):
-			state = gone
-		case err == nil:
-			state = hookState(live)
-		}
-		alive = alive || state == active
 		event := ""
 		if len(h.Events) != 0 {
 			event = manifests.Clip(h.Events[0].String(), 40)
 		}
-		out = append(out, map[string]any{"id": found.of(infos[0]).id, "event": event, "state": state})
+		found, entries := idsOf(h.Manifest, namespace)
+		infos, err := build(l.client, h.Manifest, false)
+		if err != nil {
+			if !explain(err, "it").away { // Nobody gets another answer for this manifest.
+				err = nil
+			}
+			if len(entries) == 0 {
+				out = append(out, ranHook{name: h.Kind, event: event, state: unknown, awaited: true})
+			}
+			for _, e := range entries {
+				out = append(out, ranHook{id: e.ID(), name: e.Kind + "/" + e.Name, event: event, state: unknown, awaited: ends(gvkOf(e.APIVersion, e.Kind)), err: err})
+			}
+			continue
+		}
+		for _, info := range infos {
+			it := ranHook{id: found.of(info).id, name: objectName(info), event: event, state: unknown, awaited: ends(info.Mapping.GroupVersionKind)}
+			if info.Name == "" {
+				it.id, it.name = "", info.Mapping.GroupVersionKind.Kind
+				if made, err := meta.Accessor(info.Object); err == nil && made.GetGenerateName() != "" {
+					it.name += "/" + made.GetGenerateName() + "*"
+				}
+				out = append(out, it)
+				continue
+			}
+			live, err := read(info)
+			switch {
+			case apierrors.IsNotFound(err):
+				it.state = gone
+			case err != nil:
+				it.err = err
+			default:
+				it.state, it.leaving = hookState(live), metadataIn(live)["deletionTimestamp"] != nil
+			}
+			out = append(out, it)
+		}
 	}
-	return out, alive
+	return out
+}
+
+// ends says that an object of this kind comes to an end, which Helm waits for when it is a hook.
+func ends(kind schema.GroupVersionKind) bool {
+	return kind.Group == "batch" && kind.Kind == "Job" || kind.Group == "" && kind.Kind == "Pod"
 }
 
 func hookState(live map[string]any) string {
 	status, _ := live["status"].(map[string]any)
-	switch phase, _ := status["phase"].(string); phase {
+	phase, _ := status["phase"].(string)
+	switch phase {
 	case "Succeeded":
 		return succeeded
 	case "Failed":
 		return failed
-	case "Pending", "Running":
-		return active
 	}
 	conditions, _ := status["conditions"].([]any)
 	for _, c := range conditions {
@@ -194,7 +283,17 @@ func hookState(live map[string]any) string {
 			return failed
 		}
 	}
-	if n, _ := status["active"].(json.Number); n != "" && n != "0" {
+	// A finalizer or a lost node can hold it for good.
+	deleted, _ := metadataIn(live)["deletionTimestamp"].(string)
+	if at, err := time.Parse(time.RFC3339, deleted); err == nil && time.Since(at) > deletedAfter {
+		return unknown
+	}
+	if n, _ := status["active"].(json.Number); phase == "Pending" || phase == "Running" || n != "" && n != "0" {
+		return active
+	}
+	// A Job has no Pod before its first try and between two of them. A next one comes, but not while it is suspended.
+	spec, _ := live["spec"].(map[string]any)
+	if live["kind"] == "Job" && spec["suspend"] != true {
 		return active
 	}
 	return unknown
@@ -212,7 +311,8 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		defer context.AfterFunc(leased, cancel)()
-		reads := newLane(ctx, access.Looking(), key.Namespace).plain
+		look := newLane(ctx, access.Looking(), key.Namespace)
+		reads := look.plain
 		if same, err := p.sameLogin(ctx, access.Session(), reads); err != nil {
 			return err
 		} else if !same {
@@ -236,8 +336,16 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 		if what == "" {
 			what = "Release"
 		}
+		held, info := *r, *r.Info // As it was read: what the hooks are of depends on the status.
+		held.Info = &info
 		r.SetStatus(common.StatusFailed, what+" \""+key.Name+"\" failed: marked as failed in Omniview")
-		seen := &revisions{seen: map[string]string{p.head.name: p.head.version}, patient: true, ends: ctx}
+		seen := &revisions{seen: map[string]string{p.head.name: p.head.version}, patient: true, ends: ctx, may: func() error {
+			// A hook can begin at any time. The record says so before its object is there, and does not change then.
+			if hooks := haveEnded(look.hooksOf(&held, key.Namespace)); hooks.stops() {
+				return refusal("CONFLICT", "hooks", hooks.text+" Nothing was changed.")
+			}
+			return nil
+		}}
 		to, err := newLedger(ctx, access, in)
 		if err != nil {
 			return err
@@ -249,6 +357,9 @@ func (o *Operations) Recover(ctx context.Context, from host.Connection, key Key,
 			}
 			if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
 				return changed
+			}
+			if hook := (*sdk.ResourceOperationError)(nil); errors.As(err, &hook) {
+				return hook
 			}
 			return writeoutcome.Mark(err, sdk.NewError("UNAVAILABLE", "The record could not be written. "+explain(err, in.resource()+" in "+key.Namespace).text))
 		}
