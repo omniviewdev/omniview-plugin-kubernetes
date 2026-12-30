@@ -128,7 +128,7 @@ func TestACheckSaysThatARedirectIsNotFollowed(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, types.ConnectionStatusError, status.Status)
-	const said = "The cluster redirects to another address, which is not followed. Use the final address in the kubeconfig."
+	const said = "The cluster redirects to another address, which is not followed. Check the server address in the kubeconfig."
 	assert.Equal(t, said, status.Error)
 	assert.Equal(t, said, status.Details)
 }

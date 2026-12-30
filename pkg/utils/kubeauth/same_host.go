@@ -10,7 +10,7 @@ import (
 )
 
 // RedirectNotFollowed is what a person reads of a cluster that redirects to another address.
-const RedirectNotFollowed = "The cluster redirects to another address, which is not followed. Use the final address in the kubeconfig."
+const RedirectNotFollowed = "The cluster redirects to another address, which is not followed. Check the server address in the kubeconfig."
 
 // ErrRedirectNotFollowed is a redirect to another address: another scheme, host or port.
 var ErrRedirectNotFollowed error = resourcev2.NewError("UNAVAILABLE", RedirectNotFollowed)

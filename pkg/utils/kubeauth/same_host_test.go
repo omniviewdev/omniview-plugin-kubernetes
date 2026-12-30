@@ -212,6 +212,7 @@ func TestSameHost(t *testing.T) {
 		{"https://cluster.test/a", "https://cluster.test:6443/a", false},
 		{"https://cluster.test/a", "http://cluster.test/a", false},
 		{"http://cluster.test/a", "https://cluster.test/a", false},
+		{"https://cluster.test:6443/a", "http://cluster.test:6443/a", false},
 		{"https://cluster.test/a", "https://cluster.test.elsewhere.test/a", false},
 	} {
 		from, err := http.NewRequest(http.MethodGet, tc.from, nil)
