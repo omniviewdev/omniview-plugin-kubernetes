@@ -3,6 +3,8 @@ package kubernetes_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -159,7 +161,7 @@ func exitedWith(code int64, container map[string]any) map[string]any {
 func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 	old := 30 * time.Minute
 	for _, tc := range []struct {
-		check        string
+		check         string
 		before, after map[string]any
 	}{
 		{check: "pod.crash-loop", before: containers(stopped(3, "Error", 8*time.Minute)), after: containers(exitedWith(137, stopped(4, "Error", time.Minute)))},
@@ -171,6 +173,38 @@ func TestAProblemThatStaysSaysTheSame(t *testing.T) {
 			_, after, _ := findings(t, brokenPod(old, tc.after))
 			require.Contains(t, before, tc.check, "%v", before)
 			assert.Equal(t, before[tc.check], after[tc.check])
+		})
+	}
+}
+
+// A Pod that is on its way out, or that is over, is not listed for its restarts, whatever it is of: what it is listed for, if anything, is that.
+func TestAPodThatIsLeavingOrOverIsNotListedForItsRestarts(t *testing.T) {
+	restarted := func(phase, reason string) podOf {
+		return brokenPod(30*time.Minute, map[string]any{"phase": phase, "reason": reason, "containerStatuses": []any{stopped(9, "Error", time.Minute)},
+			"conditions": []any{map[string]any{"type": "DisruptionTarget", "status": "True", "lastTransitionTime": ago(time.Minute)}}})
+	}
+	ofJob := func(pod podOf) podOf {
+		pod["metadata"].(map[string]any)["ownerReferences"] = []any{map[string]any{"apiVersion": "batch/v1", "kind": "Job", "name": "migrate", "uid": "u", "controller": true}}
+		return pod
+	}
+	deleted := brokenPod(30*time.Minute, containers(stopped(9, "Error", time.Minute)))
+	deleted["metadata"].(map[string]any)["deletionTimestamp"] = ago(10 * time.Minute)
+	for name, tc := range map[string]struct {
+		pod  podOf
+		said string
+	}{
+		"being deleted":           {pod: deleted, said: "pod.stuck-terminating"},
+		"evicted":                 {pod: restarted("Failed", "Evicted"), said: "pod.failed"},
+		"a Job's, failed":         {pod: ofJob(restarted("Failed", "BackoffLimitExceeded"))},
+		"a Job's, that succeeded": {pod: ofJob(restarted("Succeeded", ""))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fired, _ := found(t, tc.pod)
+			want := []string{}
+			if tc.said != "" {
+				want = append(want, tc.said)
+			}
+			assert.ElementsMatch(t, want, slices.Collect(maps.Keys(fired)))
 		})
 	}
 }
