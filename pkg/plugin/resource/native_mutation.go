@@ -33,6 +33,9 @@ import (
 // (withholdComputed), and no dry run or patch of an immutable one changes what is not
 // sent: the cluster accepts that only for the value it holds.
 //
+// Every write asks for strict field validation: a member the kind does not have is refused and named, not dropped while the
+// rest is stored. A server from before the option drops it.
+//
 // An update of a whole object may not change what the cluster writes of its metadata, nor
 // the members of kept (nativeKeptMembers), whatever a host was told of them.
 func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Interface, gvr schema.GroupVersionResource, kind string, namespaced bool, verbs []string, request resourcev2.MutationRequest, representation resourcev2.Representation, kept ...string) (result resourcev2.Record, retErr error) {
@@ -102,7 +105,6 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		if err != nil {
 			return resourcev2.Record{}, err
 		}
-		// Strict: a member the kind does not have is refused, not dropped while the rest is stored.
 		return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict}))
 	}
 	if request.Operation == "delete" {
@@ -167,7 +169,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		if request.Reference.Incarnation != nil || request.ExpectedRevision != nil {
 			return resourcev2.Record{}, resourcev2.NewError("INVALID_REQUEST", "Create cannot require an existing incarnation or revision")
 		}
-		return record(resource.Create(ctx, object, metav1.CreateOptions{DryRun: dryRun}))
+		return record(resource.Create(ctx, object, metav1.CreateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict}))
 	}
 	if request.Reference.Incarnation != nil {
 		if object.GetUID() != "" && string(object.GetUID()) != *request.Reference.Incarnation {
@@ -196,7 +198,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 	if err := guardUpdate(object, held, places); err != nil {
 		return resourcev2.Record{}, err
 	}
-	return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun}))
+	return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict}))
 }
 
 // immutableUnread is the one answer to a change of what no read sends of an immutable

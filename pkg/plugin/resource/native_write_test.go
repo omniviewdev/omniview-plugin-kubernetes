@@ -24,6 +24,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utiljson "k8s.io/apimachinery/pkg/util/json"
 )
 
@@ -54,6 +55,10 @@ type writeAPI struct {
 	server map[string]func(stored, next map[string]any)
 	// readAs changes the answer of a read of a path, and nothing stored.
 	readAs map[string]func(map[string]any)
+	// unknown are the members of an object of a path that its kind does not have ("spec.replcias"). The server drops them, or refuses the write where it asks
+	// for strict validation. A server with ignoresFieldValidation is older than that option.
+	unknown                map[string][]string
+	ignoresFieldValidation bool
 	// ignoresDryRun are the path prefixes of a server that stores what it was asked only to try.
 	ignoresDryRun []string
 	// apiServices is what the list of APIServices says, by "group/version": the service that serves it, empty
@@ -208,6 +213,28 @@ func (api *writeAPI) discover(r *http.Request) (any, bool) {
 	return nil, false
 }
 
+// decode does what kube-apiserver does of the members of a body that the kind does not have, before it looks at anything else: it refuses them all in one
+// sentence, or drops them.
+func (api *writeAPI) decode(path, validation string, body map[string]any) (metav1.Status, bool) {
+	var said []string
+	for _, field := range api.unknown[path] {
+		members := strings.Split(field, ".")
+		if _, found, _ := unstructured.NestedFieldNoCopy(body, members...); found {
+			said = append(said, "unknown field "+strconv.Quote(field))
+			unstructured.RemoveNestedField(body, members...)
+		}
+	}
+	if len(said) == 0 || validation != metav1.FieldValidationStrict || api.ignoresFieldValidation {
+		return metav1.Status{}, false
+	}
+	return strictRefusal(strings.Join(said, ", ")), true
+}
+
+func strictRefusal(said string) metav1.Status {
+	return metav1.Status{Code: http.StatusBadRequest, Reason: metav1.StatusReasonBadRequest,
+		Message: `Deployment in version "v1" cannot be handled as a Deployment: strict decoding error: ` + said}
+}
+
 func servesObjects(path string) bool {
 	return strings.Contains(path, "/namespaces/checkout/") || strings.HasPrefix(path, definitionsPath+"/") ||
 		strings.HasPrefix(path, "/apis/certificates.k8s.io/v1/certificatesigningrequests/") ||
@@ -323,6 +350,10 @@ func (api *writeAPI) hook(t *testing.T) func(http.ResponseWriter, *http.Request)
 				fail(refusal)
 				return true
 			}
+			if refusal, refused := api.decode(path, r.URL.Query().Get("fieldValidation"), body); refused {
+				fail(refusal)
+				return true
+			}
 			metadata := body["metadata"].(map[string]any)
 			if r.Method == http.MethodPut {
 				old := writeObject(t, stored)
@@ -434,13 +465,9 @@ func deploymentMembers() map[string]any {
 	return map[string]any{"spec": map[string]any{"replicas": int64(3), "paused": false}, "metadata": map[string]any{"labels": map[string]any{"app": "web"}}}
 }
 
-func requireDryRunOption(t *testing.T, request writeRequest, patched bool) {
+func requireDryRunOption(t *testing.T, request writeRequest) {
 	t.Helper()
-	want := url.Values{"dryRun": {metav1.DryRunAll}}
-	if patched {
-		want["fieldValidation"] = []string{"Strict"}
-	}
-	require.Equal(t, want, request.Query)
+	require.Equal(t, url.Values{"dryRun": {metav1.DryRunAll}, "fieldValidation": {"Strict"}}, request.Query)
 }
 
 // The meaning of a patch is the SDK's, held by its own cases, each run as a patch of a stored object over gRPC.
@@ -546,16 +573,16 @@ func TestKubernetesDryRunWritesNothing(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "5", replicas(record))
 		require.Equal(t, []string{http.MethodPut}, api.methods(), "the verb of the write it tries")
-		requireDryRunOption(t, api.requests()[0], false)
+		requireDryRunOption(t, api.requests()[0])
 		require.Equal(t, before, api.stored(t, path))
 
-		// The write itself is as it was: the same request, with no option at all.
+		// The write itself is the same request, with no dry run.
 		api.reset()
 		request.DryRun = false
 		_, err = h.client.Mutate(h.ctx, request)
 		require.NoError(t, err)
 		require.Equal(t, []string{http.MethodPut}, api.methods())
-		require.Empty(t, api.requests()[0].Query)
+		require.Equal(t, url.Values{"fieldValidation": {"Strict"}}, api.requests()[0].Query)
 	})
 	t.Run("a create", func(t *testing.T) {
 		api.reset()
@@ -568,7 +595,7 @@ func TestKubernetesDryRunWritesNothing(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "2", replicas(record))
 		require.Equal(t, []string{http.MethodPost}, api.methods())
-		requireDryRunOption(t, api.requests()[0], false)
+		requireDryRunOption(t, api.requests()[0])
 		api.mu.Lock()
 		defer api.mu.Unlock()
 		require.NotContains(t, api.objects, writeDeployments+"/fresh")
@@ -583,7 +610,7 @@ func TestKubernetesDryRunWritesNothing(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "5", replicas(record))
 		require.Equal(t, []string{http.MethodGet, http.MethodPut}, api.methods())
-		requireDryRunOption(t, api.requests()[1], true)
+		requireDryRunOption(t, api.requests()[1])
 		require.Equal(t, "3", api.requests()[1].Body["metadata"].(map[string]any)["resourceVersion"])
 		require.Equal(t, before, api.stored(t, path))
 	})
