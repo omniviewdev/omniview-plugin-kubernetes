@@ -411,14 +411,6 @@
     line-height: var(--ov-lh-16);
   }
 
-  /* A text beside the facts about it. */
-  .detail {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
-    align-items: start;
-    gap: var(--ov-spacing-24);
-  }
-
   .column {
     display: grid;
     grid-template-columns: minmax(0, 1fr);

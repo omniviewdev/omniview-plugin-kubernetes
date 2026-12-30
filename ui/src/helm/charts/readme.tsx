@@ -1,5 +1,5 @@
-import { Badge, Button, Chip, EmptyState, IconButton, KeyValue, Link, ListRows, LoadingBody, Notice, SectionCard, Status, Text, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
-import { useState } from 'react';
+import { Badge, Button, Chip, DocumentLayout, EmptyState, IconButton, KeyValue, Link, ListRows, LoadingBody, Notice, SectionCard, Stack, Status, Text, useMarkdownOutline, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
+import { useState, type ReactNode } from 'react';
 
 import { ALL_RELEASES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
@@ -17,9 +17,9 @@ import { Copied, Fault } from './parts';
 
 const bare = (address: string) => address.replace(/^https?:\/\//, '').replace(/\/$/, '');
 
-function About({ asking: { chart, version }, contents, published, now }: { readonly asking: Asking; readonly contents: Contents; readonly published?: string | undefined; readonly now: string }) {
+function About({ asking: { chart, version }, contents, published, now, open }: { /** Whether it starts open. */ readonly open: boolean; readonly asking: Asking; readonly contents: Contents; readonly published?: string | undefined; readonly now: string }) {
   const { home, sources, maintainers, licence, licenceFile, kube } = contents, places = [...new Set([...(home ? [home] : []), ...sources])];
-  return <FactsCard title="About"><KeyValue labelWidth={96} rows={[
+  return <FactsCard title="About" collapse={{ defaultOpen: open }}><KeyValue labelWidth={96} rows={[
     { label: 'Published', value: published && <When at={published} now={now} /> },
     { label: 'Kubernetes', value: kube && <code className={styles.mono}>{kube}</code> },
     { label: 'Licence', value: licence ?? (licenceFile && <Link to={chartTarget({ ...chart, version }, { tab: 'templates', file: licenceFile })}>{licenceFile}</Link>) },
@@ -28,7 +28,7 @@ function About({ asking: { chart, version }, contents, published, now }: { reado
   ]} /></FactsCard>;
 }
 /** What is known of the package itself. Nobody verified a signature, so nothing here is a verdict about who made it. */
-const Package = ({ contents: { digest, stated, manifestDigest, provenance }, source, label }: { readonly contents: Contents; readonly source: string; readonly label: string }) => <FactsCard title="Package"><KeyValue labelWidth={96} rows={[
+const Package = ({ contents: { digest, stated, manifestDigest, provenance }, source, label, open }: { readonly open: boolean; readonly contents: Contents; readonly source: string; readonly label: string }) => <FactsCard title="Package" collapse={{ defaultOpen: open }}><KeyValue labelWidth={96} rows={[
   { label: 'From', value: <Link to={{ page: SOURCES_PAGE, params: { source: isHub(source) ? HUB : source } }}>{label}</Link> },
   { label: 'Digest', value: stated ? <Status role="healthy">Matches source</Status> : <Status role="stopped">Not stated</Status> },
   { label: 'SHA-256', value: <Copied text={digest} label="digest"><code className={styles.mono}>{digest.replace('sha256:', '').slice(0, 16)}…</code></Copied> },
@@ -65,14 +65,19 @@ export function InstalledIn({ source, versions, version, name, cluster, origin: 
   </SectionCard>;
 }
 
-export function Readme({ asking, label, contents, versions, published, now, act: { origin, release }, cluster, upgrade }: { readonly act: ChartAct; readonly cluster: string | undefined; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly label: string; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
+export function Readme({ asking, label, contents, versions, published, now, act: { origin, release }, cluster, upgrade, children }: { /** What stands above the text. */ readonly children?: ReactNode; readonly act: ChartAct; readonly cluster: string | undefined; readonly upgrade: ChartAct['upgrade']; readonly asking: Asking; readonly label: string; readonly contents: Contents; readonly versions: ChartVersions | undefined; readonly published?: string | undefined; readonly now: string }) {
   const readme = contents.files.find(({ kind }) => kind === 'readme'), { answer, again } = useFile(asking, readme?.state === 'text' ? readme.path : undefined);
-  return <div className={styles.detail}>
-    <div>
+  const outline = useMarkdownOutline();
+  return <DocumentLayout label={`Page of ${asking.chart.name}`} outline={outline} facts={isRoomy => <>
+    <InstalledIn source={asking.chart.source} versions={versions} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} />
+    <About asking={asking} contents={contents} published={published} now={now} open={isRoomy} />
+    <Package contents={contents} source={asking.chart.source} label={label} open={isRoomy} />
+  </>}>
+    <Stack gap={16}>
+      {children}
       {!readme ? <EmptyState compact icon="file-text" title="No readme" /> : readme.state !== 'text' ? <EmptyState compact icon="file-text" title={readme.state === 'large' ? 'Readme too large' : 'Readme not readable'} />
-        : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} />
+        : answer?.state === 'ready' ? <ReadmeText name={asking.chart.name} uri={`helm-chart:/${asking.chart.source}/${asking.chart.name}/${asking.version}/${readme.path}`} text={answer.value} outline={outline} />
         : answer?.state === 'failed' ? <Fault refused={answer.refused} source={asking.chart.source} retry={again} /> : <LoadingBody label="Readme" columns={1} />}
-    </div>
-    <div className={styles.column}><InstalledIn source={asking.chart.source} versions={versions} version={asking.version} name={asking.chart.name} cluster={cluster} origin={origin} release={release} upgrade={upgrade} /><About asking={asking} contents={contents} published={published} now={now} /><Package contents={contents} source={asking.chart.source} label={label} /></div>
-  </div>;
+    </Stack>
+  </DocumentLayout>;
 }

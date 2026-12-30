@@ -166,7 +166,7 @@ jobs:
           publisher-slug: omniview
           plugin-id: kubernetes
           version: ${{ needs.resolve.outputs.version }}
-          min-ide-version: "0.38.0"
+          min-ide-version: "0.39.0"
           artifact-path: dist/
           architectures: ${{ needs.build.outputs.platforms }}
           channel: ${{ needs.resolve.outputs.channel }}

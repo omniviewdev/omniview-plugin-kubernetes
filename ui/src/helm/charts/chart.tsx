@@ -93,15 +93,14 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
       case 'crds': return body(value => <Crds objectGlyph={objectGlyph} contents={value} chart={chart} version={version} />);
       case 'images': return body(value => <Images contents={value} chart={chart} version={version} />);
       case 'versions': return <Versions objectGlyph={objectGlyph} asking={asking} listing={listing} from={params.from} now={now} act={act} />;
-      default: return body(value => <Stack gap={16}>
+      default: return body(value => <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade}>
         {!value.library && <WhatYouGet asking={asking} objectGlyph={objectGlyph} />}
-        <Readme asking={asking} label={label} contents={value} versions={versions} published={own?.created} now={now} act={act} cluster={cluster} upgrade={value.library ? undefined : act.upgrade} />
-      </Stack>);
+      </Readme>);
     }
   };
   if (!source || !name) return <EmptyState icon="archive" title="No chart chosen" action={{ label: 'Open catalog', onSelect: () => { act.openCatalog(); } }} />;
   const library = contents?.library === true, off = library ? 'Library chart' : !contents ? 'Chart not read' : undefined;
-  return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
+  return <ViewFrame label={`Chart ${name}`} resetKey={tab} fill={tab === 'versions' ? !params.from && (versions?.items.length ?? 0) > 0 : (tab === 'readme' || tab === 'values' || tab === 'templates') && contents !== undefined} tabs={strip} header={<Stack gap={12}>
     <PageHeader title={name} tile={{ icon: 'archive', tone: 'blue', type: CHART_VISUAL, visual, marked: true }} qualifier={words} path={[{ label: 'Chart catalog', onSelect: () => { act.openCatalog(); } }, { label, onSelect: () => { act.openCatalog({ source }); } }, { label: name }]}
       state={contents?.deprecated || own?.deprecated ? { role: 'attention', label: 'Deprecated' } : undefined}
       facts={[...(chart.here && cluster ? [{ text: cluster, identity }] : []), ...(versions?.hub ? [{ text: [versions.hub.publisher, versions.hub.official && 'Official'].filter(Boolean).join(' · '), icon: 'user' as const }, { text: [versions.hub.repository, versions.hub.host, versions.hub.verified && 'Verified publisher'].filter(Boolean).join(' · '), icon: versions.hub.verified ? 'badge-check' as const : 'globe' as const }] : [{ text: label, icon: isHub(source) ? 'globe' as const : 'database' as const }]), ...(contents?.app ?? own?.app ? [{ text: `App ${contents?.app ?? own?.app}` }] : []), ...(library ? [{ text: 'Library' }] : []), ...(own?.created ? [{ text: `${age(own.created, now)} old`, icon: 'clock' as const }] : [])]}

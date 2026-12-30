@@ -282,6 +282,15 @@ it('shows where a link of a readme leads, whatever its author says, and opens th
   expect(external.mock.calls).toEqual([['https://bad.test/x']]);
 });
 
+it('lists the headings of the readme beside it, and none while it is shown as text', async () => {
+  answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: `# Web\n\n## Install\n\n## Upgrade\n\n${`${'a'.repeat(1000)}\n\n`.repeat(250)}` } });
+  await show('helm-chart', web);
+  const listed = () => [...document.querySelectorAll('nav[aria-label="Outline"] [role="link"]')].map(link => link.textContent);
+  expect(listed()).toEqual(['Install', 'Upgrade']);
+  await press('Show all as text');
+  expect(listed()).toEqual([]);
+});
+
 it('says that there is no readme where the file is empty', async () => {
   answer({ ...chartAnswers, 'helm.charts.file': { path: 'README.md', state: 'text', text: ' \n' } });
   await show('helm-chart', web);
