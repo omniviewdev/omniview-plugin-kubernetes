@@ -212,14 +212,28 @@ func TestAStopAtTheVeryEndOfALoginEndsNothingElse(t *testing.T) {
 }
 
 func TestALoginProgramHasALimit(t *testing.T) {
-	server := newSignedIn(t)
-	pids := server.waits(t, "echo $$ >> PIDS; exec sleep 300")
-	by := newProgramOf(&clientcmdapi.ExecConfig{Command: filepath.Join(server.dir, "login")}, 500*time.Millisecond)
-	began := time.Now()
-	require.Error(t, exec.Command(by.runs.Command, by.runs.Args...).Run())
-	require.Less(t, time.Since(began), 20*time.Second)
-	require.Len(t, pids(), 1)
-	require.Eventually(t, func() bool { return !alive(pids()[0]) }, 5*time.Second, 10*time.Millisecond)
+	const waits = "echo $$ >> PIDS; exec sleep 300"
+	for name, how := range map[string]string{
+		"that waits at once": waits,
+		// As on a computer under load.
+		"that is late the first time": "[ -e PIDS.late ] || { : > PIDS.late; sleep 2; }; " + waits,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newSignedIn(t)
+			pids := server.waits(t, how)
+			by := newProgramOf(&clientcmdapi.ExecConfig{Command: filepath.Join(server.dir, "login")}, 500*time.Millisecond)
+			// The limit counts from the start of the launcher. A run that it ended before the program had written its process says nothing of the program.
+			for runs := 0; len(pids()) == 0; runs++ {
+				require.Less(t, runs, 20, "the program never came to wait")
+				began := time.Now()
+				require.Error(t, exec.Command(by.runs.Command, by.runs.Args...).Run())
+				require.Less(t, time.Since(began), 20*time.Second)
+				require.GreaterOrEqual(t, time.Since(began), 500*time.Millisecond, "something else than the limit ended it")
+			}
+			require.Len(t, pids(), 1)
+			require.Eventually(t, func() bool { return !alive(pids()[0]) }, 5*time.Second, 10*time.Millisecond)
+		})
+	}
 }
 
 // What client-go says of a program is what it says without the launcher.
