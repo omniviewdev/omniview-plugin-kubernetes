@@ -62,7 +62,7 @@ func TestAPrometheusReadFollowsNoRedirect(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			reached.Store(0)
 			require.Error(t, read(t.Context()))
-			require.Zero(t, reached.Load(), "the place that the answer named was asked")
+			require.Zero(t, reached.Load(), "the redirect was followed")
 		})
 	}
 }
@@ -119,7 +119,7 @@ func TestAPrometheusReadEndsAtItsTimeLimit(t *testing.T) {
 	}
 }
 
-// Endpoints name a Pod by a reference that whoever writes them chooses. A Service leads only to Pods of its own namespace.
+// A Service leads only to Pods of its own namespace.
 func TestAPrometheusTunnelIsOpenedOnlyToAPodOfTheServicesNamespace(t *testing.T) {
 	const elsewhere = `{"ip":"10.0.0.1","targetRef":{"kind":"Pod","name":"other","namespace":"payments"}}`
 	const own = `{"ip":"10.0.0.2","targetRef":{"kind":"Pod","name":"prometheus-0","namespace":"monitoring"}}`
@@ -303,7 +303,7 @@ func TestNodeMetricsAreReadWithinTheSameBounds(t *testing.T) {
 		require.NoError(t, ctx.Err(), "%s: the read ended only with its caller", name)
 		cancel()
 	}
-	require.Zero(t, elsewhere.Load(), "the place that the answer named was asked")
+	require.Zero(t, elsewhere.Load(), "the redirect was followed")
 
 	node, err := readNodeMetrics(t.Context(), client, "node", time.Minute)
 	require.NoError(t, err)

@@ -191,7 +191,7 @@ func (m *PortForwardManager) start(requestCtx context.Context, connectionID stri
 	pod := ""
 	for _, subset := range endpoints.Subsets {
 		for _, address := range subset.Addresses {
-			// The Pods of a Service are in its namespace. Endpoints that name one elsewhere were written by hand, and are not followed there.
+			// The Pods of a Service are in its own namespace.
 			if ref := address.TargetRef; ref != nil && ref.Kind == "Pod" && (ref.Namespace == "" || ref.Namespace == session.namespace) {
 				pod = ref.Name
 				break
