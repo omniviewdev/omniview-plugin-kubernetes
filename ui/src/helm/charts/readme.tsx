@@ -1,10 +1,9 @@
-import { Badge, Button, Chip, DocumentLayout, EmptyState, IconButton, KeyValue, Link, ListRows, LoadingBody, Notice, SectionCard, Stack, Status, Text, useMarkdownOutline, type KeyValueRow, type ListRow } from '@omniviewdev/kit';
+import { Badge, Button, Chip, DocumentLayout, EmptyState, IconButton, KeyValue, Link, LoadingBody, Notice, SectionCard, Stack, Status, Text, useMarkdownOutline, type KeyValueRow } from '@omniviewdev/kit';
 import { useState, type ReactNode } from 'react';
 
 import { ALL_RELEASES_PAGE } from '../releases';
 import { SOURCES_PAGE } from '../sources/facts';
 import { conditionOf } from '../views/conditions';
-import { signatureWords } from '../views/operations';
 import { Age, FactsCard, Unknown } from '../views/parts';
 import { ReadmeText } from '../views/readme';
 
@@ -27,13 +26,15 @@ function About({ asking: { chart, version }, contents, published, now, open }: {
     ...places.slice(0, 4).map((address, index): KeyValueRow => ({ id: address, label: address === home ? 'Home' : index === 0 || (home && index === 1) ? 'Source' : '', value: <Copied text={address} label={bare(address)}>{bare(address)}</Copied> })),
   ]} /></FactsCard>;
 }
+/** Short, as the side has little room and the label says of what. */
+const signed: Readonly<Record<Contents['provenance'], string>> = { unsigned: 'Not signed', notVerified: 'Not verified', notChecked: 'Not checked' };
 /** What is known of the package itself. Nobody verified a signature, so nothing here is a verdict about who made it. */
 const Package = ({ contents: { digest, stated, manifestDigest, provenance }, source, label, open }: { readonly open: boolean; readonly contents: Contents; readonly source: string; readonly label: string }) => <FactsCard title="Package" collapse={{ defaultOpen: open }}><KeyValue labelWidth={96} rows={[
   { label: 'From', value: <Link to={{ page: SOURCES_PAGE, params: { source: isHub(source) ? HUB : source } }}>{label}</Link> },
-  { label: 'Digest', value: stated ? <Status role="healthy">Matches source</Status> : <Status role="stopped">Not stated</Status> },
+  { label: 'Source digest', value: stated ? <Status role="healthy">Matches</Status> : <Status role="stopped">Not stated</Status> },
   { label: 'SHA-256', value: <Copied text={digest} label="digest"><code className={styles.mono}>{digest.replace('sha256:', '').slice(0, 16)}…</code></Copied> },
   ...(manifestDigest ? [{ label: 'Manifest', value: <Copied text={manifestDigest} label="manifest digest"><code className={styles.mono}>{manifestDigest.replace('sha256:', '').slice(0, 16)}…</code></Copied> }] : []),
-  { label: 'Signature', value: <Status role="stopped">{signatureWords[provenance]}</Status> },
+  { label: 'Signature', value: <Status role="stopped">{signed[provenance]}</Status> },
 ]} /></FactsCard>;
 
 type InstalledProps = { readonly source: string; readonly listing: Answer<ChartVersions> | undefined; readonly version: string; readonly name: string; readonly cluster: string | undefined; readonly origin: Origin; readonly release: ChartAct['release']; readonly upgrade?: ChartAct['upgrade'] };
@@ -42,31 +43,24 @@ export function InstalledIn({ source, listing, version, name, cluster, origin: {
   const [fault, setFault] = useState<string>();
   const title = cluster ? `Installed in ${cluster}` : 'Installed in', versions = readyIn(listing), chart = conditionOf(name) ?? '';
   const everywhere = <Link to={{ page: ALL_RELEASES_PAGE, params: { chart } }}>All clusters</Link>, { installs, releases: found } = versions ?? { installs: 'unknown', releases: [] }, releases = [...found].sort(byName), [release] = releases;
-  const row = (): ListRow => {
-    // A second line of white space keeps the height of two.
-    const alone = { id: 'none', detail: ' ', aside: everywhere };
-    if (!versions && listing?.state !== 'failed') return { ...alone, title: <Text tone="muted">Reading releases</Text> };
+  // Each line gives its words the room that its own controls leave.
+  const lines = (name: ReactNode, facts?: ReactNode, deeds?: ReactNode, links: ReactNode = everywhere) => <><div><span className={styles.ringed}>{name}</span><span className={styles.chips}>{deeds}</span></div><div><Text tone="muted" variant="caption">{facts}</Text><span>{links}</span></div></>;
+  const row = () => {
+    if (!versions && listing?.state !== 'failed') return lines(<Text tone="muted">Reading releases</Text>);
     // Only a full answer can say that it is not installed.
-    if (installs === 'unknown' || (installs === 'partial' && !release)) return { ...alone, title: <Unknown word why="Releases not read" />, aside: <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link> };
-    if (!release) return { ...alone, title: <Text tone="muted">Not installed</Text> };
+    if (installs === 'unknown' || (installs === 'partial' && !release)) return lines(<Unknown word why="Releases not read" />, undefined, undefined, <Link to={{ page: ALL_RELEASES_PAGE }}>Open releases</Link>);
+    if (!release) return lines(<Text tone="muted">Not installed</Text>);
     const keep = (on: boolean) => { setFault(undefined); void choose(release, on).then(setFault); };
     const stand = standing(release), ours = stand === 'ours', word = typeof stand === 'object' ? stand.word : undefined, chosen = isChosen(release), older = upgrade !== undefined && stand !== undefined && isOlder(release, version);
-    return {
-      id: `${release.namespace}/${release.name}`, title: release.name, to: pageOf?.(release),
-      detail: <>{release.version === version ? <Text>{release.version}</Text> : release.version}{` · ${release.namespace}`}</>,
-      aside: <span className={styles.deeds}>
-        <span>
-          {chosen ? <Chip size="small" tone="info">Chosen</Chip> : word && <Badge icon="circle-help" label={word} focusable={false} />}
-          {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(false); }} />}
-          {older && (ours ? <Pressing charts={[{ source, name, version }]}><Link to={upgrade(release)} label={`Upgrade ${release.name}…`}>Upgrade…</Link></Pressing> : <Button size="row" variant="ghost" onClick={() => { keep(true); }}>Use source</Button>)}
-        </span>
-        <span>{releases.length > 1 && <><Link to={{ page: ALL_RELEASES_PAGE, params: { chart, ...(cluster ? { cluster: conditionOf(cluster) ?? '' } : {}) } }} label={`${releases.length - 1} more in ${title.slice('Installed in '.length) || 'this cluster'}`}>{`+${releases.length - 1}`}</Link> · </>}{everywhere}</span>
-      </span>,
-    };
+    return lines(pageOf ? <Link to={pageOf(release)}>{release.name}</Link> : release.name, `${release.version} · ${release.namespace}`, <>
+      {chosen ? <Chip size="small" tone="info">Chosen</Chip> : word && <Badge icon="circle-help" label={word} focusable={false} />}
+      {chosen && <IconButton icon="undo" size="row" label="Forget choice" onClick={() => { keep(false); }} />}
+      {older && (ours ? <Pressing charts={[{ source, name, version }]}><Link to={upgrade(release)} label={`Upgrade ${release.name}…`}>Upgrade…</Link></Pressing> : <Button size="row" variant="ghost" onClick={() => { keep(true); }}>Use source</Button>)}
+    </>, <>{releases.length > 1 && <><Link to={{ page: ALL_RELEASES_PAGE, params: { chart, ...(cluster ? { cluster: conditionOf(cluster) ?? '' } : {}) } }} label={`${releases.length - 1} more in ${cluster ?? 'this cluster'}`}>{`+${releases.length - 1}`}</Link> · </>}{everywhere}</>);
   };
   return <SectionCard title={title} count={installs === 'unknown' ? undefined : releases.length} meta={installs === 'partial' ? 'Partial' : undefined}>
     {fault !== undefined && <Notice tone="error" live="status" title={fault} />}
-    <ListRows label="Installed in" rows={[row()]} />
+    <ul className={styles.installed} aria-label="Installed in"><li>{row()}</li></ul>
   </SectionCard>;
 }
 

@@ -67,6 +67,10 @@ function VersionBar({ version, listing, reading, act }: Pick<ViewProps, 'version
 
 export function ChartView({ chart, version, listing, reading, now, tab, params, plugin, charts, cluster, identity, objectGlyph, act, load }: ViewProps) {
   const contents = reading?.state === 'ready' ? reading.value : undefined, versions = listing?.state === 'ready' ? listing.value : undefined, own = versions?.items.find(item => item.version === version);
+  const gone = listing?.state === 'failed' && listing.refused.code === 'NOT_FOUND' && listing.refused.field === '/source';
+  // Another version is read: until it is there the last description stands in its line, and before the first one the line is empty.
+  const [last, keep] = useState<{ readonly of: string; readonly about: string | undefined }>(), of = `${chart.source} ${chart.name}`, about = contents ? contents.about : last?.of === of ? last.about : load || gone ? undefined : '\u00a0';
+  if (contents && (last?.of !== of || last.about !== contents.about)) keep({ of, about: contents.about });
   const [copied, say] = useState<{ readonly version: string; readonly word: string }>();
   // A registry lists versions and says nothing of the chart, so there its package alone answers.
   const visual = useChartVisual(lookOf(chart.name, versions?.state === 'ready' && !isRegistry(chart.source) ? versions.hub ?? versions : undefined, contents));
@@ -77,7 +81,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
     { id: 'readme', label: 'Readme' }, { id: 'values', label: 'Values' }, { id: 'templates', label: 'Templates', count: templates }, { id: 'dependencies', label: 'Dependencies', count: contents?.dependencies.length },
     { id: 'crds', label: 'CRDs', count: contents?.crds.length }, { id: 'images', label: 'Images', count: contents?.images.length }, { id: 'versions', label: 'Versions', count: versions?.state === 'ready' ? versions.total : undefined }]} />;
   // What a registry or an index did not list can still be read by its exact version, so the two fail apart.
-  const label = versions?.label ?? sourceLabel(source), gone = listing?.state === 'failed' && listing.refused.code === 'NOT_FOUND' && listing.refused.field === '/source';
+  const label = versions?.label ?? sourceLabel(source);
   const unasked = load && <EmptyState icon="globe" title={version ? `${name} ${version}` : name} action={{ label: 'Load', onSelect: load }} />;
   const body = (draw: (contents: Contents) => ReactNode) => contents ? draw(contents)
     : gone ? <Fault refused={listing.refused} source={source} retry={act.listAgain} />
@@ -110,7 +114,7 @@ export function ChartView({ chart, version, listing, reading, now, tab, params, 
         menu: act.elsewhere && [{ id: 'elsewhere', label: 'Install in another cluster…', icon: 'server', disabled: off, onSelect: act.elsewhere }],
         // The Helm client cannot use an address with a masked part.
         secondary: version && !isMasked(source) && (!isHub(source) || versions?.address) ? [{ id: 'copy', label: copied?.version === version ? copied.word : 'Copy reference', icon: 'copy', onSelect: () => { act.copyReference().then(() => { say({ version, word: 'Copied' }); }, () => { say({ version, word: 'Copy failed' }); }); } }] : undefined }} />
-    {contents?.about && <div className={styles.summary} {...tip(contents.about)}>{contents.about}</div>}
+    {about && <div className={styles.summary} {...tip(about.trim())}>{about}</div>}
     {!load && !gone && <VersionBar version={version} listing={listing} reading={reading} act={act} />}
   </Stack>}>
     <TabPanel id="chart" selected={tab}>{drawn()}</TabPanel>

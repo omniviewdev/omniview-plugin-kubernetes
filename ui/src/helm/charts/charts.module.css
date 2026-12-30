@@ -340,18 +340,36 @@
     white-space: nowrap;
   }
 
-  /* What can be done with a release over where the others are. Two lines of text high, also with a button in the first. */
-  .deeds {
-    display: grid;
-    grid-auto-rows: var(--ov-lh-16);
-    justify-items: end;
+  /* A release in two lines of text, which a button does not make higher. */
+  .installed {
+    margin: 0;
+    padding: var(--ov-row-pad) var(--ov-spacing-12);
+    list-style: none;
+  }
+
+  .installed > li > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ov-spacing-8);
+    block-size: var(--ov-lh-16);
     white-space: nowrap;
   }
 
-  .deeds > :first-child {
-    display: flex;
-    align-items: center;
-    gap: var(--ov-spacing-4);
+  .installed > li > div > :first-child {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .installed > li > div > :last-child {
+    flex: none;
+  }
+
+  /* Room for the ring of a link inside what is cut. */
+  .installed .ringed {
+    margin: calc(-1 * var(--ov-spacing-4));
+    padding: var(--ov-spacing-4);
   }
 
   .version {
@@ -579,21 +597,33 @@
     gap: var(--ov-spacing-4) var(--ov-spacing-8);
   }
 
+  /* One line, which its button does not make higher, until a person asks for all of them. */
   .images {
     display: flex;
-    gap: var(--ov-spacing-8);
+    align-items: center;
+    gap: var(--ov-spacing-4);
     min-inline-size: 0;
+    block-size: var(--ov-lh-16);
   }
 
-  .images > a {
+  .images[data-all] {
+    display: grid;
+    block-size: auto;
+  }
+
+  .images > button {
     flex: none;
-    white-space: nowrap;
   }
 
   .images code {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .images[data-all] code {
+    overflow-wrap: anywhere;
+    white-space: normal;
   }
 
   /* Two panes that fill the tab: the values and their fields, or the files and one of them. */

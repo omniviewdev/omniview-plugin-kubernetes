@@ -1,5 +1,5 @@
 import { Button, Chip, ChipRow, IconButton, KeyValue, Link, LoadingBody, ResourceGlyph, SectionCard, Status, Text, tip, type ChipRowItem } from '@omniviewdev/kit';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ObjectGlyph } from '../contribution';
 import { glyphOf } from '../views/objects';
@@ -70,8 +70,11 @@ export const Reaches = ({ outline }: { readonly outline: Outline }) => <InLines 
 
 function Gets({ outline, asking: { chart, version }, objectGlyph }: { readonly outline: Outline; readonly asking: Asking; readonly objectGlyph: ObjectGlyph }) {
   const { objects, kinds, data, requests, images } = outline;
-  const [all, showAll] = useState(false), shown = all ? kinds : kinds.slice(0, SHOWN), [image] = images;
-  return <div className={styles.gets}>
+  const [all, showAll] = useState(false), [every, showEvery] = useState(false), shown = all ? kinds : kinds.slice(0, SHOWN), box = useRef<HTMLDivElement>(null);
+  // The button that a person pressed is gone, so the focus goes to the first thing that came.
+  useEffect(() => { if (all) box.current?.querySelectorAll<HTMLElement>('li a')[SHOWN]?.focus(); }, [all]);
+  useEffect(() => { if (every) box.current?.querySelectorAll<HTMLElement>('[data-image]')[1]?.focus(); }, [every]);
+  return <div ref={box} className={styles.gets}>
     <div className={styles.kinds}>
       <div className={styles.objects}><span><b>{objects}</b>{objects === 1 ? ' object' : ' objects'}</span>
         {shown.length < kinds.length && <Button size="row" variant="ghost" onClick={() => { showAll(true); }}>{`+${plural(kinds.length - shown.length, 'kind')}`}</Button>}</div>
@@ -82,8 +85,9 @@ function Gets({ outline, asking: { chart, version }, objectGlyph }: { readonly o
     <KeyValue labelWidth={96} rows={[
       { label: 'Data', value: <ChipRow items={dataItems(data)} /> }, { label: 'Requests', value: <ChipRow items={requestItems(requests)} /> },
       { label: 'Reach', value: <ChipRow items={reachItems(outline)} /> },
-      { label: 'Images', value: image === undefined ? <Text tone="muted">None</Text> : <span className={styles.images}><code className={styles.mono} {...tip(image)}>{image}</code>
-        {images.length > 1 && <Link to={chartTarget({ ...chart, version }, { tab: 'images' })} label={`${images.length - 1} more images`}>{`+${images.length - 1}`}</Link>}</span> },
+      { label: 'Images', value: !images.length ? <Text tone="muted">None</Text> : <span className={styles.images} data-all={every || undefined}>{(every ? images : images.slice(0, 1)).map(image => <code key={image} data-image="" tabIndex={every ? -1 : undefined} className={styles.mono} {...tip(image)}>{image}</code>)}
+        {/* The tab of the images has those of the default values alone, and these are of what is rendered. */}
+        {!every && images.length > 1 && <Button size="row" variant="ghost" onClick={() => { showEvery(true); }}>{`+${plural(images.length - 1, 'image')}`}</Button>}</span> },
     ]} />
   </div>;
 }
