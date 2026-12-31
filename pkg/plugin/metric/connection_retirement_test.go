@@ -152,6 +152,46 @@ func retirementConnection(id string, server *retirementAPIServer) *types.Connect
 	return &types.Connection{ID: id, Data: map[string]interface{}{"endpoint": server.server.URL}}
 }
 
+// An answer that comes after the connection was retired says nothing of the proxy of the connection that comes next.
+func TestAnAnswerAfterTheRetirementIsNotKeptOfTheProxy(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.Contains(r.URL.Path, "/proxy/") {
+			_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"Service","metadata":{"name":"prometheus","namespace":"monitoring"}}`)
+			return
+		}
+		close(entered)
+		<-release
+		_, _ = io.WriteString(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
+	}))
+	defer server.Close()
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	c := retirementClient(t, retirementBundle)
+	conn := &types.Connection{ID: "connection", Data: map[string]interface{}{"endpoint": server.URL}}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		_, err := c.query(ctx, conn.ID, conn, "up", retirementParams())
+		read <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-read:
+		t.Fatalf("the proxy was not asked: %v", err)
+	}
+	c.retireConnection(conn.ID)
+	free()
+	if err := <-read; err != nil {
+		t.Fatalf("the read that was on its way: %v", err)
+	}
+	if c.proxyAnswers[conn.ID] {
+		t.Fatal("the answer to a retired connection was kept")
+	}
+}
+
 func retirementClient(t *testing.T, factory ClientFactory) *prometheusClient {
 	t.Helper()
 	c := &prometheusClient{clientCache: NewClientCache(ClientCacheOpts{Factory: factory}), detector: NewPrometheusDetector(DetectorOpts{}), pfManager: NewPortForwardManager(PortForwardOpts{}), proxyFailed: make(map[string]bool), proxyAnswers: make(map[string]bool)}
