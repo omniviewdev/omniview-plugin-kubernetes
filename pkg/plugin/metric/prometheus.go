@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -36,6 +34,11 @@ type prometheusClient struct {
 	// so we skip it and go straight to port-forward on subsequent queries.
 	proxyFailedMu sync.RWMutex
 	proxyFailed   map[string]bool
+	// proxyAnswers tracks connections whose proxy has answered, and was not too slow since (proxyTime).
+	proxyAnswers map[string]bool
+
+	// timeout takes the place of answerTimeout where it is above zero.
+	timeout time.Duration
 }
 
 func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
@@ -45,8 +48,9 @@ func newPrometheusClient(settings pkgsettings.Provider) *prometheusClient {
 		clientCache: NewClientCache(ClientCacheOpts{
 			Factory: DefaultClientFactory,
 		}),
-		detector:    NewPrometheusDetector(DetectorOpts{}),
-		proxyFailed: make(map[string]bool),
+		detector:     NewPrometheusDetector(DetectorOpts{}),
+		proxyFailed:  make(map[string]bool),
+		proxyAnswers: make(map[string]bool),
 	}
 	client.clientCache.moved = client.pfManager.Close
 	return client
@@ -56,6 +60,7 @@ func (c *prometheusClient) retireConnection(connectionID string) {
 	c.proxyFailedMu.Lock()
 	c.clientCache.Evict(connectionID)
 	delete(c.proxyFailed, connectionID)
+	delete(c.proxyAnswers, connectionID)
 	c.proxyFailedMu.Unlock()
 	c.detector.InvalidateConnection(connectionID)
 	c.pfManager.Close(connectionID)
@@ -208,7 +213,10 @@ func (c *prometheusClient) query(
 		// Try API proxy first — uses the kube API server's service proxy,
 		// which reuses the existing kubeconfig auth with no port management.
 		var result *promAPIResponse
-		result, proxyErr = c.queryViaProxy(ctx, clients.Clientset, detection, promql)
+		proxyCtx, done := c.proxyTime(ctx, connectionID)
+		result, proxyErr = c.queryViaProxy(proxyCtx, clients.Clientset, detection, promql)
+		done()
+		c.proxyRead(connectionID, clients, proxyErr)
 		if proxyErr == nil {
 			promLog().Debugw(ctx, "prometheus proxy query succeeded",
 				"result_type", result.Data.ResultType, "results", len(result.Data.Result))
@@ -217,14 +225,15 @@ func (c *prometheusClient) query(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if !proxyUnusable(proxyErr) {
+			return nil, proxyErr
+		}
 		promLog().Debugw(ctx, "prometheus proxy query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy query failed; falling back to port-forward for this connection",
 			diag.ClassifyError(proxyErr, false).LogFields()...)
-		c.proxyFailedMu.Lock()
-		if c.clientCache.isCurrent(connectionID, clients) {
-			c.proxyFailed[connectionID] = true
+		if !tooSlow(proxyErr) {
+			c.leaveProxy(connectionID, clients)
 		}
-		c.proxyFailedMu.Unlock()
 	}
 
 	// Use SPDY port-forward (reuses existing tunnel if available).
@@ -236,6 +245,9 @@ func (c *prometheusClient) query(
 	result, err := c.queryDirect(ctx, pfURL, promql)
 	if err != nil {
 		return nil, fmt.Errorf("all prometheus query methods failed: proxy: %v, direct: %w", proxyErr, err)
+	}
+	if tooSlow(proxyErr) {
+		c.leaveProxy(connectionID, clients)
 	}
 	promLog().Debugw(ctx, "prometheus port-forward query succeeded",
 		"result_type", result.Data.ResultType, "results", len(result.Data.Result))
@@ -250,13 +262,9 @@ func (c *prometheusClient) queryViaProxy(
 	detection *DetectionResult,
 	promql string,
 ) (*promAPIResponse, error) {
-	raw, err := clientset.CoreV1().Services(detection.Namespace).ProxyGet(
-		"",
-		detection.Service,
-		fmt.Sprintf("%d", detection.Port),
-		fmt.Sprintf("/api/v1/query?query=%s&time=%d", url.QueryEscape(promql), time.Now().Unix()),
-		nil,
-	).DoRaw(ctx)
+	raw, err := c.readViaProxy(ctx, clientset, detection, "/api/v1/query", map[string]string{
+		"query": promql, "time": strconv.FormatInt(time.Now().Unix(), 10),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("API proxy request failed: %w", err)
 	}
@@ -279,23 +287,9 @@ func (c *prometheusClient) queryDirect(ctx context.Context, baseURL string, prom
 		time.Now().Unix(),
 	)
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(request)
+	body, err := c.read(ctx, u)
 	if err != nil {
 		return nil, fmt.Errorf("prometheus query failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read prometheus response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("prometheus returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	var result promAPIResponse
@@ -370,22 +364,26 @@ func (c *prometheusClient) queryRange(
 
 	var proxyErr error
 	if !skipProxy {
-		result, pErr := c.queryRangeViaProxy(ctx, clients.Clientset, detection, promql, start, end, step)
+		proxyCtx, done := c.proxyTime(ctx, connectionID)
+		result, pErr := c.queryRangeViaProxy(proxyCtx, clients.Clientset, detection, promql, start, end, step)
+		done()
+		c.proxyRead(connectionID, clients, pErr)
 		if pErr == nil {
 			return result, nil
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if !proxyUnusable(pErr) {
+			return nil, pErr
+		}
 		proxyErr = pErr
 		promLog().Debugw(ctx, "prometheus proxy range query failed", "connection", connectionID)
 		promLog().Warnw(ctx, "prometheus proxy range query failed; falling back to port-forward for this connection",
 			diag.ClassifyError(proxyErr, false).LogFields()...)
-		c.proxyFailedMu.Lock()
-		if c.clientCache.isCurrent(connectionID, clients) {
-			c.proxyFailed[connectionID] = true
+		if !tooSlow(proxyErr) {
+			c.leaveProxy(connectionID, clients)
 		}
-		c.proxyFailedMu.Unlock()
 	}
 
 	pfURL, err := c.pfManager.GetOrCreate(ctx, connectionID, clients.RestConfig, clients.Clientset, detection.Namespace, detection.Service, detection.Port)
@@ -396,6 +394,9 @@ func (c *prometheusClient) queryRange(
 	result, err := c.queryRangeDirect(ctx, pfURL, promql, start, end, step)
 	if err != nil {
 		return nil, fmt.Errorf("all prometheus query_range methods failed: proxy: %v, direct: %w", proxyErr, err)
+	}
+	if tooSlow(proxyErr) {
+		c.leaveProxy(connectionID, clients)
 	}
 	return result, nil
 }
@@ -408,12 +409,10 @@ func (c *prometheusClient) queryRangeViaProxy(
 	start, end time.Time,
 	step time.Duration,
 ) (*promMatrixAPIResponse, error) {
-	path := fmt.Sprintf("/api/v1/query_range?query=%s&start=%d&end=%d&step=%d",
-		url.QueryEscape(promql), start.Unix(), end.Unix(), int(step.Seconds()))
-
-	raw, err := clientset.CoreV1().Services(detection.Namespace).ProxyGet(
-		"", detection.Service, fmt.Sprintf("%d", detection.Port), path, nil,
-	).DoRaw(ctx)
+	raw, err := c.readViaProxy(ctx, clientset, detection, "/api/v1/query_range", map[string]string{
+		"query": promql, "start": strconv.FormatInt(start.Unix(), 10), "end": strconv.FormatInt(end.Unix(), 10),
+		"step": strconv.Itoa(int(step.Seconds())),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("API proxy range request failed: %w", err)
 	}
@@ -440,22 +439,9 @@ func (c *prometheusClient) queryRangeDirect(
 		url.QueryEscape(promql),
 		start.Unix(), end.Unix(), int(step.Seconds()))
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(request)
+	body, err := c.read(ctx, u)
 	if err != nil {
 		return nil, fmt.Errorf("prometheus range query failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read prometheus range response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("prometheus returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	var result promMatrixAPIResponse

@@ -188,11 +188,12 @@ func (m *PortForwardManager) start(requestCtx context.Context, connectionID stri
 	if err != nil {
 		return "", fmt.Errorf("failed to resolve endpoints for %s/%s: %w", session.namespace, session.service, err)
 	}
-	pod, namespace := "", ""
+	pod := ""
 	for _, subset := range endpoints.Subsets {
 		for _, address := range subset.Addresses {
-			if ref := address.TargetRef; ref != nil && ref.Kind == "Pod" {
-				pod, namespace = ref.Name, ref.Namespace
+			// The Pods of a Service are in its own namespace.
+			if ref := address.TargetRef; ref != nil && ref.Kind == "Pod" && (ref.Namespace == "" || ref.Namespace == session.namespace) {
+				pod = ref.Name
 				break
 			}
 		}
@@ -203,7 +204,7 @@ func (m *PortForwardManager) start(requestCtx context.Context, connectionID stri
 	if pod == "" {
 		return "", fmt.Errorf("no ready endpoints found for service %s/%s", session.namespace, session.service)
 	}
-	endpoint := client.CoreV1().RESTClient().Post().Namespace(namespace).Resource("pods").Name(pod).SubResource("portforward").URL()
+	endpoint := client.CoreV1().RESTClient().Post().Namespace(session.namespace).Resource("pods").Name(pod).SubResource("portforward").URL()
 	ready := make(chan struct{})
 	forwarder, err := utils.NewPortForwarder(session.ctx, config, endpoint, []string{"127.0.0.1"}, []string{fmt.Sprintf("0:%d", session.port)}, session.stopCh, ready, io.Discard, io.Discard)
 	if err != nil {

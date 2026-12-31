@@ -68,7 +68,8 @@ var constructor = regexp.MustCompile(`^(New|Build|Load)\w*(Client|Clientset|Conf
 var getters = map[string]bool{"RESTClientGetter": true, "ToRESTConfig": true, "ToDiscoveryClient": true, "ToRESTMapper": true, "ToRawKubeConfigLoader": true}
 
 // credentialFields are the fields of a configuration (rest.Config) or of a bundle of clients that carry the credential or the transport of
-// the clients, and that a request made by hand would be signed or sent with.
+// the clients, and that a request made by hand would be signed or sent with. The Client of a REST client is one too: a file that selects
+// both rest.RESTClient and a field Client counts, as Client alone is also a name of Helm's.
 var credentialFields = map[string]bool{
 	"BearerToken": true, "BearerTokenFile": true, "WrapTransport": true, "Transport": true, "Dial": true,
 	"HTTPClient": true, "StreamingHTTPClient": true, "AuthProvider": true, "ExecProvider": true,
@@ -116,7 +117,6 @@ var allowed = map[string]map[string]string{
 		"plugin/manifests/kubetest/connection.go":  "connects the tests of the modules to the API server that the same package serves: no code of the plugin imports it",
 		"connid/connidtest/connidtest.go":          "builds an in-memory kubeconfig for the tests of other packages: opens nothing",
 		"plugin/helm/service.go":                   "Helm " + generationOf,
-		"plugin/metric/handler.go":                 "builds from the configuration of KubeClientsFromContext, which is tied",
 		engine + "access.go":                       engineWhy,
 		engine + "affected.go":                     engineWhy,
 		engine + "chart.go":                        engineWhy,
@@ -158,6 +158,7 @@ var allowed = map[string]map[string]string{
 		"plugin/resource/editor_references.go":    generationOf,
 		"plugin/resource/resourcers/base.go":      generationOf,
 		"plugin/resource/connection_provider.go":  "builds the generation's clients, and keeps their HTTP clients and transports",
+		"plugin/metric/prometheus_read.go":        "sends its bounded reads with the HTTP client of a clientset of KubeClientsFromContext, which is tied (handler.go and cache.go)",
 		"plugin/resource/native_server_tls.go":    "sends the one request that reads the TLS chain it verifies, with the HTTP client that the catalog start and refresh are handed: it " + generationOf,
 		"plugin/helm/service.go":                  "Helm " + generationOf,
 		"plugin/helm/release_resourcer.go":        "Helm " + generationOf,
@@ -172,12 +173,15 @@ var allowed = map[string]map[string]string{
 		engine + "affected.go":                    engineWhy,
 		engine + "starts.go":                      engineWhy,
 		engine + "store.go":                       engineWhy,
+
+		"plugin/resource/resourcers/native_write_outcome.go": "looks at the client of a write to tell whether it was sent: sends nothing",
 	},
 }
 
-// needs are the names that a file has to use as well, as the proof of what it is listed for.
+// needs are the names that a file has to use as well, as the proof of what it, or a file that it hands clients to, is listed for.
 var needs = map[string]string{
 	"plugin/metric/handler.go": "KubeClientsFromContext",
+	"plugin/metric/cache.go":   "KubeClientsFromContext",
 }
 
 func isAllowed(class, file string) bool {
@@ -227,6 +231,7 @@ func uses(t *testing.T, root string) (map[string]map[string][]string, map[string
 		rel, err := filepath.Rel(root, file)
 		require.NoError(t, err)
 		rel = filepath.ToSlash(rel)
+		client, restClient := false, false // whether it selects a field Client, and rest.RESTClient
 		ast.Inspect(parsed, func(node ast.Node) bool {
 			selector, ok := node.(*ast.SelectorExpr)
 			if !ok {
@@ -236,6 +241,7 @@ func uses(t *testing.T, root string) (map[string]map[string][]string, map[string
 			selectors[rel] = append(selectors[rel], name)
 			if ident, isIdent := selector.X.(*ast.Ident); isIdent {
 				if importPath, isPackage := local[ident.Name]; isPackage {
+					restClient = restClient || importPath == "k8s.io/client-go/rest" && name == "RESTClient"
 					switch {
 					case streamPackages[importPath], streamConstructors[importPath] && strings.HasPrefix(name, "New"):
 						record("streams", rel, path.Base(importPath)+"."+name)
@@ -253,8 +259,12 @@ func uses(t *testing.T, root string) (map[string]map[string][]string, map[string
 			if credentialFields[name] {
 				record("credentials", rel, name)
 			}
+			client = client || name == "Client"
 			return true
 		})
+		if client && restClient {
+			record("credentials", rel, "Client")
+		}
 		return nil
 	}))
 	return found, selectors
@@ -304,6 +314,9 @@ import "helm.sh/helm/v3/pkg/cli"
 func getter() { _ = cli.New().RESTClientGetter() }`)
 	write("token.go", `package p
 func raw(b struct{ RestConfig struct{ BearerToken string } }) string { return b.RestConfig.BearerToken }`)
+	write("rest.go", `package p
+import "k8s.io/client-go/rest"
+func signed(c rest.Interface) any { return c.(*rest.RESTClient).Client }`)
 	write("stream.go", `package p
 import "k8s.io/client-go/tools/portforward"
 func forward() { _, _ = portforward.NewOnAddresses(nil, nil, nil, nil, nil, nil, nil) }`)
@@ -317,6 +330,7 @@ func forward() { _, _ = portforward.NewOnAddresses(nil, nil, nil, nil, nil, nil,
 	assert.Equal(t, []string{"v1.NewForConfig"}, found["clients"]["typed.go"], "a typed clientset is built from a package that is not k8s.io/client-go/kubernetes")
 	assert.ElementsMatch(t, []string{"cli.New", "RESTClientGetter"}, found["clients"]["helm.go"], "a Helm getter builds clients")
 	assert.Equal(t, []string{"BearerToken"}, found["credentials"]["token.go"], "the credential of a configuration is read")
+	assert.Equal(t, []string{"Client"}, found["credentials"]["rest.go"], "and so is the HTTP client of a REST client")
 	assert.Equal(t, []string{"portforward.NewOnAddresses"}, found["streams"]["stream.go"])
 }
 
