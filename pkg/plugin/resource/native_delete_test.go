@@ -317,6 +317,10 @@ func TestARefusedDeleteOfAPodIsProvenByThePod(t *testing.T) {
 		"a path":                 {refusal: refusal(http.StatusUnauthorized, metav1.StatusReasonUnauthorized, kubeauth.PathRefused)},
 		"no login":               {refusal: refusal(http.StatusUnauthorized, metav1.StatusReasonUnauthorized, "Unauthorized"), sure: true},
 		"a login that ended":     {refusal: refusal(http.StatusUnauthorized, metav1.StatusReasonUnauthorized, "Login expired"), sure: true},
+		"a missing right":        {refusal: refusal(http.StatusForbidden, metav1.StatusReasonForbidden, `pods "native-name" is forbidden: User "u" cannot delete resource "pods" in API group "" in the namespace "selected"`), sure: true},
+		"another version":        {refusal: apierrors.NewConflict(schema.GroupResource{Resource: "Pod"}, "native-name", errors.New("the ResourceVersion in the precondition (3) does not match the ResourceVersion in record (4). The object might have been modified")), sure: true},
+		"a webhook's version":    {refusal: refusedByWebhook(http.StatusConflict, metav1.StatusReasonConflict, "the ResourceVersion in the precondition (3) does not match")},
+		"a webhook's right":      {refusal: refusedByWebhook(http.StatusForbidden, metav1.StatusReasonForbidden, `pods "native-name" is forbidden: User "u" cannot delete`)},
 		"not found":              {refusal: apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, "native-name"), sure: true},
 	} {
 		for state, pod := range pods {
@@ -560,6 +564,57 @@ func TestTheLastTriesAreSpread(t *testing.T) {
 		}
 		require.Greater(t, len(moments), 1)
 	})
+}
+
+// The clock that a wait is measured with stands still while the computer sleeps. A person who said yes hours ago does not expect
+// the object to go now.
+func TestADeleteIsNotSentAgainAfterASleep(t *testing.T) {
+	busy, login := apierrors.NewTooManyRequests("slow down", 20), apierrors.NewUnauthorized("Unauthorized")
+	for name, c := range map[string]struct {
+		refusal error
+		moved   time.Duration // what the clock on the wall does during the wait or the login, beside its going on
+		sent    int
+	}{
+		"busy, awake":                        {busy, 0, 2},
+		"busy, the clock is corrected":       {busy, 2 * time.Second, 2},
+		"busy, it is corrected back":         {busy, -2 * time.Second, 2},
+		"busy, asleep for hours":             {busy, 8 * time.Hour, 1},
+		"busy, asleep for half a minute":     {busy, 30 * time.Second, 1},
+		"busy, the clock is set back":        {busy, -time.Hour, 1},
+		"a new login, awake":                 {login, 0, 2},
+		"a new login, asleep for hours":      {login, 8 * time.Hour, 1},
+		"a new login, the clock is set back": {login, -time.Hour, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var moved time.Duration
+				deleteClock.Wall = func() time.Time { return time.Now().Add(moved) }
+				defer func() { deleteClock.Wall = nil }()
+				sent := 0
+				backend := boundaryClient()
+				backend.PrependReactor("delete", "pods", func(clienttesting.Action) (bool, runtime.Object, error) {
+					if sent++; sent == 1 {
+						moved = c.moved
+						return true, nil, c.refusal
+					}
+					return true, nil, nil
+				})
+				request := boundaryMutation(t, "delete")
+				request.Reference.Incarnation = mutationToken("uid-1")
+				_, err := NativeMutate(t.Context(), nil, backend, boundaryGVR, "Pod", true, []string{"delete"}, request, boundaryRepresentation())
+				require.Equal(t, c.sent, sent, "%v", err)
+				if c.sent == 2 {
+					require.NoError(t, err)
+					return
+				}
+				require.True(t, resourcev2.IsWriteRefused(err), "%v", err)
+				require.ErrorIs(t, err, c.refusal)
+				if c.refusal == error(busy) {
+					require.ErrorContains(t, err, "The server is busy. Nothing was deleted.")
+				}
+			})
+		})
+	}
 }
 
 // loginCluster is an API server that takes one login, for a client whose login a program makes.

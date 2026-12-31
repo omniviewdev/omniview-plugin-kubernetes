@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/limit"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -28,6 +29,8 @@ const (
 	busyDeleteLimit = 30 * time.Second
 	// busyDeleteSpread is the time before that limit over which the last tries of the deletes that wait together are spread.
 	busyDeleteSpread = 2 * time.Second
+	// deleteClockSlack is how far the clock on the wall may be corrected while a delete waits.
+	deleteClockSlack = 5 * time.Second
 	// deleteSilence is how long the deletes of a connection that wait together stay without any answer. A host takes the server
 	// for gone after 10 s, and sends nothing more of a batch.
 	deleteSilence = 8 * time.Second
@@ -36,6 +39,9 @@ const (
 	// deletedUnread is what the record of a delete says that was sent without a read before it.
 	deletedUnread = "The object was not read before it was deleted, so this record holds nothing of it"
 )
+
+// deleteClock is the time of a delete. A test that sleeps has its own.
+var deleteClock limit.Clock
 
 // deletesKey holds the deletes that are under way with the client of a request (clients.Deletes).
 type deletesKey struct{}
@@ -88,7 +94,7 @@ func nativeDelete(ctx context.Context, resource dynamic.ResourceInterface, gvr s
 	case err == nil:
 		return record, nil
 	case resourcev2.IsWriteRefused(err): // The sends brought the proof, which a mark of an unknown outcome would take away.
-	case pod && saysNothingOfPod(err) && !untouchedPod(ctx, resource, name, *preconditions.UID):
+	case pod && saysNothingOfPod(err, name) && !untouchedPod(ctx, resource, name, *preconditions.UID):
 		err = writeoutcome.Unknown(resourcers.CutWriteError(err))
 	default:
 		err = writeoutcome.Mark(err, resourcers.CutWriteError(err))
@@ -106,13 +112,21 @@ func nativeDelete(ctx context.Context, resource dynamic.ResourceInterface, gvr s
 //
 // A login that the server takes no more (401) proves the same. The gate of the connection has a new one made then, so the
 // delete is sent once more, and where there is none the gate refuses it.
+//
+// None is sent again to a person who no longer expects it: after the limit on the wall, or where that clock was set back.
 func deleteWhenServed(ctx context.Context, pod bool, send func() error) error {
 	deletes, _ := ctx.Value(deletesKey{}).(*clients.Deletes)
 	if deletes == nil {
 		deletes = new(clients.Deletes) // It is alone.
 	}
 	defer deletes.Begin()()
-	end := time.Now().Add(busyDeleteLimit)
+	began, onWall := time.Now(), deleteClock.Now()
+	end := began.Add(busyDeleteLimit)
+	// What a wait is measured with stands still while the computer sleeps.
+	late := func() bool {
+		passed := deleteClock.Now().Sub(onWall)
+		return passed > busyDeleteLimit+deleteClockSlack || passed < time.Since(began)-deleteClockSlack
+	}
 	for last, signedIn := false, false; ; {
 		unsent := writeoutcome.Unsent(ctx)
 		err := send()
@@ -125,7 +139,7 @@ func deleteWhenServed(ctx context.Context, pod bool, send func() error) error {
 			}
 			return err
 		}
-		if apierrors.IsUnauthorized(err) && refusedLogin(err) && !cluster.PathRefused(err) && !signedIn && !unsent() && ctx.Err() == nil {
+		if apierrors.IsUnauthorized(err) && refusedLogin(err) && !cluster.PathRefused(err) && !signedIn && !unsent() && ctx.Err() == nil && !late() {
 			signedIn = true
 			continue
 		}
@@ -146,7 +160,7 @@ func deleteWhenServed(ctx context.Context, pod bool, send func() error) error {
 			}
 			giveUp, again := deletes.Silent(deleteSilence)
 			if giveUp {
-				return resourcev2.WriteRefused(&resourcev2.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Server busy", Message: "The server is busy. Nothing was deleted."})
+				return stillBusy(err)
 			}
 			select {
 			case <-ctx.Done():
@@ -157,14 +171,22 @@ func deleteWhenServed(ctx context.Context, pod bool, send func() error) error {
 		if ctx.Err() != nil {
 			return resourcev2.WriteRefused(ctx.Err())
 		}
+		if late() {
+			return stillBusy(err)
+		}
 	}
+}
+
+// stillBusy is the end of a delete that waited, and whose requests were all refused with err.
+func stillBusy(err error) error {
+	return resourcev2.WriteRefused(&resourcev2.ResourceOperationError{Err: err, Code: "RESOURCE_LIMIT", Title: "Server busy", Message: "The server is busy. Nothing was deleted."})
 }
 
 // saysNothingOfPod reports a refusal that does not prove by itself that a Pod was left alone. Where no time is left for it,
 // whatever grace was asked, the API server marks it as going away and then asks its webhooks and policies once more, and these
 // refuse with nearly any code. What comes before they are asked is proof: a server that is busy, a login that it does not
-// take, and another object under the name.
-func saysNothingOfPod(err error) bool {
+// take, a right that the person does not have, and another object or version under the name.
+func saysNothingOfPod(err error, name string) bool {
 	if !writeoutcome.Refused(err) || refusedLogin(err) || replacedObject(err) {
 		return false
 	}
@@ -175,9 +197,14 @@ func saysNothingOfPod(err error) bool {
 	if !errors.As(err, &status) {
 		return false // The plugin's own refusal.
 	}
+	message := status.Status().Message
 	switch status.Status().Code {
 	case http.StatusNotFound:
 		return false
+	case http.StatusForbidden: // The words of a policy are not of a user.
+		return !strings.HasPrefix(message, `pods "`+name+`" is forbidden: User "`)
+	case http.StatusConflict: // It compares the versions before it writes anything.
+		return saidByWebhook(err) || !strings.Contains(message, "the ResourceVersion in the precondition (")
 	case http.StatusTooManyRequests:
 		return saidByWebhook(err)
 	}

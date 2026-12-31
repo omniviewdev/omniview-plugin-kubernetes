@@ -887,13 +887,17 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	return nil, writeoutcome.Answered(refused, said)
 }
 
-// maxRefusal bounds what is read of a refusal.
-const maxRefusal = 64 << 10
+// maxRefusal and maxRefusalWait bound what is read of a refusal.
+const (
+	maxRefusal     = 64 << 10
+	maxRefusalWait = 3 * time.Second
+)
 
 // sentence closes the answer 401 and is what the API server says in it: "Unauthorized" of a login, and else the words of what
-// refused the request behind it, such as a policy. It is empty of an answer that is no Status.
+// refused the request behind it, such as a policy. It is empty of an answer that is no Status, or that does not come to its end.
 func sentence(response *http.Response) string {
 	defer func() { _ = response.Body.Close() }()
+	defer time.AfterFunc(maxRefusalWait, func() { _ = response.Body.Close() }).Stop() // It ends the read.
 	var status metav1.Status
 	if json.NewDecoder(io.LimitReader(response.Body, maxRefusal)).Decode(&status) != nil {
 		return ""
