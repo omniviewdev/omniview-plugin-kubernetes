@@ -248,7 +248,7 @@ func TestFiniteVerbsGetRequestCeilingAndWatchesDoNot(t *testing.T) {
 					got.remains = time.Until(deadline)
 				}
 				header := http.Header{"Content-Type": []string{"application/json"}}
-				return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+				return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(`{"kind":"Status","apiVersion":"v1","status":"Success"}`))}, nil
 			})
 			transport := &resourceResponseTransport{base: base, lifetime: context.Background(), finiteTimeout: ResourceRequestTimeout}
 			req, _ := http.NewRequest(tc.method, tc.url, nil)

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/cluster"
 	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/resourcers"
@@ -124,7 +125,7 @@ func deleteWhenServed(ctx context.Context, pod bool, send func() error) error {
 			}
 			return err
 		}
-		if refusedLogin(err) && !signedIn && !unsent() && ctx.Err() == nil {
+		if apierrors.IsUnauthorized(err) && refusedLogin(err) && !cluster.PathRefused(err) && !signedIn && !unsent() && ctx.Err() == nil {
 			signedIn = true
 			continue
 		}
@@ -164,9 +165,15 @@ func deleteWhenServed(ctx context.Context, pod bool, send func() error) error {
 // refuse with nearly any code. What comes before they are asked is proof: a server that is busy, a login that it does not
 // take, and another object under the name.
 func saysNothingOfPod(err error) bool {
-	var status apierrors.APIStatus
-	if !writeoutcome.Refused(err) || !errors.As(err, &status) || refusedLogin(err) || replacedObject(err) {
+	if !writeoutcome.Refused(err) || refusedLogin(err) || replacedObject(err) {
 		return false
+	}
+	if _, hidden := writeoutcome.Said(err); hidden {
+		return true
+	}
+	var status apierrors.APIStatus
+	if !errors.As(err, &status) {
+		return false // The plugin's own refusal.
 	}
 	switch status.Status().Code {
 	case http.StatusNotFound:
@@ -185,11 +192,15 @@ func untouchedPod(ctx context.Context, resource dynamic.ResourceInterface, name 
 	return err == nil && object.GetUID() == uid && object.GetDeletionTimestamp() == nil
 }
 
-// refusedLogin reports a 401 of the login itself, in the sentence of the API server or of the connection's gate. A policy can
-// answer 401 in its own words.
+// refusedLogin reports a 401 of the login itself: the API server's own sentence, also where the connection's gate hides it, or
+// a gate that is closed and sent nothing. A webhook and a policy can answer 401 in their own words.
 func refusedLogin(err error) bool {
+	const unauthorized = "Unauthorized"
+	if said, hidden := writeoutcome.Said(err); hidden {
+		return said == unauthorized
+	}
 	var status apierrors.APIStatus
-	return apierrors.IsUnauthorized(err) && errors.As(err, &status) && (status.Status().Message == "Unauthorized" || status.Status().Message == kubeauth.LoginExpired)
+	return apierrors.IsUnauthorized(err) && errors.As(err, &status) && (status.Status().Message == unauthorized || status.Status().Message == kubeauth.LoginExpired)
 }
 
 // saidByWebhook reports a refusal in the words of an admission webhook.

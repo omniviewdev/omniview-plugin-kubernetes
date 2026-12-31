@@ -370,7 +370,10 @@ func deletedAnswer(body []byte) bool {
 		Kind       string          `json:"kind"`
 		Status     json.RawMessage `json:"status"`
 	}
-	return json.Unmarshal(body, &answer) == nil && (answer.APIVersion != "v1" || answer.Kind != "Status" || string(answer.Status) != `"Failure"`)
+	if json.Unmarshal(body, &answer) != nil || answer.APIVersion == "" || answer.Kind == "" {
+		return false
+	}
+	return answer.APIVersion != "v1" || answer.Kind != "Status" || string(answer.Status) == `"Success"`
 }
 
 // Read through EOF even when Content-Length is wrong. Reserve one extra

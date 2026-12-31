@@ -107,7 +107,10 @@ func TestAPartOfARunIsProvenByWhatWasSentSince(t *testing.T) {
 
 // The server refused this request, which says nothing of one before it whose answer was lost.
 func TestAnAnswerIsProofOfItsOwnRequestAlone(t *testing.T) {
-	err := Answered(errAway)
+	err := Answered(errAway, "no")
+	if said, hidden := Said(Unknown(err)); said != "no" || !hidden {
+		t.Errorf("the server said %q", said)
+	}
 	if err.Error() != errAway.Error() || !errors.Is(err, errAway) {
 		t.Errorf("it says %v", err)
 	}

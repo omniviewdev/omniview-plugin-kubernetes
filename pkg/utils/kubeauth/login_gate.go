@@ -848,10 +848,10 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 		}
 		return response, nil
 	}
-	_ = response.Body.Close()
+	said := sentence(response)
 	result, err := t.gate.settle(request.Context(), t.login, settled, request)
 	if err != nil {
-		return nil, writeoutcome.Answered(err) // It says why there is no login, and not that the server refused the request.
+		return nil, writeoutcome.Answered(err, said) // It says why there is no login, and not that the server refused the request.
 	}
 	if result == again && repeated(request) {
 		header, err := t.gate.pass(request.Context(), t.login, loginFresh, request.URL.Path)
@@ -884,7 +884,21 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	if result == apart {
 		refused = unauthorized(PathRefused)
 	}
-	return nil, refused
+	return nil, writeoutcome.Answered(refused, said)
+}
+
+// maxRefusal bounds what is read of a refusal.
+const maxRefusal = 64 << 10
+
+// sentence closes the answer 401 and is what the API server says in it: "Unauthorized" of a login, and else the words of what
+// refused the request behind it, such as a policy. It is empty of an answer that is no Status.
+func sentence(response *http.Response) string {
+	defer func() { _ = response.Body.Close() }()
+	var status metav1.Status
+	if json.NewDecoder(io.LimitReader(response.Body, maxRefusal)).Decode(&status) != nil {
+		return ""
+	}
+	return status.Message
 }
 
 func signed(request *http.Request, header string) *http.Request {

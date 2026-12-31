@@ -276,7 +276,7 @@ func TestPodDebugCreatePreservesAuthorizationRejection(t *testing.T) {
 func TestPodDebugCreateRefusedForItsLoginIsProven(t *testing.T) {
 	client := fake.NewSimpleClientset(debugPodFixture())
 	client.PrependReactor("update", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
-		return true, nil, writeoutcome.Answered(resource.NewError("UNAVAILABLE", "Logging in"))
+		return true, nil, writeoutcome.Answered(resource.NewError("UNAVAILABLE", "Logging in"), "Unauthorized")
 	})
 	_, err := callDebug(t, client, debugInput())
 	require.ErrorContains(t, err, "Logging in")

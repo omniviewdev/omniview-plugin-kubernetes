@@ -216,6 +216,9 @@ func TestAPageIsNoDelete(t *testing.T) {
 	for name, page := range map[string]string{
 		"a login page": "<html>login</html>",
 		"nothing":      "",
+		"null":         "null",
+		"no object":    "{}",
+		"its own JSON": `{"error":"login required"}`,
 		"a failure":    `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"Forbidden","code":403,"message":"no"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -565,6 +568,9 @@ type loginCluster struct {
 	// takes is the login that it takes now, and refuses has it refuse each write with any.
 	takes   atomic.Value
 	refuses atomic.Bool
+	// words is what it says with each 401, and leaving has its Pod be going away.
+	words   atomic.Value
+	leaving atomic.Bool
 	writes  atomic.Int32
 	program string
 }
@@ -577,6 +583,7 @@ func newLoginCluster(t *testing.T) *loginCluster {
 	}
 	c := &loginCluster{program: filepath.Join(t.TempDir(), "login")}
 	c.takes.Store("one")
+	c.words.Store("Unauthorized")
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		write := r.Method == http.MethodDelete || r.Method == http.MethodPut
 		if write {
@@ -584,13 +591,17 @@ func newLoginCluster(t *testing.T) *loginCluster {
 		}
 		switch {
 		case r.Header.Get("Authorization") != "Bearer "+c.takes.Load().(string), write && c.refuses.Load():
-			answerStatus(w, metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonUnauthorized, Message: "Unauthorized", Code: http.StatusUnauthorized})
+			answerStatus(w, metav1.Status{Status: metav1.StatusFailure, Reason: metav1.StatusReasonUnauthorized, Message: c.words.Load().(string), Code: http.StatusUnauthorized})
 		case strings.HasSuffix(r.URL.Path, "/selfsubjectreviews"):
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.WriteString(w, `{"kind":"SelfSubjectReview","apiVersion":"authentication.k8s.io/v1","status":{"userInfo":{"username":"somebody"}}}`)
 		case r.Method == http.MethodGet:
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(boundaryObject("native-name", "selected").Object)
+			pod := boundaryObject("native-name", "selected")
+			if c.leaving.Load() {
+				pod.SetDeletionTimestamp(&metav1.Time{Time: time.Unix(1, 0)})
+			}
+			_ = json.NewEncoder(w).Encode(pod.Object)
 		default:
 			answerStatus(w, metav1.Status{Status: metav1.StatusSuccess})
 		}
@@ -642,6 +653,46 @@ func TestADeleteThatMeetsTheEndOfALoginIsSentOnceMore(t *testing.T) {
 			}
 			require.True(t, apierrors.IsUnauthorized(err), "%v", err)
 			require.True(t, resourcev2.IsWriteRefused(err), "%v", err)
+		})
+	}
+}
+
+// A webhook and a policy can answer 401 too, for a Pod that is going away already. What the login does meanwhile hides their
+// words from the error, and not from what is said of the Pod.
+func TestA401IsOfTheLoginOnlyInTheWordsOfTheServer(t *testing.T) {
+	const policy = `pods "native-name" is forbidden: ValidatingAdmissionPolicy 'p' with binding 'b' denied request: no`
+	for name, c := range map[string]struct {
+		words, takes, login string
+		leaving, proven     bool
+	}{
+		"a policy, and the login is good":            {words: policy, takes: "one", login: "one", proven: true},
+		"a policy, and the Pod is leaving":           {words: policy, takes: "one", login: "one", leaving: true},
+		"a policy, and the login is renewed":         {words: policy, takes: "two", login: "two", leaving: true},
+		"a policy, and the login is not renewed":     {words: policy, takes: "two", leaving: true},
+		"a webhook, and the login is not renewed":    {words: `admission webhook "a.b.c" denied the request: no`, takes: "two", leaving: true},
+		"the server, for this path":                  {words: "Unauthorized", takes: "one", login: "one", leaving: true, proven: true},
+		"the server, and the login is not renewed":   {words: "Unauthorized", takes: "two", leaving: true, proven: true},
+		"no words at all, and the login is not made": {words: "", takes: "two", leaving: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cluster := newLoginCluster(t)
+			if c.login == "" {
+				cluster.runs(t, "exit 1")
+			} else {
+				cluster.makes(t, c.login)
+			}
+			cluster.words.Store(c.words)
+			cluster.takes.Store(c.takes)
+			cluster.refuses.Store(true)
+			cluster.leaving.Store(c.leaving)
+
+			request := boundaryMutation(t, "delete")
+			request.Reference.Incarnation = mutationToken("uid-1")
+			_, err := provenDelete(cluster.client)(t.Context(), nil, request)
+			require.Error(t, err)
+			require.Equal(t, int32(1), cluster.writes.Load(), "%v", err)
+			require.Equal(t, c.proven, resourcev2.IsWriteRefused(err), "%v", err)
+			require.Equal(t, !c.proven, unknownOutcome(err), "%v", err)
 		})
 	}
 }

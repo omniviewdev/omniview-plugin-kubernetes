@@ -652,8 +652,14 @@ func TestWhatADeleteIsAnsweredWith(t *testing.T) {
 		`{"kind":"Status","apiVersion":"v1","status":"Failure"}`:             false,
 		`{"kind":"Status","apiVersion":"example.com/v1","status":"Failure"}`: true, // An object of somebody's kind.
 		`{"kind":"Pod","apiVersion":"v1","status":{"phase":"Failed"}}`:       true,
-		`<html>`: false,
-		``:       false,
+		`{"kind":"Status","apiVersion":"v1"}`:                                false,
+		`{"kind":"Pod","metadata":{"name":"one"}}`:                           false,
+		`{"apiVersion":"v1"}`:        false,
+		`{"error":"login required"}`: false,
+		`null`:                       false,
+		`{}`:                         false,
+		`<html>`:                     false,
+		``:                           false,
 	} {
 		if deletedAnswer([]byte(body)) != deleted {
 			t.Errorf("%q: deleted %v, want %v", body, !deleted, deleted)
