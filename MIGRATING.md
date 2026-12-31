@@ -4,6 +4,7 @@ What moved or was removed in this plugin, and where it went. The repository keep
 
 | You used | Now use |
 | --- | --- |
+| The object in the answer to a delete that names it by its UID and states no version | An empty body, with the coverage `partial` and the reason: the object is no longer read before it is deleted. Read it first where it is needed. A delete that names no UID, or states a version, still answers with the object. |
 | A kubeconfig whose `server` redirects to another address, such as `http://` to `https://` on the same name | The address that the cluster itself answers at, as the `server` in the kubeconfig. A redirect to another scheme, host or port is not followed. The connection says: "The cluster redirects to another address, which is not followed. Check the server address in the kubeconfig." One within the same address is followed as before. |
 | The row of state buttons above the connections (All, Connected, Needs attention, Pinned, Recent) and the Platform, Environment and Region pickers beside the search | The Filter button beside the search: State, Platform, Environment and Region are pinned in its panel, and more than one state can be chosen. The sidebar's entries open the page at a state as before. |
 | The Categories row under Artifact Hub in the chart catalog, and its Browse Artifact Hub button | The Category picker beside Source and Show: its choices are the categories and All Artifact Hub. |

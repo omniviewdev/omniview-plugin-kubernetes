@@ -103,6 +103,8 @@ func TestResourceClientsDoNotReplayWrites(t *testing.T) {
 		{"create zero retry delay", http.MethodPost, http.StatusTooManyRequests, "0", metav1.StatusReasonTooManyRequests, 0},
 		{"update unavailable", http.MethodPut, http.StatusServiceUnavailable, "1", metav1.StatusReasonServiceUnavailable, 1},
 		{"delete unavailable", http.MethodDelete, http.StatusServiceUnavailable, "1", metav1.StatusReasonServiceUnavailable, 1},
+		{"delete zero retry delay", http.MethodDelete, http.StatusTooManyRequests, "0", metav1.StatusReasonTooManyRequests, 1},
+		{"delete throttled without a delay", http.MethodDelete, http.StatusTooManyRequests, "", metav1.StatusReasonTooManyRequests, 0},
 		{"get throttled", http.MethodGet, http.StatusTooManyRequests, "0", "", 0},
 		{"get unavailable", http.MethodGet, http.StatusServiceUnavailable, "0", "", 0},
 		{"get redirected", http.MethodGet, http.StatusTemporaryRedirect, "", "", 0},
@@ -641,5 +643,20 @@ func TestResourceResponseTransportReachableForIdleClose(t *testing.T) {
 	utilnet.CloseIdleConnectionsFor(&resourceResponseTransport{base: diag.Transport(stacked)})
 	if stacked.closed != 1 {
 		t.Fatalf("stacked CloseIdleConnections calls = %d, want 1", stacked.closed)
+	}
+}
+
+func TestWhatADeleteIsAnsweredWith(t *testing.T) {
+	for body, deleted := range map[string]bool{
+		`{"kind":"Status","apiVersion":"v1","status":"Success"}`:             true,
+		`{"kind":"Status","apiVersion":"v1","status":"Failure"}`:             false,
+		`{"kind":"Status","apiVersion":"example.com/v1","status":"Failure"}`: true, // An object of somebody's kind.
+		`{"kind":"Pod","apiVersion":"v1","status":{"phase":"Failed"}}`:       true,
+		`<html>`: false,
+		``:       false,
+	} {
+		if deletedAnswer([]byte(body)) != deleted {
+			t.Errorf("%q: deleted %v, want %v", body, !deleted, deleted)
+		}
 	}
 }

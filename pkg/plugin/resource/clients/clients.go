@@ -90,6 +90,8 @@ type ClientSet struct {
 	WriteRefusal func() error
 	// Credential is the generation's hold on the credential broker. It is nil while the broker is off. DestroyClient closes it.
 	Credential CredentialHold
+	// Deletes are those that are under way with these clients.
+	Deletes Deletes
 
 	informersMu     sync.Mutex
 	informers       map[informerKey]*informerSource

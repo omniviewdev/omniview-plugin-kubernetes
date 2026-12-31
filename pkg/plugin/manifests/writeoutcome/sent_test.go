@@ -84,3 +84,40 @@ func TestAProofIsKept(t *testing.T) {
 		t.Errorf("a late write got %v", err)
 	}
 }
+
+func TestAPartOfARunIsProvenByWhatWasSentSince(t *testing.T) {
+	ctx, _ := Watch(t.Context())
+	sending(t, ctx)
+	unsent := Unsent(ctx)
+	if sending(t, ctx)(); !unsent() {
+		t.Error("a write before it, or one that never left, counts for it")
+	}
+	Elsewhere()
+	if unsent() {
+		t.Error("what no context tells of is taken for nothing")
+	}
+	unsent = Unsent(ctx)
+	if sending(t, ctx); unsent() {
+		t.Error("a write that left does not count")
+	}
+	if Unsent(t.Context())() {
+		t.Error("it is proven without a run")
+	}
+}
+
+// The server refused this request, which says nothing of one before it whose answer was lost.
+func TestAnAnswerIsProofOfItsOwnRequestAlone(t *testing.T) {
+	err := Answered(errAway)
+	if err.Error() != errAway.Error() || !errors.Is(err, errAway) {
+		t.Errorf("it says %v", err)
+	}
+	if !sdk.IsWriteRefused(Mark(err, err)) {
+		t.Error("the only write of a run is not proven")
+	}
+	ctx, sent := Watch(t.Context())
+	sending(t, ctx) // Its answer is lost.
+	sending(t, ctx)
+	if sdk.IsWriteRefused(sent.Prove(err, false)) {
+		t.Error("the refusal of the second write proves the first")
+	}
+}

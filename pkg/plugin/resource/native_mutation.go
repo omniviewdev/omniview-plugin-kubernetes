@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -108,41 +107,7 @@ func NativeMutate(ctx context.Context, derive *facts.Native, client dynamic.Inte
 		return record(resource.Update(ctx, object, metav1.UpdateOptions{DryRun: dryRun, FieldValidation: metav1.FieldValidationStrict}))
 	}
 	if request.Operation == "delete" {
-		grace, err := nativeDeleteGrace(request.Input)
-		if err != nil {
-			return resourcev2.Record{}, err
-		}
-		object, err := resource.Get(ctx, request.Reference.Address.ID, metav1.GetOptions{})
-		if err != nil {
-			return resourcev2.Record{}, err
-		}
-		if request.Reference.Incarnation != nil && string(object.GetUID()) != *request.Reference.Incarnation {
-			return resourcev2.Record{}, resourcev2.NewError("RESET_REQUIRED", "Kubernetes object incarnation changed")
-		}
-		if request.ExpectedRevision != nil && object.GetResourceVersion() != *request.ExpectedRevision {
-			return resourcev2.Record{}, resourcev2.NewError("CONFLICT", "Kubernetes object revision changed")
-		}
-		record, err := nativeRecord(object, gvr, request.Reference.Address, namespaced, namespace, representation, nil)
-		if err != nil {
-			return resourcev2.Record{}, err
-		}
-		uid, revision := object.GetUID(), object.GetResourceVersion()
-		if uid == "" || revision == "" {
-			return resourcev2.Record{}, resourcev2.NewError("UNAVAILABLE", "Kubernetes delete requires an observed UID and resource version")
-		}
-		preconditions := &metav1.Preconditions{UID: &uid, ResourceVersion: &revision}
-		// A request that names the incarnation and no version means this object at whatever version it is by now: a
-		// busy object is written between the read above and the delete.
-		if request.Reference.Incarnation != nil && request.ExpectedRevision == nil {
-			preconditions.ResourceVersion = nil
-		}
-		if err := resource.Delete(ctx, request.Reference.Address.ID, metav1.DeleteOptions{Preconditions: preconditions, GracePeriodSeconds: grace}); err != nil {
-			if !request.DryRun {
-				err = writeoutcome.Mark(err, resourcers.CutWriteError(err))
-			}
-			return resourcev2.Record{}, refusedDelete(err)
-		}
-		return record, nil
+		return nativeDelete(ctx, resource, gvr, namespaced, namespace, request, representation)
 	}
 
 	body, err := resourcev2.NativeFromValue(request.Input)
@@ -274,30 +239,4 @@ func nativeMutationJSON(value any) (any, error) {
 		}
 	}
 	return value, nil
-}
-
-func nativeDeleteGrace(input resourcev2.Value) (*int64, error) {
-	if input.Kind == "null" {
-		return nil, nil
-	}
-	if input.Kind != "map" {
-		return nil, resourcev2.NewError("INVALID_REQUEST", "Delete input must be an options object or null")
-	}
-	for key := range input.Map {
-		if key != "gracePeriodSeconds" {
-			return nil, resourcev2.NewError("INVALID_REQUEST", "Unknown Kubernetes delete option")
-		}
-	}
-	value, present := input.Map["gracePeriodSeconds"]
-	if !present {
-		return nil, nil
-	}
-	if value.Kind != "int64" {
-		return nil, resourcev2.NewError("INVALID_REQUEST", "Delete gracePeriodSeconds must be an exact int64")
-	}
-	seconds, err := strconv.ParseInt(value.Int, 10, 64)
-	if err != nil || seconds < 0 {
-		return nil, resourcev2.NewError("INVALID_REQUEST", "Delete gracePeriodSeconds must be nonnegative")
-	}
-	return &seconds, nil
 }

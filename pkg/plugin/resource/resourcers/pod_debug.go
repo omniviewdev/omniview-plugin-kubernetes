@@ -167,12 +167,9 @@ func (p *PodResourcer) ExecuteAction(ctx context.Context, client *clients.Client
 		}
 		// Authoritative client errors cannot conceal an accepted mutation. A server
 		// timeout (including HTTP 408) can, so it must reconcile like a network error.
-		if status, ok := err.(apierrors.APIStatus); ok {
-			code := status.Status().Code
-			if code >= 400 && code < 500 && code != 408 {
-				// The only tries before this one were refused as conflicts.
-				return resource.Value{}, writeoutcome.Mark(err, err)
-			}
+		if writeoutcome.Refused(err) {
+			// The only tries before this one were refused as conflicts.
+			return resource.Value{}, writeoutcome.Mark(err, err)
 		}
 		reconcileCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		observed, getErr := pods.Get(reconcileCtx, input.Reference.Address.ID, metav1.GetOptions{})

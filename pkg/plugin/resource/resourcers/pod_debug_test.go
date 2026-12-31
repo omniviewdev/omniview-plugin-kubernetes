@@ -6,6 +6,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/plugin/resource/clients"
 	sdkaction "github.com/omniviewdev/plugin-sdk/pkg/action"
 	resource "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
@@ -269,6 +270,17 @@ func TestPodDebugCreatePreservesAuthorizationRejection(t *testing.T) {
 	pod, err := client.CoreV1().Pods("debug-test").Get(context.Background(), "app", metav1.GetOptions{})
 	require.NoError(t, err)
 	assert.Len(t, pod.Spec.EphemeralContainers, 1)
+}
+
+// The cluster refused the request, whatever became of the login afterwards.
+func TestPodDebugCreateRefusedForItsLoginIsProven(t *testing.T) {
+	client := fake.NewSimpleClientset(debugPodFixture())
+	client.PrependReactor("update", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, writeoutcome.Answered(resource.NewError("UNAVAILABLE", "Logging in"))
+	})
+	_, err := callDebug(t, client, debugInput())
+	require.ErrorContains(t, err, "Logging in")
+	require.True(t, resource.IsWriteRefused(err), "%v", err)
 }
 
 func TestPodDebugCreateConflictRefetchPreservesConcurrentEntry(t *testing.T) {
