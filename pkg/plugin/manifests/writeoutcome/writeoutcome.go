@@ -28,12 +28,33 @@ func Unknown(err error) error {
 	return unknownError{err}
 }
 
+type answeredError struct {
+	error
+	said string
+}
+
+func (e answeredError) Unwrap() error { return e.error }
+
+// Answered marks the error that a request ends with after the server refused it, where the error says something else: the
+// server's own sentence is said. The refusal is of this request alone, so the error carries no proof by itself: Mark gives it,
+// where nothing was written before.
+func Answered(err error, said string) error { return answeredError{err, said} }
+
+// Said is the sentence of the refusal that err hides, if it hides one (Answered).
+func Said(err error) (sentence string, hidden bool) {
+	var answered answeredError
+	hidden = errors.As(err, &answered)
+	return answered.said, hidden
+}
+
 // Refused reports whether err holds proof that the write was not made: the cluster's own answer, a client error other than
-// a request that timed out, which it may have served; or the plugin's own refusal of a request that it never sent.
+// a request that timed out, which it may have served, also where another failure hides it (Answered); or the plugin's own
+// refusal of a request that it never sent.
 func Refused(err error) bool {
 	// What tie.RefuseRequest marks: a cluster guard, a login that is not there.
 	var unsent interface{ RequestRefused() bool }
-	if errors.As(err, &unsent) && unsent.RequestRefused() || TwoBudgets(err) {
+	_, hidden := Said(err)
+	if hidden || errors.As(err, &unsent) && unsent.RequestRefused() || TwoBudgets(err) {
 		return true
 	}
 	var status apierrors.APIStatus

@@ -1153,3 +1153,25 @@ func TestAChangeOutsideHasATokenOfTheKubeconfigAskedAtOnce(t *testing.T) {
 		})
 	}
 }
+
+// A gateway can send the start of a refusal and never its end.
+func TestARefusalWhoseWordsDoNotComeIsNotWaitedFor(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"kind":"Status","message":"Unauth`)
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	response, err := server.Client().Get(server.URL)
+	require.NoError(t, err)
+	said := make(chan string, 1)
+	go func() { said <- sentence(response) }()
+	select {
+	case words := <-said:
+		require.Empty(t, words)
+	case <-time.After(maxRefusalWait + 5*time.Second):
+		t.Error("it waits for the rest")
+		server.CloseClientConnections()
+	}
+}

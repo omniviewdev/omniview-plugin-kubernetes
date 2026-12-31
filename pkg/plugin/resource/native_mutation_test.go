@@ -135,7 +135,7 @@ func TestNativeMutationDeleteReturnsOldBodyAndNativePreconditions(t *testing.T) 
 	for _, test := range []struct {
 		name, code    string
 		uid, revision *string
-	}{{"replacement", "RESET_REQUIRED", mutationToken("other"), nil}, {"revision", "CONFLICT", nil, mutationToken("other")}} {
+	}{{"replacement", "RESET_REQUIRED", mutationToken("other"), mutationToken("opaque:9")}, {"revision", "CONFLICT", nil, mutationToken("other")}} {
 		t.Run(test.name, func(t *testing.T) {
 			backend := boundaryClient(object)
 			r := boundaryMutation(t, "delete")

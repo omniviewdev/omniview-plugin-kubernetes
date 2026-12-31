@@ -62,6 +62,22 @@ func Sending(ctx context.Context) (back func(), err error) {
 	}), nil
 }
 
+// Unsent begins to look at one part of a run. The answer proves that the run has handed out no write since then; it is false
+// where ctx is of no run, or something was written meanwhile that no context tells a run of.
+func Unsent(ctx context.Context) func() bool {
+	sent, _ := ctx.Value(sentKey{}).(*Sent)
+	if sent == nil {
+		return func() bool { return false }
+	}
+	count := func() int {
+		sent.mu.Lock()
+		defer sent.mu.Unlock()
+		return sent.writes
+	}
+	writes, before := count(), elsewhere.Load()
+	return func() bool { return count() == writes && elsewhere.Load() == before }
+}
+
 // Elsewhere says that something was written that no context tells a run of, such as a file of this machine. No run that was
 // going on then can prove that it wrote nothing.
 func Elsewhere() { elsewhere.Add(1) }

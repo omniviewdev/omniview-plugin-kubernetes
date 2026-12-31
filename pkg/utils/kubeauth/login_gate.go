@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/util/flowcontrol"
 
 	"github.com/omniview/kubernetes/pkg/diag"
+	"github.com/omniview/kubernetes/pkg/plugin/manifests/writeoutcome"
 	"github.com/omniview/kubernetes/pkg/utils/tie"
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 )
@@ -771,8 +772,11 @@ func saidOf(response *http.Response) loginEvent {
 // PathRefused is the message of the answer 401 where the login is taken, and the path alone refuses it.
 const PathRefused = diag.PathRefused
 
+// LoginExpired is the message of the answer 401 where the login itself is not taken.
+const LoginExpired = "Login expired"
+
 // errLoginRefused is the answer 401 of a gate that is closed.
-func errLoginRefused() error { return unauthorized("Login expired") }
+func errLoginRefused() error { return unauthorized(LoginExpired) }
 
 func unauthorized(message string) *apierrors.StatusError {
 	return &apierrors.StatusError{ErrStatus: metav1.Status{
@@ -844,10 +848,10 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 		}
 		return response, nil
 	}
-	_ = response.Body.Close()
+	said := sentence(response)
 	result, err := t.gate.settle(request.Context(), t.login, settled, request)
 	if err != nil {
-		return nil, err
+		return nil, writeoutcome.Answered(err, said) // It says why there is no login, and not that the server refused the request.
 	}
 	if result == again && repeated(request) {
 		header, err := t.gate.pass(request.Context(), t.login, loginFresh, request.URL.Path)
@@ -880,7 +884,25 @@ func (t *gatedTransport) RoundTrip(request *http.Request) (*http.Response, error
 	if result == apart {
 		refused = unauthorized(PathRefused)
 	}
-	return nil, refused
+	return nil, writeoutcome.Answered(refused, said)
+}
+
+// maxRefusal and maxRefusalWait bound what is read of a refusal.
+const (
+	maxRefusal     = 64 << 10
+	maxRefusalWait = 3 * time.Second
+)
+
+// sentence closes the answer 401 and is what the API server says in it: "Unauthorized" of a login, and else the words of what
+// refused the request behind it, such as a policy. It is empty of an answer that is no Status, or that does not come to its end.
+func sentence(response *http.Response) string {
+	defer func() { _ = response.Body.Close() }()
+	defer time.AfterFunc(maxRefusalWait, func() { _ = response.Body.Close() }).Stop() // It ends the read.
+	var status metav1.Status
+	if json.NewDecoder(io.LimitReader(response.Body, maxRefusal)).Decode(&status) != nil {
+		return ""
+	}
+	return status.Message
 }
 
 func signed(request *http.Request, header string) *http.Request {

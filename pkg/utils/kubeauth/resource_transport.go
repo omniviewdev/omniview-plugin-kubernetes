@@ -291,6 +291,10 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 			if value := response.Header.Get("Retry-After"); value != "" && !t.isReviewCreate(req) {
 				if seconds, err := strconv.Atoi(value); err == nil {
 					retryAfter = max(0, min(seconds, math.MaxInt32))
+					if code == http.StatusTooManyRequests && req.Method == http.MethodDelete {
+						// A delete is sent again by its caller, who could not tell a zero from a server that named no time.
+						retryAfter = max(1, retryAfter)
+					}
 					suppressRetry = true
 				}
 			}
@@ -349,10 +353,27 @@ func (t *resourceResponseTransport) RoundTrip(req *http.Request) (*http.Response
 	if suppressRetry {
 		return nil, resourceWriteRetryAfterError(req.Method, response.StatusCode, body, retryAfter)
 	}
+	if req.Method == http.MethodDelete && response.StatusCode < http.StatusMultipleChoices && !strings.Contains(req.Header.Get("Accept"), "protobuf") && !deletedAnswer(body) {
+		return nil, resourcev2.NewError("PROVIDER_ERROR", "The answer to the delete is not one of a Kubernetes API server")
+	}
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	response.ContentLength = int64(len(body))
 	response.Header.Del("Content-Length")
 	return response, nil
+}
+
+// deletedAnswer reports whether the body of a success is one that an API server answers a delete with. What stands in front of
+// the cluster can answer with a page of its own, and client-go reads neither that nor a Status of a failure.
+func deletedAnswer(body []byte) bool {
+	var answer struct {
+		APIVersion string          `json:"apiVersion"`
+		Kind       string          `json:"kind"`
+		Status     json.RawMessage `json:"status"`
+	}
+	if json.Unmarshal(body, &answer) != nil || answer.APIVersion == "" || answer.Kind == "" {
+		return false
+	}
+	return answer.APIVersion != "v1" || answer.Kind != "Status" || string(answer.Status) == `"Success"`
 }
 
 // Read through EOF even when Content-Length is wrong. Reserve one extra
