@@ -8,7 +8,8 @@ import type { LogLine, LogSession, LogSessionSnapshot } from '@omniviewdev/runti
 export type ExcerptState = 'opening' | 'lines' | 'empty' | 'denied' | 'failed';
 export type Excerpt = { readonly state: ExcerptState; readonly feed: LogFeed };
 
-const REFUSED: readonly string[] = ['FORBIDDEN', 'UNAUTHORIZED'];
+/** A session that is refused says FORBIDDEN, and a source whose log is refused says denied. */
+const REFUSED: readonly string[] = ['FORBIDDEN', 'denied'];
 /** What the plugin ends a source with that has no container before this one (`pkg/plugin/logs/kind.go`, `reasonNoPrevious`). */
 const NO_PREVIOUS = 'No previous instance';
 const MOST = 1000;

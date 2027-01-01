@@ -353,8 +353,8 @@ func TestARefusedListingOfRowsIsDenied(t *testing.T) {
 	}
 }
 
-// A source whose log is refused ends, says so, and is not asked for again.
-func TestARefusedLogEndsItsSourceAndIsNotRetried(t *testing.T) {
+// A source whose log is refused fails as denied, and is not asked for again.
+func TestARefusedLogFailsItsSourceAndIsNotRetried(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		synctest.Test(t, func(t *testing.T) {
 			cluster := &logCluster{refuseLog: status}
@@ -371,8 +371,8 @@ func TestARefusedLogEndsItsSourceAndIsNotRetried(t *testing.T) {
 				t.Fatalf("sources: %+v %v", page, err)
 			}
 			source := page.Sources[0]
-			if source.State != sdk.StateEnded || source.EndedMessage != "Access to the logs was denied" {
-				t.Errorf("%d: %s %q %q", status, source.State, source.EndedMessage, source.FailureMessage)
+			if source.State != sdk.StateFailed || source.FailureCode != string(sdk.FailDenied) {
+				t.Errorf("%d: %s %q %q", status, source.State, source.FailureCode, source.FailureMessage)
 			}
 			if reads := cluster.logReads(); reads != 1 {
 				t.Errorf("%d: %d reads", status, reads)

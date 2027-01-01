@@ -9,22 +9,11 @@ import { podPageDefinition } from '../index';
 import { podLogTarget, podLogTargetId, podSourceVisual, type PodLogTargetInputs } from './target';
 
 // What the plugin hands the host to open the logs of a Pod (the panel handle's `LogTargetV1`, owner decision A20): plain data and one function. The id names what is read and is the same each time
-// the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openLogSession` of the runtime's curated entry, for the Pod, following, with the options the host
-// reopens it with. The runtime is replaced by a recorder: what is under test is the request it is given and that its answer reaches the host as it is. `openLogStream` throws: the Pod's logs are read through the
-// session API only.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
-  const actual = await importActual<typeof runtime>();
-  return {
-    ...actual,
-    openLogSession: vi.fn(),
-    openLogStream: vi.fn(() => {
-      throw new Error('the plugin opens no log stream of the earlier contract');
-    }),
-  };
-});
+// the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openSignalLogs` of the runtime's curated entry, for the Pod, following, with the options the host
+// reopens it with. The runtime is replaced by a recorder: what is under test is the request it is given and that its answer reaches the host as it is.
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), openSignalLogs: vi.fn() }));
 
-const openLogSession = vi.mocked(runtime.openLogSession);
-const openLogStream = vi.mocked(runtime.openLogStream);
+const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 
 const POD = { metadata: { name: 'cart-api', namespace: 'checkout', uid: 'u-1' }, spec: { nodeName: 'node-1', containers: [{ name: 'app' }, { name: 'proxy' }] }, status: { phase: 'Running' } };
 const PAGE: RouteV1 = { page: 'pod', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } };
@@ -113,7 +102,7 @@ describe('podLogTarget: what the tab and the card say', () => {
 
   it('opens no session until the host asks for it', () => {
     podLogTarget(inputs());
-    expect(openLogSession).not.toHaveBeenCalled();
+    expect(openSignalLogs).not.toHaveBeenCalled();
   });
 });
 
@@ -134,20 +123,21 @@ describe('podLogTarget: one container of the Pod', () => {
   });
 
   it('opens the Pod\'s session with a selection that pins that container: a rule on the `container` dimension, and no source id of its own', () => {
-    openLogSession.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
+    openSignalLogs.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
     const record = recordIn('kind-a');
     podLogTarget(inputs({ record, container: 'proxy' })).open();
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({
-      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
+    expect(openSignalLogs).toHaveBeenCalledWith(expect.objectContaining({
+      subject: { reference: record.record.reference },
+      signal: 'logs',
       selection: { rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] },
     }));
   });
 
   it('is reopened with the selection the host kept, which is the reader\'s now and not the pin of the first opening', () => {
-    openLogSession.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
+    openSignalLogs.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
     const selection = { rules: [{ defaultsOnly: true }], include: [], exclude: [] };
     podLogTarget(inputs({ container: 'proxy' })).open({ selection });
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ selection }));
+    expect(openSignalLogs).toHaveBeenCalledWith(expect.objectContaining({ selection }));
   });
 });
 
@@ -155,63 +145,55 @@ describe('podLogTarget: the session it opens', () => {
   const session = { id: 'session-1' } as unknown as runtime.LogSession;
 
   it('is the Pod read through the runtime\'s session API, from its record as the host holds it, following, with a budget of 1,000 lines, and with no choice of containers: the default selection of a Pod is every one of them', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     const record = recordIn('kind-a');
     podLogTarget(inputs({ record })).open();
-    expect(openLogSession).toHaveBeenCalledTimes(1);
-    expect(openLogSession).toHaveBeenCalledWith({
+    expect(openSignalLogs).toHaveBeenCalledTimes(1);
+    expect(openSignalLogs).toHaveBeenCalledWith({
       plugin: 'kubernetes',
       connection: 'kind-a',
-      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
+      subject: { reference: record.record.reference },
+      signal: 'logs',
       follow: true,
-      tailBudget: 1000,
+      tail: 1000,
       sourceVisual: expect.any(Function),
     });
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request?.origins[0]?.resourceData).toBe(runtime.exactBody(record.record));
-    expect(request?.origins[0]?.reference).toBe(record.record.reference);
-    expect(request?.origins[0]?.route).toBe(record.route);
+    const request = openSignalLogs.mock.calls[0]?.[0];
+    expect(request?.subject?.reference).toBe(record.record.reference);
     expect(request?.selection).toBeUndefined();
-    expect(request).not.toHaveProperty('target');
-    expect(request).not.toHaveProperty('params');
   });
 
   it('reads through the plugin it is installed under, the id the host told the page', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     podLogTarget(inputs({ plugin: 'kubernetes-qa' })).open();
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
+    expect(openSignalLogs).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
   });
 
   it('opens again with the options the host reopens it with: the reader\'s Since and Previous, and the selection and limit the session had', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     const since = new Date('2026-12-01T10:00:00.000Z');
     const selection = { rules: [], include: ['checkout/cart-api/proxy'], exclude: [] };
     podLogTarget(inputs()).open({ selection, limit: 5, since, previous: true });
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ selection, limit: 5, sinceTime: since, previous: true }));
+    expect(openSignalLogs).toHaveBeenCalledWith(expect.objectContaining({ selection, limit: 5, since, previous: true }));
   });
 
   it('hands the host the session as it is: the feed is the runtime\'s, with nothing in between', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     expect(podLogTarget(inputs()).open()).toBe(session);
   });
 
   it('makes a new session each time it is asked, and lets a failure to make one reach the host, which refuses the session and says why', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     const target = podLogTarget(inputs());
     target.open();
     target.open();
-    expect(openLogSession).toHaveBeenCalledTimes(2);
-    openLogSession.mockImplementation(() => {
+    expect(openSignalLogs).toHaveBeenCalledTimes(2);
+    openSignalLogs.mockImplementation(() => {
       throw new TypeError('connection is required');
     });
     expect(() => target.open()).toThrow('connection is required');
   });
 
-  it('never reaches the stream of the earlier contract', () => {
-    openLogSession.mockReturnValue(session);
-    podLogTarget(inputs()).open();
-    expect(openLogStream).not.toHaveBeenCalled();
-  });
 });
 
 describe('podSourceVisual: what a source of the Pod\'s session is drawn as in the strip and the picker of the sources', () => {
@@ -234,10 +216,10 @@ describe('podSourceVisual: what a source of the Pod\'s session is drawn as in th
   });
 
   it('is what the session is opened with, keyed by the Pod\'s own address and the kinds the page read from its spec', () => {
-    openLogSession.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
+    openSignalLogs.mockReturnValue({ id: 'session-1' } as unknown as runtime.LogSession);
     const record = recordIn('kind-a');
     podLogTarget(inputs({ record, kinds: new Map<string, ContainerKind>([['setup', 'init']]) })).open();
-    const request = openLogSession.mock.calls[0]?.[0];
+    const request = openSignalLogs.mock.calls[0]?.[0];
     expect(request?.sourceVisual?.(source({ container: 'setup' }))).toEqual({ visual: runtime.resourceVisualKey(record.addressKey, ['initContainer', 'setup']) });
   });
 });

@@ -15,7 +15,7 @@ import { podLogsCommand, type PodLogsCommand, type PodLogsInputs } from './comma
 // is the reason it has no logs and the target it hands the host.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, openLogSession: vi.fn() };
+  return { ...actual, openSignalLogs: vi.fn() };
 });
 
 const RUNNING = { metadata: { name: 'cart-api', namespace: 'checkout' }, spec: { containers: [{ name: 'app' }] }, status: { phase: 'Running', containerStatuses: [{ name: 'app', state: { running: { startedAt: '2026-11-19T10:00:00Z' } } }] } };
@@ -184,10 +184,9 @@ describe('podLogsCommand: a Pod of several containers', () => {
     for (const [target] of open.mock.calls) {
       expect(target).toMatchObject({ id: 'pod/kind-a/checkout/cart-api', title: 'cart-api', scope: 'kind-a' });
     }
-    vi.mocked(runtime.openLogSession).mockReturnValue({} as runtime.LogSession);
+    vi.mocked(runtime.openSignalLogs).mockReturnValue({} as runtime.LogSession);
     open.mock.calls[0]?.[0].open();
-    expect(runtime.openLogSession).toHaveBeenCalledWith(expect.objectContaining({ origins: [expect.objectContaining({ resourceId: 'cart-api' })] }));
-    expect(vi.mocked(runtime.openLogSession).mock.calls[0]?.[0].selection).toBeUndefined();
+    expect(vi.mocked(runtime.openSignalLogs).mock.calls[0]?.[0].selection).toBeUndefined();
   });
 
   it('opens one container\'s logs in a session of its own: another id, a title that tells it from the others, and a session whose selection pins that container only', () => {
@@ -198,10 +197,10 @@ describe('podLogsCommand: a Pod of several containers', () => {
     expect(open).toHaveBeenCalledTimes(2);
     expect(open.mock.calls[0]?.[0]).toMatchObject({ id: 'pod/kind-a/checkout/cart-api/proxy', title: 'cart-api/proxy', scope: 'kind-a', resource: { label: 'Pod cart-api', kind: 'Pod' } });
     expect(open.mock.calls[1]?.[0]).toMatchObject({ id: 'pod/kind-a/checkout/cart-api/migrate', title: 'cart-api/migrate' });
-    vi.mocked(runtime.openLogSession).mockReturnValue({} as runtime.LogSession);
+    vi.mocked(runtime.openSignalLogs).mockReturnValue({} as runtime.LogSession);
     open.mock.calls[0]?.[0].open();
     open.mock.calls[1]?.[0].open();
-    expect(vi.mocked(runtime.openLogSession).mock.calls.map(([request]) => request.selection)).toEqual([
+    expect(vi.mocked(runtime.openSignalLogs).mock.calls.map(([request]) => request.selection)).toEqual([
       { rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] },
       { rules: [{ where: [{ key: 'container', values: ['migrate'] }] }], include: [], exclude: [] },
     ]);
@@ -269,9 +268,9 @@ describe('podLogsCommand: the Logs button of one container', () => {
     action.onSelect();
     expect(open).toHaveBeenCalledTimes(1);
     expect(open.mock.calls[0]?.[0]).toMatchObject({ id: 'pod/kind-a/checkout/cart-api/proxy', title: 'cart-api/proxy', scope: 'kind-a', resource: { label: 'Pod cart-api', kind: 'Pod' } });
-    vi.mocked(runtime.openLogSession).mockReturnValue({} as runtime.LogSession);
+    vi.mocked(runtime.openSignalLogs).mockReturnValue({} as runtime.LogSession);
     open.mock.calls[0]?.[0].open();
-    expect(vi.mocked(runtime.openLogSession).mock.calls[0]?.[0].selection).toEqual({ rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] });
+    expect(vi.mocked(runtime.openSignalLogs).mock.calls[0]?.[0].selection).toEqual({ rules: [{ where: [{ key: 'container', values: ['proxy'] }] }], include: [], exclude: [] });
 
     const one = handle();
     const single = podLogsCommand(inputs({ panel: one.panel }));

@@ -12,22 +12,12 @@ import { hostRecord } from '../../kinds/testing';
 import { workloadLogTarget, workloadLogTargetId, type WorkloadLogTargetInputs } from './target';
 
 // What the plugin hands the host to open the logs of a workload (the panel handle's `LogTargetV1`, owner decision A20): plain data and one function, the same for a Deployment, a StatefulSet, a DaemonSet, a
-// ReplicaSet and a Job. The id names what is read and is the same each time the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openLogSession` of the
+// ReplicaSet and a Job. The id names what is read and is the same each time the same thing is read, the title is what the tab says, and `open` is the one place a session is made: `openSignalLogs` of the
 // runtime's curated entry, on the workload as its own resource (the backend finds its pods), with the options the host reopens it with. The runtime is replaced by a recorder: what is under test is the request it
-// is given and that its answer reaches the host as it is. `openLogStream` throws: a workload's logs are read through the session API only.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
-  const actual = await importActual<typeof runtime>();
-  return {
-    ...actual,
-    openLogSession: vi.fn(),
-    openLogStream: vi.fn(() => {
-      throw new Error('the plugin opens no log stream of the earlier contract');
-    }),
-  };
-});
+// is given and that its answer reaches the host as it is.
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), openSignalLogs: vi.fn() }));
 
-const openLogSession = vi.mocked(runtime.openLogSession);
-const openLogStream = vi.mocked(runtime.openLogStream);
+const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 
 /** Each kind of workload: its definition, the id of its page (which is the first part of its target's id), the glyph of its tile and the plugin's key for the resource a session is opened on. */
 const KINDS = [
@@ -124,7 +114,7 @@ describe.each(KINDS)('workloadLogTarget of a $kind: what the tab and the card sa
 
   it('opens no session until the host asks for it', () => {
     workloadLogTarget(inputs(kind));
-    expect(openLogSession).not.toHaveBeenCalled();
+    expect(openSignalLogs).not.toHaveBeenCalled();
   });
 });
 
@@ -132,50 +122,45 @@ describe.each(KINDS)('workloadLogTarget of a $kind: the session it opens', (kind
   const session = { id: 'session-1' } as unknown as runtime.LogSession;
 
   it('is the workload read as its own resource, through the runtime\'s session API, from its record as the host holds it, following, with a budget of 1,000 lines, and with the default selection of its pods', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     const record = recordIn('kind-a');
     workloadLogTarget(inputs(kind, { record })).open();
-    expect(openLogSession).toHaveBeenCalledTimes(1);
-    expect(openLogSession).toHaveBeenCalledWith({
+    expect(openSignalLogs).toHaveBeenCalledTimes(1);
+    expect(openSignalLogs).toHaveBeenCalledWith({
       plugin: 'kubernetes',
       connection: 'kind-a',
-      origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
+      subject: { reference: record.record.reference },
+      signal: 'logs',
       follow: true,
-      tailBudget: 1000,
+      tail: 1000,
     });
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request?.origins[0]?.resourceData).toBe(runtime.exactBody(record.record));
-    expect(request?.origins[0]?.reference).toBe(record.record.reference);
-    expect(request?.origins[0]?.route).toBe(record.route);
+    const request = openSignalLogs.mock.calls[0]?.[0];
+    expect(request?.subject?.reference).toBe(record.record.reference);
     expect(request?.selection).toBeUndefined();
-    expect(request).not.toHaveProperty('target');
-    expect(request).not.toHaveProperty('params');
   });
 
   it('opens again with the options the host reopens it with: the reader\'s Since and Previous, and the selection and limit the session had', () => {
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     const since = new Date('2026-12-01T10:00:00.000Z');
     const selection = { rules: [{ defaultsOnly: true }], include: ['checkout/cart-api-1/app'], exclude: [] };
     workloadLogTarget(inputs(kind)).open({ selection, limit: 40, since, previous: true });
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ selection, limit: 40, sinceTime: since, previous: true }));
-    expect(openLogSession.mock.calls[0]?.[0]).not.toHaveProperty('since');
+    expect(openSignalLogs).toHaveBeenCalledWith(expect.objectContaining({ selection, limit: 40, since, previous: true }));
   });
 
-  it('hands the host the session as it is, and never reaches the stream of the earlier contract', () => {
-    openLogSession.mockReturnValue(session);
+  it('hands the host the session as it is', () => {
+    openSignalLogs.mockReturnValue(session);
     expect(workloadLogTarget(inputs(kind)).open()).toBe(session);
-    expect(openLogStream).not.toHaveBeenCalled();
   });
 });
 
 describe('workloadLogTarget: the session it opens, for the plugin it is installed under', () => {
   it('reads through the id the host told the page, and lets a failure to make a session reach the host, which refuses the session and says why', () => {
     const session = { id: 'session-1' } as unknown as runtime.LogSession;
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
     const target = workloadLogTarget(inputs(DEPLOYMENT, { plugin: 'kubernetes-qa' }));
     target.open();
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
-    openLogSession.mockImplementation(() => {
+    expect(openSignalLogs).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
+    openSignalLogs.mockImplementation(() => {
       throw new TypeError('connection is required');
     });
     expect(() => target.open()).toThrow('connection is required');

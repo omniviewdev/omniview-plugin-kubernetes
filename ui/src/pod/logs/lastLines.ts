@@ -19,7 +19,6 @@ type LastLineSubject = {
   /** Which run of it crashed: after another the log is read again, and until it is, what was read before stands. */
   readonly end: string | number | undefined;
   readonly record: HostRecord;
-  readonly name: string;
   readonly container: string;
   readonly previous: boolean;
   /** Whether the log of the run before may hold the same run, and is asked when this one cannot be read. */
@@ -48,7 +47,7 @@ function subjectOf({ record, found }: WrongPod): LastLineSubject | undefined {
   const instead = !previous && stopped.state?.terminated === undefined && stopped.lastState?.terminated !== undefined;
   // Not the restart count: a run counts its restart when it starts, so it and its own crash say the same one.
   const run = (stopped.state?.terminated ?? stopped.lastState?.terminated)?.finishedAt ?? stopped.restartCount;
-  return { key: JSON.stringify([metadata.uid, container]), end: run, record, name: metadata.name ?? '', container, previous, instead };
+  return { key: JSON.stringify([metadata.uid, container]), end: run, record, container, previous, instead };
 }
 
 /** The problems of each Pod, with what its stopped container wrote last in that container's row once it is read. */
@@ -67,10 +66,10 @@ export function useCrashWords(plugin: string, pods: readonly WrongPod[]): readon
 }
 
 /** Reads the last line of one container and tells it, until it is closed. */
-function lastLine(plugin: string, { record, name, container, previous, instead }: LastLineSubject, tell: (line: string) => void): () => void {
+function lastLine(plugin: string, { record, container, previous, instead }: LastLineSubject, tell: (line: string) => void): () => void {
   const closes: (() => void)[] = [];
   const read = (before: boolean, unread: boolean) => {
-    const session = openPodExcerpt({ plugin, record, name, container, previous: before, follow: false });
+    const session = openPodExcerpt({ plugin, record, container, previous: before, follow: false });
     let said: string | undefined;
     let framed: string | undefined;
     let missed = false;

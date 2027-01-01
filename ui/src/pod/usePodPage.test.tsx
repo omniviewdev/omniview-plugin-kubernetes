@@ -27,18 +27,14 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
     useBinding: useFakeBinding,
     useConnections: vi.fn(),
     useConnectionMetadata: vi.fn(),
-    openLogSession: vi.fn(),
-    openLogStream: vi.fn(() => {
-      throw new Error('the plugin opens no log stream of the earlier contract');
-    }),
+    openSignalLogs: vi.fn(),
     extensionRootOf: vi.fn(),
   };
 });
 vi.mock('./data/usePod', () => ({ usePod: vi.fn() }));
 
 const connections = vi.mocked(runtime.useConnections);
-const openLogSession = vi.mocked(runtime.openLogSession);
-const openLogStream = vi.mocked(runtime.openLogStream);
+const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 const usePod = vi.mocked(read.usePod);
 const connect = vi.fn(async () => undefined);
 const retry = vi.fn(async () => undefined);
@@ -437,7 +433,7 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
 
   beforeEach(() => {
     usePod.mockReturnValue(view({ pod: podDetail(startedRecord), record: startedRecord }));
-    openLogSession.mockReturnValue(session);
+    openSignalLogs.mockReturnValue(session);
   });
 
   it('opens a session in the Logs tool through the host\'s panel handle for the Pod the page shows, named by the connection the page reads and keyed by its id', () => {
@@ -501,25 +497,25 @@ describe('usePodPage: the Logs command of the header (P1b-3b)', () => {
     expect(new Set(targets.map((target) => target?.id)).size).toBe(2);
   });
 
-  it('opens the session of the Pod\'s own record when the host asks for it, through the plugin it is installed under, and never the stream of the earlier contract', () => {
+  it('opens the session of the Pod\'s own record when the host asks for it, through the plugin it is installed under', () => {
     const { open, command } = pressed({ plugin: 'kubernetes-qa' });
     command?.onSelect();
-    expect(openLogSession).not.toHaveBeenCalled();
+    expect(openSignalLogs).not.toHaveBeenCalled();
     const feed = open.mock.calls[0]?.[0].open();
     expect(feed).toBe(session);
-    expect(openLogSession).toHaveBeenCalledWith({
+    expect(openSignalLogs).toHaveBeenCalledWith({
       plugin: 'kubernetes-qa',
       connection: idOf('kind-a'),
-      origins: [{ resourceKey: 'k8s:/pods', resourceId: 'cart-api', resourceData: runtime.exactBody(startedRecord.record), reference: startedRecord.record.reference, route: startedRecord.route }],
+      subject: { reference: startedRecord.record.reference },
+      signal: 'logs',
       follow: true,
-      tailBudget: 1000,
+      tail: 1000,
       sourceVisual: expect.any(Function),
     });
     // A source is drawn as the part of the Pod its container is, the key the backend resolves a container's visual under; a source that is no container has none.
-    const sourceVisual = openLogSession.mock.calls[0]?.[0].sourceVisual;
+    const sourceVisual = openSignalLogs.mock.calls[0]?.[0].sourceVisual;
     expect(sourceVisual?.({ id: 'app', label: 'app', labels: { pod: 'cart-api', container: 'app' } })).toEqual({ visual: `res:${startedRecord.addressKey}#container/app` });
     expect(sourceVisual?.({ id: 'pod', label: 'pod', labels: { pod: 'cart-api' } })).toBeUndefined();
-    expect(openLogStream).not.toHaveBeenCalled();
   });
 
   it('says this host cannot show logs when the host gave the page no panel handle', () => {
@@ -891,7 +887,7 @@ describe('the crash row of the Pod page', () => {
     const crashing = { name: 'app', ready: false, restartCount: 4, state: { waiting: { reason: 'CrashLoopBackOff' } }, lastState: { terminated: { exitCode: 2 } } };
     const record = { ...hostRecord({ ...object, status: { phase: 'Running', containerStatuses: [crashing] } }), route: { connection: idOf('kind-a') } };
     let lines = ['panic: DATABASE_URL is not set', 'exit status 2'].map((text, seq) => ({ seq, text, source: '', origin: 'current' }));
-    openLogSession.mockReturnValue({
+    openSignalLogs.mockReturnValue({
       read: () => {
         const taken = lines;
         lines = [];
@@ -908,7 +904,7 @@ describe('the crash row of the Pod page', () => {
     const problem = (overview?.kind === 'overview' ? overview.sections.find((section) => section.id === 'problem') : undefined) as { rows: ReadonlyArray<{ readonly detail?: string }> };
     expect(problem.rows).toMatchObject([{ word: 'CrashLoopBackOff', subject: 'app', detail: 'panic: DATABASE_URL is not set' }]);
     // It waits to start again: the log under its name is that of the run that ended.
-    expect(openLogSession.mock.calls.at(-1)![0]).toMatchObject({ follow: false });
-    expect(openLogSession.mock.calls.at(-1)![0]).not.toMatchObject({ previous: true });
+    expect(openSignalLogs.mock.calls.at(-1)![0]).toMatchObject({ follow: false });
+    expect(openSignalLogs.mock.calls.at(-1)![0]).not.toMatchObject({ previous: true });
   });
 });

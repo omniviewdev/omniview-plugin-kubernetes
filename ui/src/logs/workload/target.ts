@@ -55,6 +55,6 @@ export function workloadLogTarget({ plugin, kind, record, namespace, name, scope
       // The workload's page as it was opened: its connection when the route named one and none when it did not, so a link finds the tab that is open and does not open a twin of it.
       route: { page: route.page, connection: route.connection, params: { namespace, name } },
     },
-    open: (options) => openLogs({ plugin, key: kind.type, name, record }, options),
+    open: (options) => openLogs({ plugin, record }, options),
   };
 }

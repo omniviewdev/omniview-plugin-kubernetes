@@ -16,10 +16,7 @@ vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
     ...actual,
     useBinding: useFakeBinding,
     useConnections: vi.fn(),
-    openLogSession: vi.fn(),
-    openLogStream: vi.fn(() => {
-      throw new Error('the plugin opens no log stream of the earlier contract');
-    }),
+    openSignalLogs: vi.fn(),
   };
 });
 vi.mock('../../kinds/detail/useKindObject', () => ({ useKindObject: vi.fn() }));
@@ -28,8 +25,7 @@ vi.mock('../../kinds/detail/useWorkloadObjects', () => ({ useWorkloadObjects: ()
 vi.mock('../../extensions/capabilities', () => ({ useCapabilities: vi.fn() }));
 
 const connections = vi.mocked(runtime.useConnections);
-const openLogSession = vi.mocked(runtime.openLogSession);
-const openLogStream = vi.mocked(runtime.openLogStream);
+const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 const useKindObject = vi.mocked(read.useKindObject);
 
 const NOW = Date.UTC(2026, 11, 1, 12, 0, 0);
@@ -183,15 +179,15 @@ describe.each(CASES)('the Logs command of a $kind\'s page', (kind) => {
     const { logs, open, record } = mount(kind, kind.pods[0]?.[1] ?? {}, { plugin: 'kubernetes-qa' });
     logs?.onSelect();
     open.mock.calls[0]?.[0].open();
-    expect(openLogSession).toHaveBeenCalledTimes(1);
-    expect(openLogSession).toHaveBeenCalledWith({
+    expect(openSignalLogs).toHaveBeenCalledTimes(1);
+    expect(openSignalLogs).toHaveBeenCalledWith({
       plugin: 'kubernetes-qa',
       connection: idOf('kind-a'),
-      origins: [{ resourceKey: kind.key, resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }],
+      subject: { reference: record.record.reference },
+      signal: 'logs',
       follow: true,
-      tailBudget: 1000,
+      tail: 1000,
     });
-    expect(openLogStream).not.toHaveBeenCalled();
   });
 
   it.each(kind.none)('says the workload has no pods for %s, and asks the host for nothing', (_, body) => {
