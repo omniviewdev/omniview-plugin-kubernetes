@@ -2,10 +2,11 @@ package logs
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -16,8 +17,6 @@ import (
 	resourcev2 "github.com/omniviewdev/plugin-sdk/pkg/resource/v2"
 	siglogs "github.com/omniviewdev/plugin-sdk/pkg/signals/logs"
 	"github.com/omniviewdev/plugin-sdk/pkg/utils/timeutil"
-
-	"github.com/omniview/kubernetes/pkg/utils"
 )
 
 // errAnotherIncarnation refuses a resource that is another object by now than the one that was named.
@@ -28,9 +27,6 @@ type subject struct {
 	resource  string
 	name      string
 	namespace string
-	// data is what the session was opened with of the resource, as the host holds it: when the workload
-	// cannot be read, its UID and its selector are taken from it.
-	data *resourcev2.Value
 	// incarnation is the UID that the resource was named with, and empty where it was named with none. Another object of
 	// the name is not the resource.
 	incarnation string
@@ -75,7 +71,7 @@ func (e *engine) open(ctx context.Context, client kubernetes.Interface, s subjec
 	} else {
 		var selector *metav1.LabelSelector
 		var err error
-		if uid, selector, err = e.workload(ctx, client, s); err != nil {
+		if uid, selector, err = workloadOf(ctx, client, s); err != nil {
 			return nil, err
 		}
 		if s.incarnation != "" && string(uid) != s.incarnation {
@@ -159,46 +155,30 @@ func (e *engine) replaced(ctx context.Context, client kubernetes.Interface, s su
 	return false
 }
 
-// workload reads the workload of the subject for its UID and its selector. When the user may not read
-// it (403), they are taken from the data the session was opened with, as far as it has them.
-func (e *engine) workload(ctx context.Context, client kubernetes.Interface, s subject) (types.UID, *metav1.LabelSelector, error) {
-	uid, selector, err := workloadOf(ctx, client, s)
-	if err == nil || !apierrors.IsForbidden(err) {
-		return uid, selector, err
+// readByName reads one object. A role that may list objects and not get one (403) still shows them, so it is then looked
+// for in a list of its name.
+func readByName[T, L any, P interface {
+	*T
+	GetName() string
+}](
+	ctx context.Context, name string, get func(context.Context, string, metav1.GetOptions) (P, error),
+	list func(context.Context, metav1.ListOptions) (*L, error), items func(*L) []T,
+) (P, error) {
+	object, err := get(ctx, name, metav1.GetOptions{})
+	if !apierrors.IsForbidden(err) {
+		return object, err
 	}
-	uid, selector, ok := workloadFromData(s.data)
-	if !ok {
-		return "", nil, err
+	listed, listErr := list(ctx, metav1.ListOptions{FieldSelector: fields.OneTermEqualSelector(metav1.ObjectNameField, name).String()})
+	if listErr != nil {
+		return nil, err
 	}
-	e.log.Infow(ctx, "log source workload cannot be read; its UID and selector are taken from the resource data",
-		"resource_type", s.resource, "resource_namespace", s.namespace)
-	return uid, selector, nil
-}
-
-// workloadFromData is the UID and the selector of a workload as the data of a session holds them, and
-// whether it holds both. A selector that selects everything is not one: it is what a malformed one is read as.
-func workloadFromData(data *resourcev2.Value) (types.UID, *metav1.LabelSelector, bool) {
-	uid, ok := utils.TaggedField(data, "metadata", "uid")
-	if !ok || uid.Kind != "string" || uid.String == "" {
-		return "", nil, false
+	found := items(listed)
+	for i := range found {
+		if object = P(&found[i]); object.GetName() == name {
+			return object, nil
+		}
 	}
-	raw, ok := utils.TaggedField(data, "spec", "selector")
-	if !ok || raw.Kind != "map" {
-		return "", nil, false
-	}
-	native, err := resourcev2.NativeFromValue(raw)
-	if err != nil {
-		return "", nil, false
-	}
-	encoded, err := json.Marshal(native)
-	if err != nil {
-		return "", nil, false
-	}
-	var selector metav1.LabelSelector
-	if err := json.Unmarshal(encoded, &selector); err != nil || len(selector.MatchLabels)+len(selector.MatchExpressions) == 0 {
-		return "", nil, false
-	}
-	return types.UID(uid.String), &selector, true
+	return nil, err
 }
 
 // workloadOf reads the workload of a subject: its UID and the selector of its pods.
@@ -208,37 +188,43 @@ func workloadOf(ctx context.Context, client kubernetes.Interface, s subject) (ty
 	}
 	switch s.resource {
 	case resourceDeployments:
-		w, err := client.AppsV1().Deployments(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		api := client.AppsV1().Deployments(s.namespace)
+		w, err := readByName(ctx, s.name, api.Get, api.List, func(l *appsv1.DeploymentList) []appsv1.Deployment { return l.Items })
 		if err != nil {
 			return failed(err)
 		}
 		return w.UID, w.Spec.Selector, nil
 	case resourceStatefulSets:
-		w, err := client.AppsV1().StatefulSets(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		api := client.AppsV1().StatefulSets(s.namespace)
+		w, err := readByName(ctx, s.name, api.Get, api.List, func(l *appsv1.StatefulSetList) []appsv1.StatefulSet { return l.Items })
 		if err != nil {
 			return failed(err)
 		}
 		return w.UID, w.Spec.Selector, nil
 	case resourceDaemonSets:
-		w, err := client.AppsV1().DaemonSets(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		api := client.AppsV1().DaemonSets(s.namespace)
+		w, err := readByName(ctx, s.name, api.Get, api.List, func(l *appsv1.DaemonSetList) []appsv1.DaemonSet { return l.Items })
 		if err != nil {
 			return failed(err)
 		}
 		return w.UID, w.Spec.Selector, nil
 	case resourceReplicaSets:
-		w, err := client.AppsV1().ReplicaSets(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		api := client.AppsV1().ReplicaSets(s.namespace)
+		w, err := readByName(ctx, s.name, api.Get, api.List, func(l *appsv1.ReplicaSetList) []appsv1.ReplicaSet { return l.Items })
 		if err != nil {
 			return failed(err)
 		}
 		return w.UID, w.Spec.Selector, nil
 	case resourceJobs:
-		w, err := client.BatchV1().Jobs(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		api := client.BatchV1().Jobs(s.namespace)
+		w, err := readByName(ctx, s.name, api.Get, api.List, func(l *batchv1.JobList) []batchv1.Job { return l.Items })
 		if err != nil {
 			return failed(err)
 		}
 		return w.UID, w.Spec.Selector, nil
 	case resourceCronJobs:
-		w, err := client.BatchV1().CronJobs(s.namespace).Get(ctx, s.name, metav1.GetOptions{})
+		api := client.BatchV1().CronJobs(s.namespace)
+		w, err := readByName(ctx, s.name, api.Get, api.List, func(l *batchv1.CronJobList) []batchv1.CronJob { return l.Items })
 		if err != nil {
 			return failed(err)
 		}

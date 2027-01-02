@@ -23,7 +23,7 @@ func TestACronJobIsReadThroughItsJobs(t *testing.T) {
 		jobOf("nightly-1", "nightly"), jobOf("weekly-1", "weekly"))
 	api.setPods(testPod("mine", ownedBy("Job", "nightly-1"), labeled(of("nightly-1"))), testPod("theirs", ownedBy("Job", "weekly-1"), labeled(of("weekly-1"))))
 
-	run := api.start(subject{"k8s:batch/cronjobs", "nightly", "ns", nil, ""})
+	run := api.start(subject{"k8s:batch/cronjobs", "nightly", "ns", ""})
 
 	assert.Equal(t, []string{"ns/mine/app"}, idsOf(run.sources))
 	assert.Equal(t, []request{{resource: "pods", labels: "job-name"}}, api.listed("pods"), "the pods of jobs alone are listed")

@@ -186,6 +186,7 @@ describe('podLogsCommand: a Pod of several containers', () => {
     }
     vi.mocked(runtime.openSignalLogs).mockReturnValue({} as runtime.LogSession);
     open.mock.calls[0]?.[0].open();
+    expect(runtime.openSignalLogs).toHaveBeenCalledOnce();
     expect(vi.mocked(runtime.openSignalLogs).mock.calls[0]?.[0].selection).toBeUndefined();
   });
 

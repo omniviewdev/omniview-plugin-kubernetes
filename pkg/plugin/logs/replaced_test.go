@@ -57,7 +57,7 @@ func webRig(t *testing.T) (*fakeAPI, *started) {
 	api := newFakeAPI(t, testDeployment("web", webLabels))
 	api.setReplicaSets(testReplicaSet("web-a", controlledBy("Deployment", "web"), labeledSet(webLabels)))
 	api.setPods(webPod("web-a-1"), webPod("web-a-2"))
-	return api, api.start(subject{resourceDeployments, "web", "ns", nil, ""})
+	return api, api.start(subject{resourceDeployments, "web", "ns", ""})
 }
 
 func TestTheEventsEndWhenTheWorkloadWasMadeAgainUnderItsName(t *testing.T) {
@@ -122,6 +122,7 @@ func TestTheEventsGoOnWhenTheWorkloadCannotBeReadToTellIfItWasMadeAgain(t *testi
 			pods := api.watcher("pods")
 			api.replace(recreated())
 			api.failGet("deployments", err)
+			api.failList("deployments", err)
 
 			pods.Delete(webPod("web-a-1"))
 			pods.Delete(webPod("web-a-2"))
@@ -138,7 +139,7 @@ func TestTheEventsGoOnWhenTheWorkloadCannotBeReadToTellIfItWasMadeAgain(t *testi
 func TestAPodIsNeverTakenForTheEndOfItsCatalog(t *testing.T) {
 	api := newFakeAPI(t)
 	api.setPods(testPod("web-1"))
-	run := api.start(subject{resourcePods, "web-1", "ns", nil, ""})
+	run := api.start(subject{resourcePods, "web-1", "ns", ""})
 	pods := api.watcher("pods")
 
 	pods.Delete(testPod("web-1"))

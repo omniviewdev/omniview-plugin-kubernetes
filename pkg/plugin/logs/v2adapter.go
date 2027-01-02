@@ -69,7 +69,7 @@ func (r sourceResolvers) resolver(resource string) logsv2.SourceResolver {
 			return nil, safeLogError(base, log, "resolve_sources", err)
 		}
 		resolved, err := r.resolve(base, log, logRoute(ctx, req.Origin.Route),
-			subject{resource: resource, name: name, namespace: namespace, data: req.Origin.ResourceData}, req.Watch)
+			subject{resource: resource, name: name, namespace: namespace}, req.Watch)
 		if err != nil {
 			return nil, err
 		}

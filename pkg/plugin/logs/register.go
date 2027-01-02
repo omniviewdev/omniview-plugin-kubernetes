@@ -103,7 +103,7 @@ func (r sourceResolvers) signalsResolver(resource string) siglogs.Resolver {
 		if err != nil {
 			return nil, providerError(safeLogError(ctx, log, "resolve_sources", err))
 		}
-		s := subject{resource: resource, name: origin.name, namespace: origin.namespace, data: nil, incarnation: ""}
+		s := subject{resource: resource, name: origin.name, namespace: origin.namespace, incarnation: ""}
 		if incarnation := req.Origin.Subject.Reference.Incarnation; incarnation != nil {
 			s.incarnation = *incarnation
 		}
