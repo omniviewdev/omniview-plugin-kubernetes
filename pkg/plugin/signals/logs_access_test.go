@@ -273,6 +273,38 @@ func TestTheEndOfASessionGivesTheClientBack(t *testing.T) {
 	})
 }
 
+// A role may list Pods and read their logs, and not open a Pod.
+func TestTheLogsOfPodsThatMayOnlyBeListedAreRead(t *testing.T) {
+	named := subject(resourceDeployments, "ns", "web", "dep")
+	p := withCluster(t, &logCluster{podStatus: http.StatusForbidden})
+	response, err := p.Query(t.Context(), rowsOfLogs(named))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Frames) != 1 || response.Frames[0].Meta.Status != sdk.StatusOK || response.Frames[0].Rows != 4 {
+		t.Errorf("rows: %+v", response.Frames)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		cluster := &logCluster{podStatus: http.StatusForbidden}
+		p := withCluster(t, cluster)
+		sink := &recording{}
+		session, err := p.Open(t.Context(), openLogs(subject(resourcePods, "ns", "web-1-a", "uid-web-1-a")), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cluster.followed.Feed("a line of the Pod")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if lines, _ := sink.sent(); !strings.Contains(lines, "a line of the Pod") {
+			t.Errorf("lines: %q", lines)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // Pods that may be listed and whose logs may not be read are a refusal, and not an empty answer; the lines of the ones
 // that may be read are answered as they are.
 func TestRowsWhoseLogsAreRefusedAreDenied(t *testing.T) {

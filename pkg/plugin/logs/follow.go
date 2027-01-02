@@ -526,7 +526,7 @@ func (f *containerFollow) look() (containerFate, bool, error) {
 	target := f.req.target
 	key := target.origin.connection + "/" + target.namespace + "/" + target.pod
 	pod, err := f.k.gets.get(key, f.ended, func() (*corev1.Pod, error) {
-		return f.client.CoreV1().Pods(target.namespace).Get(f.ctx, target.pod, metav1.GetOptions{})
+		return podNamed(f.ctx, f.client, target.namespace, target.pod)
 	})
 	if err != nil || f.req.pod != "" && pod.UID != f.req.pod {
 		return containerFate{}, false, err

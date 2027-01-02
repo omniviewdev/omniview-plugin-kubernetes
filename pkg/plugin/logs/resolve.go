@@ -7,6 +7,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
@@ -179,6 +180,12 @@ func readByName[T, L any, P interface {
 		}
 	}
 	return nil, err
+}
+
+// podNamed reads the Pod of this name, as it is now.
+func podNamed(ctx context.Context, client kubernetes.Interface, namespace, name string) (*corev1.Pod, error) {
+	api := client.CoreV1().Pods(namespace)
+	return readByName(ctx, name, api.Get, api.List, func(l *corev1.PodList) []corev1.Pod { return l.Items })
 }
 
 // workloadOf reads the workload of a subject: its UID and the selector of its pods.
