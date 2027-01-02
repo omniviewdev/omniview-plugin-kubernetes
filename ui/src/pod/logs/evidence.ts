@@ -70,7 +70,7 @@ export function usePodEvidence({ plugin, connection, scope, panel, namespace, na
   const wanted = speaks ? JSON.stringify([chosen, last !== undefined, end && (end.finishedAt ?? true)]) : undefined;
   const [subject, setSubject] = useState<{ readonly wanted: string; readonly record: HostRecord; readonly container: string; readonly previous: boolean; readonly ended: boolean }>();
   if (subject?.wanted !== wanted) setSubject(wanted === undefined ? undefined : { wanted, record: record!, container: chosen!, previous: last !== undefined, ended: end !== undefined });
-  const session = useMemo(() => subject ? excerptOf(() => openPodExcerpt({ plugin, name, previous: subject.previous, follow: !once && !subject.ended, record: subject.record, container: subject.container }), subject.ended) : silent, [subject, plugin, name, once]);
+  const session = useMemo(() => subject ? excerptOf(() => openPodExcerpt({ plugin, previous: subject.previous, follow: !once && !subject.ended, record: subject.record, container: subject.container }), subject.ended) : silent, [subject, plugin, once]);
   const written = useSyncExternalStore(session.subscribe, session.now);
   // The lines that are drawn stay until the next ones are there. An answer without any takes none away.
   const [drawn, draw] = useState<{ readonly feed: LogFeed; readonly container: string }>();

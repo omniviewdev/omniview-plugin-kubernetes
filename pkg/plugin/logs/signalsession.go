@@ -85,9 +85,6 @@ func (r *reading) pod(source podSourceKey) (types.UID, bool) {
 	return pod, ok
 }
 
-// errRefused is what a read of rows answers that was refused every log that it asked for.
-var errRefused = resourcev2.NewError("FORBIDDEN", reasonDenied)
-
 // Query answers a read of the rows of logs. One that has no line because a log was refused is a refusal, and not a
 // resource that has said nothing.
 func (s *Signals) Query(ctx context.Context, request signals.QueryRequest) (signals.QueryResponse, error) {
@@ -101,7 +98,7 @@ func (s *Signals) Query(ctx context.Context, request signals.QueryRequest) (sign
 			return response, nil
 		}
 	}
-	return signals.QueryResponse{}, errRefused
+	return signals.QueryResponse{}, signals.Denied(nil)
 }
 
 // errGenerationOver is why nothing is read for a session whose generation was retired.

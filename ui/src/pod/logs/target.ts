@@ -1,5 +1,5 @@
 import type { LogSourceSelectionV1, LogTargetV1, RouteV1 } from '@omniviewdev/runtime/ui/pages/v1';
-import type { HostRecord, LogSession, LogSessionOpenRequest } from '@omniviewdev/runtime/ui/v2';
+import type { HostRecord, LogSession, SignalLogRequest } from '@omniviewdev/runtime/ui/v2';
 
 import { PROVIDER } from '../../kinds/definition';
 import { podDefinition } from '../../kinds/pods/definition';
@@ -33,7 +33,7 @@ const pinned = (container: string): LogSourceSelectionV1 => ({ rules: [{ where: 
  * say of the Pod's containers is what its sources are drawn as, and the host's plain glyph where they say nothing. `kinds` says what kind each container of the Pod is by its name in the spec, which is its part's category; a container the page
  * does not know (the backend lists one the record has not caught up with) is a regular one. A source with no `container` value is no container of the Pod and has none.
  */
-export function podSourceVisual(addressKey: string, kinds: ReadonlyMap<string, ContainerKind> | undefined): NonNullable<LogSessionOpenRequest['sourceVisual']> {
+export function podSourceVisual(addressKey: string, kinds: ReadonlyMap<string, ContainerKind> | undefined): NonNullable<SignalLogRequest['sourceVisual']> {
   return ({ labels }) => {
     const container = labels.container;
     return container === undefined || container === '' ? undefined : { visual: containerVisualKey(addressKey, kinds?.get(container) ?? 'regular', container) };
@@ -44,8 +44,8 @@ export function podSourceVisual(addressKey: string, kinds: ReadonlyMap<string, C
 const EXCERPT = 50, TRACE = 500;
 
 /** The end of the log of one container, for a page that shows it beside something else. The caller closes the session. `previous`: the container before its restart. */
-export function openPodExcerpt({ plugin, record, name, container, previous, follow }: { readonly plugin: string; readonly record: HostRecord; readonly name: string; readonly container: string; readonly previous: boolean; readonly follow: boolean }): LogSession {
-  return openLogs({ plugin, key: podDefinition.type, name, record, selection: pinned(container), tail: follow ? EXCERPT : TRACE, follow }, previous ? { previous } : undefined);
+export function openPodExcerpt({ plugin, record, container, previous, follow }: { readonly plugin: string; readonly record: HostRecord; readonly container: string; readonly previous: boolean; readonly follow: boolean }): LogSession {
+  return openLogs({ plugin, record, selection: pinned(container), tail: follow ? EXCERPT : TRACE, follow }, previous ? { previous } : undefined);
 }
 
 export type PodLogTargetInputs = {
@@ -85,6 +85,6 @@ export function podLogTarget({ plugin, record, namespace, name, scope, route, co
       // The Pod's page as it was opened: its connection when the route named one and none when it did not, so a link finds the tab that is open and does not open a twin of it.
       route: { page: route.page, connection: route.connection, params: { namespace, name } },
     },
-    open: (options) => openLogs({ plugin, key: podDefinition.type, name, record, sourceVisual: podSourceVisual(record.addressKey, kinds), ...(container === undefined ? {} : { selection: pinned(container) }) }, options),
+    open: (options) => openLogs({ plugin, record, sourceVisual: podSourceVisual(record.addressKey, kinds), ...(container === undefined ? {} : { selection: pinned(container) }) }, options),
   };
 }

@@ -202,7 +202,7 @@ func stillNamed(ctx context.Context, client kubernetes.Interface, req openReques
 	if req.pod == "" {
 		return nil, nil
 	}
-	pod, err := client.CoreV1().Pods(req.target.namespace).Get(ctx, req.target.pod, metav1.GetOptions{})
+	pod, err := podNamed(ctx, client, req.target.namespace, req.target.pod)
 	if err != nil {
 		return nil, err
 	}

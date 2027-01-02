@@ -103,7 +103,7 @@ func (r sourceResolvers) signalsResolver(resource string) siglogs.Resolver {
 		if err != nil {
 			return nil, providerError(safeLogError(ctx, log, "resolve_sources", err))
 		}
-		s := subject{resource: resource, name: origin.name, namespace: origin.namespace, data: nil, incarnation: ""}
+		s := subject{resource: resource, name: origin.name, namespace: origin.namespace, incarnation: ""}
 		if incarnation := req.Origin.Subject.Reference.Incarnation; incarnation != nil {
 			s.incarnation = *incarnation
 		}
@@ -177,10 +177,11 @@ func (k *logKind) signalsOpen(ctx context.Context, req siglogs.OpenRequest) (io.
 	}
 	reader, err := k.stream(ctx, log, asked)
 	if err != nil {
-		if read := readingOf(ctx); read != nil && Denied(err) {
+		err = providerError(err)
+		if read := readingOf(ctx); read != nil && signals.ProviderErrorKindOf(err) == signals.FailDenied {
 			read.refused.Store(true)
 		}
-		return nil, refusedSource(err)
+		return nil, err
 	}
 	return reader, nil
 }
@@ -192,39 +193,20 @@ func (k *logKind) signalsReplayCount(ctx context.Context, req siglogs.OpenReques
 		return 0, providerError(safeLogError(ctx, log, "replay_count", err))
 	}
 	lines, err := k.countReplay(ctx, log, asked)
-	return lines, refusedSource(err)
+	return lines, providerError(err)
 }
 
-// reasonDenied is what a source whose log is refused ends with.
-const reasonDenied = "Access to the logs was denied"
-
-// Denied says whether err is a refusal of access: the caller is not signed in, or may not read.
-func Denied(err error) bool {
-	switch resourcev2.ErrorCode(err) {
-	case "FORBIDDEN", "UNAUTHORIZED":
-		return true
-	}
-	return false
-}
-
-// refusedSource is what a source fails with: one whose log is refused ends and says so.
-func refusedSource(err error) error {
-	if Denied(err) {
-		return siglogs.EndedError{Reason: reasonDenied}
-	}
-	return providerError(err)
-}
-
-// providerError is err as a kind of failure that signals logs tells apart. A failure that cannot pass fails its source
-// at once; signals has no kind for a refusal of access, which is told as one that is not served. What the cluster code
-// says of the end of a source is its own already.
+// providerError is err as a kind of failure that signals logs tells apart. A failure that cannot pass, a refusal of
+// access among them, fails its source at once. What the cluster code says of the end of a source is its own already.
 func providerError(err error) error {
 	switch resourcev2.ErrorCode(err) {
 	case "NOT_FOUND":
 		return signals.NotFound(err)
 	case "INVALID_REQUEST":
 		return signals.Invalid(err)
-	case "UNSUPPORTED", "FORBIDDEN", "UNAUTHORIZED":
+	case "FORBIDDEN", "UNAUTHORIZED":
+		return signals.Denied(err)
+	case "UNSUPPORTED":
 		return signals.Unsupported(err)
 	case "UNAVAILABLE":
 		return signals.Unavailable(err)

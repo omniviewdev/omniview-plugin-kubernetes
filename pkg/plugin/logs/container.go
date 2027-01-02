@@ -173,9 +173,9 @@ func waitsFor(pod *corev1.Pod, status *corev1.ContainerStatus) (string, bool) {
 //
 // A workload's session does not open those of a pod that is being deleted: they get no instance, which is
 // how the SDK is told that a source is not openable. It holds such a source as pending, gives it no slot, and
-// promotes none of them when a slot frees; a reader that is open is not stopped, and reads to the end of its
-// stream (the last lines of a container that is killed at the end of its grace period are the ones that say
-// why), after which the source is left pending. A scale-down or a rollout deletes many pods at once, and those
+// promotes none of them when a slot frees. A source whose stream was opened keeps its instance (readsOn) and is
+// read to the end of the stream: the last lines of a container that is killed at the end of its grace period are
+// the ones that say why. A scale-down or a rollout deletes many pods at once, and those
 // that wait for a slot would otherwise take, one dying pod after another, the slots that the streams of the
 // dead free, ahead of the pods that stay: the containers of a pod that has been deleted for a while are gone,
 // and what the kubelet answers a request for one is a sentence and no log (see goneGuard).

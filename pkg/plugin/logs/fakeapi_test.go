@@ -30,7 +30,7 @@ const mustHappen = 10 * time.Second
 
 // request is a list or a watch the engine made.
 type request struct {
-	resource string // "pods" or "replicasets"
+	resource string // "pods", "replicasets", or a workload's
 	labels   string
 	fields   string
 	version  string // the resourceVersion of a watch
@@ -140,6 +140,15 @@ func newFakeAPI(t *testing.T, objects ...runtime.Object) *fakeAPI {
 			api.mu.Lock()
 			defer api.mu.Unlock()
 			return api.getErr[resource] != nil, nil, api.getErr[resource]
+		})
+	}
+	for _, resource := range []string{"deployments", "statefulsets"} {
+		api.kube.PrependReactor("list", resource, func(action clienttesting.Action) (bool, runtime.Object, error) {
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			restrictions := action.(clienttesting.ListAction).GetListRestrictions()
+			api.lists = append(api.lists, request{resource: resource, labels: restrictions.Labels.String(), fields: restrictions.Fields.String()})
+			return api.listErr[resource] != nil, nil, api.listErr[resource]
 		})
 	}
 	return api

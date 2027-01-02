@@ -18,7 +18,7 @@ const host = vi.hoisted(() => ({
 vi.mock('../data/usePod', () => ({ usePod: ({ name }: UsePodOptions) => { host.reads.push(name); return name === '' ? { state: { kind: 'loading' }, deleted: false } : host.view; } }));
 vi.mock('@omniviewdev/runtime/ui/v2', async original => ({
   ...await original<typeof runtime>(),
-  openLogSession: (request: object) => {
+  openSignalLogs: (request: object) => {
     let tell = () => undefined as void, lines: object[] = [], snapshot: object = { state: 'streaming', sources: [] };
     host.ends.push(code => { snapshot = { state: 'ended', sources: [code ? { state: 'failed', code } : { state: 'ended' }] }; tell(); });
     host.opened.push(request);
@@ -45,7 +45,7 @@ beforeEach(() => { Object.assign(host, { view: shown(record(3)), reads: [], open
 describe('what one Pod says of itself', () => {
   it('opens the end of the log of one container before its restart, and closes it with the Pod', () => {
     const { result, unmount } = read();
-    expect(host.opened).toMatchObject([{ previous: true, tailBudget: 500, selection: { rules: [{ where: [{ key: 'container', values: ['app'] }] }] } }]);
+    expect(host.opened).toMatchObject([{ previous: true, tail: 500, selection: { rules: [{ where: [{ key: 'container', values: ['app'] }] }] } }]);
     expect(result.current).toMatchObject({ state: 'there', container: 'app' });
     expect(host.listening).toBe(true);
     unmount();

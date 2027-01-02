@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
+import type { HostRecord } from '@omniviewdev/runtime/ui/v2';
 import { act, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { podDetail } from '../../pod/data/object';
 import { openPodExcerpt } from '../../pod/logs/target';
 import { daemonSetDefinition } from '../daemonsets/definition';
 import type { KindDetail, KindSections } from '../definition';
@@ -25,7 +27,8 @@ vi.mock('../useKindRows', async (importActual) => ({
 }));
 vi.mock('../../pod/logs/target', async (importActual) => ({
   ...(await importActual<typeof import('../../pod/logs/target')>()),
-  openPodExcerpt: vi.fn(({ name, previous }: { name: string; previous: boolean }) => {
+  openPodExcerpt: vi.fn(({ record, previous }: { record: HostRecord; previous: boolean }) => {
+    const name = podDetail(record).metadata.name ?? '';
     const unreadable = read.broken.includes(previous);
     let lines = unreadable ? [] : read.lines[name]?.map((text, seq) => ({ seq, text, source: '', origin: 'program' })) ?? [];
     return {
@@ -101,7 +104,7 @@ describe('a broken workload says why', () => {
     expect(section.columns[1]).toMatchObject({ header: 'Pod' });
     expect(section.columns[1]!.cell(section.rows[0])).toEqual({ kind: 'ref', text: 'web-7d9-aaa', to: { href: 'Pod/web-7d9-aaa' } });
     // The container waits to start again: the log under its name is still that of its last run.
-    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => [asked.name, asked.container, asked.previous, asked.follow])).toEqual([['web-7d9-aaa', 'app', false, false]]);
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => [podDetail(asked.record).metadata.name, asked.container, asked.previous, asked.follow])).toEqual([['web-7d9-aaa', 'app', false, false]]);
     // Whole Pods: what the Pods list reads says no more of a crash than its word.
     expect(vi.mocked(useKindSource).mock.calls.at(-1)).toEqual([{ type: 'k8s:/pods' }, expect.objectContaining({ connectionID: expect.any(String), scope: { kind: 'oneOf', namespaces: ['shop'] } })]);
   });
@@ -404,7 +407,7 @@ describe('a broken workload says why', () => {
       page.show(deployment());
     });
 
-    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => asked.name)).toEqual(['web-7d9-a', 'web-7d9-b', 'web-7d9-b']);
+    expect(vi.mocked(openPodExcerpt).mock.calls.map(([asked]) => podDetail(asked.record).metadata.name)).toEqual(['web-7d9-a', 'web-7d9-b', 'web-7d9-b']);
   });
 
   it.each([

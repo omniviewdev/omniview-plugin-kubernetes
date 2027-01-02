@@ -14,10 +14,10 @@ import { workloadLogsCommand, type WorkloadLogsInputs } from './command';
 // has no logs: no pods, which its status says by the counts of its kind (`podCounts`), and no current record of it to open the session from. The runtime is replaced by a recorder, for the one test that opens the session.
 vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
   const actual = await importActual<typeof runtime>();
-  return { ...actual, openLogSession: vi.fn() };
+  return { ...actual, openSignalLogs: vi.fn() };
 });
 
-const openLogSession = vi.mocked(runtime.openLogSession);
+const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 
 const DEPLOYMENT = { metadata: { name: 'cart-api', namespace: 'checkout' }, spec: { replicas: 2 }, status: { replicas: 2, readyReplicas: 2 } };
 const PAGE: RouteV1 = { page: 'deployment', connection: 'kind-a', params: { namespace: 'checkout', name: 'cart-api' } };

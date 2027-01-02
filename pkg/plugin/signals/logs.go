@@ -40,7 +40,7 @@ func (p *provider) logRows(ctx context.Context, request sdk.QueryRequest) (sdk.Q
 		return unsupported(sdk.KindLogs, "the resource has no logs"), nil
 	}
 	response, err := p.logs.Query(ctx, request)
-	if pluginlogs.Denied(err) {
+	if sdk.ProviderErrorKindOf(err) == sdk.FailDenied {
 		return sdk.QueryResponse{Frames: []sdk.Frame{
 			sdk.NoData(sdk.KindLogs, sdk.StatusDenied, "access to the logs was denied"),
 		}}, nil

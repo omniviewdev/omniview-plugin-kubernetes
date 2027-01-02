@@ -273,6 +273,38 @@ func TestTheEndOfASessionGivesTheClientBack(t *testing.T) {
 	})
 }
 
+// A role may list Pods and read their logs, and not open a Pod.
+func TestTheLogsOfPodsThatMayOnlyBeListedAreRead(t *testing.T) {
+	named := subject(resourceDeployments, "ns", "web", "dep")
+	p := withCluster(t, &logCluster{podStatus: http.StatusForbidden})
+	response, err := p.Query(t.Context(), rowsOfLogs(named))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Frames) != 1 || response.Frames[0].Meta.Status != sdk.StatusOK || response.Frames[0].Rows != 4 {
+		t.Errorf("rows: %+v", response.Frames)
+	}
+
+	synctest.Test(t, func(t *testing.T) {
+		cluster := &logCluster{podStatus: http.StatusForbidden}
+		p := withCluster(t, cluster)
+		sink := &recording{}
+		session, err := p.Open(t.Context(), openLogs(subject(resourcePods, "ns", "web-1-a", "uid-web-1-a")), sink)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cluster.followed.Feed("a line of the Pod")
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if lines, _ := sink.sent(); !strings.Contains(lines, "a line of the Pod") {
+			t.Errorf("lines: %q", lines)
+		}
+		if err := session.Close(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // Pods that may be listed and whose logs may not be read are a refusal, and not an empty answer; the lines of the ones
 // that may be read are answered as they are.
 func TestRowsWhoseLogsAreRefusedAreDenied(t *testing.T) {
@@ -353,8 +385,8 @@ func TestARefusedListingOfRowsIsDenied(t *testing.T) {
 	}
 }
 
-// A source whose log is refused ends, says so, and is not asked for again.
-func TestARefusedLogEndsItsSourceAndIsNotRetried(t *testing.T) {
+// A source whose log is refused fails as denied, and is not asked for again.
+func TestARefusedLogFailsItsSourceAndIsNotRetried(t *testing.T) {
 	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		synctest.Test(t, func(t *testing.T) {
 			cluster := &logCluster{refuseLog: status}
@@ -371,8 +403,8 @@ func TestARefusedLogEndsItsSourceAndIsNotRetried(t *testing.T) {
 				t.Fatalf("sources: %+v %v", page, err)
 			}
 			source := page.Sources[0]
-			if source.State != sdk.StateEnded || source.EndedMessage != "Access to the logs was denied" {
-				t.Errorf("%d: %s %q %q", status, source.State, source.EndedMessage, source.FailureMessage)
+			if source.State != sdk.StateFailed || source.FailureCode != string(sdk.FailDenied) {
+				t.Errorf("%d: %s %q %q", status, source.State, source.FailureCode, source.FailureMessage)
 			}
 			if reads := cluster.logReads(); reads != 1 {
 				t.Errorf("%d: %d reads", status, reads)

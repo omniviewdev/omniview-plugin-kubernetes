@@ -5,70 +5,42 @@ import { hostRecord } from '../kinds/testing';
 
 import { openLogs } from './session';
 
-// What the plugin asks the host's log session API for, whatever it reads: one origin, the record the host holds of it, following, with a budget of lines for the whole view, and what the host
-// reopens a target with. The runtime is replaced by a recorder: what is under test is the request it is given, and that its answer reaches the host as it is. `openLogStream` throws: the plugin
-// reads its logs through the session API only, so a path that reached the stream of the earlier contract would fail here.
-vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => {
-  const actual = await importActual<typeof runtime>();
-  return {
-    ...actual,
-    openLogSession: vi.fn(),
-    openLogStream: vi.fn(() => {
-      throw new Error('the plugin opens no log stream of the earlier contract');
-    }),
-  };
-});
+// What the plugin asks the host for, whatever it reads: the logs signal of the one resource that the record names, following, with a tail for the whole view, and what the host reopens a target with. The runtime is
+// replaced by a recorder: what is under test is the request it is given, and that its answer reaches the host as it is.
+vi.mock('@omniviewdev/runtime/ui/v2', async (importActual) => ({ ...(await importActual<typeof runtime>()), openSignalLogs: vi.fn() }));
 
-const openLogSession = vi.mocked(runtime.openLogSession);
-const openLogStream = vi.mocked(runtime.openLogStream);
+const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 
 const DEPLOYMENT = { metadata: { name: 'cart-api', namespace: 'checkout', uid: 'u-1' }, spec: { replicas: 2 }, status: { replicas: 2 } };
 
 /** A record of the Deployment as the host holds it: admitted for a connection (`route`), which is the one the session reads through. */
-const recordIn = (connection: string) => ({ ...hostRecord(DEPLOYMENT, undefined, 'k8s:apps/deployments'), route: { connection } });
+const held = hostRecord(DEPLOYMENT, undefined, 'k8s:apps/deployments');
+const record = { ...held, route: { connection: 'kind-a' }, record: { ...held.record, reference: { ...held.record.reference, incarnation: 'u-1' } } };
 
 const session = { id: 'session-1' } as unknown as runtime.LogSession;
+
+/** The request that the runtime is given. */
+function asked(options?: Parameters<typeof openLogs>[1], more: Partial<Parameters<typeof openLogs>[0]> = {}) {
+  openSignalLogs.mockReturnValue(session);
+  openLogs({ plugin: 'kubernetes', record, ...more }, options);
+  return openSignalLogs.mock.calls.at(-1)?.[0];
+}
 
 afterEach(() => {
   vi.clearAllMocks();
 });
 
 describe('openLogs: the request', () => {
-  it('is the one resource the record holds, read in the connection the record was admitted for: its key, its name, its body and reference as the host holds them, and the route they were admitted under', () => {
-    openLogSession.mockReturnValue(session);
-    const record = recordIn('kind-a');
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record });
-    expect(openLogSession).toHaveBeenCalledTimes(1);
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request?.plugin).toBe('kubernetes');
-    expect(request?.connection).toBe('kind-a');
-    expect(request?.origins).toEqual([{ resourceKey: 'k8s:apps/deployments', resourceId: 'cart-api', resourceData: runtime.exactBody(record.record), reference: record.record.reference, route: record.route }]);
-    expect(request?.origins[0]?.resourceData).toBe(runtime.exactBody(record.record));
-    expect(request?.origins[0]?.reference).toBe(record.record.reference);
-    expect(request?.origins[0]?.route).toBe(record.route);
+  it('is the logs signal of the resource the record holds, by its address, read in the connection the record was admitted for, following, with a tail of 1,000 lines and the sources and the limit of the backend', () => {
+    expect(asked()).toEqual({ plugin: 'kubernetes', connection: 'kind-a', subject: { reference: { address: record.record.reference.address } }, signal: 'logs', follow: true, tail: 1000 });
+  });
+
+  it('names no incarnation, so that a resource made again under its name goes on in the log that is open', () => {
+    expect(asked()?.subject?.reference).not.toHaveProperty('incarnation');
   });
 
   it('reads through the plugin it is installed under, the id the host told the page', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes-qa', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') });
-    expect(openLogSession).toHaveBeenCalledWith(expect.objectContaining({ plugin: 'kubernetes-qa' }));
-  });
-
-  it('follows the lines as they are written, with a budget of 1,000 lines for the whole view, and names no selection and no limit: the plugin\'s default sources and its default limit', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') });
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request).toMatchObject({ follow: true, tailBudget: 1000 });
-    expect([request?.selection, request?.limit, request?.sinceTime, request?.sinceSeconds, request?.previous]).toEqual([undefined, undefined, undefined, undefined, undefined]);
-  });
-
-  it('chooses nothing the backend decides: no target, no label to group the sources by', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') });
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request).not.toHaveProperty('target');
-    expect(request).not.toHaveProperty('params');
-    expect(request).not.toHaveProperty('tailLines');
+    expect(asked(undefined, { plugin: 'kubernetes-qa' })?.plugin).toBe('kubernetes-qa');
   });
 });
 
@@ -76,91 +48,34 @@ describe('openLogs: what the host reopens a target with', () => {
   const since = new Date('2026-12-01T10:00:00.000Z');
   const selection = { rules: [{ defaultsOnly: true }], include: ['checkout/cart-api-1/proxy'], exclude: [] };
 
-  it('is the selection and the limit the session had, Previous, and Since as the time the runtime reads, with no tail', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') }, { selection, limit: 40, since, previous: true });
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request).toMatchObject({ selection, limit: 40, sinceTime: since, previous: true, follow: true, tailBudget: 0 });
-    expect(request?.selection).toBe(selection);
-    expect(request?.sinceTime).toBe(since);
+  it('is the selection and the limit the session had, Previous, and Since, whose whole range is read: with no tail, which would cut it to its last lines', () => {
+    expect(asked({ selection, limit: 40, since, previous: true })).toMatchObject({ selection, limit: 40, since, previous: true, follow: true, tail: 0 });
   });
 
-  it('does not hand the runtime Since under the name the host gives it: the runtime would not read it, and the reader\'s Since would be lost', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') }, { since });
-    expect(openLogSession.mock.calls[0]?.[0]).not.toHaveProperty('since');
+  it('keeps the tail when there is no Since, also of the previous instance', () => {
+    expect(asked({ previous: true })).toMatchObject({ previous: true, tail: 1000 });
+    expect(asked({ previous: false, limit: 20 })).toMatchObject({ previous: false, limit: 20, tail: 1000 });
   });
 
-  it('carries a Previous that is off as off, and opens with the default sources when the host names none', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') }, { previous: false, limit: 20 });
-    const request = openLogSession.mock.calls[0]?.[0];
-    expect(request?.previous).toBe(false);
-    expect(request?.limit).toBe(20);
-    expect(request?.selection).toBeUndefined();
+  it('takes the place of the selection that the target was made with', () => {
+    const pinned = { rules: [], include: ['checkout/cart-api-1/app'], exclude: [] };
+    expect(asked(undefined, { selection: pinned })?.selection).toBe(pinned);
+    expect(asked({ selection }, { selection: pinned })?.selection).toBe(selection);
   });
-});
-
-// A Since reads the whole range: the request carries the time and a tail budget of 0, which is no tail limit. Absent, the runtime would apply its default of 1,000 lines, which cut a range to its last lines. The view's
-// buffer bounds what is kept, and its dropped-lines count says what was not.
-describe('openLogs: Since and the tail', () => {
-  const since = new Date('2026-12-01T10:00:00.000Z');
-  const targets = {
-    'a Pod': { key: 'k8s:core/pods', name: 'cart-api-1', record: () => ({ ...hostRecord({ metadata: { name: 'cart-api-1', namespace: 'checkout', uid: 'u-2' }, spec: {}, status: {} }, undefined, 'k8s:core/pods'), route: { connection: 'kind-a' } }) },
-    'a workload': { key: 'k8s:apps/deployments', name: 'cart-api', record: () => recordIn('kind-a') },
-  } as const;
-
-  for (const [label, target] of Object.entries(targets)) {
-    const open = (options?: Parameters<typeof openLogs>[1]) => {
-      openLogSession.mockReturnValue(session);
-      openLogs({ plugin: 'kubernetes', key: target.key, name: target.name, record: target.record() }, options);
-      return openLogSession.mock.calls[0]?.[0];
-    };
-
-    it(`asks for the range and no tail limit when ${label} is opened with a Since: its time and a tail budget of 0, explicitly`, () => {
-      const request = open({ since });
-      expect(request?.sinceTime).toBe(since);
-      expect(request).toHaveProperty('tailBudget', 0);
-    });
-
-    it(`asks for 1,000 lines when ${label} is opened with no Since`, () => {
-      expect(open()?.tailBudget).toBe(1000);
-      expect(open({ limit: 20, previous: false })?.tailBudget).toBe(1000);
-    });
-
-    it(`asks for the range of the previous instance, and no tail limit, when ${label} is opened with a Since and Previous`, () => {
-      const request = open({ since, previous: true });
-      expect(request).toMatchObject({ sinceTime: since, previous: true, tailBudget: 0 });
-    });
-
-    it(`keeps the tail of 1,000 lines for the previous instance of ${label} when there is no Since`, () => {
-      expect(open({ previous: true })).toMatchObject({ previous: true, tailBudget: 1000 });
-      expect(open({ previous: true })?.sinceTime).toBeUndefined();
-    });
-  }
 });
 
 describe('openLogs: the session', () => {
-  it('is the runtime\'s, as it is: nothing stands between the host and the feed', () => {
-    openLogSession.mockReturnValue(session);
-    expect(openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') })).toBe(session);
+  it('is the runtime\'s, as it is, and a new one each time', () => {
+    openSignalLogs.mockReturnValue(session);
+    expect(openLogs({ plugin: 'kubernetes', record })).toBe(session);
+    openLogs({ plugin: 'kubernetes', record });
+    expect(openSignalLogs).toHaveBeenCalledTimes(2);
   });
 
-  it('makes a new session each time it is asked, and lets a request the runtime refuses reach the host, which opens nothing and says why', () => {
-    openLogSession.mockReturnValue(session);
-    const open = () => openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') });
-    open();
-    open();
-    expect(openLogSession).toHaveBeenCalledTimes(2);
-    openLogSession.mockImplementation(() => {
+  it('lets a request the runtime refuses reach the host, which opens nothing and says why', () => {
+    openSignalLogs.mockImplementation(() => {
       throw new TypeError('connection is required');
     });
-    expect(open).toThrow('connection is required');
-  });
-
-  it('never reaches the stream of the earlier contract', () => {
-    openLogSession.mockReturnValue(session);
-    openLogs({ plugin: 'kubernetes', key: 'k8s:apps/deployments', name: 'cart-api', record: recordIn('kind-a') }, { previous: true });
-    expect(openLogStream).not.toHaveBeenCalled();
+    expect(() => openLogs({ plugin: 'kubernetes', record })).toThrow('connection is required');
   });
 });
