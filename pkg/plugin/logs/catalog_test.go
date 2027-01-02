@@ -224,7 +224,29 @@ func TestAPodThatIsBeingDeletedLosesItsInstanceAndItsUpdateIsNoRestart(t *testin
 	// this pod ends with the pod, and nothing replaces it: the update has no reason.
 	assert.Equal(t, []string{"updated ns/p/app"}, said(events))
 	require.Len(t, events, 1)
-	assert.Empty(t, events[0].Source.Instance, "the SDK does not open it afresh, and lets a reader that is open go on")
+	assert.Empty(t, events[0].Source.Instance, "the SDK does not open it afresh")
+}
+
+// The SDK cuts the stream of a source whose instance changes after a while (ReplaceGrace), and a pod may write for longer than that before it goes.
+func TestAContainerThatIsReadKeepsItsInstanceWhileItsPodIsDeleted(t *testing.T) {
+	c := workloadCatalog(resourceStatefulSets, "StatefulSet")
+	own := ownedBy("StatefulSet", "w")
+	both := withContainers(nil, []string{"app", "side"}, nil)
+	c.lastRead = func(source string) string {
+		if source == "ns/p/app" {
+			return containerID("p", "app", 1)
+		}
+		return ""
+	}
+	c.podChanged(watch.Added, testPod("p", own, both))
+
+	for _, mods := range [][]func(*corev1.Pod){{own, both, deleting}, {own, both, deleting, exited("app", 0)}} {
+		c.podChanged(watch.Modified, testPod("p", mods...))
+		sources := c.sources()
+		require.Len(t, sources, 2)
+		assert.Equal(t, containerID("p", "app", 1), sources[0].Instance, "its stream is open, and is read to its end")
+		assert.Empty(t, sources[1].Instance, "its stream is not, and is not opened afresh")
+	}
 }
 
 func TestAPendingContainerBecomesOpenableWhenItsContainerStarts(t *testing.T) {

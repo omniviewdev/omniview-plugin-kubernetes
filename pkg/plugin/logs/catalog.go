@@ -308,6 +308,10 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 	next := make(map[string]siglogs.LogSource, len(want))
 	var events []siglogs.SourceEvent
 	for _, source := range want {
+		old, known := have[source.ID]
+		if c.readsOn(source, old) {
+			source.Instance = old.Instance
+		}
 		next[source.ID] = source.LogSource
 		if c.note != nil {
 			c.note(source.ID, c.pods[name].uid)
@@ -315,7 +319,6 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 		if source.Instance != "" {
 			c.runs[source.Instance] = source.fate.runs
 		}
-		old, known := have[source.ID]
 		switch {
 		case !known:
 			events = append(events, siglogs.SourceEvent{Type: siglogs.SourceAdded, Source: source.LogSource})
@@ -342,6 +345,13 @@ func (c *catalog) reconcilePod(name string) []siglogs.SourceEvent {
 		c.had = true
 	}
 	return events
+}
+
+// readsOn says whether source, which opensAfresh gave no instance, is told with the one it had, because the stream of that instance was opened. A source
+// whose instance changes is another to the SDK, which cuts the old stream after siglogs.ReplaceGrace, and a pod may take longer to end.
+func (c *catalog) readsOn(source podSource, old siglogs.LogSource) bool {
+	return source.Instance == "" && old.Instance != "" && old.Instance == source.fate.instance &&
+		c.lastRead != nil && c.lastRead(source.ID) == old.Instance
 }
 
 // missingRun is added to the reason of a restart where a container ran between the one that was last read and the new one.
