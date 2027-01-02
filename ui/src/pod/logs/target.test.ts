@@ -159,7 +159,7 @@ describe('podLogTarget: the session it opens', () => {
       sourceVisual: expect.any(Function),
     });
     const request = openSignalLogs.mock.calls[0]?.[0];
-    expect(request?.subject?.reference).toBe(record.record.reference);
+    expect(request?.subject?.reference?.address).toBe(record.record.reference.address);
     expect(request?.selection).toBeUndefined();
   });
 

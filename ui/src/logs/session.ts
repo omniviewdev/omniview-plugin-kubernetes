@@ -16,7 +16,7 @@ const TAIL = 1000;
 export type LogsRequest = {
   /** The id the plugin is installed under, which the host tells a page. */
   readonly plugin: string;
-  /** The resource's record as the host holds it: the reference it was admitted under names the resource, and the connection it was admitted for is the one the session reads through. */
+  /** The resource's record as the host holds it: the address it was admitted under names the resource, and the connection it was admitted for is the one the session reads through. */
   readonly record: HostRecord;
   /** What a first opening reads, when it is not the default selection (the sources the backend marks default): one container of a Pod. The selection the host reopens the target with is the reader's now and takes its place. */
   readonly selection?: LogSourceSelectionV1 | undefined;
@@ -37,7 +37,8 @@ export function openLogs({ plugin, record, selection, tail = TAIL, follow = true
   return openSignalLogs({
     plugin,
     connection: record.route.connection,
-    subject: { reference: record.record.reference },
+    // By its address alone: a resource that was made again under its name is the same log, which goes on, or is read again with the next Since.
+    subject: { reference: { address: record.record.reference.address } },
     signal: SIGNAL,
     follow,
     tail: options?.since === undefined ? tail : 0,

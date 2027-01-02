@@ -14,7 +14,8 @@ const openSignalLogs = vi.mocked(runtime.openSignalLogs);
 const DEPLOYMENT = { metadata: { name: 'cart-api', namespace: 'checkout', uid: 'u-1' }, spec: { replicas: 2 }, status: { replicas: 2 } };
 
 /** A record of the Deployment as the host holds it: admitted for a connection (`route`), which is the one the session reads through. */
-const record = { ...hostRecord(DEPLOYMENT, undefined, 'k8s:apps/deployments'), route: { connection: 'kind-a' } };
+const held = hostRecord(DEPLOYMENT, undefined, 'k8s:apps/deployments');
+const record = { ...held, route: { connection: 'kind-a' }, record: { ...held.record, reference: { ...held.record.reference, incarnation: 'u-1' } } };
 
 const session = { id: 'session-1' } as unknown as runtime.LogSession;
 
@@ -30,8 +31,12 @@ afterEach(() => {
 });
 
 describe('openLogs: the request', () => {
-  it('is the logs signal of the resource the record holds, by its reference, read in the connection the record was admitted for, following, with a tail of 1,000 lines and the sources and the limit of the backend', () => {
-    expect(asked()).toEqual({ plugin: 'kubernetes', connection: 'kind-a', subject: { reference: record.record.reference }, signal: 'logs', follow: true, tail: 1000 });
+  it('is the logs signal of the resource the record holds, by its address, read in the connection the record was admitted for, following, with a tail of 1,000 lines and the sources and the limit of the backend', () => {
+    expect(asked()).toEqual({ plugin: 'kubernetes', connection: 'kind-a', subject: { reference: { address: record.record.reference.address } }, signal: 'logs', follow: true, tail: 1000 });
+  });
+
+  it('names no incarnation, so that a resource made again under its name goes on in the log that is open', () => {
+    expect(asked()?.subject?.reference).not.toHaveProperty('incarnation');
   });
 
   it('reads through the plugin it is installed under, the id the host told the page', () => {
