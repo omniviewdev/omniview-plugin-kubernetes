@@ -171,7 +171,7 @@ func readByName[T, L any, P interface {
 	}
 	listed, listErr := list(ctx, metav1.ListOptions{FieldSelector: fields.OneTermEqualSelector(metav1.ObjectNameField, name).String()})
 	if listErr != nil {
-		return nil, err
+		return nil, listErr // A cluster that is away for a moment refused nothing.
 	}
 	found := items(listed)
 	for i := range found {

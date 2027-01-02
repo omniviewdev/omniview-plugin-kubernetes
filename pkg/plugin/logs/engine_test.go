@@ -597,6 +597,15 @@ func TestAWorkloadThatMayNotBeReadIsRefused(t *testing.T) {
 	refused(t, "gone", nil)
 }
 
+// A source that is refused is not tried again, and one that the cluster could not answer for is.
+func TestAPodThatMayOnlyBeListedIsNotRefusedWhenTheClusterCannotAnswer(t *testing.T) {
+	api := newFakeAPI(t)
+	api.failGet("pods", forbidden())
+	api.failList("pods", apierrors.NewServiceUnavailable("down"))
+	_, err := podNamed(t.Context(), api.kube, "ns", "web-1")
+	assert.True(t, apierrors.IsServiceUnavailable(err), "%v", err)
+}
+
 func TestAPodBelongsByTheNameOfItsReplicaSetWhenTheReplicaSetsCannotBeListed(t *testing.T) {
 	sink := captureDefaultLogs(t)
 	web := map[string]string{"app": "web"}
